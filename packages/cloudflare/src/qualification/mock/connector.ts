@@ -154,6 +154,7 @@ const NAMED: Partial<Record<ResourceKind, Named>> = {
   vectorize_index: inItems("vectorize_index", "name", "name", "index_name"),
   workflow: inItems("workflow", "name", "name", "workflow_name"),
   ai_gateway: inItems("ai_gateway", "id", "id", "gateway_id"),
+  gateway_rule: inItems("gateway_rule", "name", "id", "rule_id"),
   container: inItems("container", "name", "id", "application_id"),
   health_check: inItems("health_check", "name", "id", "healthcheck_id"),
   api_token: inItems("api_token", "name", "id", "token_id"),

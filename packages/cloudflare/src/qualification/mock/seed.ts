@@ -203,6 +203,10 @@ function zones(owner: Account, small: boolean, put: Put): void {
       ssl: small ? "flexible" : "strict",
       always_use_https: small ? "off" : "on",
       min_tls_version: small ? "1.0" : "1.2",
+      tls_1_3: small ? "off" : "zrt",
+      automatic_https_rewrites: small ? "off" : "on",
+      opportunistic_encryption: "on",
+      security_header: { strict_transport_security: { enabled: !small, max_age: 15_552_000 } },
       security_level: "medium",
       browser_cache_ttl: 14_400,
     };
