@@ -390,6 +390,10 @@ describe("browser", async () => {
         assert.deepEqual(p.errors, ["hidden"], script);
         assert.equal(await p.page.evaluate("typeof __labTell"), "undefined");
       });
+    await using({ files: files("<script>throw null</script>") }, async (p) => {
+      assert.deepEqual(p.errors, ["null"]);
+      await p.page.evaluate("1");
+    });
     const twice = `<script>${fail}</script>`.repeat(2);
     await using({ files: files(twice) }, async (p) => {
       assert.deepEqual(p.errors, ["hidden", "hidden"]);
@@ -413,6 +417,20 @@ describe("browser", async () => {
           "math.random",
           "unwatched-worker",
           "wall-clock",
+        ]);
+      });
+  });
+
+  it("hears of connections tried in frames that are closed off", async () => {
+    const inside = "<script>new WebSocket('ws://127.0.0.1:1/'); new RTCPeerConnection()</script>";
+    for (const frame of [
+      `<iframe src="data:text/html,${encodeURIComponent(inside)}"></iframe>`,
+      `<iframe sandbox="allow-scripts" srcdoc="${inside}"></iframe>`,
+    ])
+      await using({ files: files(frame) }, async (p) => {
+        assert.deepEqual((await p.externalInputs()).sort(), [
+          "network:webrtc",
+          "network:ws://127.0.0.1:1",
         ]);
       });
   });

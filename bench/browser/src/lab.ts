@@ -439,6 +439,11 @@ export class BrowserLab {
       if (isReplaced()) throw new Error("another document took the place of the page");
       return new LabPage(page, context, logs);
     } catch (error) {
+      // The call that a new document cuts off can fail before the news of that document
+      // arrives, and closing would end the wait for it.
+      const cutOff = error instanceof Error && error.message.includes("context was destroyed");
+      for (let i = 0; cutOff && !wentAway() && i < 200; i++)
+        await new Promise((done) => setTimeout(done, 10));
       await context.close();
       if (wentAway()) throw new Error("the page went elsewhere while loading", { cause: error });
       throw error;

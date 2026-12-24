@@ -33,7 +33,7 @@ export function installLab(options: {
         const { error, message } = event as Event & { error?: unknown; message?: string };
         // A file that did not load is an event too, but it has no message.
         if (event.isTrusted && message !== undefined)
-          tell("error", error == null ? message : words(error));
+          tell("error", error === undefined ? message : words(error));
       },
       true,
     );
