@@ -9,6 +9,8 @@ await planner.plan(context, { changeKind: "dns.record", target, desiredSpec: { t
 
 A request picks aliases from a `NetworkPolicy` that a maintainer reviews like code. It cannot bring a hostname, an address, a person or a firewall expression, and a plan contains none of them except the reviewed expression. Every change is `HIGH`, so an owner approves it.
 
+A plan names each policy entry it uses together with a salted digest of what the entry says. If somebody edits the entry after the approval, nothing is sent, and the change needs a new plan. `valuesOf(policy, plan)` shows an approver what the aliases stand for, and refuses if they no longer stand for the same. Show it only to people who may see the policy.
+
 | Change              | Wanted                          | Undo                                  |
 | ------------------- | ------------------------------- | ------------------------------------- |
 | `dns.record`        | `{ targetAlias, ttl, proxied }` | The former record. A new one stays    |
@@ -39,7 +41,7 @@ A plan cannot let anybody else in. It is refused if it
 - The provider's ID is not the one that the grant means by the alias.
 - Somebody else changed the firewall rules, before the change or at the same moment. The version and the number of rules must both grow by one.
 
-Names have no wildcards. Targets must be public addresses. `NS`, `MX` and `CAA` records are not planned.
+Two aliases cannot have the same value, because reading back could not tell them apart. A record without the proxy is only planned for a name that has none now, and the plan says that its target becomes visible. Names have no wildcards. Targets must be public addresses. `NS`, `MX` and `CAA` records are not planned.
 
 ## Not verified
 

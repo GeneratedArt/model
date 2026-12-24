@@ -5,17 +5,18 @@ import {
   type Context,
   type HttpRequest,
   type MutationCall,
-  type OperationDescriptor,
   type ResourceRef,
 } from "../contracts/index.ts";
-import type { OperationManifest } from "../operations/index.ts";
+import type { ManifestEntry, OperationManifest } from "../operations/index.ts";
 import { buildRequest, placeholders } from "./request.ts";
 
-/** Which reference gives the IDs in the path of an operation. */
-export function pathOwner(descriptor: OperationDescriptor, target: ResourceRef): ResourceRef {
+/** Which reference gives the IDs that an operation needs. */
+export function pathOwner({ descriptor, body }: ManifestEntry, target: ResourceRef): ResourceRef {
   const { path, scope, transport } = descriptor;
+  const confine = body?.confine;
   // Something that is about to be created has no ID yet, so only its scope is resolved.
-  const names = transport === "rest" ? placeholders(path ?? "") : ["target"];
+  const inPath = transport === "rest" ? placeholders(path ?? "") : ["target"];
+  const names = confine === undefined ? inPath : [...inPath, confine.targetId];
   const isScopeOnly = names.every((name) => name === "account_id" || name === "zone_id");
   return isScopeOnly && scope !== "none"
     ? { ...target, kind: scope, alias: target.scopeAlias }
@@ -38,7 +39,7 @@ export function requireSignable(input: {
   const { request, call, context, manifest, directory } = input;
   requireProposed(call, (ref) => directory.resolve(context, ref));
   const entry = manifest.get(call.operationId);
-  const owner = directory.resolve(context, pathOwner(entry.descriptor, call.target));
+  const owner = directory.resolve(context, pathOwner(entry, call.target));
   if (owner === null) throw new ConnectorError("policy_denied", "the target is not granted");
   const { method, url, headers, body } = buildRequest({
     ...{ entry, pathIds: owner.pathIds, body: call.body ?? {}, files: call.files ?? [] },

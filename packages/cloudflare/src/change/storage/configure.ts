@@ -27,6 +27,21 @@ const isSame = (a: JsonObject, b: JsonObject) => Object.keys(b).every((key) => a
 
 type QueueSettings = { deliveryDelay: number; paused: boolean; retentionSeconds: number };
 
+/** What a change does beyond its settings. The way back is judged like the way there. */
+type Effect = { readonly risk?: "HIGH" | "DESTRUCTIVE"; readonly notes: readonly string[] };
+
+function queueEffect(from: QueueSettings, to: QueueSettings): Effect {
+  const isShorter = to.retentionSeconds < from.retentionSeconds;
+  return {
+    ...(isShorter ? { risk: "HIGH" as const } : {}),
+    notes: [
+      ...(isShorter ? ["messages older than the new retention are deleted"] : []),
+      ...(to.paused && !from.paused ? ["messages wait, and expire, while it is paused"] : []),
+      ...(from.paused && !to.paused ? ["the messages that waited are delivered"] : []),
+    ],
+  };
+}
+
 const queueSettingsOf: Observer = async (reader, target) => ({
   state: queueSettings(row(await reader.read("queues.get", target))),
 });
@@ -48,19 +63,16 @@ const queueConfigure: ChangeKind<QueueSettings> = {
       };
       return call("queues.update", target, { settings }, "settings", { ...to }, summary);
     };
-    const isShorter = spec.retentionSeconds < old.retentionSeconds;
+    const { notes, ...risk } = queueEffect(old, spec);
+    const recovery = { ...settingsCall(old, "old settings"), ...queueEffect(spec, old) };
     return Promise.resolve({
       steps: [
         {
           ...{ id: "configure", ...settingsCall(spec, "queue settings") },
-          ...{ recoverability: "compensable", recovery: settingsCall(old, "old settings") },
-          ...(isShorter ? { risk: "HIGH" as const } : {}),
+          ...{ recoverability: "compensable", recovery, ...risk },
         },
       ],
-      impact: impactOf([
-        ...(isShorter ? ["messages older than the new retention are deleted"] : []),
-        ...(spec.paused && !old.paused ? ["messages wait, and expire, while it is paused"] : []),
-      ]),
+      impact: impactOf(notes),
       recoveryLimits: ["messages that expired or were delivered meanwhile do not come back"],
     });
   },
@@ -165,7 +177,7 @@ const queueConsumer: ChangeKind<Consumer> = {
         ...(to.maxConcurrency === null ? {} : { max_concurrency: to.maxConcurrency }),
       },
     });
-    const risk = spec.deadLetter === null ? { risk: "HIGH" as const } : {};
+    const risk = lossOf(spec).risk === undefined ? {} : { risk: "HIGH" as const };
     const impact = impactOf(notes, [{ ...target, kind: "worker", alias: spec.worker }]);
     if (old === null) {
       const create = call("queues.consumers.create", target, body(spec), "consumer", spec, "");
@@ -192,7 +204,8 @@ const queueConsumer: ChangeKind<Consumer> = {
       steps: [
         {
           ...{ id: "configure", ...update(spec, "consumer settings") },
-          ...{ recoverability: "compensable", recovery: update(old, "old settings"), ...risk },
+          ...{ recoverability: "compensable", ...risk },
+          recovery: { ...update(old, "old settings"), ...lossOf(old) },
         },
       ],
       impact,
@@ -200,6 +213,12 @@ const queueConsumer: ChangeKind<Consumer> = {
     };
   },
 };
+
+/** Without a dead letter queue, messages that fail are lost. */
+const lossOf = ({ deadLetter, maxRetries }: Consumer): Effect =>
+  deadLetter === null
+    ? { risk: "HIGH", notes: [`a message is discarded after ${maxRetries} retries`] }
+    : { notes: [] };
 
 /** Refuses what would lose messages or fail later. Returns what a reviewer should know. */
 async function checkConsumer(
@@ -219,9 +238,7 @@ async function checkConsumer(
   const notes = Array.isArray(handlers)
     ? []
     : ["it is not known whether the Worker has a queue handler"];
-  if (spec.deadLetter === null) {
-    return [...notes, `a message is discarded after ${spec.maxRetries} retries`];
-  }
+  if (spec.deadLetter === null) return [...notes, ...lossOf(spec).notes];
   // The provider would silently create a queue that does not exist.
   const known = await queues(reader, target);
   if (!known.some(({ alias }) => alias === spec.deadLetter)) {
@@ -241,9 +258,14 @@ async function checkConsumer(
 
 // Buckets
 
-const publicAccess: Observer = async (reader, target) => ({
-  state: { enabled: row(await reader.read("r2.public_access.get", target))["enabled"] === true },
-});
+const publicAccess: Observer = async (reader, target) => {
+  const { enabled } = row(await reader.read("r2.public_access.get", target));
+  // A bucket that does not say so must not pass for a closed one.
+  if (typeof enabled !== "boolean") {
+    throw new ConnectorError("malformed_response", "the bucket does not say whether it is public");
+  }
+  return { state: { enabled } };
+};
 
 const bucketPublic: ChangeKind<{ enabled: boolean }> = {
   ...{ kind: "r2.public_access", targetKind: "r2_bucket", baseline: "access" },
@@ -258,18 +280,20 @@ const bucketPublic: ChangeKind<{ enabled: boolean }> = {
         ...(["r2.public_access.update", target, { enabled: to }, "access"] as const),
         ...([{ enabled: to }, to ? "everybody can read the bucket" : "close the bucket"] as const),
       );
+    const notesOf = (to: boolean) => [
+      to
+        ? "every object becomes readable by anybody who knows or guesses its name"
+        : "public links to the bucket's managed address stop working",
+    ];
     return Promise.resolve({
       steps: [
         {
-          ...{ id: "set_access", ...set(enabled), recovery: set(!enabled) },
+          ...{ id: "set_access", ...set(enabled) },
+          recovery: { ...set(!enabled), notes: notesOf(!enabled) },
           recoverability: enabled ? "compensable" : "reversible",
         },
       ],
-      impact: impactOf(
-        enabled
-          ? ["every object becomes readable by anybody who knows or guesses its name"]
-          : ["public links to the bucket's managed address stop working"],
-      ),
+      impact: impactOf(notesOf(enabled)),
       recoveryLimits: enabled ? ["what was read or copied meanwhile stays public"] : [],
     });
   },
@@ -337,6 +361,21 @@ const sentRule = (rule: Rule): JsonObject => {
   };
 };
 
+function ruleEffect(from: readonly Rule[], to: readonly Rule[]): Effect {
+  const same = new Set(from.map((rule) => JSON.stringify(sentRule(rule))));
+  const deletes = to.some(
+    (rule) =>
+      rule.enabled && rule.deleteAfterDays !== null && !same.has(JSON.stringify(sentRule(rule))),
+  );
+  return {
+    ...(deletes ? { risk: "DESTRUCTIVE" as const } : {}),
+    notes: [
+      ...(deletes ? ["objects that are old enough are deleted soon after the change"] : []),
+      "every rule that is not listed is removed",
+    ],
+  };
+}
+
 const byId = (rules: readonly Rule[]) => rules.toSorted((a, b) => (a.id < b.id ? -1 : 1));
 
 const lifecycle: Observer = async (reader, target) => {
@@ -373,23 +412,16 @@ const bucketLifecycle: ChangeKind<{ rules: Rule[] }> = {
       const body = { rules: to.map(sentRule) };
       return call("r2.lifecycle.update", target, body, "lifecycle", { rules: to }, summary);
     };
-    const same = new Set(old.rules.map((rule) => JSON.stringify(sentRule(rule))));
-    const deletes = rules.some(
-      (rule) =>
-        rule.enabled && rule.deleteAfterDays !== null && !same.has(JSON.stringify(sentRule(rule))),
-    );
+    const { notes, ...risk } = ruleEffect(old.rules, rules);
+    const recovery = { ...set(old.rules, "the former rules"), ...ruleEffect(rules, old.rules) };
     return Promise.resolve({
       steps: [
         {
           ...{ id: "set_rules", ...set(rules, `${rules.length} lifecycle rules`) },
-          ...{ recoverability: "compensable", recovery: set(old.rules, "the former rules") },
-          ...(deletes ? { risk: "DESTRUCTIVE" as const } : {}),
+          ...{ recoverability: "compensable", recovery, ...risk },
         },
       ],
-      impact: impactOf([
-        ...(deletes ? ["objects that are old enough are deleted soon after the change"] : []),
-        "every rule that is not listed is removed",
-      ]),
+      impact: impactOf(notes),
       recoveryLimits: ["objects that a rule deleted or moved are not brought back"],
     });
   },
@@ -403,6 +435,8 @@ const replication: Observer = async (reader, target) => {
   );
   return { state: { readReplication: settings["mode"] === "auto" } };
 };
+
+const REPLICA_NOTES = ["with replicas, a reader without a session may see older data"];
 
 const databaseConfigure: ChangeKind<{ readReplication: boolean }> = {
   ...{ kind: "d1.configure", targetKind: "d1_database", baseline: "replication" },
@@ -422,10 +456,11 @@ const databaseConfigure: ChangeKind<{ readReplication: boolean }> = {
       steps: [
         {
           ...{ id: "configure", ...set(readReplication) },
-          ...{ recoverability: "reversible", recovery: set(!readReplication) },
+          recoverability: "reversible",
+          recovery: { ...set(!readReplication), notes: REPLICA_NOTES },
         },
       ],
-      impact: impactOf(["a reader without a session may see older data from a replica"]),
+      impact: impactOf(REPLICA_NOTES),
       recoveryLimits: [],
     });
   },

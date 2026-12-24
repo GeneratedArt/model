@@ -15,7 +15,7 @@ import {
   type Observer,
   type Row,
 } from "../planner/index.ts";
-import { AUDIENCE_FIELDS, byAlias, type NetworkPolicy } from "./policy.ts";
+import { AUDIENCE_FIELDS, byAlias, pinned, type NetworkPolicy } from "./policy.ts";
 
 // Changes that decide who gets in. A plan can only make them stricter. A recovery may go back
 // to the former, weaker state, because that is what was there.
@@ -65,7 +65,11 @@ const zoneSetting: ChangeKind<{ value: string }> = {
     return Promise.resolve({
       steps: [
         {
-          ...{ id: "set", ...set(value), recoverability: "reversible", recovery: set(old.value) },
+          ...{ id: "set", ...set(value), recoverability: "reversible" },
+          recovery: {
+            ...set(old.value),
+            notes: ["it applies to every name of the zone", "the zone gets weaker again"],
+          },
         },
       ],
       impact: impact([
@@ -172,7 +176,12 @@ function accessKind(policy: NetworkPolicy): ChangeKind {
       },
       outputs: {
         name: typeof others["name"] === "string" ? others["name"] : "",
-        ...Object.fromEntries(policy.audiences.map((one) => [`audience:${one.alias}`, one.value])),
+        ...Object.fromEntries(
+          policy.audiences.map((entry) => [
+            pinned(policy, { use: "audience", entry }),
+            entry.value,
+          ]),
+        ),
       },
     };
   };
@@ -210,8 +219,9 @@ function accessKind(policy: NetworkPolicy): ChangeKind {
       const send = (to: Access, summary: string) => {
         const selectors = (list: readonly string[]) =>
           list.map((alias): JsonObject => {
-            const { type } = byAlias(policy.audiences, alias);
-            return { [type]: { [AUDIENCE_FIELDS[type]]: see(`audience:${alias}`) } };
+            const entry = byAlias(policy.audiences, alias);
+            const output = pinned(policy, { use: "audience", entry });
+            return { [entry.type]: { [AUDIENCE_FIELDS[entry.type]]: see(output) } };
           });
         const body = {
           ...{ name: see("name"), decision: "allow", precedence: to.precedence },
@@ -221,11 +231,15 @@ function accessKind(policy: NetworkPolicy): ChangeKind {
         const expected = { isPlain: true, ...sorted(to) };
         return call("access.policies.update", target, body, "policy", expected, summary);
       };
+      const recovery = {
+        ...send(old, "the former policy"),
+        notes: ["it lets everybody in again whom the change kept out"],
+      };
       return Promise.resolve({
         steps: [
           {
             ...{ id: "restrict", ...send(next, "fewer people, or more conditions") },
-            ...{ recoverability: "reversible", recovery: send(old, "the former policy") },
+            ...{ recoverability: "reversible", recovery },
           },
         ],
         impact: impact([
@@ -289,7 +303,11 @@ const apiConfiguration: ChangeKind<{ identifiers: Identifier[] }> = {
       steps: [
         {
           ...{ id: "identify", ...send(next, `${next.length} session identifiers`) },
-          ...{ recoverability: "reversible", recovery: send(old, "the former identifiers") },
+          recoverability: "reversible",
+          recovery: {
+            ...send(old, "the former identifiers"),
+            notes: ["sessions are no longer told apart by what was added"],
+          },
         },
       ],
       impact: impact(["limits for each session count differently from now on"]),

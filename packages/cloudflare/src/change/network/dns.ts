@@ -14,16 +14,9 @@ import {
   type Reader,
   type Row,
 } from "../planner/index.ts";
-import { byAlias, hostname, registered, type NetworkPolicy, type RecordType } from "./policy.ts";
+import { byAlias, hostname, normal, pinned, registered, type NetworkPolicy } from "./policy.ts";
 
 type Spec = { targetAlias: string; ttl: number; proxied: boolean };
-
-/** What the provider returns for the same value may be written differently. */
-function normal(type: RecordType, value: unknown): string {
-  const text = typeof value === "string" ? value : "";
-  if (type === "TXT") return text.replace(/^"([\s\S]*)"$/, "$1");
-  return text.toLowerCase().replace(/\.$/, "");
-}
 
 /** Every record of a name, whatever its type. */
 export const recordsAt = async (reader: Reader, zone: ResourceRef, name: string): Promise<Row[]> =>
@@ -40,19 +33,20 @@ export function routeCovers(pattern: unknown, host: string): boolean {
 /** Creates or changes one registered record. */
 export function dnsKind(policy: NetworkPolicy): ChangeKind {
   const find = async (reader: Reader, target: ResourceRef) => {
-    const { label, type } = registered(policy.records, target);
+    const entry = registered(policy.records, target);
+    const { label, type } = entry;
     const name = await hostname(reader, zoneOf(target), label);
     const all = await recordsAt(reader, zoneOf(target), name);
     const own = all.filter((record) => record["type"] === type);
     if (own.length > 1) throw conflict("the name has several records of this type");
-    return { name, type, all, record: own[0] };
+    return { name, type, all, record: own[0], nameAt: pinned(policy, { use: "name", entry }) };
   };
   const observe: Observer = async (reader, target) => {
-    const { name, type, record } = await find(reader, target);
+    const { name, type, record, nameAt } = await find(reader, target);
     const targets = policy.targets.filter((one) => one.type === type);
     const outputs = Object.fromEntries([
-      ["name", name],
-      ...targets.map(({ alias, value }) => [`target:${alias}`, value]),
+      [nameAt, name],
+      ...targets.map((entry) => [pinned(policy, { use: "target", entry }), entry.value]),
     ]) as Record<string, string>;
     if (record === undefined) return { state: null, outputs };
     const content = normal(type, record["content"]);
@@ -77,7 +71,7 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
       proxied: { type: "boolean" },
     }),
     async plan({ target, spec, before, reader }) {
-      const { name, type, all, record } = await find(reader, target);
+      const { name, type, all, record, nameAt } = await find(reader, target);
       const wanted = byAlias(policy.targets, spec.targetAlias);
       const refuse = (what: string) => new ConnectorError("invalid_request", what);
       if (wanted.type !== type) throw refuse(`the target is not for a record of type ${type}`);
@@ -111,17 +105,24 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
       const see = (output: string): JsonObject => ({ $see: "record", of: { ...target }, output });
       const send = (operation: string, to: Spec, summary: string) => {
         const { ttl, proxied } = to;
-        const content = see(`target:${to.targetAlias}`);
-        const body = { type, name: see("name"), content, ttl, proxied };
+        const entry = byAlias(policy.targets, to.targetAlias);
+        const content = see(pinned(policy, { use: "target", entry }));
+        const body = { type, name: see(nameAt), content, ttl, proxied };
         return call(operation, target, body, "record", { ...to }, summary);
       };
-      const wait =
-        old === null ? "an hour or longer, if a resolver kept its absence" : seconds(old);
-      const notes = [
-        `resolvers may give the old answer for ${wait}`,
-        ...(routes.length > 0 ? [`${routes.length} Worker routes match this name`] : []),
-        ...(spec.proxied ? ["the origin must accept the zone's TLS mode"] : []),
-      ];
+      const notesOf = (from: Spec | null, { proxied }: Spec) => {
+        const wait =
+          from === null ? "an hour or longer, if a resolver kept its absence" : seconds(from);
+        return [
+          `resolvers may give the old answer for ${wait}`,
+          ...(routes.length > 0 ? [`${routes.length} Worker routes match this name`] : []),
+          ...(proxied ? ["the origin must accept the zone's TLS mode"] : []),
+          ...(proxied || type === "TXT"
+            ? []
+            : ["anybody can look the target up and reach it without the zone's protection"]),
+        ];
+      };
+      const notes = notesOf(old, spec);
       const summary = `${type} to ${spec.targetAlias}, ${spec.proxied ? "proxied" : "DNS only"}`;
       if (old === null) {
         return {
@@ -144,7 +145,10 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
           {
             ...{ id: "update", ...send("dns.records.update", spec, summary) },
             recoverability: "reversible",
-            recovery: send("dns.records.update", old, `back to ${old.targetAlias}`),
+            recovery: {
+              ...send("dns.records.update", old, `back to ${old.targetAlias}`),
+              notes: notesOf(spec, old),
+            },
           },
         ],
         impact: impact(notes),

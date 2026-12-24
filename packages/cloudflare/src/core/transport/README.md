@@ -26,6 +26,8 @@ There is no implementation of `HttpPort` that reaches a network. Adding one is a
 - A list that stops early is `partial` and says why: a failed later page, the request budget, a repeated page, or fewer items than the provider's total. Totals are ignored when a filter is set, because some of them ignore filters.
 - Retries happen here and nowhere else: up to 3 requests per page, for 429, 408, 5xx and lost connections, with growing random pauses or the provider's own `Retry-After`. One 429 holds back all calls with the same credential and scope.
 
+- A telemetry query gets the filters for its target from the grant. The caller's filters, also those joined with "or", only narrow it further.
+
 | Limit                                     | Default |
 | ----------------------------------------- | ------- |
 | Requests at once per credential and scope | 4       |
@@ -46,4 +48,4 @@ The deadline of the `Context` ends everything.
 
 ## Not verified
 
-No request was sent to Cloudflare. The GraphQL error code `authz`, the exact meaning of each `total_count` and the behaviour of R2 with these requests come from documentation or are assumptions. The deadline uses the clock that the host injects. A call that is refused before its operation and target are known leaves no receipt, only an outcome.
+No request was sent to Cloudflare. The GraphQL error codes `authz` and `budget`, that telemetry applies the outer filters to every view and search, the exact meaning of each `total_count` and the behaviour of R2 with these requests come from documentation or are assumptions. The deadline uses the clock that the host injects. A call that is refused before its operation and target are known leaves no receipt, only an outcome.

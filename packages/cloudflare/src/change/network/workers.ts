@@ -17,7 +17,7 @@ import {
   type StepCall,
 } from "../planner/index.ts";
 import { recordsAt, requireGrant, routeCovers } from "./dns.ts";
-import { hostname, registered, type NetworkPolicy } from "./policy.ts";
+import { hostname, pinned, registered, type NetworkPolicy } from "./policy.ts";
 
 type Spec = { worker: string };
 const spec = closed({ worker: ALIAS_SCHEMA });
@@ -41,7 +41,12 @@ function pointing(
 ): PlanDraft {
   if (old !== null) {
     return {
-      steps: [{ id: "point", ...send(next), recoverability: "reversible", recovery: send(old) }],
+      steps: [
+        {
+          ...{ id: "point", ...send(next), recoverability: "reversible" },
+          recovery: { ...send(old), notes: [`requests go to ${old.worker} again`] },
+        },
+      ],
       impact: impact(notes, affects),
       recoveryLimits: ["what the new Worker did meanwhile is not undone"],
     };
@@ -55,15 +60,25 @@ function pointing(
 
 export function routeKind(policy: NetworkPolicy): ChangeKind {
   const find = async (reader: Reader, target: ResourceRef) => {
-    const { label, path, account } = registered(policy.routes, target);
+    const entry = registered(policy.routes, target);
+    const { label, path, account } = entry;
     const host = await hostname(reader, zoneOf(target), label);
     const pattern = `${host}${path}`;
     const all = rows(await reader.read("workers.routes.list", zoneOf(target)));
-    return { host, pattern, account, all, route: all.find((one) => one["pattern"] === pattern) };
+    const route = all.find((one) => one["pattern"] === pattern);
+    return {
+      host,
+      pattern,
+      account,
+      all,
+      route,
+      patternAt: pinned(policy, { use: "name", entry }),
+    };
   };
   const observe: Observer = async (reader, target) => {
-    const { pattern, account, route } = await find(reader, target);
-    return { state: workerState(reader, account, route, "script"), outputs: { pattern } };
+    const { pattern, account, route, patternAt } = await find(reader, target);
+    const state = workerState(reader, account, route, "script");
+    return { state, outputs: { [patternAt]: pattern } };
   };
   const kind: ChangeKind<Spec> = {
     ...{ kind: "worker.route", targetKind: "worker_route", baseline: "route", spec },
@@ -72,7 +87,7 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
       const old = before as Spec | null;
       if (old?.worker === next.worker) return NOTHING;
       if (old?.worker === FOREIGN) throw conflict("the route leads to a Worker without an alias");
-      const { host, account, all, route } = await find(reader, target);
+      const { host, account, all, route, patternAt } = await find(reader, target);
       const worker = workerRef(target, account, next.worker);
       await requireDeployed(reader, worker);
       const records = await recordsAt(reader, zoneOf(target), host);
@@ -84,7 +99,7 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
       const operation = old === null ? "workers.routes.create" : "workers.routes.update";
       const send = (to: Spec) => {
         const script = { $id: "script_name", of: { ...workerRef(target, account, to.worker) } };
-        const body = { pattern: { $see: "route", of: { ...target }, output: "pattern" }, script };
+        const body = { pattern: { $see: "route", of: { ...target }, output: patternAt }, script };
         return call(operation, target, body, "route", { ...to }, `route to ${to.worker}`);
       };
       const notes = [
@@ -104,14 +119,16 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
   };
   const find = async (reader: Reader, target: ResourceRef) => {
     const zone = zoneRef(target);
-    const name = await hostname(reader, zone, registered(policy.domains, target).label);
+    const entry = registered(policy.domains, target);
+    const name = await hostname(reader, zone, entry.label);
+    const nameAt = pinned(policy, { use: "name", entry });
     const list = await reader.read("workers.domains.list", accountOf(target), { hostname: name });
-    return { zone, name, domain: rows(list).find((one) => one["hostname"] === name) };
+    return { zone, name, nameAt, domain: rows(list).find((one) => one["hostname"] === name) };
   };
   const observe: Observer = async (reader, target) => {
-    const { name, domain } = await find(reader, target);
+    const { name, nameAt, domain } = await find(reader, target);
     const state = workerState(reader, target.scopeAlias, domain, "service");
-    return { state, outputs: { name } };
+    return { state, outputs: { [nameAt]: name } };
   };
   const kind: ChangeKind<Spec> = {
     ...{ kind: "worker.domain", targetKind: "worker_domain", baseline: "domain", spec },
@@ -121,13 +138,13 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
       if (old?.worker === next.worker) return NOTHING;
       if (old?.worker === FOREIGN) throw conflict("the domain leads to a Worker without an alias");
       await requireDeployed(reader, workerRef(target, target.scopeAlias, next.worker));
-      const { zone, name } = await find(reader, target);
+      const { zone, name, nameAt } = await find(reader, target);
       if (old === null && (await recordsAt(reader, zone, name)).length > 0) {
         throw conflict("the name already has DNS records, which attaching would replace");
       }
       const send = (to: Spec) => {
         const body = {
-          hostname: { $see: "domain", of: { ...target }, output: "name" },
+          hostname: { $see: "domain", of: { ...target }, output: nameAt },
           service: {
             ...{ $id: "script_name", of: { ...workerRef(target, target.scopeAlias, to.worker) } },
           },

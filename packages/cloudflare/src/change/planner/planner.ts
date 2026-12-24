@@ -99,7 +99,8 @@ export function apply(state: State, change: State): State {
 }
 
 /** 32 hexadecimal digits or a UUID: a provider ID that should have been an alias. */
-const PROVIDER_ID = /\b[0-9a-f]{32}\b|\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i;
+const PROVIDER_ID =
+  /(?<![0-9a-f])([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f])/i;
 
 const observedAt = (observer: string, target: ResourceRef) => `${observer} ${refKey(target)}`;
 
@@ -190,6 +191,7 @@ export class ChangePlanner {
     const known = new Map<string, State>();
     const drafts: StepDraft[] = [];
     const leftovers: string[] = [];
+    const notes: string[] = [];
     for (const step of plan.steps.toReversed()) {
       const done = events.findLast((e) => e.kind === "verified" && e.step === step.id);
       const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
@@ -213,9 +215,11 @@ export class ChangePlanner {
         }
       }
       known.set(at, now);
+      const { risk = step.risk, notes: said, ...call } = step.recovery;
+      notes.push(...(said ?? [`what else undoing step ${step.id} does was not described`]));
       drafts.push({
-        ...step.recovery,
-        ...{ id: `undo_${step.id}`, risk: step.risk },
+        ...call,
+        ...{ id: `undo_${step.id}`, risk: highest([risk, step.risk]) },
         ...{ recoverability: "forward_only", recovery: null },
       });
       reader.observed ||= own.observed;
@@ -231,8 +235,13 @@ export class ChangePlanner {
       kinds,
     );
     const draft = {
-      ...{ steps: drafts, impact: plan.impact },
-      recoveryLimits: ["a recovery is not undone again; make a new plan instead", ...leftovers],
+      steps: drafts,
+      // The notes of the first plan are about the other direction.
+      impact: { affects: plan.impact.affects, notes, quota: null, cost: null },
+      recoveryLimits: [
+        "a recovery is not undone again; make a new plan instead",
+        ...[...plan.recoveryLimits, ...leftovers],
+      ],
     };
     return this.#store(context, decision, reader, { intent: null, recovers: ref, draft, steps });
   }
@@ -422,7 +431,12 @@ export class ChangePlanner {
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + planMs).toISOString(),
     };
-    if (PROVIDER_ID.test(canonicalize({ ...content, manifestDigest: null }))) {
+    // Only what a change kind or a requester wrote. The other names come from this project.
+    const written = {
+      intent: intent === null ? null : { ...intent, findingRef: null },
+      ...{ steps, impact: draft.impact, recoveryLimits: draft.recoveryLimits },
+    };
+    if (PROVIDER_ID.test(canonicalize(written))) {
       throw new ConnectorError("internal_error", "a plan contains a provider ID");
     }
     // The grant or the policy may have changed while the provider was read.

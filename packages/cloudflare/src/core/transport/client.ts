@@ -343,7 +343,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   }
 
   #resolve({ context, entry, target, decision }: Call): ResolvedTarget {
-    const ref = pathOwner(entry.descriptor, target);
+    const ref = pathOwner(entry, target);
     const resolved = this.#ports.directory.resolve(context, ref);
     if (resolved === null) throw denied("the target is not granted");
     if (resolved.grantRevision !== decision?.grantRevision) {
@@ -455,10 +455,14 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         const ray = headers["cf-ray"] ?? "";
         state.providerRequestId = /^[A-Za-z0-9-]{1,64}$/.test(ray) ? ray : null;
         const wait = parseRetryAfter(headers["retry-after"], clock.now());
-        const error = statusError(status, bytes, wait);
-        if (error?.code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
-        if (error !== null) throw error;
-        return decode(state.entry, headers, bytes);
+        try {
+          const error = statusError(status, bytes, wait);
+          if (error !== null) throw error;
+          return decode(state.entry, headers, bytes);
+        } catch (error) {
+          if (asError(error).code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
+          throw error;
+        }
       } finally {
         cancel();
       }
