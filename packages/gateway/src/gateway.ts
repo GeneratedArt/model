@@ -138,6 +138,11 @@ export class Gateway {
     this.#onEvent = options.onEvent ?? (() => undefined);
   }
 
+  /** Whether any adapter is synthetic, which is known even when every request fails. */
+  get synthetic(): boolean {
+    return [...this.#adapters.values()].some((adapter) => adapter.synthetic);
+  }
+
   /** Returns the complete result. A failed attempt leaves no partial output behind. */
   run(request: GatewayRequest, signal?: AbortSignal): Promise<GatewayResult> {
     return this.#execute(request, signal, null);
