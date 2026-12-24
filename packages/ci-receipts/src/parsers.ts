@@ -109,12 +109,12 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
     level.seen++;
     if (result[2] !== undefined && Number(result[2]) !== level.seen)
       throw new Reject("PARSE", "TAP numbering");
-    // Node writes a `#` in a test name as `\#`. A bare one before the word is a
+    // Node writes `#` in a test name as `\#` and `\` as `\\`. A bare one before the word is a
     // directive, also without a space, so that no spelling of a skip is a pass.
     const text = result[3] ?? "";
-    const mark = /(?<!\\)#\s*(SKIP|TODO)/i.exec(text);
-    const directive = mark?.[1];
-    const name = (mark ? text.slice(0, mark.index) : text).trimEnd();
+    const mark = /(?<!\\)(?:\\\\)*(#)\s*(SKIP|TODO)/di.exec(text);
+    const directive = mark?.[2];
+    const name = (mark ? text.slice(0, mark.indices?.[1]?.[0]) : text).trimEnd();
     if (name === "") throw new Reject("PARSE", "TAP result without a name");
     let outcome: Outcome = result[1] ? "fail" : "pass";
     if (directive?.toUpperCase() === "SKIP") outcome = "skip";

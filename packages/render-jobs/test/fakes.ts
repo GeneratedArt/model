@@ -33,7 +33,7 @@ export const mintJob: RenderJob = {
 export const EDITION = `1:0x${"1".repeat(40)}:7`;
 
 /** A complete one-colour greyscale image. */
-export function png(width = 512, height = 512, salt = 0): Buffer {
+export function png(width = 512, height = 512, salt = 0, filter = 0): Buffer {
   const chunk = (type: string, body: Buffer) => {
     const out = Buffer.alloc(12 + body.length);
     out.writeUInt32BE(body.length, 0);
@@ -47,7 +47,7 @@ export function png(width = 512, height = 512, salt = 0): Buffer {
   header.writeUInt32BE(height, 4);
   header.writeUInt8(8, 8);
   const row = Buffer.alloc(1 + width, salt);
-  row.writeUInt8(0, 0);
+  row.writeUInt8(filter, 0);
   return Buffer.concat([
     Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
     chunk("IHDR", header),

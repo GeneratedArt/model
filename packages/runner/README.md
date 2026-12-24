@@ -42,6 +42,7 @@ Every job goes through the [#4](../../security/policy) policy. The runner fills 
 - Seccomp uses a deny list, which is weaker than an allow list.
 - Shared libraries come from the host. Their digests are recorded, not pinned.
 - If the runner is killed, its job directory and `tmpfs` stay until the next runner starts on the same state directory. The container does not.
+- The input directory itself may not be a link, but the directories above it are trusted. Someone who can swap one of them during the copy can choose another input. The receipt then carries the digest of what was really copied.
 - Test files with a pattern character in the name, such as `[slug].test.js` or `@x/a.test.js`, are refused, because `node --test` would expand them.
 - Disk throughput is not limited.
 - It needs Linux on x64, root on the host to build the container, and `runc`.

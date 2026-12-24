@@ -82,7 +82,7 @@ const CHANNELS: Partial<Record<number, number>> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 export function pngSize(data: Uint8Array): { width: number; height: number } | null {
   const b = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   if (b.length < 8 || b.toString("latin1", 0, 8) !== "\x89PNG\r\n\x1a\n") return null;
-  let size: { width: number; height: number; bytes: number } | null = null;
+  let size: { width: number; height: number; bytes: number; row: number } | null = null;
   const packed: Buffer[] = [];
   let at = 8;
   while (at + 12 <= b.length) {
@@ -101,13 +101,16 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | n
       const plain = body.readUInt8(8) === 8 && body.readUInt32BE(9) % 0x1000000 === 0;
       if (!channels || !plain || !(width > 0 && height > 0)) return null;
       if (width > MAX_SIDE || height > MAX_SIDE) return null;
-      size = { width, height, bytes: height * (1 + width * channels) };
+      size = { width, height, bytes: height * (1 + width * channels), row: 1 + width * channels };
     } else if (type === "IDAT") packed.push(body);
     else if (type === "IEND") {
       if (!size || end !== b.length) return null;
       try {
         const pixels = inflateSync(Buffer.concat(packed), { maxOutputLength: size.bytes });
-        return pixels.length === size.bytes ? { width: size.width, height: size.height } : null;
+        if (pixels.length !== size.bytes) return null;
+        // Each row starts with its filter, and only 0 to 4 exist.
+        for (let i = 0; i < pixels.length; i += size.row) if ((pixels[i] ?? 5) > 4) return null;
+        return { width: size.width, height: size.height };
       } catch {
         return null;
       }

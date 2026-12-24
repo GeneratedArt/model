@@ -461,7 +461,13 @@ export async function runBrowser(
     const navigation = await devtools.send("Page.navigate", { url }, session);
     if (navigation["errorText"]) return "BROWSER_FAILED";
     await ready;
-    run.processes = inspect(groups.processes());
+    // The browser may be starting a spare renderer, which is unfiltered for a
+    // moment. The last look counts, so one that stays that way still fails.
+    for (let i = 0; i < 20; i++) {
+      run.processes = inspect(groups.processes());
+      if (run.processes.filtered) break;
+      await sleep(50);
+    }
     const shot = await devtools.send("Page.captureScreenshot", { format: "png" }, session);
     const image = Buffer.from(String(shot["data"]), "base64");
     if (image.length > limits.screenshotBytes) return "OUTPUT_LIMIT";

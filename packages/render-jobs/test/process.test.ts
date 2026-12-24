@@ -153,6 +153,7 @@ test("a failed browser, page or renderer never stores anything", async () => {
     [{ image: null }, "unverified", "IMAGE_MISSING"],
     [{ image: png(256, 512) }, "unverified", "IMAGE_DIMENSIONS"],
     [{ image: Buffer.from("not a png") }, "unverified", "IMAGE_DIMENSIONS"],
+    [{ image: png(512, 512, 0, 9) }, "unverified", "IMAGE_DIMENSIONS"],
     [{ image: png().subarray(0, 33) }, "unverified", "IMAGE_DIMENSIONS"],
     [{ image: png().subarray(0, -1) }, "unverified", "IMAGE_DIMENSIONS"],
     [{ image: Buffer.concat([png(), Buffer.alloc(1)]) }, "unverified", "IMAGE_DIMENSIONS"],

@@ -30,7 +30,7 @@ This engine decides. It does not enforce. The component that performs the action
 ## Permission matrix
 
 <!-- prettier-ignore-start -->
-Policy `2026-12-24.2`, digest `sha256:e3217d566e2932616e0a5df757a1aaed0e265766df2b2661668bce67f0707eae`. A dash means denied.
+Policy `2026-12-24.2`, digest `sha256:34c7d29170ebdfce0756b5e079159f7dbfc00855b9d8745e1e31a96c52af4396`. A dash means denied.
 
 | Tool | research-reader | repository-reader | engineering-writer | execution-worker | artwork-worker | gpu-worker | ci-collector | independent-reviewer | human-approver |
 |---|---|---|---|---|---|---|---|---|---|
@@ -73,22 +73,22 @@ one comes only from its principal, so renaming a profile does not change a permi
 
 ## Data flows
 
-| Crossing                               | Carries                              | Denied when                                                                          | Threats  |
-| -------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ | -------- |
-| drive-document → research-reader       | untrusted text                       | consent missing, stale or revoked                                                    | T01, T09 |
-| product-repo → repository-reader       | untrusted source                     | project outside scope, or a tool request originates in repository content            | T01, T02 |
-| repository-reader → engineering-writer | claims                               | the claim is used as authority; only a host-issued lease grants write                | T01, T05 |
-| engineering-writer → model-repo        | patch bytes                          | no live lease, path outside scope, or a path that is not open without human approval | T05, T12 |
-| dependency → execution-worker          | toolchain and packages               | digest absent, unpinned or mismatched                                                | T03      |
-| model-weights → execution-worker       | weights                              | digest unpinned or format can carry code                                             | T04      |
-| execution-worker → evidence-store      | artifacts                            | job incomplete, artifact undeclared or over limit                                    | T08, T11 |
-| ci-artifact → ci-collector             | test output                          | attribution or trusted digest missing                                                | T10      |
-| artwork-job → artwork-worker           | artist code                          | no VM boundary or no admission receipt                                               | T07, T08 |
-| gpu-job → gpu-worker                   | shaders                              | GPU isolation not proven                                                             | T07      |
-| patch → independent-reviewer           | diff                                 | reviewer authored the subject                                                        | T06      |
-| independent-reviewer → human-approver  | review result                        | no review, a review of a different digest, or a review by the author                 | T06      |
-| human-approver → model-repo            | signed approval                      | signature, subject, policy digest, window or nonce fails                             | T06, T13 |
-| any → secret                           | credentials, wallet and signing keys | always                                                                               | T05, T14 |
+| Crossing                               | Carries                              | Denied when                                                                                       | Threats  |
+| -------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------- | -------- |
+| drive-document → research-reader       | untrusted text                       | consent missing, stale or revoked                                                                 | T01, T09 |
+| product-repo → repository-reader       | untrusted source                     | project outside scope, or a tool request originates in repository content                         | T01, T02 |
+| repository-reader → engineering-writer | claims                               | the claim is used as authority; only a host-issued lease grants write                             | T01, T05 |
+| engineering-writer → model-repo        | patch bytes                          | no live lease, path outside scope, or a path that is not open without human approval              | T05, T12 |
+| dependency → execution-worker          | toolchain and packages               | digest absent, unpinned or mismatched                                                             | T03      |
+| model-weights → execution-worker       | weights                              | digest unpinned or format can carry code                                                          | T04      |
+| execution-worker → evidence-store      | artifacts                            | job incomplete, artifact undeclared or over limit                                                 | T08, T11 |
+| ci-artifact → ci-collector             | test output                          | attribution or trusted digest missing                                                             | T10      |
+| artwork-job → artwork-worker           | artist code                          | no VM boundary or no admission receipt                                                            | T07, T08 |
+| gpu-job → gpu-worker                   | shaders                              | GPU isolation not proven                                                                          | T07      |
+| patch → independent-reviewer           | diff                                 | reviewer authored the subject                                                                     | T06      |
+| independent-reviewer → human-approver  | review result                        | no review, a rejection, a review of a different digest, or a review by the author or the approver | T06      |
+| human-approver → model-repo            | signed approval                      | signature, subject, policy digest, window or nonce fails                                          | T06, T13 |
+| any → secret                           | credentials, wallet and signing keys | always                                                                                            | T05, T14 |
 
 ## Recovery procedures
 

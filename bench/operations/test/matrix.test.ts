@@ -135,6 +135,8 @@ test("a registration that cannot be read is reported, never dropped", () => {
     ['a.use("*", open);', "", "use registration"],
     ['a.route("/b", b);', "", "route registration"],
     [`a["post"]("/x", ${h});`, "", unknown],
+    [`a.post(P + "/h", ${h});`, "", "path is not a literal"],
+    [`a.post(paths.h, ${h});`, "", "path is not a literal"],
     [`a?.delete("/x", ${h});`, "", unknown],
     [`a.get("/x", ${h}).post("/y", ${h});`, "", unknown],
     [`if (FLAG) a.get("/x", ${h});`, "", unknown],

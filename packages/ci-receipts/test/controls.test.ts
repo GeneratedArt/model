@@ -638,6 +638,11 @@ test("a second artifact with other bytes disputes the first, even when it cannot
   assert.equal(second.status, "quarantined");
   assert.equal(d.store.isDisputed(got.runKey), true);
   assert.equal(d.store.observations(got.runKey), null);
+  // Nor is a good artifact reported as recorded when a bad one came first.
+  const later = deps(bad);
+  await collect(want, provider(bad), later);
+  const r = await collect(want, provider(good), { ...later, transport: transportFor(good) });
+  assert.deepEqual([r.status, (r as { reason: string }).reason], ["quarantined", "CONFLICT"]);
 });
 
 test("a stored row that was edited is not evidence", async () => {
@@ -727,7 +732,13 @@ test("every spelling of a TAP directive is honoured", () => {
     parseTap(`TAP version 13\n${line}\n1..1\n`, "t", new Redactor()).assertions.map(
       (a) => a.outcome,
     );
-  for (const line of ["render # SKIP x", "render# SKIP", "render # Skipped: x", "render #skip"])
+  for (const line of [
+    "dir\\\\# SKIP",
+    "render # SKIP x",
+    "render# SKIP",
+    "render # Skipped: x",
+    "render #skip",
+  ])
     assert.deepEqual(outcomes(`ok 1 - ${line}`), ["skip"], line);
   assert.deepEqual(outcomes("ok 1 - render# TODO"), ["advisory"]);
   assert.deepEqual(

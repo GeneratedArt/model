@@ -3,6 +3,7 @@ import {
   type ApprovalFailure,
   type ApprovalKey,
   type NonceStore,
+  PRINCIPAL_ID,
 } from "./approvals.ts";
 import { digestOf } from "./digest.ts";
 import { isWithin, matchesPattern, safeRelativePath } from "./paths.ts";
@@ -65,7 +66,7 @@ export interface TrustedContext {
   /** Digest the host computed over the exact bytes about to be acted on. */
   observedDigest?: string;
   /** The review the host has on file for these bytes. */
-  review?: { reviewer: string; digest: string };
+  review?: { reviewer: string; digest: string; verdict: "approved" | "rejected" };
   isolation?: { level: IsolationLevel; gpu: boolean };
   admissionDigest?: string;
   approval?: unknown;
@@ -265,12 +266,20 @@ function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): De
         break;
       }
       case "not-author":
-        if (!ctx.subjectAuthor || ctx.subjectAuthor === ctx.subject) return deny("SELF_REVIEW");
+        if (
+          !PRINCIPAL_ID.test(ctx.subject) ||
+          !PRINCIPAL_ID.test(ctx.subjectAuthor ?? "") ||
+          ctx.subjectAuthor === ctx.subject
+        )
+          return deny("SELF_REVIEW");
         break;
       case "reviewed":
         if (
-          !ctx.review?.reviewer ||
+          !ctx.review ||
+          ctx.review.verdict !== "approved" ||
+          !PRINCIPAL_ID.test(ctx.review.reviewer) ||
           ctx.review.reviewer === ctx.subjectAuthor ||
+          ctx.review.reviewer === ctx.subject ||
           resource.digest === undefined ||
           ctx.review.digest !== resource.digest
         )
@@ -312,6 +321,7 @@ function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): De
         subjectDigest: path === null ? ctx.observedDigest : pathSubject(path, ctx.observedDigest),
         policyDigest: digest,
         author: ctx.subjectAuthor,
+        reviewer: ctx.review?.reviewer,
         now: ctx.now,
       },
       ctx.approvalKeys ?? [],

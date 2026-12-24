@@ -123,6 +123,7 @@ export class KillSwitch {
         subjectDigest: subjectOf(haltId),
         policyDigest: opts.policyDigest,
         author: opts.haltedBy,
+        reviewer: undefined,
         now: opts.now,
       },
       opts.keys,

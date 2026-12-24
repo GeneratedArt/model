@@ -48,17 +48,18 @@ export function approvalBytes(approval: Approval): Buffer {
   return Buffer.from(`generatedart:approval/v1\n${canonicalize(approval)}`);
 }
 
-const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** One spelling per principal, so that two spellings cannot pass as two people. */
+export const PRINCIPAL_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const shape = closed({
   approval: closed({
     schema: oneOf("generatedart.approval/v1"),
-    approvalId: str(ID),
-    project: str(ID),
+    approvalId: str(PRINCIPAL_ID),
+    project: str(PRINCIPAL_ID),
     tool: str(/^[a-z.-]{1,64}$/),
     subjectDigest: str(SHA256),
     policyDigest: str(SHA256),
-    author: str(ID),
-    approver: str(ID),
+    author: str(PRINCIPAL_ID),
+    approver: str(PRINCIPAL_ID),
     notBefore: int(),
     expiresAt: int(),
     nonce: str(/^[0-9a-f]{32}$/),
@@ -87,6 +88,7 @@ export function checkApproval(
     subjectDigest: string;
     policyDigest: string;
     author: string;
+    reviewer: string | undefined;
     now: number;
   },
   keys: readonly ApprovalKey[],
@@ -102,7 +104,7 @@ export function checkApproval(
     return "APPROVAL_FORGED";
   }
   // The author is taken from host records, not from the approval alone.
-  if (approval.approver === expected.author || approval.approver === approval.author)
+  if ([expected.author, approval.author, expected.reviewer].includes(approval.approver))
     return "APPROVAL_SELF";
   if (
     approval.author !== expected.author ||

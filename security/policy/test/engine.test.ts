@@ -484,13 +484,22 @@ test("missing host evidence denies", () => {
 test("promotion needs a review of the same digest by someone else", () => {
   const promote = request("patch.promote", "patch", { digest: D("a") });
   const author = "typescript-engineer-agent";
+  const rest = promoteContext(approve());
   for (const review of [
-    { reviewer: "security-reviewer-agent", digest: D("b") },
-    { reviewer: author, digest: D("a") },
-    { reviewer: "", digest: D("a") },
+    { reviewer: "security-reviewer-agent", digest: D("b"), verdict: "approved" as const },
+    { reviewer: "security-reviewer-agent", digest: D("a"), verdict: "rejected" as const },
+    ...[rest.subject, author, author.toUpperCase(), `${author} `, ""].map((reviewer) => ({
+      reviewer,
+      digest: D("a"),
+      verdict: "approved" as const,
+    })),
   ])
     expect(promote, promoteContext(approve(), { review }), "REVIEW_MISSING");
-  const rest = promoteContext(approve());
+  const silent = { reviewer: "security-reviewer-agent", digest: D("a") } as never;
+  expect(promote, promoteContext(approve(), { review: silent }), "REVIEW_MISSING");
+  // The approval has to come from a third person.
+  const own = { reviewer: "owner-1", digest: D("a"), verdict: "approved" as const };
+  expect(promote, promoteContext(approve(), { review: own }), "APPROVAL_SELF");
   delete rest.review;
   expect(promote, rest, "REVIEW_MISSING");
 });

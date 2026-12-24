@@ -104,8 +104,11 @@ export async function collect(
       }
     }
     const ordered = [...rows.values()].sort((a, b) => (a.assertionId < b.assertionId ? -1 : 1));
+    const status = deps.store.commit(runKey, artifactDigest, ordered);
+    // Two artifacts disagree about this run, so a later good one settles nothing.
+    if (deps.store.isDisputed(runKey)) throw new Reject("CONFLICT");
     return {
-      status: deps.store.commit(runKey, artifactDigest, ordered),
+      status,
       runKey,
       assertions: ordered.length,
       complete,

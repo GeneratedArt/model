@@ -124,7 +124,7 @@ const PROTECTED_NAMES = [
  * The reviewed `policy.json`. Any edit to that file needs this value changed as
  * well, so a wider grant cannot arrive as a change to data alone.
  */
-const REVIEWED_POLICY = "sha256:e3217d566e2932616e0a5df757a1aaed0e265766df2b2661668bce67f0707eae";
+const REVIEWED_POLICY = "sha256:34c7d29170ebdfce0756b5e079159f7dbfc00855b9d8745e1e31a96c52af4396";
 /**
  * Files that a lease can cover: source, tests, notes and JSON fixtures. Tools
  * read configuration from dotfiles, `*.config.*`, `tsconfig` files, declaration

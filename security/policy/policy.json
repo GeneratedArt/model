@@ -459,7 +459,7 @@
       "from": "independent-reviewer",
       "to": "human-approver",
       "carries": "review result",
-      "denyWhen": "no review, a review of a different digest, or a review by the author",
+      "denyWhen": "no review, a rejection, a review of a different digest, or a review by the author or the approver",
       "threats": ["T06"]
     },
     {

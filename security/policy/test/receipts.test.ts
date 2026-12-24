@@ -142,7 +142,7 @@ test("an error inside the engine is a denial that can be recorded", () => {
   const ctx = context("programme-owner", {
     observedDigest: D("a"),
     subjectAuthor: "typescript-engineer-agent",
-    review: { reviewer: "reviewer-1", digest: D("a") },
+    review: { reviewer: "reviewer-1", digest: D("a"), verdict: "approved" },
     approval: approve(),
     approvalKeys: ownerKeys,
     revokedApprovals: new Set(),
