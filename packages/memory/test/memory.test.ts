@@ -181,6 +181,12 @@ const ids = (memory: Memory, query = "capture", u = use): string[] =>
     .map((l) => l.claim.id.replace("t-", ""))
     .sort();
 
+const sealRecordAgain = (s: SourceRef, minute: number): SourceRef => {
+  const body = { ...s };
+  Reflect.deleteProperty(body, "digest");
+  return sealRecord<"SourceRef">({ ...body, createdAt: at(minute) });
+};
+
 describe("failure, repair and rerun", () => {
   it("joins the three into an approved lesson that can be traced back", () => {
     const memory = new Memory(":memory:", options());
@@ -367,6 +373,136 @@ describe("what Session 01 found", () => {
     assert.equal(memory.decide(withdraw(again), at(213)).applied, true);
     assert.deepEqual(ids(memory), []);
     assert.deepEqual(memory.verify(), []);
+  });
+
+  it("flags a receipt that reuses the ID of a revoked one", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const r = repair();
+    memory.decide(withdraw(r.rerun), at(100));
+    assert.equal(memory.submit(lesson("a", s, { repair: r }), at(101)).state, "quarantined");
+    const edited = sealed(r.rerun, { attempt: 2 });
+    const input = lesson("b", s, { repair: repair({ rerun: edited }) });
+    const got = memory.submit(input, at(102));
+    assert.deepEqual([got.state, got.reasons], ["pending", ["receipt_id_was_revoked"]]);
+    const less = memory.decide(decision(input.claim, [s, edited]), at(110));
+    assert.deepEqual(less.reasons, ["revoked_receipt_id_not_reviewed"]);
+    const reasons: [string, ...string[]] = ["test_definition_checked", "reused_receipt_id_checked"];
+    const full = memory.decide(decision(input.claim, [s, edited], { reasons }), at(110));
+    assert.equal(full.state, "approved");
+  });
+
+  it("withdraws what was derived from a run with the fix or failure behind it", () => {
+    const origin = (digest: string): Partial<Claim> => ({
+      provenance: { ...base("", "author").provenance, derivedFrom: [digest] },
+    });
+    const build = () => {
+      const memory = new Memory(":memory:", options());
+      const [sa, sb, sc, sd] = [source("a"), source("b"), source("c"), source("d")];
+      const r = repair();
+      const a = claim("a", "The capture lesson itself", [sa]);
+      admit(memory, a, [sa], { repair: r });
+      const b = claim("b", "Derived from the capture run", [sb], origin(r.rerun.digest));
+      admit(memory, b, [sb]);
+      const c = claim("c", "Derived from the capture claim", [sc], origin(b.digest));
+      admit(memory, c, [sc]);
+      memory.publish(at(200));
+      assert.deepEqual(ids(memory), ["clm_a", "clm_b", "clm_c"]);
+      return { memory, r, a, b, c, sd };
+    };
+    for (const part of ["repair", "failure"] as const) {
+      const { memory, r, b, c } = build();
+      memory.decide(withdraw(r[part]), at(210));
+      assert.deepEqual(ids(memory), [], part);
+      for (const x of [b, c]) assert.equal(memory.state(x.digest)?.state, "revoked", part);
+      assert.deepEqual(memory.verify(), []);
+    }
+    // Without the claim that was checked, nobody vouches for the run. Nothing is wrong with it.
+    const alone = build();
+    alone.memory.decide(withdraw(alone.a), at(210));
+    assert.deepEqual(ids(alone.memory), []);
+    assert.equal(alone.memory.state(alone.b.digest)?.state, "quarantined");
+    // A submission that nobody admitted cannot join the run to a bogus failure.
+    const { memory, r, sd } = build();
+    const failure = sealed(r.failure, { actor: { id: "nobody", role: "runner" } });
+    memory.submit(lesson("bad", sd, { repair: repair({ failure }) }), at(210));
+    memory.decide(withdraw(failure), at(211));
+    assert.deepEqual(ids(memory), ["clm_a", "clm_b", "clm_c"]);
+  });
+
+  it("does not admit a claim derived from a run that no admitted claim rests on", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const r = repair();
+    memory.submit(lesson("a", s, { repair: r }), at(20));
+    const provenance = { ...base("", "author").provenance, derivedFrom: [r.rerun.digest] };
+    const b = claim("b", "Derived from the capture run", [s], { provenance });
+    memory.submit({ ...lesson("b", s), claim: b }, at(21));
+    assert.deepEqual(memory.decide(decision(b, [s]), at(110)).reasons, ["parent_not_in_force"]);
+  });
+
+  it("restores what the current list knows about an early revocation", () => {
+    const { memory, s } = plainClaim();
+    const early = sealRecordAgain(source("z"), 5);
+    memory.decide(withdraw(early), at(210));
+    const backup = memory.snapshot();
+    memory.submit(lesson("z", early), at(211));
+    const current = memory.revocations();
+    const copy = Memory.restore(":memory:", options(), backup, current, at(212));
+    assert.deepEqual(copy.verify(), []);
+    copy.observeSource(s.id, s.digest, at(213));
+    copy.rollback(1, "librarian", at(213));
+    const other = lesson("y", source("z"));
+    assert.ok(copy.submit(other, at(214)).reasons.includes("source_revoked"));
+    assert.deepEqual(copy.verify(), []);
+    // A list that says something else about a record the backup holds is refused.
+    const wrong = [...current, { ...current[0], seq: 9, digest: s.digest }] as typeof current;
+    assert.throws(() => Memory.restore(":memory:", options(), backup, wrong, at(212)), {
+      code: "digest_mismatch",
+    });
+  });
+
+  it("reports damaged rows without failing to open or quoting them", () => {
+    const damage = [
+      ["UPDATE records SET body = 'private text' WHERE schema = 'SourceRef'", "record_changed"],
+      ["UPDATE records SET body = 'null' WHERE schema = 'Receipt'", "record_changed"],
+      ["UPDATE records SET body = 'private text' WHERE schema = 'Decision'", "record_changed"],
+      ["UPDATE generations SET manifest = 'private text'", "generation_changed"],
+      ["UPDATE generations SET manifest = 'null'", "generation_changed"],
+      ["DELETE FROM identities", "identity_changed"],
+    ] as const;
+    for (const [sql, problem] of damage) {
+      const dir = mkdtempSync(join(tmpdir(), "memory-"));
+      try {
+        const file = join(dir, "m.sqlite");
+        const memory = new Memory(file, options());
+        const s = source("a");
+        admit(memory, lesson("a", s).claim, [s], { repair: repair() });
+        memory.publish(at(200));
+        memory.close();
+        const db = new DatabaseSync(file);
+        db.exec(sql);
+        db.close();
+        const reopened = new Memory(file, options());
+        const found = reopened.verify();
+        assert.ok(
+          found.some((p) => p.startsWith(problem)),
+          sql,
+        );
+        assert.equal(JSON.stringify(found).includes("private"), false);
+        assert.throws(() => reopened.search("capture", use), /failed verification/);
+        reopened.close();
+      } finally {
+        rmSync(dir, { recursive: true });
+      }
+    }
+  });
+
+  it("does not record sources that the claim does not cite", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    memory.submit({ ...lesson("a", s), sources: [s, source("b"), source("c")] }, at(20));
+    assert.equal(memory.snapshot().tables["identities"]?.length, 1);
   });
 
   it("refuses a source that was withdrawn before it came, under any seal", () => {

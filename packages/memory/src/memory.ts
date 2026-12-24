@@ -68,6 +68,8 @@ export interface Revocation {
   readonly seq: number;
   /** The same for one source or receipt under every seal. Null for other records. */
   readonly identity: string | null;
+  /** Stands for the ID of a source or receipt, so another one that reuses it can be flagged. */
+  readonly name: string | null;
   readonly digest: string;
   readonly reason: string;
   readonly at: string;
@@ -145,9 +147,11 @@ CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, digest TEXT) STRICT;
 CREATE TABLE IF NOT EXISTS decisions (digest TEXT PRIMARY KEY) STRICT;
 CREATE TABLE IF NOT EXISTS revocations (
   seq INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, at TEXT NOT NULL,
-  identity TEXT
+  identity TEXT, name TEXT
 ) STRICT;
-CREATE TABLE IF NOT EXISTS identities (digest TEXT PRIMARY KEY, identity TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS identities (
+  digest TEXT PRIMARY KEY, identity TEXT NOT NULL, name TEXT NOT NULL
+) STRICT;
 CREATE INDEX IF NOT EXISTS identities_same ON identities(identity);
 CREATE TABLE IF NOT EXISTS refusals (
   decision TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (decision, reason)
@@ -216,11 +220,16 @@ function identityOf(record: SourceRef | Receipt): string {
   const rest = Object.entries(record).filter(([k]) => k !== "digest" && k !== "createdAt");
   return structuredDigest("memory-identity/1", Object.fromEntries(rest));
 }
+const nameOf = ({ schema, project, id }: SourceRef | Receipt): string =>
+  structuredDigest("memory-name/1", [schema, project, id]);
+
 /** Stands in the history for a withdrawn record that has not arrived yet. */
 const UNSEEN = "unseen";
 
 /** The reason a reviewer gives after checking that a fix did not change its test. */
 const TEST_CHECKED = "test_definition_checked";
+/** The reason for accepting a receipt that carries the ID of a different, revoked one. */
+const ID_CHECKED = "reused_receipt_id_checked";
 const rank = (c: unknown): number => {
   const i = (CLASSIFICATIONS as readonly unknown[]).indexOf(c);
   return i < 0 ? CLASSIFICATIONS.length : i;
@@ -438,8 +447,9 @@ export class Memory {
       if (unsafe.length > 0) return this.#quarantine(claim, unsafe, at);
       this.#keep(claim);
       this.#move(claim.digest, "sanitized", [], "memory", at);
-      this.#move(claim.digest, "pending", [], "memory", at);
-      return { state: "pending", reasons: [], replayed: false };
+      const flags = this.#reusedId(claim.digest) ? ["receipt_id_was_revoked"] : [];
+      this.#move(claim.digest, "pending", flags, "memory", at);
+      return { state: "pending", reasons: flags, replayed: false };
     });
   }
 
@@ -464,7 +474,8 @@ export class Memory {
       const source = validateRecord(s);
       if (source.schema === "SourceRef") sources.set(source.id, source);
     }
-    for (const record of [...sources.values(), ...receipts]) this.#identify(record, at);
+    const cited = claim.evidence.flatMap((e) => sources.get(e.sourceId) ?? []);
+    for (const record of [...new Set(cited), ...receipts]) this.#identify(record, at);
     try {
       for (const source of resolveEvidence(claim, (id) => sources.get(id))) {
         if (this.#revoked(source.digest)) out.push("source_revoked");
@@ -634,6 +645,9 @@ export class Memory {
       return "rerun_not_reviewed";
     }
     if (rerun !== undefined && !d.reasons.includes(TEST_CHECKED)) return "test_change_not_reviewed";
+    if (this.#reusedId(digest) && !d.reasons.includes(ID_CHECKED)) {
+      return "revoked_receipt_id_not_reviewed";
+    }
     const reviewed = new Set(d.evidence.map((e) => e.digest));
     const unsettled = this.#all(
       `SELECT "to" AS d FROM links WHERE "from" = ? AND kind = 'unsettled'`,
@@ -708,6 +722,7 @@ export class Memory {
       );
       // Nobody has seen an unknown parent, so nothing can be said to rest on it.
       if (known === undefined) return false;
+      if (known["schema"] === "Receipt") return this.#vouched(digest);
       return known["schema"] !== "SourceRef" || known["digest"] === digest;
     }
     return !this.#staleSources(digest) && this.#parents(digest).every((p) => this.#stands(p, at));
@@ -727,6 +742,57 @@ export class Memory {
          WHERE l."from" = t.d AND l.kind IN ('evidence', 'derived_from'))`,
       digest,
     ).map((r) => String(r["id"]));
+  }
+
+  /** Whether an admitted claim rests on this receipt. Until then nobody has judged the run. */
+  #vouched(receipt: string): boolean {
+    const found = this.#get(
+      `SELECT 1 FROM links l JOIN claims c ON c.digest = l."from" WHERE l."to" = ?
+         AND l.kind IN ('verified_by', 'considered') AND c.state IN ('approved', 'superseded')`,
+      receipt,
+    );
+    return found !== undefined;
+  }
+
+  /**
+   * Claims derived from a run whose fix or failure is this receipt. Only joins made by an admitted
+   * claim count, so a bad submission cannot join a genuine run to a bogus one.
+   */
+  #builtOn(receipt: string): string[] {
+    return this.#all(
+      `WITH RECURSIVE t(claim, d) AS (
+         SELECT l."from", l."to" FROM links l JOIN claims c ON c.digest = l."from"
+         WHERE l."to" = ? AND l.kind = 'considered' AND c.state IN ('approved', 'superseded')
+         UNION SELECT t.claim, l."from" FROM t JOIN links l ON l."to" = t.d
+         JOIN links own ON own."from" = t.claim AND own."to" = l."from"
+         WHERE l.kind IN ('reruns', 'repairs') AND own.kind IN ('verified_by', 'considered')
+       ) SELECT DISTINCT l."from" AS d FROM t JOIN links l ON l."to" = t.d
+       WHERE l.kind = 'derived_from' ORDER BY l."from"`,
+      receipt,
+    ).map((r) => String(r["d"]));
+  }
+
+  /** Admitted claims derived from a receipt of this claim that no admitted claim vouches for now. */
+  #unvouched(claim: string): string[] {
+    const rows = this.#all(
+      `SELECT DISTINCT c.digest, own."to" AS receipt FROM links own
+       JOIN links l ON l."to" = own."to" AND l.kind = 'derived_from'
+       JOIN claims c ON c.digest = l."from" AND c.state IN ('approved', 'superseded')
+       WHERE own."from" = ? AND own.kind IN ('verified_by', 'considered') ORDER BY c.digest`,
+      claim,
+    );
+    return rows.filter((r) => !this.#vouched(String(r["receipt"]))).map((r) => String(r["digest"]));
+  }
+
+  /** Whether a receipt of this claim carries the ID of a different one that was revoked. */
+  #reusedId(claim: string): boolean {
+    const found = this.#get(
+      `SELECT 1 FROM links l JOIN identities i ON i.digest = l."to"
+       JOIN revocations r ON r.name = i.name
+       WHERE l."from" = ? AND l.kind IN ('verified_by', 'considered')`,
+      claim,
+    );
+    return found !== undefined;
   }
 
   #revoked(digest: string): boolean {
@@ -755,16 +821,21 @@ export class Memory {
   #identify(record: SourceRef | Receipt, at: string): void {
     const { digest } = record;
     const identity = identityOf(record);
-    this.#run("INSERT OR IGNORE INTO identities VALUES (?, ?)", digest, identity);
-    const blind = "SELECT 1 FROM revocations WHERE digest = ? AND identity IS NULL";
-    if (this.#get(blind, digest) !== undefined) {
-      this.#run("UPDATE revocations SET identity = ? WHERE digest = ?", identity, digest);
-      const entry = { subject: digest, id: identity, from: "revoked", to: "revoked" };
-      this.#log({ ...entry, reason: "arrived", by: "memory", at });
-      this.#revokeSame(identity, "memory", at);
-    } else if (this.#get("SELECT 1 FROM revocations WHERE identity = ?", identity) !== undefined) {
+    if (this.#learn(digest, identity, nameOf(record), at)) return;
+    if (this.#get("SELECT 1 FROM revocations WHERE identity = ?", identity) !== undefined) {
       this.#revoke(digest, "same_record_revoked", "memory", at);
     }
+  }
+
+  /** Stores what a digest is. True when that completes a revocation that came before its record. */
+  #learn(digest: string, identity: string, name: string, at: string): boolean {
+    this.#run("INSERT OR IGNORE INTO identities VALUES (?, ?, ?)", digest, identity, name);
+    const early = "UPDATE revocations SET identity = ?, name = ? WHERE digest = ?";
+    if (this.#run(`${early} AND identity IS NULL`, identity, name, digest) === 0) return false;
+    const entry = { subject: digest, id: identity, from: "revoked", to: "revoked" };
+    this.#log({ ...entry, reason: "arrived", by: "memory", at });
+    this.#revokeSame(identity, "memory", at);
+    return true;
   }
 
   #revokeSame(identity: string, by: string, at: string): void {
@@ -787,31 +858,24 @@ export class Memory {
     return found !== undefined;
   }
 
-  #identity(digest: string): string | null {
-    const row = this.#get("SELECT identity FROM identities WHERE digest = ?", digest);
-    return row === undefined ? null : String(row["identity"]);
-  }
-
   /**
    * Withdraws a record, then everything built on it. Without its approval a claim is only
    * quarantined, because nothing was found wrong with the claim itself.
    */
-  #revoke(
-    digest: string,
-    reason: string,
-    by: string,
-    at: string,
-    identity = this.#identity(digest),
-  ): void {
+  #revoke(digest: string, reason: string, by: string, at: string): void {
     if (this.#revoked(digest)) return;
+    const what = this.#get("SELECT identity, name FROM identities WHERE digest = ?", digest);
+    const identity = what === undefined ? null : String(what["identity"]);
+    const builtOn = this.#builtOn(digest);
     const seen = this.#seen(digest);
     this.#run(
       `INSERT INTO revocations VALUES (
-         (SELECT coalesce(max(seq), 0) + 1 FROM revocations), ?, ?, ?, ?)`,
+         (SELECT coalesce(max(seq), 0) + 1 FROM revocations), ?, ?, ?, ?, ?)`,
       digest,
       reason,
       at,
       identity,
+      what?.["name"] ?? null,
     );
     const dependents = this.#all(
       `SELECT DISTINCT "from" AS d, kind FROM links WHERE "to" = ? AND kind IN (${RESTS_ON})`,
@@ -838,6 +902,8 @@ export class Memory {
       if (kind !== "decided_by") this.#revoke(claim, "depends_on_revoked", by, at);
       else this.#withhold([claim], "approval_withdrawn", at);
     }
+    for (const claim of builtOn) this.#revoke(claim, "depends_on_revoked", by, at);
+    this.#withhold(this.#unvouched(digest), "run_not_vouched_for", at);
     if (identity !== null) this.#revokeSame(identity, by, at);
   }
 
@@ -857,7 +923,11 @@ export class Memory {
       );
       for (const d of hit) this.#move(d, "quarantined", [why], "memory", at);
       out.push(...hit);
-      next = [...new Set(hit.flatMap((d) => this.#restingOn(d, "'derived_from'")))];
+      next = [
+        ...new Set(
+          hit.flatMap((d) => [...this.#restingOn(d, "'derived_from'"), ...this.#unvouched(d)]),
+        ),
+      ];
     }
     return out;
   }
@@ -1207,18 +1277,22 @@ export class Memory {
       }
       previous = digest;
     }
+    // Only bodies that pass are looked into, so a damaged one is reported and never quoted.
+    const records = new Map<string, EvidenceRecord>();
     for (const r of this.#all("SELECT digest, body FROM records ORDER BY digest")) {
       try {
-        if (validateRecord(JSON.parse(String(r["body"]))).digest !== r["digest"]) throw new Error();
+        const record = validateRecord(JSON.parse(String(r["body"])));
+        if (record.digest !== r["digest"]) throw new Error();
+        records.set(record.digest, record);
       } catch {
         out.push(`record_changed:${String(r["digest"])}`);
       }
     }
-    out.push(...this.#mismatches());
+    out.push(...this.#mismatches(records));
     return out;
   }
 
-  #mismatches(): string[] {
+  #mismatches(records: ReadonlyMap<string, EvidenceRecord>): string[] {
     const out: string[] = [];
     const history = this.history();
     const last = new Map(history.map((h) => [h.subject, h]));
@@ -1230,11 +1304,12 @@ export class Memory {
       if (begun.get(digest)?.reason !== this.#terms(digest)) out.push(`terms_changed:${digest}`);
       if (c["state"] !== "approved" && c["state"] !== "superseded") continue;
       const approval = this.#get(
-        `SELECT json_extract(r.body, '$.expiresAt') AS until FROM links l
-         JOIN records r ON r.digest = l."to" WHERE l."from" = ? AND l.kind = 'decided_by'`,
+        `SELECT l."to" AS d FROM links l JOIN records r ON r.digest = l."to"
+         WHERE l."from" = ? AND l.kind = 'decided_by'`,
         digest,
       );
-      if (approval === undefined || approval["until"] !== c["decisionExpiresAt"]) {
+      const decided = records.get(String(approval?.["d"]));
+      if (decided?.schema !== "Decision" || decided.expiresAt !== c["decisionExpiresAt"]) {
         out.push(`approval_changed:${digest}`);
       }
     }
@@ -1253,32 +1328,43 @@ export class Memory {
         out.push(`revocation_changed:${r.digest}`);
       }
     }
-    for (const r of this.#all(
-      `SELECT r.body, r.digest, i.identity FROM records r LEFT JOIN identities i
-         ON i.digest = r.digest WHERE r.schema IN ('SourceRef', 'Receipt') ORDER BY r.digest`,
-    )) {
-      if (identityOf(JSON.parse(String(r["body"])) as SourceRef | Receipt) !== r["identity"]) {
-        out.push(`identity_changed:${String(r["digest"])}`);
+    const identities = new Map(
+      this.#all("SELECT * FROM identities").map((i) => [String(i["digest"]), i]),
+    );
+    const differs = (digest: string, identity: string, name: string | null): boolean => {
+      const i = identities.get(digest);
+      return i?.["identity"] !== identity || i["name"] !== name;
+    };
+    for (const r of records.values()) {
+      if (r.schema !== "SourceRef" && r.schema !== "Receipt") continue;
+      if (differs(r.digest, identityOf(r), nameOf(r))) out.push(`identity_changed:${r.digest}`);
+    }
+    for (const r of this.revocations()) {
+      if (r.identity !== null && differs(r.digest, r.identity, r.name)) {
+        out.push(`identity_changed:${r.digest}`);
       }
     }
 
     const heads = new Set([GENESIS, ...history.map((h) => h.digest)]);
     for (const g of this.#all("SELECT number, manifest FROM generations ORDER BY number")) {
-      const { digest, ...body } = JSON.parse(String(g["manifest"])) as Generation;
       const members = this.#all(
         "SELECT claim FROM members WHERE generation = ? ORDER BY claim",
         g["number"] ?? null,
       ).map((m) => m["claim"]);
-      const listed = body.members.map((m) => m.digest).sort();
-      if (
-        structuredDigest("memory-generation/1", body) !== digest ||
-        body.number !== g["number"] ||
-        JSON.stringify(members) !== JSON.stringify(listed) ||
-        !heads.has(body.history) ||
-        body.revocations > revoked.size
-      ) {
-        out.push(`generation_changed:${String(g["number"])}`);
+      let sound = false;
+      try {
+        const { digest, ...body } = JSON.parse(String(g["manifest"])) as Generation;
+        const listed = body.members.map((m) => m.digest).sort();
+        sound =
+          structuredDigest("memory-generation/1", body) === digest &&
+          body.number === g["number"] &&
+          JSON.stringify(members) === JSON.stringify(listed) &&
+          heads.has(body.history) &&
+          body.revocations <= revoked.size;
+      } catch {
+        // Not a manifest at all.
       }
+      if (!sound) out.push(`generation_changed:${String(g["number"])}`);
     }
     const active = history.findLast((h) => h.id === "generation")?.to ?? null;
     if (active !== this.#meta("active")) out.push("active_changed");
@@ -1338,7 +1424,16 @@ export class Memory {
       const problems = memory.verify();
       if (problems.length > 0) throw new ContractError("digest_mismatch", "snapshot is damaged");
       for (const r of revocations) {
-        memory.#revoke(r.digest, r.reason, "restore", at, r.identity);
+        const { digest: d, identity, name } = r;
+        // The list can know what a digest is when the backup does not.
+        if (identity !== null && name !== null) {
+          memory.#learn(d, identity, name, at);
+          const held = memory.#get("SELECT identity, name FROM identities WHERE digest = ?", d);
+          if (held?.["identity"] !== identity || held["name"] !== name) {
+            throw new ContractError("digest_mismatch", "revocation list contradicts the snapshot");
+          }
+        }
+        memory.#revoke(d, r.reason, "restore", at);
       }
       const g = memory.active();
       if (g !== null) memory.#activate(g, "restored", "restore", at);

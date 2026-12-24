@@ -48,6 +48,10 @@ and `participants` must name whoever did the work, because no receipt does.
   takes effect when that record arrives. Until then nothing links it to other seals of the same
   source, because a digest does not say what it is of.
 - A refused revocation can be sent again.
+- A different receipt that reuses the ID of a revoked one is flagged with `receipt_id_was_revoked`.
+  It is admitted only when the reviewer gives the reason `reused_receipt_id_checked`.
+- A claim can be derived from a run only while an admitted claim rests on that run. It is withdrawn
+  with the fix or the failure behind the run, and quarantined when no admitted claim is left.
 - Revoking a claim, source or receipt follows every link to it, deletes statements and removes
   every passage, vector, answer and cache entry registered with `derive`. Revoking an approval
   quarantines the claim.
@@ -87,6 +91,14 @@ again. A rebased patch has another digest and needs another rerun.
 - Conflict detection works by topic. Two claims with different topics can still disagree.
 - A backup holds the statements that existed when it was made. Delete old backups after a
   revocation that requires erasure.
+- A revocation for a digest known only from `derivedFrom` withdraws the claims that name it. Other
+  seals of that record are refused only once the record itself has arrived.
+- A claim revoked before it came keeps answering `not_seen_yet`, because its submission is refused
+  without a trace.
+- Refused decisions and submissions leave rows behind and nothing limits their number. The caller
+  must limit who can send them.
+- `verify` cannot notice that the stored identity of a record it does not hold was deleted, unless
+  that record was revoked.
 - `observeSource` must be told about changes. It does not watch anything.
 - One writer at a time.
 
