@@ -380,6 +380,35 @@ test("a takedown reopened by a later grant holds and deletes nothing", () => {
   assert.deepEqual([swept.suspended.length, swept.markers.length], [1, 0]);
 });
 
+test("copies under an ended grant with no retention rule need review", () => {
+  const FEBRUARY = "2026-02-01T00:00:00.000Z";
+  const ended = (daysAfterEnd: number | null, how: "withdraw" | "takedown" | "expiry") => {
+    const g = gallery();
+    const x = g.grants.find((grant) => grant.id === "g-font")!;
+    x.retention = { ...x.retention, daysAfterEnd };
+    if (how === "expiry") x.expiresAt = FEBRUARY;
+    else g.events.push(event({ kind: how, target: { type: "grant", id: x.id }, at: FEBRUARY }));
+    return g;
+  };
+  for (const how of ["withdraw", "takedown", "expiry"] as const) {
+    const seen = (days: number | null) => retention(ended(days, how), "font-synth", APRIL);
+    assert.deepEqual(seen(null), { action: "review", until: null }, how);
+    assert.deepEqual(seen(0), { action: "purge", until: null }, how);
+    assert.deepEqual(seen(365), { action: "retain", until: "2027-02-01T00:00:00.000Z" }, how);
+  }
+  // A second grant that states a date is enough until that date. After it, somebody must look.
+  const both = ended(null, "expiry");
+  const first = both.grants.find((x) => x.id === "g-font")!;
+  both.grants.push({
+    ...first,
+    id: "g-font-2",
+    retention: { ...first.retention, daysAfterEnd: 90 },
+  });
+  const until = "2026-05-02T00:00:00.000Z";
+  assert.deepEqual(retention(both, "font-synth", APRIL), { action: "retain", until });
+  assert.deepEqual(retention(both, "font-synth", until), { action: "review", until: null });
+});
+
 test("many settled events on one node are decided quickly", () => {
   const g = gallery();
   const first = g.grants.find((x) => x.id === "g-font")!;

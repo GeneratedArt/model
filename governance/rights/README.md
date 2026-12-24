@@ -112,7 +112,8 @@ again as a dispute until somebody else resolves it. That holds for a takedown to
 nothing and deletes nothing. The same person under a second name cannot be noticed.
 
 `retention` answers a separate question: whether stored bytes may still be kept.
-`retain` and `hold` never permit use.
+`retain` and `hold` never permit use. An ended grant that states no retention rule gives `review`,
+unless another grant still states a later date.
 
 ## How it is tested
 

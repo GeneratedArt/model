@@ -115,7 +115,7 @@ export type EventsInForce = (type: "node" | "grant", id: string) => readonly Rig
  * The events recorded by `at` and not resolved by then. A resolution by somebody who recorded
  * a grant it concerns settles nothing, also when that grant came later. The event then counts
  * as a dispute, whatever it was: nothing is permitted, and nothing is deleted, until somebody
- * else resolves it.
+ * else resolves it. `retention` says `hold` for such a node and `retain` for such a grant.
  */
 export function eventsInForce(g: RightsGraph, at: string): EventsInForce {
   const known = new Map(g.events.map((e) => [e.id, e]));

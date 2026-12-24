@@ -136,7 +136,7 @@ function keepUntil(inForce: EventsInForce, x: Grant, at: string): string | null 
 /**
  * What to do with stored derived copies of `node` at `at`.
  * `hold` keeps bytes for a dispute but permits no use. `review` means nobody
- * recorded a retention rule.
+ * recorded a retention rule. A disputed grant has not ended, so it still gives `retain`.
  */
 export function retention(graph: RightsGraph, node: string, at: string): Retention {
   const problems = graphProblems(graph);
@@ -154,7 +154,7 @@ export function retention(graph: RightsGraph, node: string, at: string): Retenti
     const limits = grants.map((x) => keepUntil(inForce, x, at));
     if (limits.includes(null)) return { action: "retain", until: null };
     const latest = limits
-      .filter((l) => typeof l === "string" && at < l)
+      .filter((l) => l !== null && l !== "unstated" && at < l)
       .sort()
       .at(-1);
     if (latest) return { action: "retain", until: latest };
