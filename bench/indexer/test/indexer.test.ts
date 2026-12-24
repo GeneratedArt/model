@@ -154,6 +154,29 @@ test("missing logs and a changed log set are errors, and leave the state alone",
   const drop = (n: number): Range => ({ ...full, logs: full.logs.filter((_, i) => i !== n) });
   // Without token 0's mint, token 1's mint is out of sequence.
   throwsCode(() => ingest(empty(), drop(1)), "history_inconsistent");
+  // Token 1 is minted although token 0 never was, and nothing else mentions token 0.
+  throwsCode(
+    () => ingest(empty(), { ...full, logs: full.logs.filter((_, i) => ![1, 2, 5].includes(i)) }),
+    "history_inconsistent",
+  );
+  // The token leaves someone who does not own it: the transfer that gave it to them is missing.
+  const back = build(plan({ ops: [ops.move(B, A, 0n)], salt: "a" }));
+  const moves = range(back, START, headOf(back));
+  throwsCode(
+    () => ingest(empty(), { ...moves, logs: moves.logs.filter((_, i) => i !== 5) }),
+    "history_inconsistent",
+  );
+  const moved = full.logs[1];
+  assert.ok(moved);
+  // An address topic with anything in its upper twelve bytes is not an address.
+  const dirty = moved.topics.map((t, i) => (i === 2 ? t.replace("0x0", "0x1") : t));
+  throwsCode(() => decodeLog({ ...moved, topics: dirty }), "log_malformed");
+  const remint = { ...full, logs: [...full.logs, { ...moved, logIndex: 50 }] };
+  throwsCode(() => ingest(empty(), remint), "history_inconsistent");
+  const [created] = full.logs;
+  assert.ok(created);
+  const recreated = { ...full, logs: [...full.logs, { ...created, logIndex: 50 }] };
+  throwsCode(() => ingest(empty(), recreated), "history_inconsistent");
   const minted = full.logs[2];
   assert.ok(minted);
   const twice = { ...full, logs: [...full.logs, { ...minted, logIndex: 50 }] };
@@ -191,6 +214,14 @@ test("ranges must be contiguous, linked and connected to the checkpoint", () => 
   const read = range(base, 103, 110);
   throwsCode(() => ingest(empty(), read), "range_gap");
   throwsCode(() => ingest(empty(), range(base, 1, 2)), "range_invalid");
+  const [genesis] = base.headers;
+  assert.ok(genesis);
+  const early = { chainId: 8453, blocks: [{ ...genesis, number: START - 1 }], logs: [] };
+  throwsCode(() => ingest(empty(), early), "range_invalid");
+  for (const startBlock of [-1, 1.5]) {
+    const config = { chainId: 8453, factory: FACTORY, startBlock };
+    throwsCode(() => createIndex(config), "range_invalid");
+  }
   const full = range(base, START, 110);
   const skip = full.blocks.filter((b) => b.number !== 104);
   throwsCode(() => ingest(empty(), { ...full, blocks: skip }), "range_invalid");
@@ -235,6 +266,11 @@ test("Base and Base Sepolia are separate namespaces", () => {
   throwsCode(() => ingest(empty(8453), range(sepolia, 100, 103)), "chain_mismatch");
   const mixed = { ...range(base, 100, 103), logs: sepolia.logs };
   throwsCode(() => ingest(empty(), mixed), "chain_mismatch");
+  // The label of the range and the labels of its blocks are both checked, logs or no logs.
+  const quietRange = { ...range(base, 100, 103), logs: [] };
+  throwsCode(() => ingest(empty(), { ...quietRange, chainId: 84532 }), "chain_mismatch");
+  const { blocks } = range(sepolia, 100, 103);
+  throwsCode(() => ingest(empty(), { ...quietRange, blocks }), "chain_mismatch");
   assert.notEqual(stateDigest(replay(sepolia)), stateDigest(replay(build(plan()))));
   const state = replay(base);
   throwsCode(
