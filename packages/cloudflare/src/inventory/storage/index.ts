@@ -255,7 +255,8 @@ const queueFields = {
 const queue = shape({
   ref: reference,
   ...queueFields,
-  producers: listOf(producer),
+  /** Null when the provider did not list them. */
+  producers: optional(listOf(producer)),
   /** Null when the consumers could not be read, which is not the same as none. */
   consumers: optional(listOf(consumer)),
   consumerState: oneOf("present", "none"),
@@ -275,18 +276,22 @@ export const inspectQueue = defineTool<{ queueAlias: string }, QueueDetails>({
     const scope = ref.scopeAlias;
     const { data } = await session.read("queues.get", ref);
     requireSame(session, ref, dig(data, "queue_id"));
-    const senders = rows(data, "producers").map((item) => {
-      const type = oneOf("worker", "r2_bucket").read(dig(item, "type"));
-      const target =
-        type === "worker"
-          ? refOf(session, "worker", scope, dig(item, "script"))
-          : type === "r2_bucket"
-            ? refOf(session, "r2_bucket", scope, dig(item, "bucket_name"))
-            : null;
-      return { type, ref: target };
-    });
+    const senders = await session.part("producers", () =>
+      Promise.resolve(
+        rows(data, "producers").map((item) => {
+          const type = oneOf("worker", "r2_bucket").read(dig(item, "type"));
+          const target =
+            type === "worker"
+              ? refOf(session, "worker", scope, dig(item, "script"))
+              : type === "r2_bucket"
+                ? refOf(session, "r2_bucket", scope, dig(item, "bucket_name"))
+                : null;
+          return { type, ref: target };
+        }),
+      ),
+    );
     const total = dig(data, "producers_total_count");
-    if (typeof total === "number" && total !== senders.length) {
+    if (senders !== null && typeof total === "number" && total !== senders.length) {
       session.miss("producers", "the provider listed only some");
     }
     const consumers = await session.part("consumers", async () => {

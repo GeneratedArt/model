@@ -189,7 +189,7 @@ describe("storage and queues", () => {
     const o = await check(inspectQueue, make(), { queueAlias: "render-jobs" });
     assert.equal(o.status, "ok");
     assert.deepEqual(
-      o.data.producers.map((p) => p.ref?.alias),
+      o.data.producers?.map((p) => p.ref?.alias),
       ["api"],
     );
     assert.deepEqual(
@@ -210,7 +210,7 @@ describe("storage and queues", () => {
     assert.deepEqual([pin.data?.consumers, pin.data?.consumerState], [[], "none"]);
     // The second sender is not granted, so it is there without a name.
     assert.deepEqual(
-      pin.data?.producers.map((p) => p.ref?.alias ?? null),
+      pin.data?.producers?.map((p) => p.ref?.alias ?? null),
       ["api", null],
     );
     const h = make();
@@ -222,6 +222,16 @@ describe("storage and queues", () => {
     const torn = await check(inspectQueue, h, { queueAlias: "render-jobs" });
     assert.equal(torn.data?.consumerState, "unknown");
     assert.deepEqual(torn.provenance.coverage.missing, ["consumers: conflict"]);
+  });
+
+  it("keeps the rest of a queue whose producers the provider left out", async () => {
+    const h = make();
+    h.client.answers.set(`${A}/queues/${DEAD}`, single({ queue_id: DEAD }));
+    h.client.answers.set(`${A}/queues/${DEAD}/consumers`, single([]));
+    const o = await check(inspectQueue, h, { queueAlias: "render-dlq" });
+    assert.deepEqual([o.status, o.data?.producers], ["partial", null]);
+    assert.equal(o.data?.consumerState, "none");
+    assert.deepEqual(o.provenance.coverage.missing, ["producers: malformed_response"]);
   });
 
   it("reads a schema with one fixed query and leaves out unusual names", async () => {
