@@ -14,10 +14,27 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 
 - An inventory tool brings its own schemas and operations. Its risk, scope and approval stay as the catalogue has them. A list is returned as `items`, because MCP wants an object.
 - Policy is asked for the tool, then for each operation, then again by the broker before it signs. A grant names tools and operations separately, and both are needed.
+- `list_worker_builds` is refused, and so is `inspect_r2_bucket` for a bucket with a granted folder. The grants do not accept a target with an entry that the path does not use.
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
-- Tools for metrics, logs, plans and changes have no adapter here yet and are not offered.
+- Tools for plans and changes have no adapter here yet and are not offered.
+
+### Metrics, logs, cost and incidents
+
+The eleven tools of #85, #86, #87 and #91 are connected in the same way. The registry gets a stricter form of their schemas, with an end to each text and list.
+
+| Tool                                                                | Today                                                                                   |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `query_queue_metrics`                                               | The present backlog and the oldest message work. The series over time need GraphQL      |
+| `inspect_service_health`                                            | The health checks of a zone work. The rest needs GraphQL                                |
+| `create_incident_report`, `inspect_incident`                        | They work on CI receipts and on what the tools above can read. What is missing is named |
+| `query_worker_analytics`, both for security events                  | Not offered. The operations are disabled, and the broker does not sign GraphQL          |
+| `get_worker_logs`, `query_logs`, `inspect_usage`, `inspect_billing` | Not offered. The manifest has no operation that takes their request                     |
+
+- `systemOf` says which Workers, queues and CI receipts belong to a system. Without it an incident report is refused.
+- `ownsAccount` says whether an account is the project's alone. Without it every account counts as shared.
+- Reports live in the memory of one process.
 
 ## In an application
 

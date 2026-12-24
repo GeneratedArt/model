@@ -4,3 +4,4 @@ export * from "./process.ts";
 export * from "./stdio.ts";
 export * from "./host.ts";
 export * from "./inventory.ts";
+export * from "./signals.ts";

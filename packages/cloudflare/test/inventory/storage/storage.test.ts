@@ -134,7 +134,7 @@ const make = (operations = enabled): TestHost => {
         type: "worker",
         script_name: "demo-capture",
         dead_letter_queue: "render-jobs-dlq",
-        settings: { batch_size: 4, max_retries: 3 },
+        settings: { batch_size: 4, max_retries: 3, max_wait_time_ms: 10_000 },
       },
     ],
   );
@@ -201,9 +201,10 @@ describe("storage and queues", () => {
         c.deadLetterQueue?.alias,
         c.deadLetter,
         c.batchSize,
+        c.maxWaitMs,
         c.maxRetries,
       ]),
-      [["capture", "render-dlq", "granted", 4, 3]],
+      [["capture", "render-dlq", "granted", 4, 10_000, 3]],
     );
     assert.equal(o.data.consumerState, "present");
   });

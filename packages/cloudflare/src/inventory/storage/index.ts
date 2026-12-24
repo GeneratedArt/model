@@ -251,6 +251,8 @@ const consumer = shape({
   deadLetterQueue: optional(reference),
   deadLetter: oneOf("none", "granted", "not_granted"),
   batchSize: optional(integer()),
+  /** How long a batch may fill, in milliseconds. */
+  maxWaitMs: optional(integer()),
   maxRetries: optional(integer()),
 });
 const producer = shape({ type: oneOf("worker", "r2_bucket"), ref: optional(reference) });
@@ -326,6 +328,7 @@ export const inspectQueue = defineTool<{ queueAlias: string }, QueueDetails>({
           deadLetterQueue: letters,
           deadLetter: !named ? "none" : letters === null ? "not_granted" : "granted",
           batchSize: optional(integer()).read(dig(item, "settings.batch_size")),
+          maxWaitMs: optional(integer()).read(dig(item, "settings.max_wait_time_ms")),
           maxRetries: optional(integer()).read(dig(item, "settings.max_retries")),
         } as const;
       });

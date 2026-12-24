@@ -23,6 +23,7 @@ for (let look = 0; look < LOOKS; look++) {
 times.sort((a, b) => a - b);
 const at = (q: number) => Number((times[Math.floor(q * (LOOKS - 1))] ?? NaN).toFixed(3));
 const { evidenceClass, unbrokenDays, looks, proposals } = shadowReport(
+  "atlas",
   world.events,
   [],
   15 * MINUTE,

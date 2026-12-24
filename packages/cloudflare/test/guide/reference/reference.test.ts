@@ -13,7 +13,8 @@ import {
   runExample,
 } from "../../../src/guide/reference/index.ts";
 import { claudeCodeConfig, codexConfig, launchFor } from "../../../src/mcp/clients/index.ts";
-import { CATALOGUE, RULES } from "../../../src/mcp/registry/index.ts";
+import { RULES } from "../../../src/mcp/registry/index.ts";
+import { HOST_TOOLS } from "../../../src/mcp/server/index.ts";
 import { reference, TARGET } from "./write.ts";
 
 const DIR = dirname(TARGET);
@@ -24,14 +25,14 @@ const read = (name: string) => readFileSync(join(DIR, name), "utf8");
 test("the reference is up to date, and a new tool would make it stale", async () => {
   const page = read("tools.md");
   assert.equal(await reference(), page, "run test/guide/reference/write.ts");
-  const extra = { ...CATALOGUE[0]!, id: "brand_new_tool" };
-  assert.notEqual(await reference([...CATALOGUE, extra]), page);
-  for (const { id } of CATALOGUE)
+  const extra = { ...HOST_TOOLS[0]!, id: "brand_new_tool" };
+  assert.notEqual(await reference([...HOST_TOOLS, extra]), page);
+  for (const { id } of HOST_TOOLS)
     assert.equal(page.split(`\n### ${id}\n`).length, 2, `${id} has one section`);
 });
 
 test("every example in the reference runs, and its wrong variants send nothing", async () => {
-  for (const tool of CATALOGUE) {
+  for (const tool of HOST_TOOLS) {
     const input = exampleInput(tool);
     const good = await runExample(tool.id, input);
     assert.equal(good.outcome.status, "ok", `${tool.id}: ${good.outcome.error?.reason}`);
@@ -53,7 +54,7 @@ test("every example in the reference runs, and its wrong variants send nothing",
 
 test("the printed inputs are the ones that were run", () => {
   const page = read("tools.md");
-  for (const tool of CATALOGUE) {
+  for (const tool of HOST_TOOLS) {
     const section = page.split(`\n### ${tool.id}\n`)[1]!;
     const printed = /```json\n([\s\S]*?)```/.exec(section)![1]!;
     assert.deepEqual(JSON.parse(printed), exampleInput(tool));
@@ -62,18 +63,20 @@ test("the printed inputs are the ones that were run", () => {
 });
 
 test("a tool that cannot run says why", () => {
-  const tool = CATALOGUE.find((t) => t.id === "get_zone")!;
+  const tool = HOST_TOOLS.find((t) => t.id === "get_zone")!;
   assert.match(blockedBy(tool, () => null) ?? "", /not in the manifest/);
   assert.equal(
     blockedBy({ ...tool, enabled: false }, () => null),
     "withdrawn",
   );
   const page = renderReference({
-    ...{ tools: [tool], lookup: () => null },
+    ...{ tools: [tool], lookup: () => null, connected: new Set<string>() },
     ...{ manifestDigest: "sha256:0", schemaRevision: "0" },
   });
   assert.match(page, /unavailable: `zones\.get` is not in the manifest/);
-  assert.match(read("tools.md"), /`accounts\.list` is off/);
+  assert.match(read("tools.md"), /`signals\.worker_invocations\.settings` is off/);
+  assert.match(read("tools.md"), /\[get_zone\][^\n]*connected, for fixtures only/);
+  assert.match(read("tools.md"), /\[deploy_worker\][^\n]*no adapter yet/);
 });
 
 test("every rule that can stop a call is explained", () => {
@@ -93,7 +96,7 @@ test("local links lead somewhere, also to the right heading", () => {
       links += 1;
     }
   }
-  assert.ok(links > CATALOGUE.length);
+  assert.ok(links > HOST_TOOLS.length);
 });
 
 test("no page holds an identifier or something like a token", () => {

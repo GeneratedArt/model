@@ -1,4 +1,5 @@
-import type { AutonomyEvent } from "./controller.ts";
+import { checkChain } from "../workflow/index.ts";
+import { AUTONOMY_LOG, type AutonomyEvent } from "./controller.ts";
 
 const DAY = 86_400_000;
 
@@ -28,12 +29,17 @@ export interface ShadowReport {
   readonly restores: number;
 }
 
-/** Counts for a scorecard. It is none, and it opens no gate. */
+/**
+ * Counts for a scorecard. It is none, and it opens no gate. It reads the whole log of one
+ * project and refuses one with a gap or an edit. A cut at the end shows only as fewer looks.
+ */
 export function shadowReport(
+  projectKey: string,
   events: readonly AutonomyEvent[],
   labels: readonly Label[],
   gapMs: number,
 ): ShadowReport {
+  checkChain(AUTONOMY_LOG, events, projectKey);
   const judged = new Map(labels.map((l) => [l.proposalId, l.correct]));
   const stops: Record<string, number> = {};
   let [looks, unknownReadings, proposals, correct, wrong, restores] = [0, 0, 0, 0, 0, 0];
