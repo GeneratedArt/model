@@ -1,0 +1,460 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmdirSync,
+  writeFileSync,
+} from "node:fs";
+import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { mimeOf } from "./admission.ts";
+import {
+  ARTWORK_HEADERS,
+  ARTWORK_ORIGIN,
+  HOST_HEADERS,
+  HOST_ORIGIN,
+  HOST_PAGE,
+  OBSERVED_PRODUCT_HEADERS,
+} from "./browser-policy.ts";
+import { Devtools, type Json } from "./devtools.ts";
+
+export interface BrowserLimits {
+  wallMs: number;
+  memoryBytes: number;
+  pids: number;
+  /** Share of one CPU, in percent. */
+  cpuPercent: number;
+  reportBytes: number;
+  screenshotBytes: number;
+  requests: number;
+}
+export const BROWSER_LIMITS: BrowserLimits = {
+  wallMs: 20_000,
+  memoryBytes: 1024 * 1024 * 1024,
+  pids: 256,
+  cpuPercent: 200,
+  reportBytes: 16 * 1024,
+  screenshotBytes: 8 * 1024 * 1024,
+  requests: 256,
+};
+
+/** `embed` loads the artwork in the host page. `direct` opens it like a capture does. */
+export type Mode = "embed" | "direct";
+export type BrowserOutcome =
+  | "RENDERED"
+  | "TIMEOUT"
+  | "CANCELLED"
+  | "MEMORY_LIMIT"
+  | "OUTPUT_LIMIT"
+  | "REQUEST_LIMIT"
+  | "BROWSER_FAILED"
+  | "CLEANUP_FAILED";
+
+export interface BrowserRun {
+  outcome: BrowserOutcome;
+  report: string | null;
+  screenshot: Buffer | null;
+  browserVersion: string | null;
+  events: { refusedRequests: number; popups: number; downloads: number; workers: number };
+  /** The artwork ran in its own frame process and the top page stayed put. */
+  separateProcess: boolean;
+  topNavigated: boolean;
+  processes: { total: number; unprivileged: boolean; ownNetwork: boolean; filtered: boolean };
+  survivors: number;
+  clean: boolean;
+  wallMs: number;
+}
+
+const CGROUP = "/sys/fs/cgroup";
+const HOST_ENV = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" };
+
+export function browserPath(): string {
+  return process.env["GART_CHROMIUM"] ?? "/opt/pw-browsers/chromium";
+}
+
+/** What must exist before anything starts. Null means that it can be tried. */
+export function missingRequirement(): string | null {
+  if (process.platform !== "linux") return "linux";
+  if (process.getuid?.() !== 0) return "namespaceSetup";
+  try {
+    for (const c of ["memory", "pids", "cpu"])
+      accessSync(`${CGROUP}/${c}/cgroup.procs`, constants.W_OK);
+  } catch {
+    return "cgroups";
+  }
+  try {
+    for (const file of ["/usr/bin/unshare", "/usr/bin/setpriv", browserPath()])
+      accessSync(file, constants.X_OK);
+  } catch {
+    return "browser";
+  }
+  return null;
+}
+
+/** Joins the cgroups first, so every later process inherits the limits. */
+const JOIN = `for c in memory pids cpu; do echo $$ > ${CGROUP}/$c/$1/cgroup.procs; done
+shift; exec "$@"`;
+/** Hides writable and user directories, then drops every privilege. */
+const ENTER = `mount -t tmpfs -o size=128m,mode=1777,nosuid,nodev tmpfs /tmp
+mount -t tmpfs -o size=256m,mode=1777,nosuid,nodev,noexec tmpfs /dev/shm
+for d in /home /root /run /var/tmp /mnt; do mount -t tmpfs -o size=64k,mode=755,nosuid,nodev,noexec tmpfs $d; done
+cd /
+exec setpriv --reuid 65534 --regid 65534 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs "$@"`;
+
+const FLAGS = [
+  "--headless",
+  "--remote-debugging-pipe",
+  "--user-data-dir=/tmp/profile",
+  "--site-per-process",
+  "--disable-gpu",
+  "--disable-software-rasterizer",
+  "--disable-3d-apis",
+  "--disable-extensions",
+  "--disable-sync",
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--disable-breakpad",
+  "--no-first-run",
+  "--mute-audio",
+  "--force-device-scale-factor=1",
+  "--window-size=512,512",
+];
+
+class Cgroups {
+  readonly name = `gart-artwork-${randomBytes(6).toString("hex")}`;
+  readonly #paths = ["memory", "pids", "cpu"].map((c) => `${CGROUP}/${c}/${this.name}`);
+
+  constructor(limits: BrowserLimits) {
+    const [memory, pids, cpu] = this.#paths as [string, string, string];
+    for (const p of this.#paths) mkdirSync(p);
+    const set = (file: string, value: number) => {
+      writeFileSync(file, String(value));
+      // The kernel may round down to a page. It must not ignore the value.
+      const actual = Number(readFileSync(file, "utf8"));
+      if (!(actual <= value && actual > value - 65_536)) throw new Error("limit was not applied");
+    };
+    set(`${memory}/memory.limit_in_bytes`, limits.memoryBytes);
+    set(`${memory}/memory.memsw.limit_in_bytes`, limits.memoryBytes);
+    set(`${pids}/pids.max`, limits.pids);
+    set(`${cpu}/cpu.cfs_quota_us`, limits.cpuPercent * 1000);
+  }
+  processes(): number[] {
+    const file = `${this.#paths[1] ?? ""}/cgroup.procs`;
+    return readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number);
+  }
+  oomKills(): number {
+    const text = readFileSync(`${this.#paths[0] ?? ""}/memory.oom_control`, "utf8");
+    return Number(/^oom_kill (\d+)$/m.exec(text)?.[1] ?? NaN);
+  }
+  killAll() {
+    for (const pid of this.processes()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // It ended by itself.
+      }
+    }
+  }
+  remove() {
+    for (const p of this.#paths) {
+      try {
+        rmdirSync(p);
+      } catch {
+        // Reported by `left`.
+      }
+    }
+  }
+  left(): boolean {
+    return ["memory", "pids", "cpu"].some((c) => readdirSync(`${CGROUP}/${c}`).includes(this.name));
+  }
+}
+
+/** Reads the live processes instead of trusting the launch flags. */
+function inspect(pids: number[]): BrowserRun["processes"] {
+  const hostNetwork = readlinkSync("/proc/self/ns/net");
+  let total = 0;
+  let unprivileged = true;
+  let ownNetwork = true;
+  let renderers = 0;
+  let filteredRenderers = 0;
+  for (const pid of pids) {
+    try {
+      // Chromium child processes rewrite their arguments as one string.
+      const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").split(/[\0 ]/);
+      if (!command[0]?.includes("chrome")) continue;
+      const status = readFileSync(`/proc/${pid}/status`, "utf8");
+      total++;
+      if (!/^Uid:\t65534\t65534\t65534\t65534$/m.test(status)) unprivileged = false;
+      if (readlinkSync(`/proc/${pid}/ns/net`) === hostNetwork) ownNetwork = false;
+      if (command.includes("--type=renderer")) {
+        renderers++;
+        if (/^Seccomp:\t2$/m.test(status) && !command.includes("--no-sandbox")) filteredRenderers++;
+      }
+    } catch {
+      // It ended while being read.
+    }
+  }
+  return {
+    total,
+    unprivileged: total > 0 && unprivileged,
+    ownNetwork: total > 0 && ownNetwork,
+    filtered: renderers > 0 && filteredRenderers === renderers,
+  };
+}
+
+export interface BrowserRules {
+  artworkHeaders: Readonly<Record<string, string>>;
+  hostHeaders: Readonly<Record<string, string>>;
+  hostPage: string;
+}
+const STRICT: BrowserRules = {
+  artworkHeaders: ARTWORK_HEADERS,
+  hostHeaders: HOST_HEADERS,
+  hostPage: HOST_PAGE,
+};
+/** The stricter host page and network stay in place. Only the artwork headers differ. */
+export const PRODUCT_HEADER_RULES: BrowserRules = {
+  ...STRICT,
+  artworkHeaders: OBSERVED_PRODUCT_HEADERS,
+};
+
+/**
+ * Not exported by the package. It checks no permission, so callers must go
+ * through `runFixture`, which accepts fixture names only.
+ */
+export async function runBrowser(
+  files: ReadonlyMap<string, Buffer>,
+  mode: Mode,
+  limits: BrowserLimits,
+  cancel?: AbortSignal,
+  rules: BrowserRules = STRICT,
+  tokenHash?: string,
+): Promise<BrowserRun> {
+  const started = performance.now();
+  // Checked by the caller, so it cannot change the page around it.
+  const query = tokenHash === undefined ? "" : `?hash=${tokenHash}`;
+  const run: BrowserRun = {
+    outcome: "BROWSER_FAILED",
+    report: null,
+    screenshot: null,
+    browserVersion: null,
+    events: { refusedRequests: 0, popups: 0, downloads: 0, workers: 0 },
+    separateProcess: false,
+    topNavigated: false,
+    processes: { total: 0, unprivileged: false, ownNetwork: false, filtered: false },
+    survivors: 0,
+    clean: false,
+    wallMs: 0,
+  };
+  const groups = new Cgroups(limits);
+  const child = spawn(
+    "/bin/sh",
+    [
+      ...["-euc", JOIN, "sh", groups.name],
+      ...["unshare", "--net", "--ipc", "--uts", "--mount", "--pid", "--fork", "--kill-child"],
+      ...["--mount-proc", "/bin/sh", "-euc", ENTER, "sh", browserPath(), ...FLAGS],
+    ],
+    { env: { ...HOST_ENV, HOME: "/tmp" }, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
+  );
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", () => {
+      resolve();
+    });
+    child.once("error", () => {
+      resolve();
+    });
+  });
+
+  // One promise carries the first reason to stop.
+  let stop: (outcome: BrowserOutcome) => void = () => undefined;
+  const stopped = new Promise<BrowserOutcome>((resolve) => (stop = resolve));
+  void exited.then(() => {
+    stop("BROWSER_FAILED");
+  });
+  const timer = setTimeout(() => {
+    stop("TIMEOUT");
+  }, limits.wallMs);
+  const onCancel = () => {
+    stop("CANCELLED");
+  };
+  if (cancel?.aborted) onCancel();
+  cancel?.addEventListener("abort", onCancel, { once: true });
+
+  let reported: () => void = () => undefined;
+  const ready = new Promise<void>((resolve) => (reported = resolve));
+  let requests = 0;
+  let pageTarget = "";
+  let navigations = 0;
+  const swallow = () => undefined;
+
+  const answer = (params: Json, session: string | undefined) => {
+    const id = params["requestId"];
+    if (++requests > limits.requests) {
+      stop("REQUEST_LIMIT");
+      return;
+    }
+    const url = new URL((params["request"] as { url: string }).url);
+    const path = url.pathname.slice(1);
+    const body =
+      url.origin === ARTWORK_ORIGIN
+        ? files.get(path)
+        : url.origin === HOST_ORIGIN && path === ""
+          ? Buffer.from(rules.hostPage.replace("/index.html", `/index.html${query}`))
+          : undefined;
+    if (!body) {
+      run.events.refusedRequests++;
+      devtools
+        .send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }, session)
+        .catch(swallow);
+      return;
+    }
+    const headers =
+      url.origin === HOST_ORIGIN
+        ? rules.hostHeaders
+        : { ...rules.artworkHeaders, "content-type": mimeOf(path) ?? "application/octet-stream" };
+    devtools
+      .send(
+        "Fetch.fulfillRequest",
+        {
+          requestId: id,
+          responseCode: 200,
+          responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
+          body: body.toString("base64"),
+        },
+        session,
+      )
+      .catch(swallow);
+  };
+
+  /** Every new page or frame is paused until these rules are in place. */
+  const prepare = async (session: string) => {
+    await Promise.all([
+      devtools.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, session),
+      devtools.send("Page.enable", {}, session),
+      devtools.send("Runtime.enable", {}, session),
+      devtools.send("Runtime.addBinding", { name: "gaReport" }, session),
+      devtools.send(
+        "Target.setAutoAttach",
+        { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+        session,
+      ),
+    ]);
+    await devtools.send("Runtime.runIfWaitingForDebugger", {}, session).catch(swallow);
+  };
+
+  const devtools = new Devtools(
+    child.stdio[3] as Writable,
+    child.stdio[4] as Readable,
+    (method, params, session) => {
+      switch (method) {
+        case "Fetch.requestPaused":
+          answer(params, session);
+          break;
+        case "Runtime.bindingCalled": {
+          const payload = String(params["payload"]);
+          if (payload.length > limits.reportBytes) stop("OUTPUT_LIMIT");
+          else run.report ??= payload;
+          reported();
+          break;
+        }
+        case "Target.attachedToTarget": {
+          const info = params["targetInfo"] as { type: string };
+          if (info.type === "iframe") {
+            run.separateProcess = true;
+            prepare(params["sessionId"] as string).catch(swallow);
+          } else if (info.type.includes("worker")) run.events.workers++;
+          break;
+        }
+        case "Target.targetCreated": {
+          const info = params["targetInfo"] as { type: string; targetId: string };
+          if (pageTarget && info.type === "page" && info.targetId !== pageTarget) {
+            run.events.popups++;
+            devtools.send("Target.closeTarget", { targetId: info.targetId }).catch(swallow);
+          }
+          break;
+        }
+        case "Browser.downloadWillBegin":
+          run.events.downloads++;
+          break;
+        case "Page.frameNavigated":
+          if (
+            (params["frame"] as { parentId?: string }).parentId === undefined &&
+            ++navigations > 1
+          )
+            run.topNavigated = true;
+          break;
+        case "Page.javascriptDialogOpening":
+          devtools.send("Page.handleJavaScriptDialog", { accept: false }, session).catch(swallow);
+          break;
+        case "Inspector.targetCrashed":
+          stop("BROWSER_FAILED");
+          break;
+      }
+    },
+  );
+
+  const drive = async (): Promise<BrowserOutcome> => {
+    run.browserVersion = String((await devtools.send("Browser.getVersion"))["product"]);
+    await devtools.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true });
+    await devtools.send("Target.setDiscoverTargets", { discover: true });
+    pageTarget = (await devtools.send("Target.createTarget", { url: "about:blank" }))[
+      "targetId"
+    ] as string;
+    const session = (
+      await devtools.send("Target.attachToTarget", { targetId: pageTarget, flatten: true })
+    )["sessionId"] as string;
+    await prepare(session);
+    const url = mode === "embed" ? `${HOST_ORIGIN}/` : `${ARTWORK_ORIGIN}/index.html${query}`;
+    const navigation = await devtools.send("Page.navigate", { url }, session);
+    if (navigation["errorText"]) return "BROWSER_FAILED";
+    await ready;
+    run.processes = inspect(groups.processes());
+    const shot = await devtools.send("Page.captureScreenshot", { format: "png" }, session);
+    const image = Buffer.from(String(shot["data"]), "base64");
+    if (image.length > limits.screenshotBytes) return "OUTPUT_LIMIT";
+    run.screenshot = image;
+    return "RENDERED";
+  };
+
+  try {
+    run.outcome = await Promise.race([
+      stopped,
+      drive().catch(async () => {
+        // The pipe closes just before the exit or the cancellation is known.
+        await sleep(50);
+        return "BROWSER_FAILED" as const;
+      }),
+    ]);
+    if (run.processes.total === 0) run.processes = inspect(groups.processes());
+    if (groups.oomKills() > 0) run.outcome = "MEMORY_LIMIT";
+  } finally {
+    clearTimeout(timer);
+    cancel?.removeEventListener("abort", onCancel);
+    devtools.close();
+    // The browser gets no chance to refuse: init of its namespace is killed.
+    child.kill("SIGKILL");
+    // The launcher may not have joined its cgroup yet, so wait for it first.
+    await exited;
+    for (let i = 0; i < 100 && groups.processes().length > 0; i++) {
+      groups.killAll();
+      await sleep(20);
+    }
+    run.survivors = groups.processes().length;
+    // The kernel can hold a cgroup briefly after its last process has gone.
+    for (let i = 0; i < 50 && groups.left(); i++) {
+      groups.remove();
+      if (groups.left()) await sleep(20);
+    }
+    run.clean = run.survivors === 0 && !groups.left();
+    run.wallMs = Math.round(performance.now() - started);
+  }
+  if (!run.clean) run.outcome = "CLEANUP_FAILED";
+  // A partial result must not look like a finished one.
+  if (run.outcome !== "RENDERED") run.screenshot = null;
+  return run;
+}

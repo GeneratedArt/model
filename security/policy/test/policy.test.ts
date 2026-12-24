@@ -125,7 +125,7 @@ test("each threat has an owner, a recovery and tests that exist", () => {
       assert.ok(existsSync(path), `${t.id}: ${file} is missing`);
       assert.match(
         readFileSync(path, "utf8"),
-        new RegExp(`test\\([^\\n]*"${name}\\b`),
+        new RegExp(`\\btest\\(\\s*"${name}\\b`),
         `${t.id}: ${ref}`,
       );
     }
