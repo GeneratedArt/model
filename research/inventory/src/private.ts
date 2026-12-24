@@ -1,13 +1,4 @@
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  realpathSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -40,19 +31,6 @@ export function privateDir(path?: string): string {
   if (insideWorkTree(target)) throw new Error("private data cannot live inside a Git work tree");
   mkdirSync(target, { recursive: true, mode: 0o700 });
   chmodSync(target, 0o700);
-  return target;
-}
-
-/**
- * Checks where a private SQLite file goes and creates it owner-only. `openPrivateDatabase` in
- * `packages/evidence-store` (#2) replaces this once it is on main.
- */
-export function privateDatabase(location: string): string {
-  if (location === ":memory:") return location;
-  const target = real(location);
-  if (insideWorkTree(target)) throw new Error("private data cannot live inside a Git work tree");
-  closeSync(openSync(target, "a", 0o600));
-  chmodSync(target, 0o600);
   return target;
 }
 

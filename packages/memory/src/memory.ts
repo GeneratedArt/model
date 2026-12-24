@@ -1,4 +1,4 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
   CLASSIFICATIONS,
   ContractError,
@@ -11,7 +11,7 @@ import {
   type Receipt,
   type SourceRef,
 } from "@generatedart/contracts";
-import { privateDatabase } from "@generatedart/research-inventory";
+import { openPrivateDatabase } from "@generatedart/evidence-store";
 import { repairProblems, unsettledRuns, type Repair } from "./repair.ts";
 import { statementProblems } from "./sanitize.ts";
 
@@ -252,7 +252,7 @@ export class Memory {
 
   constructor(location: string, options: MemoryOptions) {
     this.#options = options;
-    this.#db = new DatabaseSync(privateDatabase(location));
+    this.#db = openPrivateDatabase(location);
     this.#db.exec("PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON;");
     const { n } = this.#get("SELECT count(*) AS n FROM sqlite_master") ?? {};
     if (n !== 0 && this.#get("PRAGMA user_version")?.["user_version"] !== FORMAT) {

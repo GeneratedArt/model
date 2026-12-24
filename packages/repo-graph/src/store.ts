@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { privateDatabase } from "@generatedart/research-inventory";
+import { openPrivateDatabase } from "@generatedart/evidence-store";
 import {
   ContractError,
   sealRecord,
@@ -81,7 +81,7 @@ export class GraphStore {
   readonly #db: DatabaseSync;
 
   constructor(location: string) {
-    this.#db = new DatabaseSync(privateDatabase(location));
+    this.#db = openPrivateDatabase(location);
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.#db.exec(SCHEMA);
   }

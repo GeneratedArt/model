@@ -131,6 +131,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
       '@generatedart/research-inventory':
         specifier: workspace:*
         version: link:../../research/inventory
@@ -140,9 +143,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@generatedart/research-inventory':
+      '@generatedart/evidence-store':
         specifier: workspace:*
-        version: link:../../research/inventory
+        version: link:../evidence-store
 
   packages/orchestrator:
     dependencies:
@@ -158,9 +161,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@generatedart/research-inventory':
+      '@generatedart/evidence-store':
         specifier: workspace:*
-        version: link:../../research/inventory
+        version: link:../evidence-store
       '@solidity-parser/parser':
         specifier: 0.20.2
         version: 0.20.2

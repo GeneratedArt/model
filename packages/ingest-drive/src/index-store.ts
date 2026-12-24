@@ -1,6 +1,7 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { sealRecord, sha256, structuredDigest, type SourceRef } from "@generatedart/contracts";
-import { privateDatabase, type Listing, type ObservedFile } from "@generatedart/research-inventory";
+import { openPrivateDatabase } from "@generatedart/evidence-store";
+import type { Listing, ObservedFile } from "@generatedart/research-inventory";
 import type { DriveFile, Extract, FileKind } from "./provider.ts";
 import { permits, type RightsPort } from "./rights.ts";
 import { sectionText, split } from "./split.ts";
@@ -92,7 +93,7 @@ export class DriveIndex {
   /** `clock` is for tests. An answer is never judged at a time earlier than it gives. */
   constructor(location: string, clock: () => Date = () => new Date()) {
     this.#clock = clock;
-    this.#db = new DatabaseSync(privateDatabase(location));
+    this.#db = openPrivateDatabase(location);
     this.#db.exec(
       "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
     );
