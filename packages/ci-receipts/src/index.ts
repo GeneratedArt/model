@@ -1,4 +1,5 @@
 export * from "./collector.ts";
+export * from "./contract.ts";
 export * from "./identity.ts";
 export * from "./parsers.ts";
 export * from "./redact.ts";

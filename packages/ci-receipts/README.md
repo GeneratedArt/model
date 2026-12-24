@@ -29,6 +29,8 @@ The issue refers to twelve controls in an earlier Drive proposal. **That documen
 
 Every fixture is synthetic and is built in `test/helpers.ts`.
 
+`toReceipt()` turns the stored results of one job into a shared contract `Receipt`. It never copies the CI conclusion, and the caller must say whether the evidence is synthetic.
+
 ## Limits
 
 - No product workflow emits the manifest this package requires. Until one does, real product artifacts are quarantined. Adding it is a change to `GeneratedArt/website`, which is out of scope here.
