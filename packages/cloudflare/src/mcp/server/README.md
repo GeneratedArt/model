@@ -1,0 +1,75 @@
+# Local MCP server
+
+Owned by [#95](https://github.com/GeneratedArt/model/issues/95). Offers the tools of the [registry](../registry/README.md) to one local client over standard input and output. There is no HTTP server and no option to start one.
+
+```bash
+node packages/cloudflare/src/mcp/server/synthetic.ts atlas
+```
+
+This starts a complete server over made-up data. `atlas` and `borealis` are its two projects. It reads no credential and no environment variable. There is no live server yet: that needs the transport (#76), grants (#67), policy (#74), receipts (#75) and the review in #105.
+
+## In an application
+
+```ts
+import { Connector, serve } from "@generatedart/cloudflare/mcp/server";
+
+const connector = new Connector(ports);
+const outcome = await connector.invoke("get_account", { accountAlias: "main" }, context, signal);
+```
+
+`context` comes from `createContext`, called by the host. The MCP server is a front for the same `tools` and `invoke`, so nothing is allowed there that is refused here.
+
+| Port                            | From                                 |
+| ------------------------------- | ------------------------------------ |
+| `registry`                      | #69, with the manifest of #73        |
+| `grant`                         | #67. Read again at each check        |
+| `authorize`                     | #74. Asked before and after          |
+| `adapterFor`                    | The lanes, over the transport of #76 |
+| `audit`                         | #75                                  |
+| `clock`, `log`, `evidenceClass` | The host                             |
+
+## Who a client acts for
+
+The process that starts the server fixes the project, principal and environment in `session`. It never changes. Nothing a client sends has a say: not its name, not the metadata of a request, not an argument. Two projects need two processes.
+
+## Receipts
+
+Each admitted or refused call leaves one event with the digest of its arguments. A write also stores its intent first, and does not run if that fails. If the final receipt fails, a read is withheld and a write is reported as `unknown`. A call that is turned away because of load or shutdown is only counted in the log.
+
+## Limits
+
+| What                         | Limit  | Then                                          |
+| ---------------------------- | ------ | --------------------------------------------- |
+| One message                  | 1 MiB  | The connection ends                           |
+| Arguments                    | 64 KiB | `invalid_input`                               |
+| Calls at the same time       | 8      | `too_many_calls`, not queued                  |
+| One call                     | 30 s   | `deadline_exceeded`, or `unknown` for a write |
+| Storing a receipt            | 1 s    | `audit_unavailable`                           |
+| Waiting for calls at the end | 2 s    | Exit code 1                                   |
+
+A request whose ID is still in use is dropped, because an answer to it would settle the first one in the client's eyes. A cancelled request is not answered.
+
+## Process
+
+Standard output carries only the protocol. Anything else that writes there is dropped. Standard error has one JSON object per line with fixed event names, and never a message or an argument.
+
+| Exit code | Meaning                                                            |
+| --------- | ------------------------------------------------------------------ |
+| 0         | The client closed the input, or a signal came, and all calls ended |
+| 1         | A call or receipt had to be left behind                            |
+| 2         | The launch was not valid. Nothing was served                       |
+
+After a crash, start it again. It keeps nothing. Before repeating a write, look for an intent without a result in the audit log and read the provider.
+
+## Protocol
+
+`@modelcontextprotocol/server` 2.6.0 answers clients of the 2025 revisions and of 2026-07-28. Both are tested with the official client 2.6.0 against a real process. Lines that are not JSON-RPC are ignored.
+
+## Tests
+
+```bash
+node scripts/test.mjs packages/cloudflare/test/mcp/server
+node packages/cloudflare/test/mcp/server/measure.ts
+```
+
+The second one times 500 synthetic calls. On a 4-CPU Linux container with Node 22.24, starting took 0.7 s and a call 1.0 ms at the median and 1.4 ms at p95. It says nothing about calls to Cloudflare.
