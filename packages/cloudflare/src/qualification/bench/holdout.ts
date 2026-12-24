@@ -20,22 +20,26 @@ export function requireFresh(suite: Suite, known: Suite = publicSuite()): Suite 
   return suite;
 }
 
+/** Whether a real path is in a folder, following links. Throws when either does not exist. */
+export function isInside(path: string, folder: string): boolean {
+  const from = relative(realpathSync(folder), realpathSync(path));
+  return from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from);
+}
+
 /** Reads a private suite. One inside the checkout could be committed, so it is refused. */
 export function readHoldout(path: string, checkout: string): Suite {
   if (!isAbsolute(path)) throw refuse("the private suite needs an absolute path");
-  let real: string;
-  let root: string;
+  let isPublic: boolean;
   try {
-    [real, root] = [realpathSync(path), realpathSync(checkout)];
+    isPublic = isInside(path, checkout);
   } catch {
     throw refuse("the private suite cannot be read");
   }
-  const from = relative(root, real);
-  if (from !== ".." && !from.startsWith(`..${sep}`)) throw refuse("the private suite is public");
-  if ((statSync(real).mode & 0o077) !== 0) throw refuse("others can read the private suite");
+  if (isPublic) throw refuse("the private suite is public");
+  if ((statSync(path).mode & 0o077) !== 0) throw refuse("others can read the private suite");
   let input: unknown;
   try {
-    input = JSON.parse(readFileSync(real, "utf8"));
+    input = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     throw refuse("the private suite is no JSON");
   }
