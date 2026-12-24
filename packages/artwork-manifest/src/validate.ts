@@ -62,6 +62,22 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
     need(!Object.is(value, -0), path, "negative zero has no canonical form");
   }
 
+  const { layout, bundleCid } = m.ipfs;
+  if (layout !== null && bundleCid !== null) {
+    need(
+      bundleCid.startsWith("Qm") === (layout.cidVersion === 0),
+      "/ipfs/layout/cidVersion",
+      "is not the version of the CID",
+    );
+  }
+  if (layout?.cidVersion === 0) {
+    need(
+      layout.codec === "dag-pb" && !layout.rawLeaves,
+      "/ipfs/layout",
+      "CIDv0 is dag-pb without raw leaves",
+    );
+  }
+
   const paths = m.bundle.files.map((f) => f.path);
   m.bundle.files.forEach((f, i) => {
     need(isSafeRelativePath(f.path), `/bundle/files/${i}/path`, "path is not normalized");
@@ -123,6 +139,8 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
   if (m.status !== "draft") {
     need(m.source.commit !== null, "/source/commit", "required after draft");
     need(m.source.tag !== null, "/source/tag", "required after draft");
+    need(m.source.tree !== null, "/source/tree", "required after draft");
+    need(m.ipfs.layout !== null, "/ipfs/layout", "required after draft");
     need(m.ipfs.bundleCid !== null, "/ipfs/bundleCid", "required after draft");
     need(approval.status === "approved", "/intentApproval/status", "required after draft");
   }

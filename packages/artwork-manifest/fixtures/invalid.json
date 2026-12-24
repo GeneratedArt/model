@@ -28,5 +28,7 @@
   { "name": "impossible date", "base": "frozen", "set": { "/provenance/createdAt": "2026-02-30T00:00:00.000Z" }, "path": "/provenance/createdAt" },
   { "name": "unknown property", "base": "frozen", "set": { "/surprise": 1 }, "path": "" },
   { "name": "color without a space", "base": "frozen", "set": { "/parameters/2/value/space": "cmyk" }, "path": "/parameters/2" },
-  { "name": "token ID as a number", "base": "minted", "set": { "/token/tokenId": 7 }, "path": "/token" }
+  { "name": "token ID as a number", "base": "minted", "set": { "/token/tokenId": 7 }, "path": "/token" },
+  { "name": "CID version disagrees with its settings", "base": "minted", "set": { "/ipfs/layout/cidVersion": 0 }, "path": "/ipfs/layout/cidVersion" },
+  { "name": "minted without CID settings", "base": "minted", "set": { "/ipfs/layout": null }, "path": "/ipfs/layout" }
 ]

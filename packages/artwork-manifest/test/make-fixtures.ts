@@ -54,11 +54,13 @@ function base(name: string, reproducibility: Reproducibility): ArtworkManifest {
       repository: "synthetic/example",
       repositoryId: 1,
       commit: "a".repeat(40),
+      tree: "b".repeat(40),
       tag: "v1.0.0",
     },
     bundle: {
       digest: fake("placeholder"),
       entrypoint: "index.html",
+      archiveDigest: fake("archive"),
       files: [
         file("index.html", "document", "text/html"),
         file("src/sketch.js", "code", "text/javascript"),
@@ -126,7 +128,7 @@ function base(name: string, reproducibility: Reproducibility): ArtworkManifest {
         environment: canvas,
       },
     ],
-    ipfs: { bundleCid: null, metadataCid: null },
+    ipfs: { bundleCid: null, metadataCid: null, layout: null },
     token: null,
     mint: null,
     rights: {
@@ -205,6 +207,14 @@ export function buildFixtures(): Record<string, ArtworkManifest> {
   const minted = base("minted", structuredClone(frozen.reproducibility));
   minted.status = "minted";
   minted.ipfs.bundleCid = `b${"a".repeat(58)}`;
+  minted.ipfs.layout = {
+    cidVersion: 1,
+    codec: "dag-pb",
+    hash: "sha2-256",
+    chunker: "size-262144",
+    rawLeaves: true,
+    maxLinks: 174,
+  };
   minted.seed.source = "token-hash";
   minted.token = {
     tokenId: "115792089237316195423570985008687907853269984665640564039457584007913129639935",

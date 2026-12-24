@@ -127,6 +127,10 @@ export interface ArtworkManifest {
     repositoryId: null | number;
     commit: null | GitCommit;
     tag: null | string;
+    /**
+     * Git tree object of the commit.
+     */
+    tree: null | GitCommit;
   };
   bundle: {
     digest: Sha256;
@@ -135,6 +139,10 @@ export interface ArtworkManifest {
      * @minItems 1
      */
     files: [BundleFile, ...BundleFile[]];
+    /**
+     * The release archive as downloaded. Separate from the file tree and from any CID, because repacking changes it.
+     */
+    archiveDigest: null | Sha256;
   };
   dependencies: Dependency[];
   externalInputs: ExternalInput[];
@@ -148,6 +156,7 @@ export interface ArtworkManifest {
   ipfs: {
     bundleCid: null | Cid;
     metadataCid: null | Cid;
+    layout: null | CidLayout;
   };
   token: null | Token;
   mint: null | Mint;
@@ -298,6 +307,17 @@ export interface Output {
   height: number;
   frame: null | number;
   environment: Environment;
+}
+/**
+ * Import settings. The same files give another CID under other settings.
+ */
+export interface CidLayout {
+  cidVersion: 0 | 1;
+  codec: "dag-pb" | "raw";
+  hash: "sha2-256";
+  chunker: string;
+  rawLeaves: boolean;
+  maxLinks: number;
 }
 export interface Token {
   tokenId: Uint256;

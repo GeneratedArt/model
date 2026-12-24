@@ -38,11 +38,12 @@ Each is SHA-256 over `generatedart:<domain>\n` and RFC 8785 JSON, using `@genera
 - Colors name their space and use unpremultiplied alpha. Frame width and height are CSS pixels. Output width and height are raster pixels.
 - `adapterClass` keeps software rendering separate from hardware.
 - No wallets, email addresses or legal names. The only address field is the contract's. The minter is deliberately absent, so the on-chain token hash cannot be recomputed from this record alone.
+- The archive digest, file tree digest and CID are three different things. None can stand in for another.
 - `privateProofs` holds salted commitments, never documents or their locations.
 
 ## States
 
-A `draft` may be incomplete. A `released` record needs a commit, tag, bundle CID, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
+A `draft` may be incomplete. A `released` record needs a commit, tree, tag, bundle CID with its import settings, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
 
 Corrections are new manifests that link to the old digest with `supersedes`. A correction may not change a token's identity.
 
@@ -56,7 +57,7 @@ Mapping names are permanent. `ga-first8-mulberry32/1` is the product's current r
 pnpm test packages/artwork-manifest
 ```
 
-Six valid fixtures, 29 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
+Six valid fixtures, 31 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
 
 ## Limits
 

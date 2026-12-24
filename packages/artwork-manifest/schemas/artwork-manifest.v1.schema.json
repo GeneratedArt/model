@@ -61,7 +61,7 @@
     "source": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repository", "repositoryId", "commit", "tag"],
+      "required": ["repository", "repositoryId", "commit", "tag", "tree"],
       "properties": {
         "repository": {
           "type": "string",
@@ -100,13 +100,24 @@
               "maxLength": 100
             }
           ]
+        },
+        "tree": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/GitCommit"
+            }
+          ],
+          "description": "Git tree object of the commit."
         }
       }
     },
     "bundle": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["digest", "entrypoint", "files"],
+      "required": ["digest", "entrypoint", "files", "archiveDigest"],
       "properties": {
         "digest": {
           "$ref": "#/$defs/Sha256"
@@ -120,6 +131,17 @@
             "$ref": "#/$defs/BundleFile"
           },
           "minItems": 1
+        },
+        "archiveDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ],
+          "description": "The release archive as downloaded. Separate from the file tree and from any CID, because repacking changes it."
         }
       }
     },
@@ -165,7 +187,7 @@
     "ipfs": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bundleCid", "metadataCid"],
+      "required": ["bundleCid", "metadataCid", "layout"],
       "properties": {
         "bundleCid": {
           "oneOf": [
@@ -184,6 +206,16 @@
             },
             {
               "$ref": "#/$defs/Cid"
+            }
+          ]
+        },
+        "layout": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/CidLayout"
             }
           ]
         }
@@ -1277,6 +1309,35 @@
         }
       },
       "description": "A salted commitment to a document kept elsewhere. Never the document or its location."
+    },
+    "CidLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Import settings. The same files give another CID under other settings.",
+      "required": ["cidVersion", "codec", "hash", "chunker", "rawLeaves", "maxLinks"],
+      "properties": {
+        "cidVersion": {
+          "enum": [0, 1]
+        },
+        "codec": {
+          "enum": ["dag-pb", "raw"]
+        },
+        "hash": {
+          "type": "string",
+          "const": "sha2-256"
+        },
+        "chunker": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,63}$"
+        },
+        "rawLeaves": {
+          "type": "boolean"
+        },
+        "maxLinks": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
     }
   }
 }
