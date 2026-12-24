@@ -39,6 +39,11 @@ export interface VaultEntry {
   readonly resource: ResourceRef;
   readonly secretAlias: string;
   readonly isUsable: boolean;
+  /**
+   * Whether the vault last handed over this value for the secret. The provider never shows the
+   * value it has, so this record is the only way to tell which one to go back to.
+   */
+  readonly isInUse: boolean;
   readonly keptUntil: string;
 }
 
@@ -125,7 +130,7 @@ const checkRequest = compileSchema<RotationRequest>(
 const checkEntry = compileSchema<VaultEntry>(
   closed({
     ...{ resource: RESOURCE_REF_SCHEMA, secretAlias: { type: "string", maxLength: 63 } },
-    ...{ isUsable: { type: "boolean" }, keptUntil: INSTANT },
+    ...{ isUsable: { type: "boolean" }, isInUse: { type: "boolean" }, keptUntil: INSTANT },
   }),
 );
 
@@ -268,7 +273,7 @@ export class SecretRotator {
     const { vault, channel, clock } = this.#ports;
     const { worker, secretAlias, vaultRef, previousRef } = request;
     const now = clock.now();
-    const find = async (ref: string, what: string): Promise<string[]> => {
+    const find = async (ref: string, what: "new" | "old"): Promise<string[]> => {
       const entry = await lookUp(() => vault.describe(ref), checkEntry);
       if (entry === null || !isAbout(entry, worker) || entry.secretAlias !== secretAlias) {
         return [`the vault has no ${what} value for this secret`];
@@ -276,6 +281,7 @@ export class SecretRotator {
       const isKept = -daysSince(entry.keptUntil, now) >= KEPT_DAYS;
       return [
         ...(entry.isUsable ? [] : [`the ${what} value cannot be used`]),
+        ...(what === "old" && !entry.isInUse ? ["the old value is not the one in use"] : []),
         ...(isKept ? [] : [`the ${what} value is kept for less than ${KEPT_DAYS} days`]),
       ];
     };
