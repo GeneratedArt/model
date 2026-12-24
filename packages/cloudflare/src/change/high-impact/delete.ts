@@ -38,19 +38,25 @@ const count = (value: unknown): number => {
   throw new ConnectorError("malformed_response", "a count is missing");
 };
 
+/** A text the provider must give. What it left out may be the very thing that matters. */
+const given = (value: unknown): string => {
+  if (typeof value === "string" && value !== "") return value;
+  throw new ConnectorError("malformed_response", "a name or a time is missing");
+};
+
 /** Workers and Pages projects that name one of `names`, by alias. */
 async function users(reader: Reader, target: ResourceRef, names: readonly string[]) {
   const account = accountOf(target);
   const found: string[] = [];
   for (const { id } of rows(await reader.read("workers.scripts.list", account))) {
-    const alias = reader.aliasOf("worker", target.scopeAlias, text(id));
+    const alias = reader.aliasOf("worker", target.scopeAlias, given(id));
     if (alias === target.alias && target.kind === "worker") continue;
     // Its bindings cannot be read, so it may use the target.
     if (alias === null) found.push(`worker ${FOREIGN}`);
     else {
       const worker: ResourceRef = { ...target, kind: "worker", alias };
-      const settings = await reader.read("workers.settings.get", worker);
-      if (mentions(settings, names)) found.push(`worker ${alias}`);
+      const { bindings } = row(await reader.read("workers.settings.get", worker));
+      if (mentions(rows(bindings), names)) found.push(`worker ${alias}`);
     }
   }
   for (const project of rows(await reader.read("pages.projects.list", account))) {
@@ -65,12 +71,24 @@ async function users(reader: Reader, target: ResourceRef, names: readonly string
 async function queues(reader: Reader, target: ResourceRef, isLinked: (queue: Row) => boolean) {
   const all = rows(await reader.read("queues.list", accountOf(target)));
   return all.filter(isLinked).map(({ queue_id: id }) => {
-    const alias = reader.aliasOf("queue", target.scopeAlias, text(id));
+    const alias = reader.aliasOf("queue", target.scopeAlias, given(id));
     return `queue ${alias ?? FOREIGN}`;
   });
 }
 
-const parts = (queue: Row, key: "consumers" | "producers") => rows(queue[key] ?? []);
+/** Everything on one end of a queue. A list that is missing or cut is not an empty one. */
+function parts(queue: Row, key: "consumers" | "producers"): Row[] {
+  const total = queue[`${key}_total_count`];
+  const found = queue[key] === undefined && total === 0 ? [] : rows(queue[key]);
+  if (total !== undefined && total !== found.length) {
+    throw new ConnectorError("malformed_response", `not all ${key} of a queue are listed`);
+  }
+  return found;
+}
+
+/** The name in `field`, which everything of this type must have. */
+const nameIn = (part: Row, type: string, field: string): unknown =>
+  part["type"] === type ? given(part[field]) : part[field];
 
 /** Routes, custom domains, timers and queues that lead to a Worker. */
 async function entrances(
@@ -82,7 +100,7 @@ async function entrances(
   const account = accountOf(target);
   const found: string[] = [];
   for (const { id } of rows(await reader.read("zones.list", account))) {
-    const zone = zones.find(({ alias }) => reader.aliasOf("zone", alias, text(id)) === alias);
+    const zone = zones.find(({ alias }) => reader.aliasOf("zone", alias, given(id)) === alias);
     // Its routes cannot be read, so one may lead here.
     if (zone === undefined) found.push(`zone ${FOREIGN}`);
     else {
@@ -91,15 +109,15 @@ async function entrances(
     }
   }
   const domains = rows(await reader.read("workers.domains.list", account));
-  if (domains.some(({ service }) => service === name)) found.push("worker_domain");
+  if (domains.some(({ service }) => given(service) === name)) found.push("worker_domain");
   const { schedules } = row(await reader.read("workers.schedules.get", target));
   if (rows(schedules).length > 0) found.push("schedule");
   const linked = await queues(
     reader,
     target,
     (queue) =>
-      parts(queue, "consumers").some((one) => one["script_name"] === name) ||
-      parts(queue, "producers").some((one) => one["script"] === name),
+      parts(queue, "consumers").some((one) => nameIn(one, "worker", "script_name") === name) ||
+      parts(queue, "producers").some((one) => nameIn(one, "worker", "script") === name),
   );
   return [...found, ...linked];
 }
@@ -135,8 +153,8 @@ const PRODUCTS: readonly Product[] = [
     async seen(reader, target, item) {
       const secrets = rows(await reader.read("workers.secrets.list", target));
       return {
-        changedAt: text(item["modified_on"]),
-        secrets: secrets.map(({ name }) => text(name)).toSorted(),
+        changedAt: given(item["modified_on"]),
+        secrets: secrets.map(({ name }) => given(name)).toSorted(),
       };
     },
     links: entrances,
@@ -157,7 +175,7 @@ const PRODUCTS: readonly Product[] = [
     async seen(reader, target) {
       const database = row(await reader.read("d1.databases.get", target));
       return {
-        createdAt: text(database["created_at"]),
+        createdAt: given(database["created_at"]),
         // Its count of tables is no longer accurate, as the provider says itself.
         size: count(database["file_size"]),
       };
@@ -177,13 +195,18 @@ const PRODUCTS: readonly Product[] = [
   {
     ...{ targetKind: "r2_bucket", list: "r2.buckets.list", remove: "r2.buckets.delete" },
     ...{ nameField: "name", idField: "name", needs: () => ["data", "configuration"] },
-    seen: (_reader, _target, item) => Promise.resolve({ createdAt: text(item["creation_date"]) }),
+    seen: (_reader, _target, item) => Promise.resolve({ createdAt: given(item["creation_date"]) }),
     async links(reader, target, name) {
       const access = row(await reader.read("r2.public_access.get", target));
       const linked = await queues(reader, target, (queue) =>
-        parts(queue, "producers").some((one) => one["bucket_name"] === name),
+        parts(queue, "producers").some((one) => nameIn(one, "r2_bucket", "bucket_name") === name),
       );
-      return [...(access["enabled"] === false ? [] : ["public access"]), ...linked];
+      const domains = rows(await reader.read("r2.custom_domains.list", target));
+      return [
+        ...(access["enabled"] === false ? [] : ["public access"]),
+        ...domains.filter(({ enabled }) => enabled !== false).map(() => "custom domain"),
+        ...linked,
+      ];
     },
     limits: [
       "the provider refuses while the bucket holds an object; nothing here empties one",
@@ -196,7 +219,7 @@ const PRODUCTS: readonly Product[] = [
     ...{ nameField: "queue_name", idField: "queue_id" },
     async seen(reader, target, item) {
       const metrics = row(await reader.read("queues.metrics.get", target));
-      return { changedAt: text(item["modified_on"]), backlog: count(metrics["backlog_count"]) };
+      return { changedAt: given(item["modified_on"]), backlog: count(metrics["backlog_count"]) };
     },
     async links(reader, target, name) {
       const own = await queues(
@@ -253,14 +276,25 @@ export function deletionKinds(ports: DeletionPorts): readonly ChangeKind[] {
         (one) => reader.aliasOf(targetKind, target.scopeAlias, text(one[idField])) === target.alias,
       );
       if (item === undefined) return { state: null };
-      const name = text(item[nameField]);
-      const names = [...new Set([name, text(item[idField])])];
+      const name = given(item[nameField]);
+      const names = [...new Set([name, given(item[idField])])];
       const usedBy = [
         ...(await users(reader, target, names)),
         ...(await product.links(reader, target, name, zones)),
       ];
       const seen = await product.seen(reader, target, item);
       return { state: { name, ...seen, usedBy: usedBy.toSorted() } };
+    };
+    /** What is missing now. Records can be withdrawn after the plan was made. */
+    const missing = async (target: ResourceRef, spec: JsonObject, before: State) => {
+      const state = requireState(before);
+      const refs = spec as unknown as { retirementRef: string; backupRef: string };
+      return [
+        ...(inUse(state) > 0 ? [`${inUse(state)} other things may still use it`] : []),
+        ...(await missingEvidence(target, refs, product.needs(state), stateDigest(before), {
+          ...{ store, rules, now: now() },
+        })),
+      ];
     };
     return {
       ...{ kind: `${KIND_NAMES[targetKind] ?? targetKind}.delete`, targetKind, baseline: "whole" },
@@ -273,14 +307,7 @@ export function deletionKinds(ports: DeletionPorts): readonly ChangeKind[] {
         if (spec["confirm"] !== confirmation(target)) {
           throw new ConnectorError("invalid_request", "the confirmation does not name the target");
         }
-        const state = requireState(before);
-        const refs = spec as unknown as { retirementRef: string; backupRef: string };
-        const problems = [
-          ...(inUse(state) > 0 ? [`${inUse(state)} other things may still use it`] : []),
-          ...(await missingEvidence(target, refs, product.needs(state), stateDigest(before), {
-            ...{ store, rules, now: now() },
-          })),
-        ];
+        const problems = await missing(target, spec, before);
         if (problems.length > 0) throw ineligible(problems);
         return {
           steps: [
@@ -297,6 +324,10 @@ export function deletionKinds(ports: DeletionPorts): readonly ChangeKind[] {
           ]),
           recoveryLimits: product.limits,
         };
+      },
+      async recheck({ target, spec, state }) {
+        const problems = await missing(target, spec, state);
+        if (problems.length > 0) throw ineligible(problems);
       },
     };
   });
