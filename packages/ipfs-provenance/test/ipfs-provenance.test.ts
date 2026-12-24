@@ -849,8 +849,12 @@ test("checking many tokens reads their directory once", () => {
 
 test("what may be text is reported as unread, not as a missing file", () => {
   const codes = (js: string, type = "module"): string[] => {
-    const page = `<script type="${type}">${js}</script>`;
-    const made = importDirectory(new Map([["index.html", utf8(page)]]), PARAMETERS);
+    const page = utf8(`<script type="${type}">${js}</script>`);
+    const files = new Map([
+      ["index.html", page],
+      ["a.js", utf8("")],
+    ]);
+    const made = importDirectory(files, PARAMETERS);
     const roots = { bundleCid: made.root, metadataCid: null, renderer: RENDERER, tokens: [] };
     return checkLayout(new VerifiedReader(from(made.blocks)), roots)
       .map((f) => f.code)
@@ -871,9 +875,11 @@ test("what may be text is reported as unread, not as a missing file", () => {
   assert.deepEqual(codes("new SharedWorker('gone')", ""), ["dependency_unresolved"]);
   assert.deepEqual(codes(`f("new Worker('gone')", 'importScripts("gone")')`, ""), []);
   // The file name is not all there, or is written in a way that is not read.
-  assert.deepEqual(codes("import('./index.html' + b)"), ["scan_incomplete"]);
-  assert.deepEqual(codes(`import /*${" ".repeat(3000)}*/ './index.html'`), ["scan_incomplete"]);
-  assert.deepEqual(codes("new SharedWorker(`gone`)", ""), ["scan_incomplete"]);
+  assert.deepEqual(codes("import('./a.js')"), []);
+  assert.deepEqual(codes("import('./a.js' + b)"), ["scan_incomplete"]);
+  const long = `/*${" ".repeat(3000)}*/`;
+  assert.deepEqual(codes(`import ${long} './a.js'`), []);
+  assert.deepEqual(codes(`a = b / c; import ${long} './a.js'`), ["scan_incomplete"]);
 });
 
 test("scanning imports passes over each stretch of code once", () => {
