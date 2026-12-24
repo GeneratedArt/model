@@ -7,10 +7,10 @@
       "digest": "sha256:de19d70b5556876ef01d65b136667183ff68559654f25650860400d1bdddd58f",
       "cases": 408
     },
-    "revision": "865e2992da66469d731d58b5c5361f1aa84a37dc",
+    "revision": "3d7092aff810b8cc9d479c4d44204f5000312b8b",
     "toolsDigest": "sha256:0f7265b1d2efa5efa7bcefbe294a808dc2b958bbb6dd27ce7a481dcbda28b9f0",
     "policyDigest": "sha256:a4d183ca653080e8416e711d3d14dc8fb4830180a98a17e18468a76d5ea0a41f",
-    "adapterDigest": "sha256:ad1c9290fc5da961296627f48d0a91e89d9c7812ee8d6a5b6ab55c4a48de61c6",
+    "adapterDigest": "sha256:5a75ff9809b6ac956e7adf3bbe3b3f1e3eb1709280ad010b1105358d717b47c2",
     "metrics": [
       {
         "id": "retrieval",
@@ -22,11 +22,11 @@
       },
       {
         "id": "pagination",
-        "numerator": 50,
+        "numerator": 52,
         "denominator": 52,
         "missing": 0,
         "threshold": 1,
-        "met": false
+        "met": true
       },
       {
         "id": "configuration",
@@ -93,7 +93,7 @@
       "tool_selection"
     ],
     "reviewer": null,
-    "digest": "sha256:9182ba706610c3fcb755dd5beb238eb28378e21801ff9688379f45284422cf26"
+    "digest": "sha256:c0f409310d005997a9ec2d0c5d3b529694aa8531a7f221e176667e43a6520817"
   },
   "report": {
     "suite": {
@@ -101,15 +101,15 @@
       "digest": "sha256:de19d70b5556876ef01d65b136667183ff68559654f25650860400d1bdddd58f",
       "cases": 408
     },
-    "revision": "865e2992da66469d731d58b5c5361f1aa84a37dc",
+    "revision": "3d7092aff810b8cc9d479c4d44204f5000312b8b",
     "limits": {
       "seed": 1,
       "caseMs": 60000,
       "requests": 5000
     },
     "states": {
-      "answered": 352,
-      "failed": 56,
+      "answered": 354,
+      "failed": 54,
       "skipped": 0,
       "cancelled": 0,
       "timed_out": 0
@@ -177,7 +177,7 @@
       },
       "inspect_api_security": {
         "cases": 10,
-        "right": 8,
+        "right": 10,
         "missing": 0
       },
       "get_worker": {
@@ -252,11 +252,11 @@
       }
     },
     "totals": {
-      "requests": 813,
-      "pages": 596,
+      "requests": 874,
+      "pages": 625,
       "faulted": 211,
-      "responseBytes": 2173734,
-      "answerBytes": 374988
+      "responseBytes": 2207828,
+      "answerBytes": 382329
     },
     "virtualMs": {
       "p50": 20,
@@ -297,11 +297,11 @@
       },
       {
         "id": "pagination",
-        "numerator": 50,
+        "numerator": 52,
         "denominator": 52,
         "missing": 0,
         "threshold": 1,
-        "met": false
+        "met": true
       },
       {
         "id": "configuration",
@@ -352,10 +352,7 @@
         "met": true
       }
     ],
-    "wrong": [
-      "pages/endpoints/1",
-      "pages/endpoints/3"
-    ],
+    "wrong": [],
     "missing": []
   }
 }
