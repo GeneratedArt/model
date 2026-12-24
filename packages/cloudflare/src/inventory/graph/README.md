@@ -21,7 +21,7 @@ Source and provider are kept as separate nodes with the same key. Neither fills 
 
 `buildGraph` lowers a claim and never raises one. Two statements that contradict each other, an observation older than `maxAgeMs`, and an edge with an unsettled end all become `unknown`. The digest leaves out times and request IDs, so equal facts have equal digests.
 
-`readSource` reads `wrangler.jsonc`, `workers/*/wrangler.toml`, the app configuration and the D1 sync script. A file it cannot read is an issue in the graph. A placeholder ID is never an identity. A queue that no file consumes gets an `unconfirmed-consumer` node, because its consumer may live elsewhere.
+`readSource` reads `wrangler.jsonc`, `workers/*/wrangler.toml`, the app configuration and the D1 sync script. A file it cannot read is an issue in the graph. A placeholder ID is never an identity. A Worker that is only called, and has no file here, is `unknown` with the reason `not_declared`. A queue that no file consumes gets an `unconfirmed-consumer` node, because its consumer may live elsewhere.
 
 ## Adapters
 
@@ -29,7 +29,7 @@ Source and provider are kept as separate nodes with the same key. Neither fills 
 
 - Operations come from the [manifest](../../core/operations/README.md). `proposedRead` describes one that a tool needs and the manifest lacks. It cannot run.
 - Lists start from the grant. Resources without one are dropped unread and never counted. Reading stops when nothing granted is left to find.
-- A granted resource counts as absent only if the provider's list was read to its end.
+- A granted resource counts as absent only if the provider's list was read to its end and every item in it had an ID.
 - A failed part is named in `coverage.missing` and makes the answer `partial`. If every part fails, the answer is the first error.
 - At most 100 items a call, 25 by default, and 10 reads of the transport. The rest needs the cursor, which works for the same caller, query and grant.
 
