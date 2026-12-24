@@ -31,6 +31,8 @@ Every fixture is synthetic and is built in `test/helpers.ts`.
 
 `toReceipt()` turns the stored results of one job into a shared contract `Receipt`. It never copies the CI conclusion, and the caller must say whether the evidence is synthetic.
 
+Its `actor` is the runner and not the author of the patch. It proves nothing about who wrote the change, so a consumer that separates author from approver (#13) needs the author from another record.
+
 ## Limits
 
 - No product workflow emits the manifest this package requires. Until one does, real product artifacts are quarantined. Adding it is a change to `GeneratedArt/website`, which is out of scope here.
