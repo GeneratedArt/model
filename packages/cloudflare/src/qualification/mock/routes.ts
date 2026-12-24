@@ -760,7 +760,7 @@ const storage: readonly Route[] = [
         ),
       );
     },
-    pages(100, 10_000),
+    pages(100, 10_000, null, 10),
     { name: WORD },
   ),
   read("d1.databases.get", `${D1}/{database}`, "d1:read", (call) =>

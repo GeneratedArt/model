@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "evidenceClass": "synthetic",
-  "digests": { "seed": "sha256:c41d88cef8801f2fcab3d893ce8a0d83bf52a990fcfa64484da1961f68f89940", "routes": "sha256:3b963346bedd8ec7d0a3dbd07442f4a1d9dc0b24f88c0d209f99deba176fd55e", "expected": "sha256:63174c894b90de2cea69d09237ee609e65d8a505b6b9ff2d561bdecc9b85c879" },
+  "digests": { "seed": "sha256:c41d88cef8801f2fcab3d893ce8a0d83bf52a990fcfa64484da1961f68f89940", "routes": "sha256:a54f43b1580e66731fb673f9ee5cfaeca50772133103d2f91c7bf7754c872a15", "expected": "sha256:63174c894b90de2cea69d09237ee609e65d8a505b6b9ff2d561bdecc9b85c879" },
   "checkedOn": "2026-12-24",
   "sources": [
     { "fact": "1,200 requests in five minutes, then 429 with Retry-After in seconds", "document": "https://developers.cloudflare.com/fundamentals/api/reference/limits/" },

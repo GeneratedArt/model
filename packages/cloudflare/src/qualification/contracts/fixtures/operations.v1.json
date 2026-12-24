@@ -1,0 +1,371 @@
+{
+ "schemaVersion": 1,
+ "source": "npm package cloudflare 7.5.0, sha512-7r26p4k+FFZn766K/ItIV/XLZ40AUHcsgdMGfUeNvP81sVbIH69CNQE3q6Nwpt/+GBDomWANaYy0ctjnu+eKRg==",
+ "note": "Paging is how the provider's own client reads each list. Null means the client does not have the endpoint. Risk was judged by hand from the purpose of each endpoint, not copied from the connector.",
+ "operations": {
+  "DELETE /accounts/{}/d1/database/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /accounts/{}/queues/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /accounts/{}/r2/buckets/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /accounts/{}/storage/kv/namespaces/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /accounts/{}/workers/domains/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /accounts/{}/workers/scripts/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /zones/{}/dns_records/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "DELETE /zones/{}/workers/routes/{}": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "GET /accounts": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/access/apps": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/access/apps/{}/policies": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/access/apps/{}/policies/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/ai-gateway/gateways": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/billing/usage": {
+   "risk": "READ",
+   "sdkPaging": null
+  },
+  "GET /accounts/{}/builds/builds/{}/logs": {
+   "risk": "READ",
+   "sdkPaging": null
+  },
+  "GET /accounts/{}/builds/workers/{}/builds": {
+   "risk": "READ",
+   "sdkPaging": null
+  },
+  "GET /accounts/{}/containers/applications": {
+   "risk": "READ",
+   "sdkPaging": "cursor"
+  },
+  "GET /accounts/{}/d1/database": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/d1/database/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/d1/database/{}/time_travel/bookmark": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/gateway/rules": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/logs/audit": {
+   "risk": "READ",
+   "sdkPaging": "cursor"
+  },
+  "GET /accounts/{}/pages/projects": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/pages/projects/{}/deployments": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/queues": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/queues/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/queues/{}/consumers": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/queues/{}/metrics": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/r2/buckets": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/r2/buckets/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/r2/buckets/{}/domains/managed": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/r2/buckets/{}/lifecycle": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/rulesets": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/rulesets/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/storage/kv/namespaces": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/storage/kv/namespaces/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/subscriptions": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/tokens/permission_groups": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/tokens/verify": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/tokens/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/vectorize/v2/indexes": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/domains": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/durable_objects/namespaces": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/workers/scripts": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/scripts/{}/deployments": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/workers/scripts/{}/schedules": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/scripts/{}/script-settings": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/scripts/{}/secrets": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/scripts/{}/settings": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workers/scripts/{}/versions": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /accounts/{}/workers/scripts/{}/versions/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /accounts/{}/workflows": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /user/tokens/verify": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /zones/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones/{}/api_gateway/configuration": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones/{}/api_gateway/operations": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /zones/{}/dns_records": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /zones/{}/dns_records/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones/{}/healthchecks": {
+   "risk": "READ",
+   "sdkPaging": "page"
+  },
+  "GET /zones/{}/rulesets": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones/{}/rulesets/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones/{}/settings/{}": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "GET /zones/{}/workers/routes": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "PATCH /accounts/{}/d1/database/{}": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "PATCH /accounts/{}/queues/{}": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "PATCH /accounts/{}/workers/scripts/{}/settings": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "PATCH /zones/{}/dns_records/{}": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PATCH /zones/{}/settings/{}": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/d1/database": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/d1/database/{}/query": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/d1/database/{}/time_travel/restore": {
+   "risk": "DESTRUCTIVE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/queues": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/queues/{}/consumers": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/r2/buckets": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/storage/kv/namespaces": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/workers/observability/telemetry/query": {
+   "risk": "READ",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/workers/scripts/{}/deployments": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /accounts/{}/workers/scripts/{}/versions": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "POST /zones/{}/dns_records": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "POST /zones/{}/workers/routes": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/access/apps/{}/policies/{}": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/queues/{}/consumers/{}": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/r2/buckets/{}/domains/managed": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/r2/buckets/{}/lifecycle": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/storage/kv/namespaces/{}": {
+   "risk": "DEV_WRITE",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/workers/domains": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /accounts/{}/workers/scripts/{}/secrets": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /zones/{}/api_gateway/configuration": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /zones/{}/rulesets/{}": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  },
+  "PUT /zones/{}/workers/routes/{}": {
+   "risk": "HIGH",
+   "sdkPaging": "none"
+  }
+ }
+}
