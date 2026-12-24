@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Claim,
@@ -9,7 +9,7 @@ import {
   type Sha256,
   sha256,
 } from "@generatedart/contracts";
-import { DigestStore, writeAtomic } from "@generatedart/evidence-store";
+import { DigestStore, openDataDir, writeAtomic } from "@generatedart/evidence-store";
 import {
   type Authenticator,
   type Backup,
@@ -40,10 +40,23 @@ export interface Restored {
   readonly withheld: number;
   readonly revoked: number;
   /**
+   * Artifacts the backup says were withdrawn after its checkpoint. Only the backup says so,
+   * so compare them with the withdrawal list.
+   */
+  readonly withdrawnSince: readonly Sha256[];
+  /**
    * Reasons the active claims may include something that is no longer approved. Do not use
    * the store for decisions until this is empty.
    */
   readonly unknown: readonly ("freshness" | "later_revocations")[];
+}
+
+/** Anything that could activate a claim does not belong on a revocation list. */
+function onlyRevocations(decisions: readonly Decision[]): Decision[] {
+  if (decisions.some((d) => d.kind !== "revocation" || d.verdict !== "revoke")) {
+    throw new SyncError("not_a_revocation", "the revocation list has another kind of decision");
+  }
+  return [...new Map(decisions.map((d) => [d.digest, d])).values()];
 }
 
 /**
@@ -54,14 +67,16 @@ export interface Restored {
 export function restore(backup: Backup, target: string, options: RestoreOptions): Restored {
   const log = join(target, "records.jsonl");
   if (existsSync(log)) throw new SyncError("target_not_empty", "target already has records");
+  const revocations = onlyRevocations(options.revocations?.decisions ?? []);
   const latest = backup.latest();
   if (latest === null) throw new SyncError("no_checkpoint", "backup has no checkpoint");
   const { checkpoint, head } = openCheckpoint(latest, options.authenticator);
   requireFresh(head, options.trusted);
 
-  mkdirSync(target, { recursive: true, mode: 0o700 });
+  openDataDir(target);
   const objects = new DigestStore(join(target, "objects"));
-  const withdrawn = options.revocations?.withdrawn ?? new Set();
+  const withdrawn = new Set([...(options.revocations?.withdrawn ?? []), ...checkpoint.withdrawn]);
+  const withdrawnSince: Sha256[] = [];
   const damaged: Sha256[] = [];
   const read = (digest: Sha256): Uint8Array => {
     const bytes = backup.read(digest);
@@ -71,6 +86,12 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   };
   const artifacts = checkpoint.artifacts.filter((digest) => !withdrawn.has(digest));
   for (const digest of artifacts) {
+    if (backup.isWithdrawn(digest)) {
+      // A withdrawal that was interrupted before the next checkpoint must not cost the backup.
+      withdrawnSince.push(digest);
+      objects.delete(digest);
+      continue;
+    }
     const bytes = objects.verify(digest) ? null : read(digest);
     if (bytes !== null && !damaged.includes(digest)) objects.put(bytes);
   }
@@ -83,12 +104,13 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
 
   const records = parseJsonl(Buffer.concat(lines));
   const known = new Set(records.map((record) => record.digest));
-  const added = (options.revocations?.decisions ?? []).filter((d) => !known.has(d.digest));
+  const added = revocations.filter((d) => !known.has(d.digest));
   writeAtomic(log, serializeJsonl([...records, ...added]));
   return {
     head,
     records: records.length + added.length,
-    artifacts: artifacts.length,
+    artifacts: artifacts.length - withdrawnSince.length,
+    withdrawnSince,
     withheld: checkpoint.withheld,
     revoked: added.length,
     unknown: [
@@ -104,24 +126,26 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
  */
 export function activeClaims(records: readonly EvidenceRecord[], now: string): Claim[] {
   const current = new Map<string, EvidenceRecord>();
-  const verdicts = new Map<Sha256, Decision>();
+  const verdicts = new Map<string, Decision>();
   const revoked = new Set<Sha256>();
   for (const record of records) {
     current.set(`${record.project}/${record.id}`, record);
     if (record.schema !== "Decision" || record.verdict === "abstain") continue;
     const { digest } = record.target;
+    const key = `${record.project}/${digest}`;
     if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(digest);
-    const before = verdicts.get(digest);
+    if (record.verdict === "approve" && record.createdAt > now) continue;
+    const before = verdicts.get(key);
     const wins =
       before === undefined ||
       record.createdAt > before.createdAt ||
       (record.createdAt === before.createdAt && record.verdict !== "approve");
-    if (wins) verdicts.set(digest, record);
+    if (wins) verdicts.set(key, record);
   }
   const live = (expiresAt: string | null) => expiresAt === null || expiresAt > now;
   return [...current.values()].filter((record): record is Claim => {
     if (record.schema !== "Claim" || record.status !== "approved") return false;
-    const decision = verdicts.get(record.digest);
+    const decision = verdicts.get(`${record.project}/${record.digest}`);
     return (
       live(record.expiresAt) &&
       !revoked.has(record.digest) &&

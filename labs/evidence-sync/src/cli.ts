@@ -87,11 +87,11 @@ try {
   };
   push(source, remote);
   consume(remote);
-  const head = publish(source, remote, authenticator, null);
+  const head = publish(source, remote, authenticator, { trusted: null });
   const firstBackup = step();
   push(source, remote);
   consume(remote);
-  publish(source, remote, authenticator, head);
+  publish(source, remote, authenticator, { trusted: head });
   const unchangedBackup = step();
   const options = {
     authenticator,
@@ -99,7 +99,7 @@ try {
     revocations: { decisions: [], withdrawn: new Set<string>() },
   };
   const restored = restore(remoteBackup(remote), join(dir, "restored"), options);
-  copyToFolder(source, join(dir, "folder"), authenticator, null, NOW);
+  copyToFolder(source, join(dir, "folder"), authenticator, { trusted: null }, NOW);
   console.log(
     JSON.stringify(
       {

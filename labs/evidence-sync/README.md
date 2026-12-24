@@ -12,10 +12,10 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 
 ## How it works
 
-1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID and the target of any withheld decision. Otherwise an old version could look current, or a revoked claim approved. Artifacts go only if a sent record names them and no withheld record does.
+1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, and every record that refers to one that stays. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does.
 2. `push` writes bytes, then a metadata row, then a message. Any interruption leaves something the next run recognises.
 3. `consume` checks the bytes against their digest and admits each blob at most once. A message it cannot satisfy becomes a dead letter.
-4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key.
+4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must trust exactly the last checkpoint or have every record in it, so nobody can undo a revocation they never saw.
 5. `restore` checks the proof and every byte, reapplies revocations and writes the record log last.
 
 `copyToFolder` and `folderBackup` do the same with a plain folder and no remote. `restore` cannot tell them apart.
@@ -33,6 +33,10 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 | Credential expired or read-only                     | Stops, then continues with a valid one                                        |
 | Two writers                                         | One checkpoint. The other writer gets `checkpoint_conflict`                   |
 | Forged, edited or unknown checkpoint                | Refused                                                                       |
+| Writer without the latest records                   | `checkpoint_conflict`, even if it writes later                                |
+| Checkpoint damaged, lost or rolled back             | Refused until `rebuild` declares the local store right                        |
+| Artifact lost from the local store                  | `missing_locally`, instead of dropping it from the backup                     |
+| Withdrawal cut short before the next checkpoint     | Still restores, and lists the artifact under `withdrawnSince`                 |
 | Restore interrupted                                 | No record log. Running it again continues                                     |
 | Artifact withdrawn during a push                    | Never admitted again. The next push with the withdrawal list removes any copy |
 
@@ -48,7 +52,11 @@ Two things prevent it, and both must be kept outside the backup: the head return
 - An unacknowledged message is redelivered at once. Real queues add delay and batching.
 - The proof uses a shared-key HMAC. Key storage and rotation are not designed.
 - Bytes are not encrypted before upload. Whoever runs the remote could read them.
-- An artifact that a record names but the local store lacks is not reported.
+- An artifact that a record names but the local store never had is not reported.
+- A sent record can still name the digest of a withheld artifact.
+- Restricting a record later keeps it out of the next checkpoint. Copies already sent stay where they are.
+- `rebuild` skips the checks that protect against a stale writer. Use it only on the machine that holds the full store.
+- A folder rebuilt from an unreadable checkpoint no longer knows earlier withdrawals. Pass the full list.
 - Withdrawal deletes the live object only. Provider backups and database history are not modelled.
 
 ## Rollback

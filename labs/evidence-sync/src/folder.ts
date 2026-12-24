@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isPlainObject } from "@generatedart/contracts";
-import { DigestStore, StoreError, writeAtomic } from "@generatedart/evidence-store";
+import { DigestStore, openDataDir, StoreError, writeAtomic } from "@generatedart/evidence-store";
 import {
   type Authenticator,
   type Backup,
   type Head,
   nextCheckpoint,
+  openCheckpoint,
   plan,
+  type PublishOptions,
   type Source,
   SyncError,
 } from "./checkpoint.ts";
@@ -20,12 +22,12 @@ export function copyToFolder(
   source: Source,
   dir: string,
   authenticator: Authenticator,
-  trusted: Head | null,
+  options: PublishOptions,
   now: string,
 ): Head {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  openDataDir(dir);
   const planned = plan(source);
-  const next = nextCheckpoint(planned, folderBackup(dir).latest(), trusted, now, authenticator);
+  const next = nextCheckpoint(planned, folderBackup(dir), options, now, authenticator);
   const objects = new DigestStore(join(dir, "objects"));
   for (const blob of planned.blobs) {
     if (objects.put(blob.bytes()) !== blob.digest) {
@@ -37,7 +39,8 @@ export function copyToFolder(
     const file = JSON.stringify({ checkpoint, proof: next.stored.proof });
     writeAtomic(join(dir, "checkpoint.json"), file);
   }
-  for (const digest of source.withdrawn) objects.delete(digest);
+  const { checkpoint } = openCheckpoint(next.stored, authenticator);
+  for (const digest of checkpoint.withdrawn) objects.delete(digest);
   return next.head;
 }
 
@@ -46,13 +49,23 @@ export function folderBackup(dir: string): Backup {
   return {
     latest: () => {
       if (!existsSync(path)) return null;
-      const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+      let value: unknown;
+      try {
+        value = JSON.parse(readFileSync(path, "utf8"));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new SyncError("damaged", "checkpoint file is not readable");
+      }
       const { checkpoint, proof } = isPlainObject(value) ? value : {};
       if (typeof checkpoint !== "string" || typeof proof !== "string") {
         throw new SyncError("unsupported_checkpoint", "unknown file shape");
       }
       return { bytes: Buffer.from(checkpoint), proof };
     },
+    // The file holds only the newest one. A rebuild numbers past the trusted head.
+    lastSeq: () => 0,
+    // The checkpoint is written before anything is deleted, so it always says so itself.
+    isWithdrawn: () => false,
     read: (digest) => {
       try {
         return new DigestStore(join(dir, "objects")).get(digest);

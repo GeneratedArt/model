@@ -41,7 +41,7 @@ At the 2027 rate, 100 GB costs about $1.67 a month in storage and 1,000 GB about
 
 - **Volume.** Nobody has measured how much evidence there is, so the monthly cost is unknown.
 - **Plan.** Whether the account is on Workers Paid was not checked.
-- **Index rows.** D1 also bills index rows, which the simulation does not count.
+- **Rows.** D1 also bills index rows and rows read, which the simulation does not count.
 - **Access.** Both product Workers that were read bind the same `generatedart-assets` bucket and `generatedart` database (website `363e142`, `workers/api/wrangler.toml`, `workers/capture/wrangler.toml`). Evidence must not go there. A separate bucket, database and credential do not exist.
 - **Reading by the provider.** Encryption before upload, and who holds the key, are not designed.
 - **Deletion.** Whether deleting an object or row also removes it from provider history was not established. Consent withdrawal depends on it.

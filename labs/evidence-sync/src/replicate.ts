@@ -6,6 +6,7 @@ import {
   type Head,
   nextCheckpoint,
   plan,
+  type PublishOptions,
   type Source,
   SyncError,
 } from "./checkpoint.ts";
@@ -38,6 +39,8 @@ export function push(source: Source, remote: SimulatedRemote, { verify = false }
     remote.query("SELECT digest, state FROM blobs").map((row) => [row["digest"], row["state"]]),
   );
   const pushBlob = ({ digest, kind, bytes }: Blob) => {
+    // Sent by a caller whose withdrawal list is out of date. `publish` reports it.
+    if (state.get(digest) === "withdrawn") return;
     const admitted = state.get(digest) === "admitted";
     if (admitted && !verify) return;
     const content = bytes();
@@ -114,6 +117,11 @@ export function remoteBackup(remote: SimulatedRemote): Backup {
       if (bytes === null) throw new SyncError("damaged", "checkpoint body is missing");
       return { bytes, proof: row["proof"] as string };
     },
+    lastSeq: () =>
+      Number(remote.query("SELECT coalesce(max(seq), 0) AS seq FROM checkpoints")[0]?.["seq"]),
+    isWithdrawn: (digest) =>
+      remote.query("SELECT 1 FROM blobs WHERE digest = ? AND state = 'withdrawn'", digest).length >
+      0,
     read: (digest) => remote.get(blobKey(digest)),
   };
 }
@@ -126,7 +134,7 @@ export function publish(
   source: Source,
   remote: SimulatedRemote,
   authenticator: Authenticator,
-  trusted: Head | null,
+  options: PublishOptions,
 ): Head {
   const planned = plan(source);
   const admitted = new Set(
@@ -136,8 +144,7 @@ export function publish(
   if (waiting.length > 0) {
     throw new SyncError("not_admitted", `${waiting.length} blobs are not admitted`, waiting);
   }
-  const last = remoteBackup(remote).latest();
-  const next = nextCheckpoint(planned, last, trusted, remote.now(), authenticator);
+  const next = nextCheckpoint(planned, remoteBackup(remote), options, remote.now(), authenticator);
   if (!next.isNew) return next.head;
   const { seq, digest } = next.head;
   store(remote, checkpointKey(digest), digest, next.stored.bytes);

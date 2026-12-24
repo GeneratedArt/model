@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -136,7 +136,7 @@ function setup() {
 function sync(from: Source, remote: SimulatedRemote, trusted: Head | null = null): Head {
   push(from, remote);
   consume(remote);
-  return publish(from, remote, authenticator, trusted);
+  return publish(from, remote, authenticator, { trusted });
 }
 const none: Revocations = { decisions: [], withdrawn: new Set() };
 const options = (overrides: Partial<RestoreOptions> = {}): RestoreOptions => ({
@@ -215,7 +215,10 @@ describe("replication", () => {
     assert.equal(remote.tamper.objects.size, 1);
     assert.equal(count(remote, "blobs"), 0);
     control.fault = () => undefined;
-    assert.throws(() => publish(from, remote, authenticator, null), failsWith("not_admitted"));
+    assert.throws(
+      () => publish(from, remote, authenticator, { trusted: null }),
+      failsWith("not_admitted"),
+    );
     sync(from, remote);
     assert.equal(count(remote, "admissions"), records.length + 2);
   });
@@ -239,7 +242,10 @@ describe("replication", () => {
     push(from, remote);
     remote.tamper.loseQueue();
     consume(remote);
-    assert.throws(() => publish(from, remote, authenticator, null), failsWith("not_admitted"));
+    assert.throws(
+      () => publish(from, remote, authenticator, { trusted: null }),
+      failsWith("not_admitted"),
+    );
     sync(from, remote);
   });
 
@@ -252,7 +258,10 @@ describe("replication", () => {
     consume(remote);
     assert.equal(remote.deadLetters.length, 1);
     assert.equal(count(remote, "admissions"), records.length + 1);
-    assert.throws(() => publish(from, remote, authenticator, null), failsWith("not_admitted"));
+    assert.throws(
+      () => publish(from, remote, authenticator, { trusted: null }),
+      failsWith("not_admitted"),
+    );
     sync(from, remote);
     assert.equal(count(remote, "admissions"), records.length + 2);
   });
@@ -306,13 +315,141 @@ describe("replication", () => {
     control.fault = (operation, when) => {
       if (raced || operation !== "db.batch" || when !== "before") return;
       raced = true;
-      publish(extra, remote, authenticator, null);
+      publish(extra, remote, authenticator, { trusted: null });
     };
     assert.throws(
-      () => publish(from, remote, authenticator, null),
+      () => publish(from, remote, authenticator, { trusted: null }),
       failsWith("checkpoint_conflict"),
     );
     assert.equal(count(remote, "checkpoints"), 1);
+  });
+});
+
+describe("a writer with other records", () => {
+  const revocation = decide(later, "revoke", { createdAt: day(3) });
+  const knowing = () => source({ records: [...records, revocation] });
+
+  it("cannot undo a revocation it never saw", () => {
+    const { remote } = setup();
+    const first = sync(source(), remote);
+    sync(knowing(), remote, first);
+    const stale = source({ records: [...records, claim("extra")] });
+    for (const trusted of [first, null]) {
+      assert.throws(() => sync(stale, remote, trusted), failsWith("checkpoint_conflict"));
+    }
+    const folder = fresh();
+    const head = copyToFolder(source(), folder, authenticator, { trusted: null }, NOW);
+    copyToFolder(knowing(), folder, authenticator, { trusted: head }, NOW);
+    assert.throws(
+      () => copyToFolder(stale, folder, authenticator, { trusted: head }, NOW),
+      failsWith("checkpoint_conflict"),
+    );
+  });
+
+  it("may continue from a checkpoint whose head it lost, if it has all its records", () => {
+    const { remote } = setup();
+    const first = sync(source(), remote);
+    sync(knowing(), remote, first);
+    const more = source({ records: [...records, revocation, claim("extra")] });
+    assert.equal(sync(more, remote, first).seq, 3);
+  });
+
+  it("may restrict a record later if it trusts exactly the last checkpoint", () => {
+    const { remote } = setup();
+    const head = sync(source(), remote);
+    const restricted = source({
+      records: [
+        ...records,
+        claim("kept", { classification: "private", statement: "Now private." }),
+      ],
+    });
+    assert.throws(() => sync(restricted, remote), failsWith("checkpoint_conflict"));
+    assert.equal(sync(restricted, remote, head).seq, 2);
+  });
+});
+
+describe("repair", () => {
+  const rebuild = (remote: SimulatedRemote, trusted: Head | null) => {
+    push(source(), remote, { verify: true });
+    consume(remote);
+    return publish(source(), remote, authenticator, { trusted, rebuild: true });
+  };
+
+  it("replaces a checkpoint that is damaged, missing or rolled back, only when asked", () => {
+    const damage: ((remote: SimulatedRemote, key: string) => void)[] = [
+      (remote, key) => remote.tamper.objects.set(key, Buffer.from("damaged")),
+      (remote, key) => remote.tamper.objects.delete(key),
+      (remote) => {
+        remote.tamper.execute("DELETE FROM checkpoints");
+      },
+    ];
+    for (const [i, harm] of damage.entries()) {
+      const { remote } = setup();
+      const head = sync(source(), remote);
+      harm(remote, `checkpoints/${head.digest.slice(7)}`);
+      assert.throws(() => sync(source(), remote, head), SyncError, String(i));
+      const next = rebuild(remote, head);
+      assert.equal(next.seq, 2);
+      restore(remoteBackup(remote), fresh(), options({ trusted: next }));
+      // Without the head, the number still passes whatever the backup used.
+      const { remote: other } = setup();
+      const lost = sync(source(), other);
+      other.tamper.objects.delete(`checkpoints/${lost.digest.slice(7)}`);
+      assert.equal(rebuild(other, null).seq, 2);
+    }
+  });
+
+  it("reports and rebuilds an unreadable folder checkpoint", () => {
+    const folder = fresh();
+    const head = copyToFolder(source(), folder, authenticator, { trusted: null }, NOW);
+    const path = join(folder, "checkpoint.json");
+    writeFileSync(path, readFileSync(path, "utf8").slice(0, 50));
+    const copy = (rebuild: boolean) =>
+      copyToFolder(source(), folder, authenticator, { trusted: head, rebuild }, NOW);
+    assert.throws(() => copy(false), failsWith("damaged"));
+    const next = copy(true);
+    assert.equal(next.seq, 2);
+    restore(folderBackup(folder), fresh(), options({ trusted: next }));
+  });
+
+  it("accepts a repair that someone else finished first", () => {
+    const { control, remote } = setup();
+    sync(source(), remote);
+    const [key, bytes] = [...remote.tamper.objects][0]!;
+    remote.tamper.objects.set(key, Buffer.from("damaged"));
+    let puts = 0;
+    control.fault = (operation, when) => {
+      // Between reading the damaged copy and replacing it.
+      if (operation === "object.put" && when === "before" && ++puts === 2) {
+        remote.tamper.objects.set(key, bytes);
+      }
+    };
+    push(source(), remote, { verify: true });
+    assert.deepEqual(remote.tamper.objects.get(key), bytes);
+  });
+
+  it("does not send or silently drop an artifact the local store damaged or lost", () => {
+    const { remote } = setup();
+    const from = source();
+    const head = sync(from, remote);
+    const digest = sha256("render two");
+    from.artifacts.delete(digest);
+    assert.throws(
+      () => sync(from, remote, head),
+      (error) =>
+        error instanceof SyncError &&
+        error.code === "missing_locally" &&
+        error.digests.includes(digest),
+    );
+    const wrong = {
+      list: () => [digest],
+      get: () => Buffer.from("other"),
+    } as unknown as DigestStore;
+    const empty = setup().remote;
+    assert.throws(() => {
+      push(source({ artifacts: wrong }), empty);
+    }, failsWith("digest_mismatch"));
+    assert.equal(count(empty, "blobs"), records.length);
   });
 });
 
@@ -370,7 +507,40 @@ describe("what may leave the machine", () => {
     const target = fresh();
     const { withheld } = restore(remoteBackup(remote), target, options());
     assert.deepEqual(active(readBack(target)), []);
-    assert.equal(withheld, 6);
+    assert.equal(withheld, 8, "every record and both artifacts");
+  });
+
+  it("withholds what refers to a withheld record, however far away", () => {
+    const hidden = claim("hidden", secret);
+    const quoting = claim("quoting", {
+      provenance: { ...find("Claim").provenance, derivedFrom: [hidden.digest] },
+    });
+    const from = source({
+      records: [hidden, decide(hidden), quoting, decide(quoting), kept, decide(kept)],
+    });
+    const { blobs } = plan(from);
+    assert.equal(blobs.length, 2);
+    const leaked = blobs.map((b) => Buffer.from(b.bytes()).toString()).join();
+    assert.ok(!leaked.includes(hidden.digest) && !leaked.includes(quoting.digest));
+  });
+
+  it("keeps an artifact, and other decisions on it, with a withheld decision", () => {
+    const patch = { digest: sha256("render one"), authoredBy: "writer-1" };
+    const on = (verdict: Decision["verdict"], overrides: Partial<Draft<Decision>> = {}) =>
+      decide(kept, verdict, { target: patch, ...overrides });
+    const from = source({
+      records: [
+        receipt("render", ["render one", "render two"]),
+        on("approve"),
+        on("revoke", secret),
+      ],
+    });
+    const { blobs } = plan(from);
+    assert.deepEqual(
+      blobs.map((b) => b.kind),
+      ["record", "artifact"],
+    );
+    assert.equal(blobs[1]?.digest, sha256("render two"));
   });
 });
 
@@ -390,6 +560,34 @@ describe("restoring", () => {
     assert.deepEqual(active(readBack(target)), ["clm_kept"]);
     assert.deepEqual(new DigestStore(join(target, "objects")).list(), [sha256("render one")]);
     assert.deepEqual([result.revoked, result.artifacts, result.unknown], [1, 1, []]);
+  });
+
+  it("accepts only revocations on the revocation list, each once", () => {
+    const { remote } = setup();
+    sync(source(), remote);
+    const list = (...decisions: Decision[]) =>
+      options({ revocations: { decisions, withdrawn: new Set() } });
+    const target = fresh();
+    restore(remoteBackup(remote), target, list(revocation, revocation));
+    assert.equal(readBack(target).length, records.length + 1);
+    assert.throws(
+      () => restore(remoteBackup(remote), fresh(), list(decide(claim("other")))),
+      failsWith("not_a_revocation"),
+    );
+  });
+
+  it("writes nothing inside a Git work tree", () => {
+    const { remote } = setup();
+    sync(source(), remote);
+    const tree = fresh();
+    mkdirSync(join(tree, ".git"), { recursive: true });
+    const inside = join(tree, "copy");
+    assert.throws(() => restore(remoteBackup(remote), inside, options()), /Git work tree/);
+    assert.throws(
+      () => copyToFolder(source(), inside, authenticator, { trusted: null }, NOW),
+      /Git work tree/,
+    );
+    assert.equal(existsSync(inside), false);
   });
 
   it("COUNTEREXAMPLE: an authentic but old backup revives a revoked claim", () => {
@@ -451,6 +649,8 @@ describe("restoring", () => {
     const bytes = Buffer.from('{"format":"generatedart:evidence-checkpoint","version":2}');
     const backup = {
       latest: () => ({ bytes, proof: authenticator.prove(bytes) }),
+      lastSeq: () => 2,
+      isWithdrawn: () => false,
       read: () => null,
     };
     assert.throws(() => restore(backup, fresh(), options()), failsWith("unsupported_checkpoint"));
@@ -493,10 +693,75 @@ describe("withdrawn artifacts", () => {
     assert.equal(held(remote), false);
     assert.equal(count(remote, "admissions"), records.length + 1);
     assert.deepEqual(remote.deadLetters, [], "a withdrawn artifact is not a failure");
-    const head = publish(withdrawing(), remote, authenticator, null);
+    const head = publish(withdrawing(), remote, authenticator, { trusted: null });
     const target = fresh();
     restore(remoteBackup(remote), target, options({ trusted: head }));
     assert.equal(new DigestStore(join(target, "objects")).verify(digest), false);
+  });
+
+  it("leaves the backup usable when the withdrawal is cut short", () => {
+    for (const cut of [false, true]) {
+      const { control, remote } = setup();
+      const head = sync(source(), remote);
+      if (cut) {
+        control.fault = (operation) => {
+          if (operation === "object.delete") throw new RemoteError("unavailable", operation);
+        };
+        assert.throws(() => {
+          push(withdrawing(), remote);
+        }, failsWith("unavailable"));
+        control.fault = () => undefined;
+      } else push(withdrawing(), remote);
+      // The local machine is lost before it could publish again.
+      const target = fresh();
+      const result = restore(remoteBackup(remote), target, options({ trusted: head }));
+      assert.deepEqual([result.withdrawnSince, result.artifacts], [[digest], 1]);
+      assert.deepEqual(new DigestStore(join(target, "objects")).list(), [sha256("render one")]);
+    }
+  });
+
+  it("stays withdrawn when a later run lacks the list", () => {
+    const { remote } = setup();
+    const head = sync(withdrawing(), remote);
+    push(source(), remote);
+    assert.equal(held(remote), false);
+    assert.throws(
+      () => publish(source(), remote, authenticator, { trusted: head }),
+      failsWith("not_admitted"),
+    );
+    const folder = fresh();
+    const copy = (from: Source) =>
+      copyToFolder(from, folder, authenticator, { trusted: null }, NOW);
+    copy(withdrawing());
+    assert.throws(() => copy(source()), failsWith("withdrawn"));
+    assert.equal(folderBackup(folder).read(digest), null);
+    // A later list without it does not lose the entry.
+    const without = source({ records: records.slice(0, -1) }, []);
+    const next = copyToFolder(
+      without,
+      folder,
+      authenticator,
+      { trusted: null, rebuild: true },
+      NOW,
+    );
+    assert.equal(next.seq, 2);
+    assert.throws(() => copy(source()), failsWith("withdrawn"));
+  });
+
+  it("admits only a pending blob, even if the withdrawal lands during the check", () => {
+    const { control, remote } = setup();
+    push(source(), remote);
+    // It was sent last, so its admission is the last batch.
+    let batches = 0;
+    control.fault = (operation, when) => {
+      if (operation !== "db.batch" || when !== "before") return;
+      if (++batches === records.length + 2) push(withdrawing(), remote);
+    };
+    consume(remote);
+    assert.ok(batches > records.length + 2);
+    const [row] = remote.query("SELECT state FROM blobs WHERE digest = ?", digest);
+    assert.equal(row?.["state"], "withdrawn");
+    assert.deepEqual(remote.query("SELECT 1 FROM admissions WHERE digest = ?", digest), []);
   });
 
   it("is not undone by a slower push, whenever the withdrawal lands", () => {
@@ -518,7 +783,7 @@ describe("withdrawn artifacts", () => {
       const [row] = remote.query("SELECT state FROM blobs WHERE digest = ?", digest);
       assert.equal(row?.["state"], "withdrawn", `call ${at}`);
       assert.throws(
-        () => publish(source(), remote, authenticator, null),
+        () => publish(source(), remote, authenticator, { trusted: null }),
         failsWith("not_admitted"),
       );
       sync(withdrawing(), remote);
@@ -551,8 +816,8 @@ describe("a second local folder", () => {
   it("restores the same store without a remote", () => {
     const from = source();
     const folder = fresh();
-    const head = copyToFolder(from, folder, authenticator, null, NOW);
-    assert.deepEqual(copyToFolder(from, folder, authenticator, head, NOW), head);
+    const head = copyToFolder(from, folder, authenticator, { trusted: null }, NOW);
+    assert.deepEqual(copyToFolder(from, folder, authenticator, { trusted: head }, NOW), head);
     const target = fresh();
     restore(folderBackup(folder), target, options({ trusted: head }));
     assert.deepEqual(readBack(target), records);
@@ -562,18 +827,18 @@ describe("a second local folder", () => {
   it("detects damage, repairs it on the next copy and removes withdrawn artifacts", () => {
     const from = source();
     const folder = fresh();
-    copyToFolder(from, folder, authenticator, null, NOW);
+    copyToFolder(from, folder, authenticator, { trusted: null }, NOW);
     const digest = sha256("render two");
     const path = join(folder, "objects", digest.slice(7, 9), digest.slice(9));
     writeFileSync(path, "damaged");
     assert.throws(() => restore(folderBackup(folder), fresh(), options()), failsWith("damaged"));
-    copyToFolder(from, folder, authenticator, null, NOW);
+    copyToFolder(from, folder, authenticator, { trusted: null }, NOW);
     restore(folderBackup(folder), fresh(), options());
     const head = copyToFolder(
       { ...from, withdrawn: new Set([digest]) },
       folder,
       authenticator,
-      null,
+      { trusted: null },
       NOW,
     );
     assert.equal(head.seq, 2);
@@ -585,7 +850,7 @@ describe("a second local folder", () => {
     mkdirSync(folder);
     const trusted = { seq: 1, digest: sha256("x") };
     assert.throws(
-      () => copyToFolder(source(), folder, authenticator, trusted, NOW),
+      () => copyToFolder(source(), folder, authenticator, { trusted }, NOW),
       failsWith("stale_backup"),
     );
   });
@@ -608,6 +873,8 @@ describe("active claims", () => {
     const reject = decide(one, "reject");
     assert.equal(ids(one, reject, decide(one)), 0, "a tie is not approval");
     assert.equal(ids(one, reject, again), 1);
+    assert.equal(ids(one, decide(one, "approve", { createdAt: "2026-03-01T00:00:00.000Z" })), 0);
+    assert.equal(ids(one, decide(one, "approve", { project: "another" })), 0);
     const received = claim("one", { status: "received" });
     assert.equal(ids(received, decide(received)), 0);
   });

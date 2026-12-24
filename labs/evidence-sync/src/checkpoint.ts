@@ -16,12 +16,15 @@ export type SyncErrorCode =
   | "checkpoint_conflict"
   | "damaged"
   | "digest_mismatch"
+  | "missing_locally"
   | "no_checkpoint"
   | "not_admitted"
+  | "not_a_revocation"
   | "stale_backup"
   | "target_not_empty"
   | "unauthenticated"
-  | "unsupported_checkpoint";
+  | "unsupported_checkpoint"
+  | "withdrawn";
 
 export class SyncError extends Error {
   override readonly name = "SyncError";
@@ -67,6 +70,8 @@ export interface Checkpoint {
   readonly artifacts: readonly Sha256[];
   /** Records and artifacts left out of the backup. Restoring cannot bring them back. */
   readonly withheld: number;
+  /** Every artifact withdrawn so far. Later checkpoints keep the list. */
+  readonly withdrawn: readonly Sha256[];
 }
 
 /** Names one checkpoint. Kept outside the backup, it exposes a backup that was rolled back. */
@@ -83,6 +88,10 @@ export interface StoredCheckpoint {
 /** Any place a checkpoint and its blobs can be read back from. */
 export interface Backup {
   latest(): StoredCheckpoint | null;
+  /** The highest checkpoint number in use, readable or not. */
+  lastSeq(): number;
+  /** Whether the copy was removed on purpose after the checkpoint. The backup's own word. */
+  isWithdrawn(digest: Sha256): boolean;
   read(digest: Sha256): Uint8Array | null;
 }
 
@@ -91,7 +100,7 @@ const isDigests = (value: unknown): value is Sha256[] =>
   value.every((v) => typeof v === "string" && /^sha256:[0-9a-f]{64}$/.test(v)) &&
   new Set(value).size === value.length;
 
-const KEYS = "artifacts,createdAt,format,records,seq,version,withheld";
+const KEYS = "artifacts,createdAt,format,records,seq,version,withdrawn,withheld";
 
 /** Checks the proof before reading anything else. */
 export function openCheckpoint(
@@ -111,7 +120,8 @@ export function openCheckpoint(
     !Number.isSafeInteger(value["withheld"]) ||
     typeof value["createdAt"] !== "string" ||
     !isDigests(value["records"]) ||
-    !isDigests(value["artifacts"])
+    !isDigests(value["artifacts"]) ||
+    !isDigests(value["withdrawn"])
   ) {
     throw new SyncError("unsupported_checkpoint", "unknown shape or version");
   }
@@ -134,6 +144,24 @@ export interface Blob {
   readonly bytes: () => Uint8Array;
 }
 
+export interface Plan {
+  readonly blobs: readonly Blob[];
+  readonly withheld: number;
+  readonly withdrawn: readonly Sha256[];
+  /** Every artifact in the local store, sent or not. */
+  readonly local: ReadonlySet<Sha256>;
+}
+
+export interface PublishOptions {
+  /** The newest checkpoint this machine knows it made. */
+  readonly trusted: Head | null;
+  /**
+   * Declares the local store right and the backup wrong: damaged, rolled back or written by
+   * someone with other records. The new checkpoint replaces it, whatever it says.
+   */
+  readonly rebuild?: boolean;
+}
+
 /** Artifacts a record vouches for. */
 function artifactsOf(record: EvidenceRecord): Sha256[] {
   if (record.schema === "SourceRef") return [record.content.digest];
@@ -144,33 +172,48 @@ function artifactsOf(record: EvidenceRecord): Sha256[] {
 
 const identity = (record: EvidenceRecord) => `${record.project}/${record.id}`;
 
+/** Every string inside a record, which includes each ID and digest it refers to. */
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.values(value).flatMap(strings);
+}
+
 /**
  * Chooses what may leave this machine. Leaving out one record can change what another means:
- * an older version would look current, and a revoked claim would look approved. So all
- * versions of an ID stay together, and a withheld decision also withholds its target.
+ * an older version would look current, and a revoked claim would look approved. So these stay
+ * together with a withheld record: all versions of its ID, the target of a withheld decision,
+ * and every record that refers to it. A decision also stays if its target artifact does.
  */
-export function plan(source: Source): { blobs: Blob[]; withheld: number } {
+export function plan(source: Source): Plan {
   const ceiling = classificationRank(source.maxClassification);
   const byDigest = new Map(source.records.map((record) => [record.digest, record]));
+  const mentions = new Map(source.records.map((record) => [record, new Set(strings(record))]));
   const held = new Set<string>();
+  /** IDs and digests of withheld records. */
+  const names = new Set<string>();
+  /** An artifact is as restricted as the most restricted record that names it. */
+  const keep = new Set<Sha256>();
+  const mustStay = (record: EvidenceRecord) =>
+    held.has(identity(record)) ||
+    classificationRank(record.classification) > ceiling ||
+    [...(mentions.get(record) ?? [])].some((name) => names.has(name)) ||
+    (record.schema === "Decision" && keep.has(record.target.digest));
   const hold = (record: EvidenceRecord) => {
-    if (held.has(identity(record))) return;
     held.add(identity(record));
-    for (const version of source.records) {
-      if (identity(version) !== identity(record) || version.schema !== "Decision") continue;
-      const target = byDigest.get(version.target.digest);
-      if (target !== undefined) hold(target);
-    }
+    names.add(record.digest).add(record.id);
+    artifactsOf(record).forEach((digest) => keep.add(digest));
+    if (record.schema !== "Decision") return;
+    const target = byDigest.get(record.target.digest);
+    if (target === undefined) keep.add(record.target.digest);
+    else held.add(identity(target));
   };
-  for (const record of source.records) {
-    if (classificationRank(record.classification) > ceiling) hold(record);
+  for (let before = -1; before !== names.size + held.size + keep.size;) {
+    before = names.size + held.size + keep.size;
+    source.records.filter(mustStay).forEach(hold);
   }
 
   const sent = source.records.filter((record) => !held.has(identity(record)));
-  // An artifact is as restricted as the most restricted record that names it.
-  const keep = new Set(
-    source.records.filter((record) => held.has(identity(record))).flatMap(artifactsOf),
-  );
   const local = source.artifacts.list();
   const named = new Set(sent.flatMap(artifactsOf));
   const artifacts = local.filter(
@@ -190,37 +233,72 @@ export function plan(source: Source): { blobs: Blob[]; withheld: number } {
       })),
     ],
     withheld: source.records.length - sent.length + left,
+    withdrawn: [...source.withdrawn].sort(),
+    local: new Set(local),
   };
 }
 
 /**
- * The next checkpoint, or null when the last one already says the same. `trusted` is the
- * newest checkpoint this machine knows it made.
+ * The next checkpoint, or the last one if that already says the same. A writer that does not
+ * know the last checkpoint could undo it, for example a revocation. So the writer must either
+ * trust exactly that checkpoint, or have every record in it.
  */
 export function nextCheckpoint(
-  { blobs, withheld }: ReturnType<typeof plan>,
-  last: StoredCheckpoint | null,
-  trusted: Head | null,
+  planned: Plan,
+  backup: Pick<Backup, "latest" | "lastSeq">,
+  { trusted, rebuild = false }: PublishOptions,
   createdAt: string,
   authenticator: Authenticator,
 ): { stored: StoredCheckpoint; head: Head; isNew: boolean } {
-  const previous = last === null ? null : openCheckpoint(last, authenticator);
-  requireFresh(previous?.head ?? null, trusted);
+  let last: StoredCheckpoint | null = null;
+  let previous: ReturnType<typeof openCheckpoint> | null = null;
+  try {
+    last = backup.latest();
+    previous = last === null ? null : openCheckpoint(last, authenticator);
+  } catch (error) {
+    if (!rebuild || !(error instanceof SyncError)) throw error;
+  }
+  const digests = (kind: Blob["kind"]) =>
+    planned.blobs.filter((b) => b.kind === kind).map((b) => b.digest);
+  const before = previous?.checkpoint;
   const content = {
-    records: blobs.filter((b) => b.kind === "record").map((b) => b.digest),
-    artifacts: blobs.filter((b) => b.kind === "artifact").map((b) => b.digest),
-    withheld,
+    records: digests("record"),
+    artifacts: digests("artifact"),
+    withheld: planned.withheld,
+    withdrawn: [...new Set([...planned.withdrawn, ...(before?.withdrawn ?? [])])].sort(),
   };
-  if (last !== null && previous !== null) {
-    const { records, artifacts, withheld: before } = previous.checkpoint;
-    if (canonicalize({ records, artifacts, withheld: before }) === canonicalize(content)) {
+  const returned = content.artifacts.filter((digest) => before?.withdrawn.includes(digest));
+  if (returned.length > 0) {
+    throw new SyncError("withdrawn", "the withdrawal list is older than the backup", returned);
+  }
+  if (!rebuild) {
+    requireFresh(previous?.head ?? null, trusted);
+    if (before !== undefined) {
+      const records = new Set(content.records);
+      if (previous?.head.digest !== trusted?.digest && !before.records.every((d) => records.has(d)))
+        throw new SyncError("checkpoint_conflict", "the backup has records this store lacks");
+      const lost = before.artifacts.filter(
+        (digest) => !planned.local.has(digest) && !content.withdrawn.includes(digest),
+      );
+      if (lost.length > 0) {
+        throw new SyncError("missing_locally", "restore these or withdraw them", lost);
+      }
+    }
+  }
+  if (
+    last !== null &&
+    previous !== null &&
+    (!rebuild || trusted?.digest === previous.head.digest)
+  ) {
+    const { records, artifacts, withheld, withdrawn } = previous.checkpoint;
+    if (canonicalize({ records, artifacts, withheld, withdrawn }) === canonicalize(content)) {
       return { stored: last, head: previous.head, isNew: false };
     }
   }
   const checkpoint: Checkpoint = {
     format: "generatedart:evidence-checkpoint",
     version: 1,
-    seq: (previous?.head.seq ?? 0) + 1,
+    seq: Math.max(previous?.head.seq ?? 0, trusted?.seq ?? 0, backup.lastSeq()) + 1,
     createdAt,
     ...content,
   };
