@@ -89,8 +89,9 @@ export function readPage(html: string): Page {
         if (quote === "") value = take(/[^\t\n\f\r >]*/y);
         else value = html.slice(start, skipTo(quote === '"' ? /"/g : /'/g));
       }
-      // The first of a repeated attribute counts.
+      // The first of a repeated attribute counts, but Chromium preloads by a later `rel`.
       if (!attributes.has(key)) attributes.set(key, value);
+      else if (key === "rel") page.complete = false;
     }
     skipped(tag);
     if (closing) {

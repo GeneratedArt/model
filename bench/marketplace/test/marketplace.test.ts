@@ -349,6 +349,15 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "artwork_unread",
   ],
   [
+    "layout with a status that is not known",
+    {
+      artifact: { ...artifact(), layout: { status: "fine" as "broken", findings: [] } },
+      loadChecks: [loadCheck()],
+    },
+    "DMRp",
+    "artwork_unread",
+  ],
+  [
     "a load check with an outcome that is not known",
     { artifact: unread, loadChecks: [loadCheck({ outcome: "fine" as "nothing_missing" })] },
     "DMRp",
@@ -581,6 +590,9 @@ test("a load check names a reviewer and settles nothing but the scan", () => {
     artist.slice(2),
     `eip155:8453:${artist}`,
     `${artist.slice(0, 9)}\u200b${artist.slice(9)}`,
+    `${artist.slice(0, 9)}-${artist.slice(9)}`,
+    `${artist.slice(0, 9)}\u0301${artist.slice(9)}`,
+    artist.replace(/\d/g, (digit) => String.fromCodePoint(0xff10 + Number(digit))),
   ];
   for (const reviewer of nobody) {
     const input = complete({ loadChecks: [loadCheck({ reviewer })] });

@@ -753,6 +753,9 @@ test("what the scan cannot read is never called clean", () => {
   ]) {
     assert.equal(status({ ...named, "index.html": html }), "clean", html);
   }
+  // Chromium asks for this one, whatever the first relation says.
+  const twice = "<link rel=canonical rel=stylesheet href=gone>";
+  assert.equal(status({ "index.html": twice }), "unknown");
   assert.equal(status({ "index.html": '<body background="gone">' }), "broken");
   assert.equal(status({ "index.html": '<svg><feImage href="gone"/></svg>' }), "broken");
   // Ordinary pages stay readable.
