@@ -1,0 +1,116 @@
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { safeRelativePath } from "@generatedart/security-policy";
+import { PROFILES, type RunContext, type Runner } from "./runner.ts";
+import type { RunOutcome, RunReceipt } from "./types.ts";
+
+/** What a verifier asks for. The shape matches `Executor` of #18, which this package does not import. */
+export interface TestRunSpec {
+  /** The tests start in a read-only copy of this directory. */
+  directory: string;
+  /** Test files relative to `directory`. */
+  files: string[];
+  /** Where the code under test is. The tests find a copy at `GART_SUBJECT`. */
+  subject: string;
+  coverage: boolean;
+  timeoutMs: number;
+}
+
+export interface TestExecutorOptions<Report> {
+  context: () => RunContext;
+  /** A trusted, self-contained reporter for `node --test`. */
+  reporter: string;
+  /** Reads what the reporter wrote. The text is untrusted, and an exception blocks the run. */
+  parse: (text: string) => Report;
+  onReceipt?: (receipt: RunReceipt) => void;
+}
+
+/** The job used up a limit. It did run, so this is a result about the job. */
+const EXHAUSTED: readonly RunOutcome[] = ["TIMEOUT", "OUTPUT_LIMIT", "OOM_KILLED", "PID_LIMIT"];
+
+const LAUNCHER = `import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+const { files, coverage, subject } = JSON.parse(readFileSync("/input/launcher/job.json", "utf8"));
+const { status } = spawnSync(process.execPath, [
+  "--disable-warning=ExperimentalWarning", "--test",
+  ...(coverage ? ["--experimental-test-coverage"] : []),
+  "--test-reporter=/input/launcher/reporter.ts", "--test-reporter-destination=stdout", ...files,
+], { cwd: "/input/work", env: { ...process.env, GART_SUBJECT: subject }, stdio: ["ignore", "inherit", "ignore"] });
+process.exit(status ?? 70);
+`;
+
+/**
+ * Runs test files in the runner. Anything short of a completed job has no
+ * tests in it, so a verifier cannot read a refusal as a result.
+ */
+export function testExecutor<Report extends { tests: unknown[]; coverage: unknown[] }>(
+  runner: Runner,
+  options: TestExecutorOptions<Report>,
+) {
+  type Status = "completed" | "timeout" | "no_tests" | "blocked";
+  type Result = Report & { status: Status; exitCode: number | null };
+  const none = (status: Status) =>
+    ({ status, exitCode: null, tests: [], coverage: [] }) as unknown as Result;
+  let runs = 0;
+  return {
+    /** "none" when the host has no boundary. Every run is then blocked. */
+    isolation: runner.capability.level,
+    runtime: PROFILES.profiles["node-verify"]?.toolchain ?? "unknown",
+    async run(spec: TestRunSpec): Promise<Result> {
+      if (spec.files.length === 0) return none("no_tests");
+      // `node --test` would expand a pattern, and could then run or skip another file.
+      if (spec.files.some((f) => safeRelativePath(f) === null || /^-|[*?[\]{}()!+@]/.test(f)))
+        return none("blocked");
+      const input = mkdtempSync(join(tmpdir(), "gart-tests-"));
+      try {
+        // Links are copied as links, and the runner then refuses them.
+        const copy = (from: string, name: string) => {
+          cpSync(from, join(input, name), { recursive: true, verbatimSymlinks: true });
+        };
+        copy(spec.directory, "work");
+        const shared = spec.subject === spec.directory;
+        if (!shared) copy(spec.subject, "subject");
+        mkdirSync(join(input, "launcher"));
+        writeFileSync(join(input, "launcher", "run.mjs"), LAUNCHER);
+        writeFileSync(join(input, "launcher", "reporter.ts"), readFileSync(options.reporter));
+        writeFileSync(
+          join(input, "launcher", "job.json"),
+          JSON.stringify({
+            files: spec.files,
+            coverage: spec.coverage,
+            subject: shared ? "/input/work" : "/input/subject",
+          }),
+        );
+        const limit = PROFILES.profiles["node-verify"]?.limits.wallMs ?? 0;
+        const { receipt, evidence } = await runner.run(
+          {
+            schema: "generatedart.job/v1",
+            jobId: `tests-${++runs}`,
+            profile: "node-verify",
+            entries: ["launcher/run.mjs"],
+            artifacts: [],
+            limits: { wallMs: Math.min(spec.timeoutMs, limit) },
+          },
+          input,
+          options.context(),
+        );
+        options.onReceipt?.(receipt);
+        if (EXHAUSTED.includes(receipt.outcome)) return none("timeout");
+        if (!evidence) return none("blocked");
+        const report = options.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(evidence.stdout),
+        );
+        return {
+          ...report,
+          status: report.tests.length === 0 ? "no_tests" : "completed",
+          exitCode: receipt.exitCode,
+        };
+      } catch {
+        return none("blocked");
+      } finally {
+        rmSync(input, { recursive: true, force: true });
+      }
+    },
+  };
+}

@@ -27,6 +27,14 @@ The probe starts a canary in the same configuration and exercises each property.
 
 Every job goes through the [#4](../../security/policy) policy. The runner fills in the isolation level that it measured.
 
+## Running tests for a reviewer
+
+`testExecutor` runs a list of test files and returns what a reporter wrote about them. It has the shape of the `Executor` that [#18](https://github.com/GeneratedArt/model/issues/18) defines. A job that used up a limit is `timeout`. Every other job without evidence is `blocked`.
+
+- Tests start in `/input/work`, which is read-only. They can write to `$TMPDIR`.
+- Another subject directory is at `$GART_SUBJECT`. Links in either directory block the run.
+- The tests and the reporter share one container and one user. Hostile code under test can therefore forge its own report. The container protects the host and other jobs, not the truth of the result.
+
 ## What it does not claim
 
 - A container shares the host kernel. The level is `container` and never `vm`. Issue #17 asks for a VM "or equivalent": a person must decide whether this container qualifies.

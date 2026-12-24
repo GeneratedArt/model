@@ -17,7 +17,14 @@ import { after, test } from "node:test";
 import { parseTap, Redactor } from "@generatedart/ci-receipts";
 import { loadPolicy, ReceiptLog } from "@generatedart/security-policy";
 import { InputRejected, readRegular, snapshotInput } from "../src/input.ts";
-import { Runner, type Job, type RunContext, type RunOutcome } from "../src/index.ts";
+import {
+  Runner,
+  testExecutor,
+  type Job,
+  type RunContext,
+  type RunOutcome,
+  type RunReceipt,
+} from "../src/index.ts";
 
 const root = process.getuid?.() === 0;
 const stateDir = mkdtempSync(join(root ? "/run" : tmpdir(), "gart-test-"));
@@ -501,4 +508,104 @@ test("a job stops when its watchdog is killed", needsBoundary, async () => {
   process.kill(Number(watchdogs[0]), "SIGKILL");
   failsClosed(await running, "WATCHDOG_LOST");
   nothingLeft();
+});
+
+const REPORTER = `export default async function* (events) {
+  for await (const { type, data } of events)
+    if (type === "test:pass" || type === "test:fail") yield JSON.stringify([data.name, type]) + "\\n";
+}`;
+function executor(receipts: RunReceipt[] = [], with_ = runner) {
+  const reporter = join(input({ "reporter.ts": REPORTER }), "reporter.ts");
+  return testExecutor(with_, {
+    context: () => ctx,
+    reporter,
+    parse: (text) => ({
+      tests: text
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as [string, string]),
+      coverage: [],
+    }),
+    onReceipt: (r) => receipts.push(r),
+  });
+}
+const spec = (directory: string, over: object = {}) => ({
+  directory,
+  subject: directory,
+  files: ["a.test.mjs"],
+  coverage: false,
+  timeoutMs: 20_000,
+  ...over,
+});
+const head = `import { test } from "node:test"; import assert from "node:assert"; import fs from "node:fs";`;
+
+test(
+  "a verifier's tests run in the container against a separate subject",
+  needsBoundary,
+  async () => {
+    const receipts: RunReceipt[] = [];
+    const e = executor(receipts);
+    assert.equal(e.isolation, "container");
+    const oracle = input({
+      "a.test.mjs": `${head}
+      const { v } = await import(process.env.GART_SUBJECT + "/v.mjs");
+      test("value", () => assert.equal(v, 1));
+      test("contained", () => {
+        assert.notEqual(process.getuid(), 0);
+        assert.ok(!fs.existsSync(${JSON.stringify(inputs)}));
+        assert.throws(() => fs.writeFileSync("x", ""), { code: "EROFS" });
+      });`,
+    });
+    const run = (v: number) =>
+      e.run(spec(oracle, { subject: input({ "v.mjs": `export const v = ${v};` }) }));
+    const good = await run(1);
+    assert.deepEqual(good, {
+      status: "completed",
+      exitCode: 0,
+      coverage: [],
+      tests: [
+        ["value", "test:pass"],
+        ["contained", "test:pass"],
+      ],
+    });
+    const bad = await run(2);
+    assert.deepEqual(
+      [bad.status, bad.exitCode, bad.tests[0]],
+      ["completed", 1, ["value", "test:fail"]],
+    );
+    assert.ok(receipts.length === 2 && receipts.every((r) => r.outcome === "COMPLETED" && r.clean));
+    nothingLeft();
+  },
+);
+
+test("a run without evidence never looks like a test result", needsBoundary, async () => {
+  const e = executor();
+  const status = async (code: string, over: object = {}) => {
+    const r = await e.run(spec(input({ "a.test.mjs": head + code }), over));
+    if (r.status !== "completed") assert.deepEqual([r.tests, r.exitCode], [[], null]);
+    return r.status;
+  };
+  assert.equal(await status("", { files: [] }), "no_tests");
+  assert.equal(await status(`for(;;);`, { timeoutMs: 1500 }), "timeout");
+  assert.equal(await status("", { timeoutMs: NaN }), "blocked");
+  for (const file of ["*.test.mjs", "../a.test.mjs", "--eval=1", "[a].test.mjs"])
+    assert.equal(await status(`test("x", () => {});`, { files: [file] }), "blocked", file);
+  // Text that is not a report blocks the run.
+  assert.equal(
+    await status(`test("x", () => fs.writeFileSync("/proc/1/fd/1", "not a report\\n"));`),
+    "blocked",
+  );
+  const linked = input({ "a.test.mjs": `${head} test("x", () => {});` });
+  symlinkSync("/etc/hostname", join(linked, "link"));
+  assert.equal((await e.run(spec(linked))).status, "blocked");
+  nothingLeft();
+});
+
+test("a host without a boundary blocks the verifier's tests", async () => {
+  const empty = join(input({ x: "" }), "state");
+  const none = await Runner.create({ stateDir: empty, nodePath: "/nonexistent" });
+  const e = executor([], none);
+  assert.equal(e.isolation, "none");
+  const r = await e.run(spec(input({ "a.test.mjs": `${head} test("x", () => {});` })));
+  assert.deepEqual(r, { status: "blocked", exitCode: null, tests: [], coverage: [] });
 });

@@ -38,6 +38,22 @@
         "inputBytes": 16777216,
         "inputFiles": 1000
       }
+    },
+    "node-verify": {
+      "toolchain": "node-22.24.0-linux-x64",
+      "arguments": [],
+      "maxEntries": 1,
+      "limits": {
+        "wallMs": 60000,
+        "memoryBytes": 536870912,
+        "pids": 128,
+        "cpus": 2,
+        "stdioBytes": 16777216,
+        "scratchBytes": 67108864,
+        "outputBytes": 33554432,
+        "inputBytes": 67108864,
+        "inputFiles": 5000
+      }
     }
   }
 }
