@@ -16,6 +16,8 @@ export interface Selection {
   readonly list: boolean;
   /** Query parameters a caller may set. All others are refused. Paging is not one of them. */
   readonly query: readonly string[];
+  /** The largest page, if the schema does not say and a reviewer knows. Null otherwise. */
+  readonly maxPageSize: number | null;
   /** Top-level fields a caller may set in the body. */
   readonly bodyFields: readonly string[];
   /** The only body that is ever sent. The caller sets nothing. */
@@ -25,7 +27,7 @@ export interface Selection {
 }
 
 type Options = Partial<
-  Pick<Selection, "dataClass" | "query" | "bodyFields" | "fixedBody" | "anyToken">
+  Pick<Selection, "dataClass" | "query" | "maxPageSize" | "bodyFields" | "fixedBody" | "anyToken">
 >;
 
 const ACCOUNT = "/accounts/{account_id}";
@@ -48,13 +50,14 @@ function define(
   {
     dataClass = "metadata",
     query = [],
+    maxPageSize = null,
     bodyFields = [],
     fixedBody = null,
     anyToken = false,
   }: Options = {},
 ): Selection {
   const what = { id, version: 1, method, path, risk, targetKind, dataClass, list };
-  return { ...what, query, bodyFields, fixedBody, anyToken };
+  return { ...what, query, maxPageSize, bodyFields, fixedBody, anyToken };
 }
 
 const list = (id: string, path: string, options?: Options, method: "GET" | "POST" = "GET") =>
@@ -101,6 +104,7 @@ const ACCESS_POLICY_FIELDS = [
 export const SELECTIONS: readonly Selection[] = [
   // Accounts, zones and tokens
   list("accounts.list", "/accounts"),
+  get("accounts.get", ACCOUNT, null),
   list("zones.list", "/zones", { query: ["name", "status"] }),
   get("zones.get", ZONE, "zone"),
   get("tokens.account.verify", `${ACCOUNT}/tokens/verify`, null, { anyToken: true }),
@@ -137,7 +141,8 @@ export const SELECTIONS: readonly Selection[] = [
     "pages.deployments.list",
     `${ACCOUNT}/pages/projects/{project_name}/deployments`,
     "pages_project",
-    { query: ["env"] },
+    // The provider refuses more, although the schema does not say so.
+    { query: ["env"], maxPageSize: 25 },
   ),
 
   // Storage and messaging
@@ -165,6 +170,7 @@ export const SELECTIONS: readonly Selection[] = [
   // AI, workflows and containers
   list("workflows.list", `${ACCOUNT}/workflows`),
   list("vectorize.indexes.list", `${ACCOUNT}/vectorize/v2/indexes`),
+  list("ai.models.search", `${ACCOUNT}/ai/models/search`),
   list("ai_gateway.gateways.list", `${ACCOUNT}/ai-gateway/gateways`),
   list("containers.applications.list", `${ACCOUNT}/containers/applications`),
 
