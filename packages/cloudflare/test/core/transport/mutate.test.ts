@@ -69,6 +69,22 @@ void test("what the caller does to its objects after the call changes nothing", 
   assert.equal((await clock.drive(client.mutate(fixtureContext(), call))).status, "ok");
   assert.equal(http.requests[0]?.body, '{"settings":{"delivery_delay":5}}');
 
+  // Another thread could change shared memory at any time.
+  const shared = new Uint8Array(new SharedArrayBuffer(3)).fill(65);
+  audit.append = (event) => {
+    shared.fill(66);
+    return append(event);
+  };
+  http.answers.push(ok({}));
+  const upload = change({
+    ...{ operationId: "workers.versions.create", target: fixtureRef(), body: { metadata: {} } },
+    ...{ files: [{ name: "a.js", contentType: "application/javascript+module", bytes: shared }] },
+    approval: approval("workers.versions.create", fixtureRef()),
+  });
+  assert.equal((await clock.drive(client.mutate(fixtureContext(), upload))).status, "ok");
+  assert.match(Buffer.from(http.requests[1]?.body as Uint8Array).toString(), /AAA/);
+  http.requests.pop();
+
   // A hidden method would decide what JSON says. It is not data, so it stays behind.
   const sly = Object.defineProperty({ delivery_delay: 5 }, "toJSON", {
     value: () => ({ delivery_delay: 98 }),

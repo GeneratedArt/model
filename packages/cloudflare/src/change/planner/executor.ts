@@ -422,7 +422,13 @@ export class PlanExecutor {
     }
     if (intent === null) return;
     const { target, desiredSpec: spec } = intent;
-    await kind.recheck?.({ target, spec, state, reader });
+    try {
+      await kind.recheck?.({ target, spec, state, reader });
+    } catch (error) {
+      if (error instanceof ConnectorError) throw error;
+      // Its message could hold anything, so it goes no further.
+      throw new ConnectorError("internal_error", `step ${step.id}: the last check failed`);
+    }
   }
 
   async #step(
