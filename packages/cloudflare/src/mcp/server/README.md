@@ -24,15 +24,15 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 
 The eleven tools of #85, #86, #87 and #91 are connected in the same way. The registry gets a stricter form of their schemas, with an end to each text and list.
 
-| Tool                                         | Today                                                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `query_queue_metrics`                        | The present backlog and the oldest message work. The series over time are refused like those of a Worker                 |
-| `inspect_service_health`                     | The health checks of a zone work. The rest waits for the permission of the metric queries                                |
-| `create_incident_report`, `inspect_incident` | They work on CI receipts and on what the tools above can read. What is missing is named                                  |
-| `inspect_usage`, `inspect_billing`           | They work. In a shared account only granted zones appear, and the cost is refused                                        |
-| Both for security events                     | Not offered until somebody has checked the permission. With the operations on, they pass the broker in a test            |
-| `get_worker_logs`, `query_logs`              | The same                                                                                                                 |
-| `query_worker_analytics`                     | Not offered. Its first query is about a Worker and does not name it, so the grants refuse it even with the operations on |
+| Tool                                         | Today                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `query_queue_metrics`                        | The present backlog and the oldest message work. The series over time wait like the metrics of a Worker       |
+| `inspect_service_health`                     | The health checks of a zone work. The rest waits for the permission of the metric queries                     |
+| `create_incident_report`, `inspect_incident` | They work on CI receipts and on what the tools above can read. What is missing is named                       |
+| `inspect_usage`, `inspect_billing`           | They work. In a shared account only granted zones appear, and the cost is refused                             |
+| Both for security events                     | Not offered until somebody has checked the permission. With the operations on, they pass the broker in a test |
+| `get_worker_logs`, `query_logs`              | The same                                                                                                      |
+| `query_worker_analytics`                     | The same. The grant also needs the account itself (`accountTarget`), because the limits are about it          |
 
 - `systemOf` says which Workers, queues and CI receipts belong to a system. Without it an incident report is refused.
 - A zone is its own scope, so the tools for a zone take its alias as `scopeAlias` too.
