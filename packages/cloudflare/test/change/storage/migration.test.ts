@@ -74,6 +74,7 @@ void test("a migration that adds something is described and eligible", async () 
     [report.isEligible, report.isDestructive, report.restore, report.dataStatements],
     [true, false, "unproven", 1],
   );
+  assert.deepEqual([Date.parse(report.inspectedAt), report.restoredAt], [NOW, null]);
   assert.ok(!JSON.stringify(report).includes("canary"));
   assert.deepEqual(
     new Set(asked),
@@ -98,6 +99,7 @@ void test("a migration that removes something needs a recent test restore", asyn
   ];
   for (const [name, restoreTest, bookmark, isEligible, restore] of cases) {
     const report = await run(drop, { restoreTest, bookmark });
+    assert.equal(report.restoredAt, restore === "proven" ? PROOF.restoredAt : null, name);
     assert.deepEqual([report.isEligible, report.restore], [isEligible, restore], name);
     assert.deepEqual(report.differences, ["- column works.title TEXT"], name);
     assert.match(report.alternative, /remove the old one later/);

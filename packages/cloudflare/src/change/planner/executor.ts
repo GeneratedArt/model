@@ -207,6 +207,7 @@ export class PlanExecutor {
 
     const lease = this.#acquire(context, stored);
     try {
+      this.#requireOpen(context, plan);
       if (approval === undefined) {
         // Everything that can be checked for free comes before the approval is used up.
         await this.#ports.planner.requireUnchanged(context, plan);
@@ -251,9 +252,24 @@ export class PlanExecutor {
 
   /** Frees a stopped plan if every state it changed is the one from before it. */
   async #clear(context: Context, stored: StoredPlan): Promise<AttemptReceipt> {
+    const { journal, clock } = this.#ports;
     const { plan, events, ref } = stored;
     // An attempt to undo another plan ends with that plan.
     if (plan.recovers !== null) return receiptOf(stored);
+    // Held while looking, so that no attempt to undo the plan starts or ends in between.
+    const lease = this.#acquire(context, stored);
+    let isGone = false;
+    try {
+      isGone = await this.#isGone(context, plan, events);
+      if (isGone) journal.settle(ref, null, clock.now());
+    } finally {
+      journal.release(lease, isGone ? null : ref);
+    }
+    return receiptOf(this.#load(context, ref));
+  }
+
+  /** Whether everything a plan changed is as it was before. */
+  async #isGone(context: Context, plan: Plan, events: readonly JournalEvent[]): Promise<boolean> {
     const seen = new Set<string>();
     for (const step of plan.steps) {
       const at = `${step.observer} ${refKey(step.target)}`;
@@ -264,13 +280,9 @@ export class PlanExecutor {
       const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
       if (began?.kind !== "intent") throw new Error("the step was not started");
       const { state } = await this.#look(context, step);
-      if (stateDigest(state) !== began.before) return receiptOf(stored);
+      if (stateDigest(state) !== began.before) return false;
     }
-    const { journal, clock } = this.#ports;
-    const lease = this.#acquire(context, stored);
-    journal.settle(ref, null, clock.now());
-    journal.release(lease);
-    return receiptOf(this.#load(context, ref));
+    return true;
   }
 
   #load(context: Context, ref: string): StoredPlan {
@@ -306,6 +318,14 @@ export class PlanExecutor {
       decision.grantRevision !== plan.grantRevision
     ) {
       throw new ConnectorError("approval_invalid", "the approval is not in force for this plan");
+    }
+  }
+
+  /** Undoing a plan that has ended would undo whatever came after it. */
+  #requireOpen(context: Context, { recovers }: Plan): void {
+    if (recovers === null) return;
+    if (!["succeeded", "recovery_required"].includes(this.#load(context, recovers).status)) {
+      throw new ConnectorError("conflict", "the plan it was to undo has already ended");
     }
   }
 
@@ -383,12 +403,6 @@ export class PlanExecutor {
     return planner.reader(context, planner.kind(step.changeKind)).look(step.observer, step.target);
   }
 
-  async #requireBefore(context: Context, step: PlanStep, digest: Sha256 | null): Promise<void> {
-    if (stateDigest((await this.#look(context, step)).state) !== digest) {
-      throw new ConnectorError("stale_state", `step ${step.id}: the state changed since the plan`);
-    }
-  }
-
   async #step(
     context: Context,
     lease: Lease,
@@ -420,7 +434,7 @@ export class PlanExecutor {
       if (earlier?.kind !== "verified") throw new Error("the earlier step was not verified");
       before = earlier.after;
     }
-    await this.#requireBefore(context, step, before);
+    await this.#ports.planner.requireBefore(context, plan, step, before);
     const call = await this.#fill(context, step);
     const confirmed = await this.#ask(() => this.#ports.approvals.confirm(context, use));
     this.#requireAllowed(plan, confirmed);
