@@ -217,6 +217,8 @@ void test("a change kind cannot propose a careless step", async () => {
     "the same name twice": [good, step(queueRef, 6, 5)],
     nothing: [],
     "a provider ID": [{ ...good, summary: PROVIDER_ID }],
+    "a provider ID in a name": [{ ...good, summary: `zone_${PROVIDER_ID}_old` }],
+    "a UUID in a name": [{ ...good, summary: "v_00000000-0000-4000-8000-000000000001" }],
     "an unknown observer": [{ ...good, observer: "other", recovery: null }],
     "too many steps": Array.from({ length: 21 }, (_, i) => ({ ...good, id: `s${i}` })),
   };
@@ -740,6 +742,192 @@ void test("a step that is in place but unhealthy stops the plan, and an unused o
   const third = await u.plan("queue.checked", queueRef, { delay: 5 });
   u.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
   assert.equal((await u.run(third)).status, "failed");
+});
+
+/** `queue.pair` whose observer finds fault with it as long as `ill.problem` says so. */
+const checkedPair = (ill: { problem: string | null }): ChangeKind => ({
+  ...{ ...pair, kind: "queue.checked" },
+  observers: { settings: async (...args) => ({ ...(await settings(...args)), ...ill }) },
+});
+
+void test("a problem that was stored before a crash still stops the plan", async () => {
+  for (const isLast of [false, true]) {
+    const ill = { problem: isLast ? null : "unhealthy" };
+    const w = world({}, [checkedPair(ill)]);
+    const stored = await w.plan("queue.checked", queueRef, { delay: 5 });
+    if (isLast) {
+      const run = () => void (ill.problem = "unhealthy");
+      w.cloud.faults.push({ on: PATCH, skip: 1, kind: "run", run });
+    }
+    const finish = w.journal.finish.bind(w.journal);
+    w.journal.finish = () => {
+      throw new Error("crash");
+    };
+    await assert.rejects(w.run(stored), /crash/);
+    w.journal.finish = finish;
+    w.clock.advance(100_000);
+    const receipt = await w.reconcile(stored.ref);
+    assert.equal(receipt.status, "recovery_required");
+    assert.match(receipt.reason ?? "", /unhealthy/);
+    assert.equal((await w.recover(stored.ref)).status, "validated");
+  }
+});
+
+void test("a recovery goes all the way back also when that does not help", async () => {
+  const ill = { problem: null as string | null };
+  const w = world({}, [checkedPair(ill)]);
+  const stored = await w.plan("queue.checked", queueRef, { delay: 5 });
+  assert.equal((await w.run(stored)).status, "succeeded");
+  ill.problem = "unhealthy";
+  const receipt = await w.run(await w.recover(stored.ref));
+  assert.equal(receipt.status, "succeeded");
+  assert.match(
+    receipt.reason ?? "",
+    /^restored, but not healthy: .*undo_render_dead.*undo_render:/,
+  );
+  assert.deepEqual(w.now(), [0, 0]);
+  assert.equal(w.executor.receipt(w.context(), stored.ref).status, "failed");
+  ill.problem = null;
+  const next = await w.plan("queue.checked", queueRef, { delay: 6 });
+  const repaired = await w.run(next);
+  assert.deepEqual([repaired.status, repaired.reason], ["succeeded", null]);
+});
+
+void test("a stopped plan is free again once somebody else brought everything back", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  await w.run(stored);
+  const first = await w.recover(stored.ref);
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(first)).status, "recovery_required");
+  assert.equal((await w.reconcile(stored.ref)).status, "succeeded");
+
+  const v = world();
+  const second = await v.plan("queue.pair", queueRef, { delay: 5 });
+  v.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await v.run(second)).status, "recovery_required");
+  const attempt = await v.recover(second.ref);
+  v.cloud.faults.push({ on: PATCH, kind: "status", status: 403 });
+  assert.equal((await v.run(attempt)).status, "failed");
+  assert.equal((await v.reconcile(second.ref)).status, "recovery_required");
+  const other = await v.plan("queue.one", queueRef, { delay: 7 });
+  await assert.rejects(v.run(other), code("conflict"));
+
+  v.delays.set("queue-1", 0);
+  await assert.rejects(v.recover(second.ref), code("conflict"));
+  const cleared = await v.reconcile(second.ref);
+  assert.equal(cleared.status, "failed");
+  assert.match(cleared.reason ?? "", /nothing of it is in place/);
+  const changes = v.cloud.changes.length;
+  assert.equal(
+    (await v.run(await v.plan("queue.one", queueRef, { delay: 7 }))).status,
+    "succeeded",
+  );
+  assert.equal(v.cloud.changes.length, changes + 1);
+});
+
+void test("clearing a plan also clears stopped attempts to undo it", async () => {
+  const ill = { problem: null as string | null };
+  const w = world({}, [checkedPair(ill)]);
+  const stored = await w.plan("queue.checked", queueRef, { delay: 5 });
+  w.cloud.faults.push({
+    ...{ on: PATCH, skip: 1, kind: "run" },
+    run: () => void (ill.problem = "unhealthy"),
+  });
+  assert.equal((await w.run(stored)).status, "recovery_required");
+  const attempt = await w.recover(stored.ref);
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(attempt)).status, "recovery_required");
+  w.delays.set("queue-1", 0);
+  assert.equal((await w.reconcile(stored.ref)).status, "failed");
+  assert.equal(w.executor.receipt(w.context(), attempt.ref).status, "failed");
+  ill.problem = null;
+  assert.equal(
+    (await w.run(await w.plan("queue.pair", queueRef, { delay: 7 }))).status,
+    "succeeded",
+  );
+});
+
+void test("of two steps on one thing the first tells what was there before", async () => {
+  const ill = { problem: null as string | null };
+  const w = world({}, [
+    {
+      ...{ ...checkedPair(ill), kind: "queue.twice" },
+      plan: ({ target }) =>
+        Promise.resolve({
+          steps: [step(target, 5, 0), { ...step(target, 6, 5), id: "again" }],
+          ...{ impact, recoveryLimits: [] },
+        }),
+    },
+  ]);
+  const stored = await w.plan("queue.twice", queueRef, { delay: 5 });
+  w.cloud.faults.push({
+    ...{ on: PATCH, skip: 1, kind: "run" },
+    run: () => void (ill.problem = "unhealthy"),
+  });
+  assert.equal((await w.run(stored)).status, "recovery_required");
+  w.delays.set("queue-1", 5);
+  assert.equal((await w.reconcile(stored.ref)).status, "recovery_required");
+  w.delays.set("queue-1", 0);
+  assert.equal((await w.reconcile(stored.ref)).status, "failed");
+});
+
+void test("a stopped attempt to undo is not cleared on its own", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const run = () => void w.delays.set("queue-2", 9);
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "run", run });
+  assert.equal((await w.run(stored)).status, "succeeded");
+  const attempt = await w.recover(stored.ref);
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(attempt)).status, "recovery_required");
+  // The undo step was itself undone by hand. That says nothing about the first plan.
+  w.delays.set("queue-2", 6);
+  assert.equal((await w.reconcile(attempt.ref)).status, "recovery_required");
+  const other = await w.plan("queue.pair", queueRef, { delay: 7 });
+  await assert.rejects(w.run(other), code("conflict"));
+});
+
+void test("undoing has its own risk and notes", async () => {
+  const good = step(queueRef, 5, 0);
+  const recovery = good.recovery ?? assert.fail();
+  const cases = [
+    [{}, "DEV_WRITE", ["what else undoing step render does was not described"]],
+    [{ notes: [] }, "DEV_WRITE", []],
+    [{ risk: "HIGH", notes: ["messages are deleted"] }, "HIGH", ["messages are deleted"]],
+    [{ risk: "READ", notes: [] }, "DEV_WRITE", []],
+  ] as const;
+  for (const [more, risk, notes] of cases) {
+    const kind: ChangeKind = {
+      ...{ ...one, kind: "queue.asymmetric" },
+      plan: () =>
+        Promise.resolve({
+          steps: [{ ...good, recovery: { ...recovery, ...more } }],
+          impact: { ...impact, notes: ["about the way there"], quota: "one", cost: "none" },
+          recoveryLimits: ["what was sent stays sent"],
+        }),
+    };
+    const w = world({}, [kind]);
+    const stored = await w.plan("queue.asymmetric", queueRef, { delay: 5 });
+    assert.equal(stored.plan.risk, "DEV_WRITE");
+    await w.run(stored);
+    const { plan } = await w.recover(stored.ref);
+    assert.equal(plan.risk, risk);
+    assert.deepEqual(plan.impact, { affects: [], notes, quota: null, cost: null });
+    assert.ok(plan.recoveryLimits.includes("what was sent stays sent"));
+  }
+  const kind: ChangeKind = {
+    ...{ ...one, kind: "queue.risky" },
+    plan: () => {
+      const back = { ...recovery, risk: "DEV_WRITE" as const };
+      const steps = [{ ...good, risk: "HIGH" as const, recovery: back }];
+      return Promise.resolve({ steps, impact, recoveryLimits: [] });
+    },
+  };
+  const w = world({}, [kind]);
+  const stored = await w.plan("queue.risky", queueRef, { delay: 5 });
+  await w.run(stored);
+  assert.equal((await w.recover(stored.ref)).plan.risk, "HIGH");
 });
 
 void test("an artifact with other bytes is not sent", async () => {
