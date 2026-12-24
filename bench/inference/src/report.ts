@@ -125,7 +125,12 @@ export type CapacityDecision =
       readonly scale: string;
     };
 
-const CRASHES: readonly StopReason[] = ["memory_floor", "runtime_lost", "warmup_failed"];
+const CRASHES: readonly StopReason[] = [
+  "memory_floor",
+  "runtime_lost",
+  "unresponsive",
+  "warmup_failed",
+];
 
 /** Decides one route, only from observed, complete, warm cells. Synthetic results cannot qualify one. */
 export function decideCapacity(
@@ -156,7 +161,11 @@ export function decideCapacity(
   const crashed = new Set(
     results
       .filter(
-        (r) => r.status === "stopped" && r.machine === need.machine && CRASHES.includes(r.reason),
+        (r) =>
+          r.status === "stopped" &&
+          r.evidenceClass === "observed" &&
+          r.machine === need.machine &&
+          CRASHES.includes(r.reason),
       )
       .map((r) => cellId(r.cell)),
   );

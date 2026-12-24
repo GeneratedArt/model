@@ -94,6 +94,8 @@ export type StopReason =
   | "memory_unreadable"
   | "runtime_not_started"
   | "runtime_lost"
+  /** The last requests timed out. A slow model and a hung runtime look the same from here. */
+  | "unresponsive"
   | "warmup_failed"
   | "cancelled"
   /** A request was refused before any model ran, so the cell says nothing about the model. */
@@ -109,7 +111,11 @@ export type CellResult = { readonly cell: Cell } & (
       readonly machine: string;
       readonly evidenceClass: "synthetic" | "observed";
       readonly reason: StopReason;
+      /** Reproduces the prompts. */
+      readonly seed: number;
       readonly rows: readonly Row[];
+      /** False when the runtime could not be shut down, so it may disturb the next cell. */
+      readonly closed: boolean;
     }
   | {
       readonly status: "complete";
@@ -126,8 +132,12 @@ export type CellResult = { readonly cell: Cell } & (
       readonly seed: number;
       readonly rows: readonly Row[];
       readonly summary: CellSummary;
+      readonly closed: boolean;
     }
 );
+
+/** A cell that was not blocked. */
+type Ran = Exclude<CellResult, { status: "blocked" }>;
 
 export interface Session {
   readonly gateway: Gateway;
@@ -249,7 +259,12 @@ const NOT_RUN: readonly GatewayErrorCode[] = [
 ];
 
 /** Failures of the answer itself, which show that the runtime is still there. */
-const ANSWERED: readonly Row["outcome"][] = ["ok", "invalid_tool_call", "output_limit"];
+const ANSWERED: readonly Row["outcome"][] = [
+  "ok",
+  "invalid_tool_call",
+  "output_limit",
+  "malformed_response",
+];
 
 /** Why an error ends the cell, or null when it is a failure of the model or runtime. */
 function stopFor(error: GatewayError): StopReason | null {
@@ -319,7 +334,14 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     await endSampling();
     options.signal?.removeEventListener("abort", cancel);
     const reason = state.stopped ?? "runtime_not_started";
-    return { cell, status: "stopped", machine, evidenceClass: options.evidenceClass, reason, rows };
+    const { evidenceClass } = options;
+    return {
+      ...{ cell, status: "stopped", machine, evidenceClass },
+      reason,
+      seed,
+      rows,
+      closed: true,
+    };
   };
   await sample();
   // Loading a model could be what takes the machine down, so check before that.
@@ -403,7 +425,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     }
   };
 
-  try {
+  const measure = async (): Promise<Ran> => {
     // A cold cell measures the first requests after a start, so it has no warm-up.
     if (cell.phase === "warm") {
       for (let i = 0; i < WARMUPS && state.stopped === null; i++) {
@@ -434,11 +456,14 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     // A runtime that dies on the last request looks like one failed answer. Ask once more.
     if (!ANSWERED.includes(rows.at(-1)?.outcome ?? "ok") && state.stopped === null) {
       const { outcome } = await send(MEASURED);
-      if (!ANSWERED.includes(outcome)) stop("runtime_lost");
+      if (!ANSWERED.includes(outcome)) {
+        stop(outcome === "deadline_exceeded" ? "unresponsive" : "runtime_lost");
+      }
     }
     await endSampling();
     if (state.stopped !== null) {
-      return { cell, status: "stopped", machine, evidenceClass, reason: state.stopped, rows };
+      const reason = state.stopped;
+      return { cell, status: "stopped", machine, evidenceClass, reason, seed, rows, closed: true };
     }
 
     const toolRows = rows.filter((row) => row.validToolCall !== null);
@@ -472,12 +497,22 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
         acceptedPerHour: wallMs > 0 ? (accepted * 3_600_000) / wallMs : null,
         memory: memory.summary(),
       },
+      closed: true,
     };
+  };
+  let closed = true;
+  let result: Ran;
+  try {
+    result = await measure();
   } finally {
     stopWatching();
     options.signal?.removeEventListener("abort", cancel);
-    await session.close();
+    // A failed shutdown must not cost the measurements, or hide the error that came first.
+    await session.close().catch(() => {
+      closed = false;
+    });
   }
+  return { ...result, closed };
 }
 
 export { cellId };

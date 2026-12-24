@@ -63,10 +63,11 @@ const ACCELERATORS = ["/dev/nvidiactl", "/dev/kfd", "/dev/dri", "/proc/driver/nv
 /** Only NVIDIA devices can be read. Any other accelerator is `unreadable`, never absent. */
 export async function readVram(
   exists: (path: string) => boolean = existsSync,
+  command = "nvidia-smi",
 ): Promise<readonly DeviceMemory[] | "none" | "unreadable"> {
   try {
     const { stdout } = await promisify(execFile)(
-      "nvidia-smi",
+      command,
       ["--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
       { encoding: "utf8", timeout: 5000 },
     );

@@ -174,6 +174,19 @@ describe("scoring", () => {
     assert.equal(summary.validToolCalls?.hits, 0);
   });
 
+  it("scores malformed answers as zero, and does not call timeouts a lost runtime", async () => {
+    const malformed = () => [{ type: "fail", kind: "malformed" }] as const;
+    for (const phase of ["warm", "cold"] as const) {
+      assert.equal((await complete({ phase }, malformed)).summary.accepted.hits, 0);
+    }
+    const slow = () => [{ type: "wait", ms: 9000 }, done] as const;
+    const options = { deadlineMs: 1000, seed: 7 };
+    const stopped = await run({ phase: "cold" }, slow, options);
+    assert.ok(stopped.status === "stopped" && stopped.reason === "unresponsive");
+    assert.equal(stopped.seed, 7);
+    assert.equal(stopped.rows.length, 20);
+  });
+
   it("does not turn an unmeasurably short run into a rate of zero", async () => {
     const { summary } = await complete({}, (_, answer) => [call(answer), done]);
     assert.equal(summary.wallMs, 0);
@@ -358,9 +371,11 @@ describe("memory", () => {
   });
 
   it("does not mistake an accelerator it cannot read for none", async () => {
-    // This machine has no nvidia-smi, so only the device paths decide.
-    assert.equal(await readVram(() => false), "none");
-    assert.equal(await readVram((path) => path === "/dev/kfd"), "unreadable");
+    // A command that exists nowhere, so only the device paths decide.
+    const absent = "no-such-smi";
+    assert.equal(await readVram(() => false, absent), "none");
+    assert.equal(await readVram((path) => path === "/dev/kfd", absent), "unreadable");
+    assert.equal(await readVram(() => false, "false"), "unreadable", "it exists and fails");
     assert.deepEqual(parseVram("24576, 1024\n24576, 0\n"), [
       { totalBytes: 24576 * 1024 ** 2, usedBytes: 1024 ** 3 },
       { totalBytes: 24576 * 1024 ** 2, usedBytes: 0 },
@@ -415,6 +430,19 @@ describe("memory", () => {
       assert.ok(stopped.status === "stopped" && stopped.reason === reason);
     }
     assert.equal(opened, 1, "nothing is loaded when the first reading already rules it out");
+  });
+
+  it("keeps the measurements when the runtime does not shut down, and says so", async () => {
+    const defaults = syntheticOptions(timing);
+    const open = async (c: Cell) => ({
+      ...syntheticSession(c, defaults.clock, timing),
+      close: () => Promise.reject(new Error("still running")),
+    });
+    const planned = { cell, pinned: null, blocked: [] };
+    const kept = await defaults.clock.drive(runCell(planned, { ...defaults, open }));
+    assert.ok(kept.status === "complete" && kept.rows.length === 20);
+    assert.equal(kept.closed, false);
+    assert.equal((await complete()).closed, true);
   });
 
   it("closes the runtime when a request fails in an unexpected way", async () => {
@@ -809,6 +837,7 @@ describe("comparison and capacity", () => {
     for (const [reason, expected] of [
       ["memory_floor", "no_qualifying_cell"],
       ["runtime_lost", "no_qualifying_cell"],
+      ["unresponsive", "no_qualifying_cell"],
       ["cancelled", "decided"],
     ] as const) {
       const earlier = {
@@ -817,10 +846,14 @@ describe("comparison and capacity", () => {
         machine: "synthetic",
         evidenceClass: "observed",
         reason,
+        seed: 1,
         rows: [],
+        closed: true,
       } as const;
       assert.equal(status(earlier, good), expected, reason);
       assert.equal(status({ ...earlier, machine: "other" }, good), "decided");
+      const simulated = { ...earlier, evidenceClass: "synthetic" } as const;
+      assert.equal(status(simulated, good), "decided", "a simulated crash is not evidence");
     }
   });
 
@@ -1003,6 +1036,7 @@ describe("receipts and host", () => {
     const described = JSON.parse(about) as Record<string, object>;
     assert.deepEqual(Object.keys(described).sort(), [
       "cell",
+      "closed",
       "declaredModel",
       "evidenceClass",
       "host",
