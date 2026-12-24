@@ -39,19 +39,30 @@ export const LOG_CATEGORIES: readonly LogCategory[] = [...RULES.map(([name]) => 
 const FAULT = "(?:fail(?:ed|ures?|s)?|errors?|timed?[ -]?outs?|exceeded|expired|reached)";
 /** "0 failed", "never timed out", "failed: 0" and "timedOut=false" report that all is well. */
 const DENIED = [
-  new RegExp(`\\b(?:0|no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
+  new RegExp(`\\b(?:no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
+  // A count and not a number like "attempt 0".
+  new RegExp(
+    `(?<=^|[,;|(]\\s*|\\b(?:with|and|summary|done|finished|completed?|results?|total):?\\s+)0 ${FAULT}\\b`,
+    "gi",
+  ),
   new RegExp(
     `\\b${FAULT}["']?\\s*[:=]\\s*["']?(?:false\\b|(?:0|no|none|null)(?=["']?\\s*(?:$|[,;|)}\\]]|[\\w"']+\\s*[:=])))`,
     "gi",
   ),
 ];
 
+/** Then the line reports a failure, whatever it counts. */
+const BAD_STATUS = /\b(?:status|code)\W{0,4}[45]\d\d\b/i;
+
 /** Longer lines are cut before they are matched. */
 const MAX_TEXT = 2000;
 
 export function categorize(text: unknown): LogCategory {
   if (typeof text !== "string") return "other";
-  const head = DENIED.reduce((rest, denied) => rest.replace(denied, " "), text.slice(0, MAX_TEXT));
+  const line = text.slice(0, MAX_TEXT);
+  const head = BAD_STATUS.test(line)
+    ? line
+    : DENIED.reduce((rest, denied) => rest.replace(denied, " "), line);
   return RULES.find(([, pattern]) => pattern.test(head))?.[0] ?? "other";
 }
 

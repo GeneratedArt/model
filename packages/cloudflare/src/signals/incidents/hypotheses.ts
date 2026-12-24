@@ -93,7 +93,9 @@ interface Candidate {
   readonly verify: string;
 }
 
-const PIPELINE = ["queue_dead_letters", "queue_delay", "worker_error_rate"] as const;
+const PIPELINE = [
+  ...(["queue_dead_letters", "queue_delay", "queue_stalled", "worker_error_rate"] as const),
+];
 
 function deploymentFindings({ related }: Facts): Finding[] {
   const deployments = related.filter(({ change }) => change.kind === "deployment");
@@ -166,6 +168,21 @@ export const CANDIDATES: readonly Candidate[] = [
     fix: "Adjust batch size or concurrency, or slow down producers when the backlog grows.",
     verify:
       "Replay the arrival pattern against a simulated queue and check that the backlog drains.",
+  },
+  {
+    id: "consumer_stopped",
+    conditions: ["queue_stalled"],
+    statement: "The consumer does not run, or is not connected to the queue.",
+    // The condition itself already says that nothing is finished.
+    ceiling: "medium",
+    look: (f) => [
+      not(f.occurred("queue.consumed")),
+      not(f.occurred("queue.delivery_failed")),
+      { holds: null, text: "the consumer settings were not read" },
+    ],
+    diagnose: ["Read the consumers of the queue and whether delivery is paused."],
+    fix: "Propose connecting or resuming the consumer after its settings are confirmed.",
+    verify: "Check that messages are finished again and that the backlog falls.",
   },
   {
     id: "storage_writes_fail",

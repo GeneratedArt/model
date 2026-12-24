@@ -210,7 +210,8 @@ void test("no incident and no data are different answers", async () => {
 // The detector by itself
 
 const rule: DetectionRule = {
-  ...{ id: "test_rule", kind: "queue.dead_lettered", per: null, activity: null, minEvents: 0 },
+  ...{ id: "test_rule", kind: "queue.dead_lettered", per: null, activity: null },
+  ...{ demand: [], unless: null, minEvents: 0 },
   ...{ open: 5, close: 2, openAfter: 2, closeAfter: 2, maxAgeMs: 60 * MIN, contiguous: true },
 };
 const seen = (signals: Signal[], one: Partial<DetectionRule> = {}, now = NOW) =>
@@ -666,7 +667,7 @@ void test("a quiet queue recovers, and a stopped consumer does not", async () =>
     ["09:55", "09:56", "recovered"],
     ["11:40", "11:41", "recovered"],
   ];
-  assert.deepEqual(await status({ written: 0, consumed: 0 }), two);
+  assert.deepEqual(await status({ written: 0, consumed: 0, backlog: 0 }), two);
   // The provider sends no row at all for such a minute.
   assert.deepEqual(await status({ silent: true }), two);
   const minute = (n: number) => (n === 5 ? { deadLettered: 1 } : n > 5 ? { silent: true } : {});
@@ -674,18 +675,49 @@ void test("a quiet queue recovers, and a stopped consumer does not", async () =>
   assert.equal(find(packets, "queue_dead_letters").report.incident.status, "unverified");
 });
 
-void test("other holes still interrupt a recovery", () => {
-  const consumed = { kind: "queue.consumed" } as const;
-  const none = (reason: "no_rows" | "denied") => ({ coverage: { state: "none", reason } }) as const;
-  const states = (reason: "no_rows" | "denied") => {
-    const dead = run([5, 5, 0, null, 0]);
-    const work = run([3, 3, 3, null, 3], consumed);
-    const signals = [...dead, ...work].map((s) =>
-      s.value === null ? { ...s, ...none(reason) } : s,
-    );
-    return seen(signals, { activity: "queue.consumed" })[0]?.[2];
+/** Zero dead letters while nothing is finished, next to what was waiting. */
+void test("only a queue with nothing to do is idle", () => {
+  const state = (written: (number | null)[], backlog: (number | null)[], reason = "no_rows") => {
+    const all = [
+      ...run([5, 5, 0, null, 0]),
+      ...run([3, 3, 3, null, 3], { kind: "queue.consumed" }),
+      ...run([3, 3, 3, ...written, 3], { kind: "queue.written" }),
+      ...run([0, 0, 0, ...backlog, 0], { kind: "queue.backlog", unit: "messages" }),
+    ].map((s) => (s.value === null ? { ...s, coverage: { state: "none", reason } } : s) as Signal);
+    const idle = {
+      activity: "queue.consumed",
+      demand: ["queue.written", "queue.backlog"],
+    } as const;
+    return seen(all, idle)[0]?.[2];
   };
-  assert.deepEqual([states("no_rows"), states("denied")], ["recovered", "open"]);
+  assert.equal(state([null], [null]), "recovered");
+  assert.equal(state([0], [0]), "recovered");
+  assert.equal(state([6], [0]), "open");
+  assert.equal(state([0], [10]), "open");
+  assert.equal(state([null], [null], "denied"), "open");
+});
+
+void test("a stopped consumer interrupts a recovery and is an incident itself", async () => {
+  const minute = (n: number) => {
+    if (n >= 10 && n < 15) return { deadLettered: 1 };
+    return n >= 17 && n < 77 ? { consumed: 0, lagMs: 0, backlog: 6 * (n - 16) } : {};
+  };
+  const p = stage({ ...SCENARIOS.revived, minute });
+  const [before, after] = await followOn(p, [0, 78], [78, 90]);
+  const statusOf = (list: typeof before, id: string) => list?.find((i) => i.condition === id);
+  // One good minute after the outage is not enough. Three are.
+  assert.equal(statusOf(before, "queue_dead_letters")?.status, "open");
+  assert.equal(statusOf(before, "queue_stalled")?.status, "open");
+  assert.equal(statusOf(after, "queue_dead_letters")?.status, "recovered");
+  assert.equal(statusOf(after, "queue_stalled")?.status, "recovered");
+});
+
+void test("idle minutes do not hide a delay", async () => {
+  for (const idle of [{ silent: true }, { written: 0, consumed: 0, lagMs: 0, backlog: 0 }]) {
+    const minute = (n: number) => (n % 2 === 0 ? { lagMs: 90_000 } : idle);
+    const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+    assert.equal(find(packets, "queue_delay").report.incident.firstSeen, WINDOW.start);
+  }
 });
 
 void test("the same alias in two scopes is two resources", async () => {
@@ -778,4 +810,44 @@ void test("a later reading replaces an earlier one unless it saw less", () => {
     history.signals(aliases).map((s) => s.value),
     [5],
   );
+});
+
+void test("an incident still names the one before it when those readings are gone", () => {
+  const history = new History();
+  const aliases = new Set(["previews"]);
+  const add = (values: number[], hours: number) => {
+    const now = NOW + hours * 60 * MIN;
+    const observedAt = new Date(now).toISOString();
+    const signals = run(values, { scopeAlias: "previews", observedAt }, now - 60 * MIN);
+    const [first, last] = [signals[0], signals.at(-1)];
+    assert.ok(first && last);
+    const window = { start: first.windowStart, end: last.windowEnd };
+    history.add({ window, signals, changes: [], unread: [] });
+    const all = detect("main", history.signals(aliases), now, [rule]);
+    const linked = all.map((d) => history.link(d));
+    history.trim(window, linked);
+    return linked.map((d) => d.incident);
+  };
+  const [first] = add([5, 5, 0, 0], 0);
+  assert.equal(first?.status, "recovered");
+  add([0, 0], 20);
+  assert.equal(history.signals(aliases).length, 2);
+  assert.equal(add([5, 5], 21)[0]?.revivedFrom, first.fingerprint);
+});
+
+void test("a history over its limit drops the oldest readings and says so", () => {
+  const history = new History();
+  const aliases = new Set(["previews"]);
+  const signals = run(new Array<number>(50_003).fill(5), { scopeAlias: "previews" });
+  const [first, last] = [signals[0], signals.at(-1)];
+  assert.ok(first && last);
+  const window = { start: first.windowStart, end: last.windowEnd };
+  history.add({ window, signals, changes: [], unread: [] });
+  const [detected] = detect("main", signals.slice(0, 3), NOW + 1e10, [rule]);
+  assert.ok(detected);
+  assert.deepEqual(history.view(detected, aliases).gaps, []);
+  history.trim(window, [detected]);
+  assert.equal(history.signals(aliases).length, 50_000);
+  assert.ok(!history.signals(aliases).some((s) => s.windowStart === first.windowStart));
+  assert.deepEqual(history.view(detected, aliases).gaps, ["history: truncated"]);
 });

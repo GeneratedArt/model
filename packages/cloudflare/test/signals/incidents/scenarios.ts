@@ -211,6 +211,17 @@ export const SCENARIOS = {
       ],
     },
   },
+  consumerStopped: {
+    name: "messages arrive and nobody takes them",
+    minute: (minute) =>
+      between(minute, 60, 90)
+        ? { consumed: 0, lagMs: 0, backlog: 6 * (minute - 59), requests: 0, logs: [] }
+        : { logs: ["stored"] },
+    expected: {
+      incidents: [["queue_stalled", "recovered"]],
+      leading: ["consumer_stopped", "medium"],
+    },
+  },
   goesDark: {
     name: "the metrics stop in the middle of an incident",
     minute: (minute) => (minute >= 65 ? { silent: true } : minute >= 60 ? { deadLettered: 1 } : {}),

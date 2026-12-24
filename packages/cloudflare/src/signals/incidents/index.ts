@@ -299,7 +299,7 @@ export const createIncidentReport = (
       const all = detect(
         ...([scopeAlias, history.signals(aliases), reader.now] as const),
         ports.rules ?? DEFAULT_RULES,
-      );
+      ).map((detected) => history.link(detected));
       const asked = all.filter(
         (one) => one.incident.firstSeen < window.end && (!one.ended || reachOf(one) > window.start),
       );

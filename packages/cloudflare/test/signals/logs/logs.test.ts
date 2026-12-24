@@ -478,6 +478,8 @@ void test("a category needs a line that says it happened", () => {
     '{"render":"page","timedOut":false}',
     "page render never timed out",
     "render timeout not exceeded",
+    "object upload summary: 0 failed",
+    "storage upload finished with 0 failures",
   ]) {
     assert.equal(categorize(line), "other", line);
   }
@@ -495,6 +497,9 @@ void test("a category needs a line that says it happened", () => {
     "storage upload failed: no such bucket",
     "bucket not found, object upload failed",
     "object upload done, 2 failures",
+    "R2 upload attempt 0 failed",
+    "r2 put part 0 failed",
+    "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);
   }

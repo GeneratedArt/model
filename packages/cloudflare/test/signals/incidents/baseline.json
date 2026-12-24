@@ -59,6 +59,11 @@
     "incidents": 2,
     "digest": "sha256:22675d11e1b3d6faede5165d652d691db1a95f002818bed4418cb074b8bd1bc4"
   },
+  "consumerStopped": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:df30f8f91b4fc434e8ea254c4a0392614a0ab0f1e92a37e3cd48302c0a918908"
+  },
   "goesDark": {
     "requests": 12,
     "incidents": 1,
