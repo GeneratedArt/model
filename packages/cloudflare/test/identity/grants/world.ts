@@ -166,6 +166,13 @@ export const ops = {
     },
     "Workers Scripts Write",
   ),
+  /** As the planner (#83) declares it. */
+  plan: parseDescriptor({
+    ...{ id: "change.plan", version: 1, transport: "local", method: null, path: null },
+    ...{ scope: "none", targetKind: null, risk: "PLAN", dataClass: "configuration" },
+    pagination: { mode: "single", maxPageSize: null },
+    ...{ permissionCandidates: [], entitlement: null, sourceRevision: null, disabledReason: null },
+  }),
 } as const;
 const OPERATIONS = new Map<string, OperationDescriptor>(Object.values(ops).map((o) => [o.id, o]));
 

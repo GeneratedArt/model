@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { sha256 } from "@generatedart/contracts";
-import type { ApprovalUse, Context } from "../../../src/core/contracts/index.ts";
+import type { ApprovalUse, Context, ResourceRef } from "../../../src/core/contracts/index.ts";
 import { FIXTURE_POLICY, requiredApproval } from "../../../src/identity/policy/index.ts";
 import { type Facts, operationProblems } from "../../../src/identity/policy/rules.ts";
 import {
@@ -506,6 +506,25 @@ describe("refused calls", () => {
     await assert.rejects(lease.sign(elsewhere), /not_the_next_step/);
     const all = await Promise.allSettled(Array.from({ length: 10 }, () => lease.sign(request)));
     assert.equal(all.filter((r) => r.status === "fulfilled").length, 1);
+  });
+});
+
+describe("making a plan", () => {
+  it("is allowed for what the caller holds, and never signed", async () => {
+    const world = await ready();
+    const { policy, broker } = world.identity;
+    const decide = async (target: ResourceRef, over = {}) => {
+      const context = world.context(over);
+      const got = await policy.authorize({ context, descriptor: ops.plan, target, approval: null });
+      return got.reason;
+    };
+    assert.equal(await decide(ref()), "allowed");
+    assert.equal(await decide(ref({ kind: "d1_database", alias: "new-db" })), "allowed");
+    assert.equal(await decide(ref({ alias: "beta-only" })), "not_granted");
+    assert.equal(await decide(ref(), { principalId: "nobody" }), "no_grant");
+    await assert.rejects(broker.acquire(world.context(), ops.plan));
+    world.load(grant({ revision: 2, allowedOperationIds: ["workers.settings.get"] }));
+    assert.equal(await decide(ref()), "operation_not_granted");
   });
 });
 

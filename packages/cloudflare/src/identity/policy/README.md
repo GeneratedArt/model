@@ -32,6 +32,8 @@ requestDigest({ operationId, query, body }); // query without "?", body as sent
 
 `ApprovalBinding` names operations and targets but not their arguments. Without these digests, someone could get a harmless body approved and send another one. The planner (#83) must supply them to the person who approves.
 
+A step whose body holds a value that exists only after an earlier step, such as a new version ID, has no digest yet and cannot be approved. That is open between this lane and #83.
+
 - The caller presents an opaque reference, and nobody approves their own request.
 - One request uses an approval up, once, in any process and after any restart. The planner must confirm that the plan is still current, and no answer means no.
 - Steps run in order, each once. A step that clearly failed may be tried again. After an uncertain result nothing else touches that target until a reading settles it.

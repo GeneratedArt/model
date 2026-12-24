@@ -57,6 +57,8 @@ export const placeholders = (path: string | null): string[] =>
  */
 export function fits(descriptor: OperationDescriptor, holding: Holding): boolean {
   const { targetKind, scope, path } = descriptor;
+  // It runs here and is about whatever it is given, such as making a plan. Nothing is sent.
+  if (descriptor.transport === "local" && scope === "none" && targetKind === null) return true;
   const kind = targetKind ?? (scope === "zone" ? "zone" : "account");
   const names = placeholders(path);
   return (
