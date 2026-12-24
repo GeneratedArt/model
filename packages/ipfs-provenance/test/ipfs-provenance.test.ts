@@ -883,9 +883,12 @@ test("what may be text is reported as unread, not as a missing file", () => {
   assert.deepEqual(codes("s = 'a\\\r\n/*'; import './gone' /**/"), ["dependency_unresolved"]);
   // Either sign may begin a comment in a classic script, so nothing after it is certain.
   assert.deepEqual(codes("<!-- '\nimport('./gone')", ""), ["scan_incomplete"]);
+  assert.deepEqual(codes("<!-- /*\nimport('./gone') /**/", ""), ["scan_incomplete"]);
   assert.deepEqual(codes("a = b / c; new Worker('https://x.invalid/a.js')", ""), [
     "scan_incomplete",
   ]);
+  // The comment may be code, if the slash before it began a regular expression.
+  assert.deepEqual(codes("x = /'/; import {} // import('./gone')"), ["scan_incomplete"]);
   const both = "import('./gone'); a = b / c; import('./gone')";
   assert.deepEqual(codes(both, "").sort(), ["dependency_unresolved", "scan_incomplete"]);
   assert.deepEqual(codes(`f("new Worker('gone')", 'importScripts("gone")')`, ""), []);
@@ -928,9 +931,10 @@ test("a file with a very long string is read", () => {
   assert.doesNotThrow(() => scanFile("a.css", url, "style"));
 });
 
-test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }, () => {
-  // Each of these took minutes, or seconds per case, with unbounded patterns.
-  for (const [name, part] of [
+test("scanning repeated unclosed markup takes bounded time", () => {
+  // Each takes milliseconds, and seconds to minutes when its pattern backtracks. Processor time is
+  // measured, because the test runner cannot interrupt a scan and other programs do not count.
+  for (const [name, part, before = ""] of [
     ["index.html", "<!--"],
     ["index.html", '<img "'],
     ["index.html", "<script>"],
@@ -946,12 +950,26 @@ test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }
     ["a.js", "import /*"],
     ["a.js", "import /**/"],
     ["a.css", "url("],
+    ["a.css", " ", "a{background:url("],
+    ["a.css", " ", "@import url("],
+    ["a.css", " ", "@import "],
+    ["a.js", " ", "import "],
+    ["a.js", " ", "import("],
+    ["a.js", " ", "new Worker("],
+    ["a.js", " ", "new Worker(new URL("],
+    ["a.js", " ", "new URL('a'"],
+    ["a.js", " ", "importScripts("],
+    ["a.js", " ", "import.meta"],
   ] as const) {
-    const files = new Map([["index.html", utf8("<link href=a.js><link href=a.css>")]]);
-    files.set(name, utf8(part.repeat(2 ** 18 / part.length)));
+    const page = "<script type=module src=a.js></script><link rel=stylesheet href=a.css>";
+    const files = new Map([["index.html", utf8(page)]]);
+    files.set(name, utf8(`${before}${part.repeat(2 ** 18 / part.length)}x y)`));
     const made = importDirectory(files, PARAMETERS);
     const roots = { bundleCid: made.root, metadataCid: null, renderer: RENDERER, tokens: [] };
+    const start = process.cpuUsage();
     assert.ok(checkLayout(new VerifiedReader(from(made.blocks)), roots).length > 0);
+    const { user, system } = process.cpuUsage(start);
+    assert.ok(user + system < 3_000_000, `${name}: ${before}${part.slice(0, 20)}`);
   }
 });
 

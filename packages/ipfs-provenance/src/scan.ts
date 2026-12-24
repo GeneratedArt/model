@@ -181,7 +181,7 @@ function moduleNames(
   return { names, complete };
 }
 
-/** Every repetition here and below has a bound, so that hostile input costs linear time. */
+/** Names have a bound, and two runs of space never meet, so that hostile input costs linear time. */
 const JS_RELATIVE_URL = /\bnew\s+URL\s*\(\s*["']([^"'\\\n]{1,2000})["']\s*,\s*import\.meta\.url\b/g;
 const JS_WORKER =
   /\bnew\s+(?:Shared)?Worker\s*\(\s*(?:["']([^"'\\\n]{1,2000})["']|(?=new\s+URL\s*\(\s*["'`/]))/g;
@@ -190,7 +190,7 @@ const JS_IMPORT_SCRIPTS = /\bimportScripts\s*\(\s*["']([^"'\\\n]{1,2000})["']\s*
 const WORKER_TEXT = /\b(?:Shared)?Worker\s*(?:\/[*/]|\(\s*(?:["'`/]|new\s+URL\s*\(\s*["'`/]))/g;
 const IMPORT_SCRIPTS_TEXT = /\bimportScripts\s*(?:\/[*/]|\(\s*["'`/])/g;
 const CSS_REFERENCE =
-  /(?:@import\s*)?\burl\(\s*(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})'|([^"'()\s\\]{0,2000}))\s*\)|@import\s*(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})')/gi;
+  /(?:@import\s*)?\burl\(\s*(?:(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})'|([^"'()\s\\]{1,2000}))\s*)?\)|@import\s*(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})')/gi;
 
 /** What a pattern captured, and whether it accounts for every place that `every` finds. */
 function captures(code: Code, pattern: RegExp, every: RegExp): { found: Found[]; all: boolean } {
