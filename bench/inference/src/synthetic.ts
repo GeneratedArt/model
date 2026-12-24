@@ -26,6 +26,30 @@ export function solveLookup(prompt: string): string {
 /** A plausible count for the prompt the harness sizes for this context. */
 const promptTokens = (contextTokens: number) => Math.floor(contextTokens * 0.85);
 
+export const syntheticModel = (cell: Cell): ModelDescriptor => ({
+  id: "synthetic",
+  adapterId: "fake",
+  runtimeName: "synthetic",
+  revision: "synthetic",
+  weightsDigest: null,
+  tokenizer: "words",
+  quantization: cell.quantization,
+  operations: ["generate", "propose_tool", "inspect_image", "embed", "rerank"],
+  routes: [cell.route],
+  contextTokens: cell.contextTokens,
+  maxOutputTokens: 1024,
+  imageTokens: 100,
+  maxClassification: "public",
+  rights: {
+    license: "LicenseRef-synthetic",
+    status: "verified",
+    permittedPurposes: ["evaluation"],
+    basis: null,
+    expiresAt: null,
+  },
+  enabled: true,
+});
+
 /** A scripted session on virtual time. It exercises the harness and measures nothing. */
 export function syntheticSession(
   cell: Cell,
@@ -45,29 +69,7 @@ export function syntheticSession(
     },
     { type: "done", finish: "stop" },
   ];
-  const model: ModelDescriptor = {
-    id: "synthetic",
-    adapterId: "fake",
-    runtimeName: "synthetic",
-    revision: "synthetic",
-    weightsDigest: null,
-    tokenizer: "words",
-    quantization: cell.quantization,
-    operations: ["generate", "propose_tool", "inspect_image", "embed", "rerank"],
-    routes: [cell.route],
-    contextTokens: cell.contextTokens,
-    maxOutputTokens: 1024,
-    imageTokens: 100,
-    maxClassification: "public",
-    rights: {
-      license: "LicenseRef-synthetic",
-      status: "verified",
-      permittedPurposes: ["evaluation"],
-      basis: null,
-      expiresAt: null,
-    },
-    enabled: true,
-  };
+  const model = syntheticModel(cell);
   return {
     runtimeVersion: null,
     bytesPerToken: 1,
@@ -104,6 +106,7 @@ export function syntheticOptions(timing: SyntheticTiming): RunOptions & { clock:
   const clock = new VirtualClock();
   return {
     clock,
+    machine: "synthetic",
     evidenceClass: "synthetic",
     open: async (cell) => syntheticSession(cell, clock, timing),
     memory: steadyMemory,

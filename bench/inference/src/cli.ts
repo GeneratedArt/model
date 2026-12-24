@@ -27,6 +27,7 @@ switch (process.argv[2]) {
       "code",
       planned.map(({ cell, blocked }) => ({ cell, status: "blocked", reasons: blocked })),
       {
+        machine: "unnamed",
         contextTokens: 4096,
         memory: "system",
         minAcceptedLow: 0.5,

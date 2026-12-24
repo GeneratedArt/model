@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import { inflateSync } from "node:zlib";
-import type { FakeStep, Gateway, GatewayResult, OperationOutput } from "@generatedart/gateway";
+import {
+  type FakeStep,
+  Gateway,
+  type GatewayResult,
+  LoopbackAdapter,
+  type OperationOutput,
+  type Runtime,
+} from "@generatedart/gateway";
 import { parseRecord, serializeRecord, sha256 } from "@generatedart/contracts";
 import {
   type Candidate,
@@ -14,6 +23,7 @@ import {
   type CellResult,
   compare,
   decideCapacity,
+  LOOKUP_TOOL,
   makeTask,
   type MemoryReading,
   type MemorySummary,
@@ -24,8 +34,10 @@ import {
   type ReceiptContext,
   runCell,
   type RunOptions,
+  type Session,
   solveLookup,
   squaresPng,
+  syntheticModel,
   syntheticOptions,
   syntheticSession,
   toReceipt,
@@ -150,6 +162,22 @@ describe("scoring", () => {
       rows.slice(0, 3).map((row) => row.outcome),
       ["adapter_failure", "ok", "invalid_tool_call"],
     );
+  });
+
+  it("scores a model that only makes invalid calls as zero, not as a lost runtime", async () => {
+    const { summary } = await complete({}, () => [
+      { type: "wait", ms: 10 },
+      call('{"name":"wrong"}'),
+      done,
+    ]);
+    assert.deepEqual([summary.accepted.hits, summary.accepted.total], [0, 20]);
+    assert.equal(summary.validToolCalls?.hits, 0);
+  });
+
+  it("does not turn an unmeasurably short run into a rate of zero", async () => {
+    const { summary } = await complete({}, (_, answer) => [call(answer), done]);
+    assert.equal(summary.wallMs, 0);
+    assert.equal(summary.acceptedPerHour, null);
   });
 
   it("matches published Wilson intervals", () => {
@@ -361,10 +389,32 @@ describe("memory", () => {
     ]) {
       let n = 0;
       const memory = () => (++n === 5 ? bad() : Promise.resolve(reading()));
-      const measured = await complete({}, undefined, { memory });
+      const measured = await complete({}, undefined, { memory, memoryFloorBytes: 0 });
       assert.equal(measured.summary.memory, null);
       assert.equal(compare([measured])[0]?.excluded[0]?.reason, "memory_not_measured");
     }
+  });
+
+  it("does not run on when nothing enforces the floor", async () => {
+    let opened = 0;
+    for (const [readable, value, reason] of [
+      [0, null, "memory_unreadable"],
+      [0, reading({ availableBytes: 1 }), "memory_floor"],
+      [4, null, "memory_unreadable"],
+    ] as const) {
+      let n = 0;
+      const memory = async () => (n++ < readable ? reading() : value);
+      const defaults = syntheticOptions(timing);
+      const open = (c: Cell) => {
+        opened++;
+        return defaults.open(c);
+      };
+      const stopped = await defaults.clock.drive(
+        runCell({ cell, pinned: null, blocked: [] }, { ...defaults, open, memory }),
+      );
+      assert.ok(stopped.status === "stopped" && stopped.reason === reason);
+    }
+    assert.equal(opened, 1, "nothing is loaded when the first reading already rules it out");
   });
 
   it("closes the runtime when a request fails in an unexpected way", async () => {
@@ -393,7 +443,7 @@ const standIn = (parts: Pick<Gateway, "synthetic" | "run">) => parts as Gateway;
 function disguised(
   c: Cell,
   options: ReturnType<typeof syntheticOptions>,
-  model: Partial<GatewayResult["model"]>,
+  { runtime, ...model }: Partial<GatewayResult["model"] & Pick<GatewayResult, "runtime">>,
   script?: (call: number, answer: string) => readonly FakeStep[],
 ) {
   const session = syntheticSession(c, options.clock, timing, script);
@@ -401,7 +451,11 @@ function disguised(
     synthetic: false,
     run: async (...args: Parameters<Gateway["run"]>) => {
       const answered = await session.gateway.run(...args);
-      return { ...answered, model: { ...answered.model, ...model } };
+      return {
+        ...answered,
+        runtime: runtime ?? c.runtime,
+        model: { ...answered.model, ...model },
+      };
     },
   });
   return { ...session, gateway };
@@ -410,7 +464,7 @@ function disguised(
 describe("the planned model and prompts", () => {
   const pinned = { revision: "r1", weightsDigest: sha256("weights") };
   const observedRun = async (
-    model: Partial<GatewayResult["model"]>,
+    model: Parameters<typeof disguised>[2],
     pin: typeof pinned | null = pinned,
   ) => {
     const defaults = syntheticOptions(timing);
@@ -428,12 +482,76 @@ describe("the planned model and prompts", () => {
   };
 
   it("measures only the pinned model on the planned runtime", async () => {
-    const right = { ...pinned, runtimeName: "llama.cpp" };
+    const right = { ...pinned, runtime: "llama.cpp" };
     assert.equal(await observedRun(right), "complete");
     assert.equal(await observedRun({ ...right, revision: "r2" }), "wrong_model");
     assert.equal(await observedRun({ ...right, weightsDigest: null }), "wrong_model");
-    assert.equal(await observedRun({ ...right, runtimeName: "vllm" }), "wrong_model");
+    assert.equal(await observedRun({ ...right, runtime: "vllm" }), "wrong_model");
     assert.equal(await observedRun(right, null), "wrong_model");
+  });
+
+  it("accepts the planned runtime through the real adapter, whatever the model is called", async () => {
+    // A scripted server on 127.0.0.1. No runtime or model is involved.
+    const server = createServer((incoming, response) => {
+      let text = "";
+      incoming.setEncoding("utf8").on("data", (part: string) => (text += part));
+      incoming.on("end", () => {
+        const { model, messages } = JSON.parse(text) as {
+          model: string;
+          messages: { content: string }[];
+        };
+        const fn = { name: LOOKUP_TOOL.name, arguments: solveLookup(messages[0]!.content) };
+        const delta = { tool_calls: [{ index: 0, function: fn }] };
+        const usage = { prompt_tokens: 3600, completion_tokens: 9 };
+        const chunk = { model, choices: [{ delta, finish_reason: "tool_calls" }], usage };
+        response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const runOn = (runtime: Runtime) => {
+        const { clock: _, ...defaults } = syntheticOptions(timing);
+        const open = async (c: Cell): Promise<Session> => ({
+          runtimeVersion: null,
+          bytesPerToken: 0.7,
+          close: async () => undefined,
+          gateway: new Gateway({
+            models: [
+              {
+                ...syntheticModel(c),
+                ...pinned,
+                adapterId: "local",
+                runtimeName: "org/some-model:4bit",
+              },
+            ],
+            adapters: [
+              new LoopbackAdapter({
+                id: "local",
+                runtime,
+                origin: `http://127.0.0.1:${port}`,
+                attestedLocal: true,
+              }),
+            ],
+            routes: [{ route: c.route, models: ["synthetic"], fallback: false }],
+            tools: [LOOKUP_TOOL],
+            policy: () => ({ allow: true, reason: "synthetic", policyVersion: "p" }),
+          }),
+        });
+        return runCell(
+          { cell: { ...cell, runtime: "mlx-lm" }, pinned, blocked: [] },
+          { ...defaults, evidenceClass: "observed", open },
+        );
+      };
+      const right = await runOn("mlx-lm");
+      assert.ok(right.status === "complete");
+      assert.equal(right.summary.accepted.hits, 20);
+      const wrong = await runOn("ollama");
+      assert.ok(wrong.status === "stopped" && wrong.reason === "wrong_model");
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("stops when prompts do not fill the context the cell is about", async () => {
@@ -596,6 +714,7 @@ describe("comparison and capacity", () => {
     ...overrides,
   });
   const need: CapacityNeed = {
+    machine: "synthetic",
     contextTokens: 4096,
     memory: "system",
     minAcceptedLow: 0.5,
@@ -604,6 +723,35 @@ describe("comparison and capacity", () => {
     renderVramBytes: null,
     safetyBytes: 1e9,
   };
+
+  it("keeps machines apart", async () => {
+    const base = await complete();
+    const here = observed(base, {});
+    const there = {
+      ...observed(
+        base,
+        {},
+        { latencyMs: { p50: 1, p95: 1 }, memory: memory({ peakUsedBytes: 1 }) },
+      ),
+      machine: "other",
+    };
+    const absent: CellResult = {
+      cell: { ...cell, candidate: "absent" },
+      status: "blocked",
+      reasons: ["weights_not_approved"],
+    };
+    const groups = compare([here, there, absent]);
+    assert.deepEqual(
+      groups.map((g) => [g.condition.split("/").at(-1), g.pareto.length, g.excluded.length]),
+      [
+        ["other", 1, 1],
+        ["synthetic", 1, 1],
+      ],
+    );
+    const ask = (machine: string) => decideCapacity("code", [there], { ...need, machine }).status;
+    assert.deepEqual([ask("other"), ask("synthetic")], ["decided", "hardware_blocked"]);
+    await assert.rejects(run({}, undefined, { machine: "" }), RangeError);
+  });
 
   it("never ranks unified memory against VRAM", async () => {
     const base = await complete();
@@ -651,7 +799,7 @@ describe("comparison and capacity", () => {
     const good = observed(base, {});
     const status = (...results: CellResult[]) => decideCapacity("code", results, need).status;
     assert.equal(status(good), "decided");
-    assert.equal(status({ ...good, model: null }), "hardware_blocked");
+    assert.equal(status({ ...good, declaredModel: null }), "hardware_blocked");
     assert.equal(status(observed(base, { phase: "cold" })), "hardware_blocked");
     const slow = (p95: number | null) => observed(base, {}, { latencyMs: { p50: 1, p95 } });
     assert.equal(status(slow(null)), "no_qualifying_cell");
@@ -666,11 +814,13 @@ describe("comparison and capacity", () => {
       const earlier = {
         cell: good.cell,
         status: "stopped",
+        machine: "synthetic",
         evidenceClass: "observed",
         reason,
         rows: [],
       } as const;
       assert.equal(status(earlier, good), expected, reason);
+      assert.equal(status({ ...earlier, machine: "other" }, good), "decided");
     }
   });
 
@@ -740,8 +890,8 @@ describe("comparison and capacity", () => {
     const base = await complete();
     const conditions = compare([base, observed(base, {})]).map((c) => c.condition);
     assert.deepEqual(conditions, [
-      "observed/code/4096ctx/c1/warm",
-      "synthetic/code/4096ctx/c1/warm",
+      "observed/code/4096ctx/c1/warm/synthetic",
+      "synthetic/code/4096ctx/c1/warm/synthetic",
     ]);
   });
 
@@ -853,9 +1003,10 @@ describe("receipts and host", () => {
     const described = JSON.parse(about) as Record<string, object>;
     assert.deepEqual(Object.keys(described).sort(), [
       "cell",
+      "declaredModel",
       "evidenceClass",
       "host",
-      "model",
+      "machine",
       "runtimeVersion",
       "seed",
       "status",

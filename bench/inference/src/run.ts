@@ -68,7 +68,8 @@ export interface CellSummary {
   /** Failures count against both rates. */
   readonly validToolCalls: Rate | null;
   readonly accepted: Rate;
-  readonly acceptedPerHour: number;
+  /** Null when the run was too short for the clock to time. */
+  readonly acceptedPerHour: number | null;
   readonly memory: MemorySummary | null;
 }
 
@@ -89,6 +90,8 @@ export interface MemorySummary {
 
 export type StopReason =
   | "memory_floor"
+  /** Available memory could not be read, so nothing would have enforced the floor. */
+  | "memory_unreadable"
   | "runtime_not_started"
   | "runtime_lost"
   | "warmup_failed"
@@ -103,15 +106,21 @@ export type CellResult = { readonly cell: Cell } & (
   /** Partial rows are kept as evidence and never summarized. */
   | {
       readonly status: "stopped";
+      readonly machine: string;
       readonly evidenceClass: "synthetic" | "observed";
       readonly reason: StopReason;
       readonly rows: readonly Row[];
     }
   | {
       readonly status: "complete";
+      readonly machine: string;
       readonly evidenceClass: "synthetic" | "observed";
-      /** What answered. Null when no request succeeded. */
-      readonly model: GatewayResult["model"] | null;
+      /**
+       * What the operator registered for the model that answered. The runtime confirmed only
+       * its name, so the revision and weights digest are declared and not verified. Null when
+       * no request succeeded.
+       */
+      readonly declaredModel: GatewayResult["model"] | null;
       readonly runtimeVersion: string | null;
       /** Reproduces the prompts. */
       readonly seed: number;
@@ -131,10 +140,12 @@ export interface Session {
 export interface RunOptions {
   /** What the caller says it is running. A synthetic gateway overrides `observed`. */
   readonly evidenceClass: "synthetic" | "observed";
+  /** The operator's name for this machine. Results from different machines are never compared. */
+  readonly machine: string;
   /** Starts or connects to the runtime. For a cold cell it must be a fresh start. */
   readonly open: (cell: Cell) => Promise<Session>;
   readonly memory: MemoryProbe;
-  /** Stop a cell when available memory falls below this. */
+  /** Stop a cell when available memory falls below this or cannot be read. Zero turns it off. */
   readonly memoryFloorBytes: number;
   readonly deadlineMs?: number;
   readonly maxOutputTokens?: number;
@@ -237,6 +248,9 @@ const NOT_RUN: readonly GatewayErrorCode[] = [
   "overloaded",
 ];
 
+/** Failures of the answer itself, which show that the runtime is still there. */
+const ANSWERED: readonly Row["outcome"][] = ["ok", "invalid_tool_call", "output_limit"];
+
 /** Why an error ends the cell, or null when it is a failure of the model or runtime. */
 function stopFor(error: GatewayError): StopReason | null {
   if (error.code === "model_unavailable") return "runtime_lost";
@@ -253,6 +267,8 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   if (planned.blocked.length > 0) return { cell, status: "blocked", reasons: planned.blocked };
   const clock = options.clock ?? systemClock;
   if (!(options.memoryFloorBytes >= 0)) throw new RangeError("the memory floor is not usable");
+  const { machine } = options;
+  if (machine === "") throw new RangeError("the machine needs a name");
   const maxOutputTokens = options.maxOutputTokens ?? 128;
   // Leave room for the template and tool schema as well as the reserved output.
   const promptTokens = Math.floor((cell.contextTokens - maxOutputTokens) * 0.9);
@@ -279,7 +295,9 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   const sample = () =>
     (reading = reading.then(async () => {
       const taken = await memory.sample();
-      if (taken !== null && taken.availableBytes < options.memoryFloorBytes) stop("memory_floor");
+      if (options.memoryFloorBytes === 0) return;
+      if (taken === null) stop("memory_unreadable");
+      else if (taken.availableBytes < options.memoryFloorBytes) stop("memory_floor");
     }));
   const timer: { active: boolean; cancel: () => void } = { active: true, cancel: () => undefined };
   const watch = () => {
@@ -297,7 +315,15 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     stopWatching();
     await sample();
   };
+  const notStarted = async (): Promise<CellResult> => {
+    await endSampling();
+    options.signal?.removeEventListener("abort", cancel);
+    const reason = state.stopped ?? "runtime_not_started";
+    return { cell, status: "stopped", machine, evidenceClass: options.evidenceClass, reason, rows };
+  };
   await sample();
+  // Loading a model could be what takes the machine down, so check before that.
+  if (halt.signal.aborted) return notStarted();
   watch();
 
   const opening = clock.now();
@@ -305,21 +331,18 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   try {
     session = await options.open(cell);
   } catch {
-    await endSampling();
-    options.signal?.removeEventListener("abort", cancel);
-    const reason = state.stopped ?? "runtime_not_started";
-    return { cell, status: "stopped", evidenceClass: options.evidenceClass, reason, rows };
+    return notStarted();
   }
   const openMs = clock.now() - opening;
   const evidenceClass = session.gateway.synthetic ? "synthetic" : options.evidenceClass;
 
   /** The planned runtime must run the pinned model. Only a synthetic session needs no pin. */
-  const isPlanned = ({ revision, runtimeName, weightsDigest }: GatewayResult["model"]) =>
+  const isPlanned = ({ model, runtime }: GatewayResult) =>
     planned.pinned === null
       ? evidenceClass === "synthetic"
-      : revision === planned.pinned.revision &&
-        weightsDigest === planned.pinned.weightsDigest &&
-        (runtimeName === cell.runtime || evidenceClass === "synthetic");
+      : model.revision === planned.pinned.revision &&
+        model.weightsDigest === planned.pinned.weightsDigest &&
+        (runtime === cell.runtime || evidenceClass === "synthetic");
 
   const send = async (index: number): Promise<Row> => {
     const task = makeTask(
@@ -345,7 +368,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     try {
       const result = await session.gateway.run(request, halt.signal);
       const { output, timing, usage } = result;
-      if (!isPlanned(result.model)) stop("wrong_model");
+      if (!isPlanned(result)) stop("wrong_model");
       const short = usage.inputTokens !== null && usage.inputTokens < promptTokens * MIN_FILL;
       if (short && scalesWithContext(cell.route)) stop("misconfigured");
       state.model = result.model;
@@ -385,7 +408,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     if (cell.phase === "warm") {
       for (let i = 0; i < WARMUPS && state.stopped === null; i++) {
         const row = await send(-1 - i);
-        if (row.outcome !== "ok") stop("warmup_failed");
+        if (!ANSWERED.includes(row.outcome)) stop("warmup_failed");
       }
     }
     const started = clock.now();
@@ -409,13 +432,13 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     const wallMs = clock.now() - started;
     rows.sort((a, b) => a.index - b.index);
     // A runtime that dies on the last request looks like one failed answer. Ask once more.
-    if (rows.at(-1)?.outcome !== "ok" && state.stopped === null) {
+    if (!ANSWERED.includes(rows.at(-1)?.outcome ?? "ok") && state.stopped === null) {
       const { outcome } = await send(MEASURED);
-      if (outcome !== "ok") stop("runtime_lost");
+      if (!ANSWERED.includes(outcome)) stop("runtime_lost");
     }
     await endSampling();
     if (state.stopped !== null) {
-      return { cell, status: "stopped", evidenceClass, reason: state.stopped, rows };
+      return { cell, status: "stopped", machine, evidenceClass, reason: state.stopped, rows };
     }
 
     const toolRows = rows.filter((row) => row.validToolCall !== null);
@@ -423,8 +446,9 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     return {
       cell,
       status: "complete",
+      machine,
       evidenceClass,
-      model: state.model,
+      declaredModel: state.model,
       runtimeVersion: session.runtimeVersion,
       seed,
       rows,
@@ -445,7 +469,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
             ? null
             : wilson(toolRows.filter((row) => row.validToolCall === true).length, toolRows.length),
         accepted: wilson(accepted, rows.length),
-        acceptedPerHour: wallMs > 0 ? (accepted * 3_600_000) / wallMs : 0,
+        acceptedPerHour: wallMs > 0 ? (accepted * 3_600_000) / wallMs : null,
         memory: memory.summary(),
       },
     };

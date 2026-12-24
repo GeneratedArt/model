@@ -45,15 +45,26 @@ function measures({ cell, summary }: Complete): Measures | string {
   };
 }
 
-/** Compares configurations under equal conditions. Synthetic and observed never mix. */
+/**
+ * Compares configurations under equal conditions on one machine. Synthetic and observed never
+ * mix. A blocked cell ran nowhere, so it is listed with every machine's real measurements.
+ */
 export function compare(results: readonly CellResult[]): Comparison[] {
   const groups = new Map<string, CellResult[]>();
-  for (const result of results) {
-    const { route, contextTokens, concurrency, phase } = result.cell;
-    // Blocked cells are listed with real measurements, where their absence matters.
-    const evidence = result.status === "blocked" ? "observed" : result.evidenceClass;
-    const key = `${evidence}/${route}/${contextTokens}ctx/c${concurrency}/${phase}`;
+  const add = (key: string, result: CellResult) => {
     groups.set(key, [...(groups.get(key) ?? []), result]);
+  };
+  const conditionOf = ({ cell }: CellResult, evidence: string) =>
+    `${evidence}/${cell.route}/${cell.contextTokens}ctx/c${cell.concurrency}/${cell.phase}`;
+  const ran = results.filter((r) => r.status !== "blocked");
+  for (const result of ran) {
+    add(`${conditionOf(result, result.evidenceClass)}/${result.machine}`, result);
+  }
+  const measured = [...groups.keys()];
+  for (const result of results.filter((r) => r.status === "blocked")) {
+    const condition = conditionOf(result, "observed");
+    const matching = measured.filter((key) => key.startsWith(`${condition}/`));
+    for (const key of matching.length === 0 ? [condition] : matching) add(key, result);
   }
   return [...groups.entries()].sort().map(([condition, members]) => {
     const scored: ({ cell: string } & Measures)[] = [];
@@ -67,9 +78,9 @@ export function compare(results: readonly CellResult[]): Comparison[] {
         });
         continue;
       }
-      const measured = measures(member);
-      if (typeof measured === "string") excluded.push({ cell, reason: measured });
-      else scored.push({ cell, ...measured });
+      const values = measures(member);
+      if (typeof values === "string") excluded.push({ cell, reason: values });
+      else scored.push({ cell, ...values });
     }
     const beaten = ({ kind, values: a }: Measures) =>
       scored.some(
@@ -87,8 +98,9 @@ export function compare(results: readonly CellResult[]): Comparison[] {
   });
 }
 
-/** The question is asked for one context size and one kind of machine at a time. */
+/** The question is asked for one context size on one machine at a time. */
 export interface CapacityNeed {
+  readonly machine: string;
   readonly contextTokens: number;
   readonly memory: MemoryKind;
   readonly minAcceptedLow: number;
@@ -125,7 +137,8 @@ export function decideCapacity(
     (r): r is Complete =>
       r.status === "complete" &&
       r.evidenceClass === "observed" &&
-      r.model !== null &&
+      r.declaredModel !== null &&
+      r.machine === need.machine &&
       r.cell.route === route &&
       r.cell.contextTokens === need.contextTokens &&
       r.summary.memory?.kind === need.memory &&
@@ -142,7 +155,9 @@ export function decideCapacity(
   // A later success does not explain an earlier crash of the same configuration.
   const crashed = new Set(
     results
-      .filter((r) => r.status === "stopped" && CRASHES.includes(r.reason))
+      .filter(
+        (r) => r.status === "stopped" && r.machine === need.machine && CRASHES.includes(r.reason),
+      )
       .map((r) => cellId(r.cell)),
   );
   const fit = observed.filter(({ cell, summary }) => {
@@ -168,10 +183,11 @@ export function decideCapacity(
     const { memory } = c.summary;
     return -((discrete ? memory?.peakVramBytes : memory?.peakUsedBytes) ?? Infinity);
   });
-  const scale = best(fit, (c) => c.summary.acceptedPerHour);
+  const perHour = (c: Complete) => c.summary.acceptedPerHour ?? -Infinity;
+  const scale = best(fit, perHour);
   const pilot = best(
     fit.filter((c) => c.cell.concurrency === 1),
-    (c) => c.summary.acceptedPerHour,
+    perHour,
   );
   if (minimum === undefined || scale === undefined || pilot === undefined) {
     return { status: "no_qualifying_cell", reason: "need_not_met" };
