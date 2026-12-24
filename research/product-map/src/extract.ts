@@ -179,8 +179,10 @@ export function extractFacts(revision: Revision): Fact[] {
     if (path.startsWith(".github/workflows/")) {
       push("workflow", path, /^name:\s*(.+)$/m.exec(source)?.[1]?.trim() ?? "unnamed", path, 1);
       const code = source.replace(/(^|\s)#[^\n]*/g, (c) => c.replace(/[^\n]/g, " "));
-      for (const [match, line] of matches(code, /jekyll build([^\n]*)/g)) {
-        const flag = /(?:^|\s)(?:--destination|-d)(?:=|\s+|(?<=-d))(\S+)/.exec(match[1] ?? "");
+      for (const [match, line] of matches(code, /jekyll build((?:\\\n|[^\n])*)/g)) {
+        const flag = /(?:^|\s)(?:--destination|-d)(?:=|\s+|(?<=-d))(\S+)/.exec(
+          (match[1] ?? "").replaceAll("\\\n", " "),
+        );
         push("output_path", `${path}:jekyll`, flag?.[1] ?? "_site (tool default)", path, line);
       }
       for (const [match, line] of matches(code, /working-directory:\s*(\S+)/g)) {
