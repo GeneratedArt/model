@@ -1,0 +1,814 @@
+{
+  "schema": "CohortManifest",
+  "version": 1,
+  "id": "l1-website-363e142-a",
+  "level": "L1",
+  "purpose": "held_out",
+  "evidenceClass": "observed",
+  "frozenAt": "2026-12-24T14:25:56.982Z",
+  "policyDigest": "sha256:649d80662d448ce89cb044963cb18ba4ceb4c62bed00dc1f0740ba3615ea8ebc",
+  "authors": ["session-06"],
+  "items": [
+    {
+      "id": "w1-01",
+      "family": "splitter",
+      "lineage": "website-363e142-w1-01",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:874381798cbbbcb5679823990f3b6b15854a51f4a87a3028e21be3f74ecbb0ce",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:5f4e4a87afbf4a3068a556697b0e8500fc8bbdd97718156a731b4fcea01e9580"
+    },
+    {
+      "id": "w1-02",
+      "family": "splitter",
+      "lineage": "website-363e142-w1-02",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:0e36e495279e8869b9287eb8cf8fbbe077728b794b9945ff1c65259859672ed8",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:d574275d0e9f395862cbdb1d50f896523a81c81b539c246bedf9a54f9c3d235c"
+    },
+    {
+      "id": "w1-03",
+      "family": "splitter",
+      "lineage": "website-363e142-w1-03",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:99e85a56bad7a63c806aafaee60d389128c0096016ee7fc143de4c6e81d8294a",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:db2f792eac0530336a6af6b16a8b52476c2799a4e3ccd3e5e47abd70966a4cf2"
+    },
+    {
+      "id": "w1-04",
+      "family": "splitter",
+      "lineage": "website-363e142-w1-04",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:027419f261c044385c64546fee480e07fc02b81961d554b7bef1979b62cf7129",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:9d9e8b87a6f8828d18dc4ff5dbda12f6f332ecbdd557d117780c87d035afd2d2"
+    },
+    {
+      "id": "w1-05",
+      "family": "splitter",
+      "lineage": "website-363e142-w1-05",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:c03a98ad37ad4843ab984735f9ab68a670478fd812a0bf7e1c56a751a2e5720f",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:00a1d222f3d7f1549b9b70d60a740aca7ed6bd3c523b889127758881a9bdb4fa"
+    },
+    {
+      "id": "w1-06",
+      "family": "project",
+      "lineage": "website-363e142-w1-06",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:fe3c0f6d29433fb6de75090c02cdf491529243f501409475d7007e5a42b6d6e3",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:5d9442c15f01cf9d225b7ff05514f1cc668bef3354e64f7ec2d6f6a1594d9c8d"
+    },
+    {
+      "id": "w1-07",
+      "family": "project",
+      "lineage": "website-363e142-w1-07",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:dd913b28706dbe255f06971625acc13df92b574dfbb7009bbaae8eb759d46522",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:9dedd1d412007d39fb19bde5c2bc47350e63812cafbd1f9112e17d37f733e2dd"
+    },
+    {
+      "id": "w1-08",
+      "family": "project",
+      "lineage": "website-363e142-w1-08",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:99af661df35232e3328b7204a4b6b8813992d65a007beb134ee2306f4c90675c",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:2c35f0ccb112062d91275956b117e6524aafd9290114301924963189f674c095"
+    },
+    {
+      "id": "w1-09",
+      "family": "project",
+      "lineage": "website-363e142-w1-09",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:9e47f8e7e7766273ada6b6da998213f27981d580778f8a4874ca79f1690d13d0",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:171bca732beba6c37283bfe3741b44c206567da391a56d9b3d59df9772a33bff"
+    },
+    {
+      "id": "w1-10",
+      "family": "project",
+      "lineage": "website-363e142-w1-10",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:bdb7b8c70acb6a88473051793003003ea962cdc71d84c19398dfc1fb17514dfa",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:3d921b6843fc035ac846da31eeb4c09f21e09945aec8094d7e114eb453e58e07"
+    },
+    {
+      "id": "w1-11",
+      "family": "project",
+      "lineage": "website-363e142-w1-11",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:122f7275359b5e641ce777764a0dad587cdfc99ad0c7eb309a12c87ad3685d1a",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:2eb272a9dd5e4efbcf8ed4dea0eb75f7912210e772ea4dab545b58cc7bd6d399"
+    },
+    {
+      "id": "w1-12",
+      "family": "project",
+      "lineage": "website-363e142-w1-12",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:7194ec49db56cd5966198c1afbace245ce2b2b34bb4a38f699033ea184b90d1d",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:ee37b458074bd2a3c05a7b33c8d1b8f9e0bbee60952eff5ddc8094bd3ee3aa32"
+    },
+    {
+      "id": "w1-13",
+      "family": "project",
+      "lineage": "website-363e142-w1-13",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:04b16418a7f25237fbe096a494c6c45ca8de82892f8bca84b9fc1c3b44aab363",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:6e5f3d4eaffc5a658b798c3064bed1c2ffda0803f55bffb9fcfd67bd6a49cf20"
+    },
+    {
+      "id": "w1-14",
+      "family": "project",
+      "lineage": "website-363e142-w1-14",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:c8467c62ef0a62e47d854221a269de3a9252ad6b4ef9a07cbe5b64cecf5bbf5d",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:86879adf5d5dda0e9e0763519f40771788f12c9f81bbf96a33fe51349e172686"
+    },
+    {
+      "id": "w1-15",
+      "family": "project",
+      "lineage": "website-363e142-w1-15",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:ba8293f2eb48694f8c24873d053d8295cea10561fed6ff86687d9bb60fa50a35",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:247dabe14e47b5e29eadf109e3849188dff7beb1ad95b07120b7416b01c7c734"
+    },
+    {
+      "id": "w1-16",
+      "family": "factory",
+      "lineage": "website-363e142-w1-16",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:a907f3fed15cf031e1bd2ecb932f36e959e6c9190cb73788de78cfaaf2688494",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:0d827354015a89e31841554506335fd6bf3326d0ea53a858b1346207761cc177"
+    },
+    {
+      "id": "w1-17",
+      "family": "toolchain",
+      "lineage": "website-363e142-w1-17",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:f31a78e179223811a246cc6fd2c6e7a95e87e046201a75f305a2013a5a01aee3",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:f45e01f3a120a1a6215fc7f8cc55116824c8aef8acbc6def65476f8dcd39e91f"
+    },
+    {
+      "id": "w1-18",
+      "family": "toolchain",
+      "lineage": "website-363e142-w1-18",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:96950dcca820f6ec6ee8b413056266f5cb307f4f6072359a92a4f32f8419a9c8",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:ceb8834d21563bd7a9fdbaa56b7c02102d8b55d9ed28cf2f88772236e85d4c68"
+    },
+    {
+      "id": "w1-19",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-19",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:bbcba8ef9f1e138e3dcddb1fcbdb69b77778fa86c7e9876549930a6fc0f209e7",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:27281f70d7566563250735fb023eec17cf5221e3811137f2f88273248dd346d3"
+    },
+    {
+      "id": "w1-20",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-20",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:bb216e4f727372c6ab9e5674313afeb21243768205971e8f1e86a50c2a0a12c4",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:c550a5cb28766fc2dbf7ffd3af7bfcf1a2d74bf296fc95c27f94c9277cbdab55"
+    },
+    {
+      "id": "w1-21",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-21",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:f681c63be05f703f913e3ff6a311edb29190bf1992d0b60a70281039f4b34d2f",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:6ef9bbe0245e75158d4efa2f01cf3b0ed7ee4f4181f93ee5ea4ce80c1f43c6a5"
+    },
+    {
+      "id": "w1-22",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-22",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:e5142ead128744a50f7d5b31d8f48eb5f08cce0a168c3664982a6b620271ad7c",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:cdba40cde2e604bf0436f89ea396ba56786f9fc023d8b0cfbfc97baabc306433"
+    },
+    {
+      "id": "w1-23",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-23",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:9c45e4b1ed44fb617db2a571455113a77b1b54c7189edc3d37fcf7a518e728d0",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:3df3f3e453171557e1993e892d1ccecf96440296f38f9d8f834f65a9182d8cd5"
+    },
+    {
+      "id": "w1-24",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-24",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:2a1d13ba61af3da6e90686a0503e9762ca2054b7eed0a8ec59434cd0dff06d5c",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:ebd12dd68a876e700b4b4892e1746273298e324c95e1bc59588a83c7621ab7f1"
+    },
+    {
+      "id": "w1-25",
+      "family": "indexer",
+      "lineage": "website-363e142-w1-25",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:10f02cab9adeededfec3f6c32518884349c7ea16241d4985c3b30bd43ad95d4f",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:07952849bd70b4ebd51574d265ccf49e5ce6b4eb52e933e21e6d76c0dd42c80f"
+    },
+    {
+      "id": "w1-26",
+      "family": "capture",
+      "lineage": "website-363e142-w1-26",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:ddd8ab65df5e005bb00565753abac692459b070a147521d065e26d9b67fbc8b7",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:da7819029ddeafceeaf517996328cb87ced55f16b56024206c38d9638e98cd80"
+    },
+    {
+      "id": "w1-27",
+      "family": "capture",
+      "lineage": "website-363e142-w1-27",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:46386e4bed0ea2ab88a799380a8b6a65b94a09fa7573dd59f293d852d2921a31",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:64d82c6678c1c2081d94feefc1d7d36f3f7fa73ce9675d9b1464fbb8e2bc0964"
+    },
+    {
+      "id": "w1-28",
+      "family": "capture",
+      "lineage": "website-363e142-w1-28",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:38e35a88793fce4e59e3b03610f8ff1ea7cf327ce00219637499f969706563f9",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:6d5dcdf6b7d5a7027df1b90fc1d99634fca8be75dc04e568eb66fa4f72e99935"
+    },
+    {
+      "id": "w1-29",
+      "family": "capture",
+      "lineage": "website-363e142-w1-29",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:c360d9fcc6a3e9bb7e9783fdb7a790d855a365a8d55c517b3588bf473794ee1b",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:532744ecfb7501488a2b67e60a48a65ec6ac47b3941d0ce559f7d9c526e8cbfb"
+    },
+    {
+      "id": "w1-30",
+      "family": "capture",
+      "lineage": "website-363e142-w1-30",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:e3e292a2e17b7420ba6576e9c43ece30c31fe0b0ed78a2c9a79c3f77f2143fba",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:39c036c89ddfaa257d415e35ee227e85bc20883aca2ae0b2625e352f9e8f08cb"
+    },
+    {
+      "id": "w1-31",
+      "family": "capture",
+      "lineage": "website-363e142-w1-31",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:5c05bdcffdf2a937e0d7eaa3debccc311b71faf6ef897578b19c962503a9abc5",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:adfb56832cc4c3ae8bc54fe32d0c44f288c0b6293c17ba812f59b17fc3732d70"
+    },
+    {
+      "id": "w1-32",
+      "family": "renderer",
+      "lineage": "website-363e142-w1-32",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:6da33b59ac6bc84fb89289fbfa55c006f0bc5b17b08413e36c480943d8a30fe1",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:3bad8252382df4ccdbfb8c0f02e3b35f33faf3b411444da81cd6bf13cb39b13f"
+    },
+    {
+      "id": "w1-33",
+      "family": "renderer",
+      "lineage": "website-363e142-w1-33",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:e673b167319d7888604f43087a797409525704f7d75ac6d4337aeee014726e67",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:944316776d8e71c75e938af842245c9292fc336b42fea6721006ee4719b71f3c"
+    },
+    {
+      "id": "w1-34",
+      "family": "renderer",
+      "lineage": "website-363e142-w1-34",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:9552f9f2a65fe84db8087a21df12d66e5f1d5338d3fe5806627ae3eb47dbd2bb",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:9a9cf0c0862d8d485df878336c212a30e4728605950b40495f57211fcab4c277"
+    },
+    {
+      "id": "w1-35",
+      "family": "renderer",
+      "lineage": "website-363e142-w1-35",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:5e470bba4c7f095c69d6bbc4d7956e4436fec141140166b1571436ec07604602",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:7af9a7af0c5f3b0596695dead628fc6fdb974f755a582c1f33c966afaa6798d6"
+    },
+    {
+      "id": "w1-36",
+      "family": "renderer",
+      "lineage": "website-363e142-w1-36",
+      "domain": "graphics",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:2defcb54b59ecb6443230eca2c881fac319d3d5d60631b17789a47cfe6c73268",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:31da6cd425525075eb66edcbed3e2f2c252a7840a9ef90978bd5e243c4f93d60"
+    },
+    {
+      "id": "w1-37",
+      "family": "api-access",
+      "lineage": "website-363e142-w1-37",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:5ec8b4c66f2ae84c22a5aa2793beb178f856dd8bf17346ebfa282edcb334aa76",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:fe621101e610b2313348c82ab58a3bfa77839d9f602692c3bec15e20a3782242"
+    },
+    {
+      "id": "w1-38",
+      "family": "api-access",
+      "lineage": "website-363e142-w1-38",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:8ba247fdeed82f1b94ade437b4125bd7a045498aa018faa9459991abde2e748a",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:3722b161f00d6cba0aeeb7e9347b6457d29c0bebb897f9f9b0a217f81a4bb3d6"
+    },
+    {
+      "id": "w1-39",
+      "family": "api-access",
+      "lineage": "website-363e142-w1-39",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:204e60f0be05e0dcc843cd78c2ee4b6a41c21f1004148d68f54f22fa5d4e72d8",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:ac1790fbb2cfb4fe7b24afdaf1cafd724af3f5796498340ad50ceb96c7a2fbac"
+    },
+    {
+      "id": "w1-40",
+      "family": "api-access",
+      "lineage": "website-363e142-w1-40",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:89bb379dc729df88b5f0e84b034e418b9b3c292ea75b67fc813984006c410943",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:68d8740a50247d39fd745c5f08a1a4058b9f29b9b5348db5b34dfe877112076a"
+    },
+    {
+      "id": "w1-41",
+      "family": "editions",
+      "lineage": "website-363e142-w1-41",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:800f6e35695c607937114b6c0af455760672b5239b72cb0018c5c4426f8d6770",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:85a065c1612e1c03545b141012dcdedf1e161e178cee3d1d78a60d7783462b82"
+    },
+    {
+      "id": "w1-42",
+      "family": "projects",
+      "lineage": "website-363e142-w1-42",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:8d0576c2dbcfe142513d3b7c7f0d7fcd8c33197d372ca2b5e6b3fbf738a7d339",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:11cc870b57bd36bd3e3d6dc8d4dc6d8b458bccc576a7e1bda0897f063a28ec1c"
+    },
+    {
+      "id": "w1-43",
+      "family": "projects",
+      "lineage": "website-363e142-w1-43",
+      "domain": "api",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:730ecd3c444a83b96d93aa9b4876b0262b2b9f3d1793a367e127e20df963ead0",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:50748e495a2988e11f1bc7d25760bc300eda29908b1f3483287ee5d496afca1c"
+    },
+    {
+      "id": "w1-44",
+      "family": "template",
+      "lineage": "website-363e142-w1-44",
+      "domain": "frontend",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:144227d14df2cc1d5c573f76fdc3ca3fd96b53e9ef9b63e9c5786e402218025a",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:8a939c42f160bb802a842ee5de8b3d21cd9d0b704fbcff831232593a4b14dad4"
+    },
+    {
+      "id": "w1-45",
+      "family": "template",
+      "lineage": "website-363e142-w1-45",
+      "domain": "frontend",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:53a615f15b4f0176c1b68cf01b5dc06e28dd8d4b85f247ba71e55be2eb9c7fc4",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:f6081ddd3dabbb56cd67054fc85903df8f5bb1f2a5adeec10c0bd9d92c60299f"
+    },
+    {
+      "id": "w1-46",
+      "family": "deployment",
+      "lineage": "website-363e142-w1-46",
+      "domain": "operations",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:407b779ffb8b5ccd5ae5cb13dc66b1613d11040ec626f24be9fc4ddf6ab884e5",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:5b0df841f82876ad7769fe1277061c011113e2574da75c9f1f2b84312086374b"
+    },
+    {
+      "id": "w1-47",
+      "family": "deployment",
+      "lineage": "website-363e142-w1-47",
+      "domain": "operations",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:22899f8523e7415ceb44d42a41be4f3bd9b43189687c331d6711ca486f522de2",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:aba7c209bc065617a65d4619071dafbb25aac4adae76e363f6a3f9ee4b546087"
+    },
+    {
+      "id": "w1-48",
+      "family": "deployment",
+      "lineage": "website-363e142-w1-48",
+      "domain": "operations",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:f2eed9208294587099ebec3857fde57cbeeb953ad101dfc413dea6af515b3538",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:4d2ddf790479fc37adafb04edfcf25f5f50d2f3bce96e40e9a0645e19489f408"
+    },
+    {
+      "id": "w1-49",
+      "family": "audit",
+      "lineage": "website-363e142-w1-49",
+      "domain": "contracts",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:89a68979ca075182e48a3f833cb4d4d63cd60d4a6fe2d152254e920a78ab6021",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:05863e1aff5c049d1d35a2f27a5fca47fe527b25ca89763e6500791ba2929bf8"
+    },
+    {
+      "id": "w1-50",
+      "family": "indexer-ops",
+      "lineage": "website-363e142-w1-50",
+      "domain": "indexer",
+      "subject": {
+        "repositoryId": 729939093,
+        "repository": "GeneratedArt/website",
+        "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+      },
+      "originatedAt": "2026-04-23T12:28:12.000Z",
+      "inputDigest": "sha256:71a32e485ef6100561e4c20d7a7f2d71482b2a36ccbc4625e3537d4dbe411577",
+      "mandatoryChecks": ["answer-key", "citations"],
+      "oracle": null,
+      "answerCommitment": "sha256:9e9f7d915c6d4ac492f954bc581ec963cabdfd1de4c3121a85e7048841b7c251"
+    }
+  ],
+  "digest": "sha256:a24be2f0edae49e9179db6955a52d18b00ff963d3a7bd9d08527a15f469e05c4"
+}
