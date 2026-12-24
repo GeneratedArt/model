@@ -151,8 +151,16 @@ class Collector {
   }
 
   /** Adds what one tool said about a resource to what others said. */
-  #observe(ref: ResourceRef, attributes: Record<string, Attribute>, from: Evidence, at: string) {
+  #observe(ref: ResourceRef, said: Record<string, Attribute>, from: Evidence, at: string) {
     const key = keyOf(ref);
+    const attributes = { ...said };
+    for (const [field, value] of Object.entries(said)) {
+      // `buildsId` says whether we know that ID. It is no value of the provider.
+      if (field === "buildsId" || ![value].flat().includes("unknown")) continue;
+      // Adapters say this for any value they do not recognise, so two of them may differ.
+      attributes[field] = null;
+      this.unread.add(`${key}#${field}`);
+    }
     const known = this.#nodes.get(key);
     const settled = known?.state === "observed" ? known : null;
     // A tool that does not know a value takes nothing away from one that did.
@@ -279,8 +287,16 @@ class Collector {
     const [active] = served.outcome.data?.deployments ?? [];
     if (active?.active === true) {
       const { traffic, versions } = active;
-      const shares = versions.map((v) => `${v.number ?? "?"}: ${v.percentage}%`);
-      const at = served.outcome.provenance.observedAt;
+      // A share of a version nobody can name would look the same for every version.
+      const named = versions.every((v) => v.number !== null);
+      const shares = named ? versions.map((v) => `${v.number}: ${v.percentage}%`) : null;
+      const { observedAt: at, coverage } = served.outcome.provenance;
+      if (!named) {
+        this.unread.add(`${key}#versions`);
+        if (coverage.missing.length === 0) {
+          this.missing.push(`${inspectWorkerDeployment.name} ${ref.alias}: version number`);
+        }
+      }
       this.#observe(ref, { traffic, versions: shares }, served.evidence, at);
       // The provider names versions. Nothing it returned says which commit they come from.
       const issue = { subjects: [key], evidence: [served.evidence] };
@@ -329,18 +345,15 @@ class Collector {
       this.#unread(ref, codeOf(outcome), evidence);
       return;
     }
-    const attributes: Record<string, Attribute> = {
-      ...attributesOf(data),
-      ...(data.consumers === null ? {} : { consumers: data.consumers.length }),
-    };
-    this.#observe(ref, attributes, evidence, provenance.observedAt);
-    if (data.consumers === null) this.unread.add(`${key}#consumers`);
-    if (data.consumers === null) return;
     const cut = /^(consumers|queues\.consumers\.list|queues\.get): /;
-    if (!provenance.coverage.missing.some((m) => cut.test(m))) {
-      this.complete.add(`${key}#consumers`);
-    }
-    for (const { worker, deadLetterQueue, batchSize, maxWaitMs, maxRetries } of data.consumers) {
+    const whole = !provenance.coverage.missing.some((m) => cut.test(m));
+    // The length of a list that was cut off is not how many there are.
+    const consumers = whole ? (data.consumers?.length ?? null) : null;
+    this.#observe(ref, { ...attributesOf(data), consumers }, evidence, provenance.observedAt);
+    if (consumers === null) this.unread.add(`${key}#consumers`);
+    else this.complete.add(`${key}#consumers`);
+    for (const { worker, deadLetterQueue, batchSize, maxWaitMs, maxRetries } of data.consumers ??
+      []) {
       if (worker !== null) {
         // Wrangler writes seconds.
         const maxBatchTimeout = maxWaitMs === null ? null : maxWaitMs / 1000;

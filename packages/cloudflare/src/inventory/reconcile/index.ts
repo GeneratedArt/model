@@ -363,6 +363,11 @@ export function inventoryTools(inventory: Inventory) {
       await session.allow(INVENTORY_OPERATIONS.compare, null);
       const { graph, baseline, current } = inventory.sides(session, baselineRef);
       await session.local(INVENTORY_OPERATIONS.compare, graph.evidenceClass);
+      if (baselineRef === "source") {
+        for (const { code } of graph.issues.filter((i) => i.subjects.length === 0)) {
+          if (!session.isMissing("source files", code)) session.miss("source files", code);
+        }
+      }
       const all = compareSides(baseline, current);
       const counts = Object.fromEntries(
         VERDICTS.map((v) => [v, all.filter((d) => d.verdict === v).length]),
