@@ -444,22 +444,23 @@ Describes one Worker. The digest of its source needs a separate permission.
 
 Describes a Worker's settings, bindings, routes and domains, without any value.
 
-|          |                                                                                                           |
-| -------- | --------------------------------------------------------------------------------------------------------- |
-| Version  | 2                                                                                                         |
-| Risk     | `READ`                                                                                                    |
-| Approval | none                                                                                                      |
-| Scope    | resource                                                                                                  |
-| Live     | connected, for fixtures only                                                                              |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                |
-| Cursor   | no                                                                                                        |
-| Returns  | `ref`, `compatibilityDate`, `compatibilityFlags`, `bindings`, `variables`, `secrets`, `routes`, `domains` |
+|          |                                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| Version  | 2                                                                                                                  |
+| Risk     | `READ`                                                                                                             |
+| Approval | none                                                                                                               |
+| Scope    | resource                                                                                                           |
+| Live     | connected, for fixtures only                                                                                       |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                         |
+| Cursor   | no                                                                                                                 |
+| Returns  | `ref`, `compatibilityDate`, `compatibilityFlags`, `bindings`, `crons`, `variables`, `secrets`, `routes`, `domains` |
 
-| Operation                 | Request                                                             | Permission                                                                                                                                                                                                                                                                                                 | Paging  | State |
-| ------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
-| `workers.settings.get` v1 | `GET /accounts/{account_id}/workers/scripts/{script_name}/settings` | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | single  | on    |
-| `workers.routes.list` v1  | `GET /zones/{zone_id}/workers/routes`                               | Workers Metadata Read-Only or Workers Routes Write or Workers Routes Read                                                                                                                                                                                                                                  | unpaged | on    |
-| `workers.domains.list` v1 | `GET /accounts/{account_id}/workers/domains`                        | Workers Metadata Read-Only or Workers Editor or Workers Content Read-Only or Workers Admin or Workers Scripts Write or Workers Scripts Read                                                                                                                                                                | unpaged | on    |
+| Operation                  | Request                                                              | Permission                                                                                                                                                                                                                                                                                                 | Paging  | State |
+| -------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
+| `workers.settings.get` v1  | `GET /accounts/{account_id}/workers/scripts/{script_name}/settings`  | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | single  | on    |
+| `workers.schedules.get` v1 | `GET /accounts/{account_id}/workers/scripts/{script_name}/schedules` | Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only                      | single  | on    |
+| `workers.routes.list` v1   | `GET /zones/{zone_id}/workers/routes`                                | Workers Metadata Read-Only or Workers Routes Write or Workers Routes Read                                                                                                                                                                                                                                  | unpaged | on    |
+| `workers.domains.list` v1  | `GET /accounts/{account_id}/workers/domains`                         | Workers Metadata Read-Only or Workers Editor or Workers Content Read-Only or Workers Admin or Workers Scripts Write or Workers Scripts Read                                                                                                                                                                | unpaged | on    |
 
 | Input         | Required |
 | ------------- | -------- |
