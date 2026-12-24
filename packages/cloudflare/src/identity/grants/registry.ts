@@ -248,8 +248,9 @@ export class GrantRegistry implements AliasDirectory {
     name: string,
   ): ResourceRef | null {
     const held = this.#within(context, kind, scopeAlias);
-    const found = held.filter((h) => (h.name ?? h.id) === name);
+    // An ID that the provider made up is not a name, also when it is asked for.
     const isUnnamed = (h: Holding) => h.name === null && h.id !== null && OPAQUE.test(h.id);
+    const found = held.filter((h) => !isUnnamed(h) && (h.name ?? h.id) === name);
     if (found.length > 1 || (found.length === 0 && held.some(isUnnamed))) {
       throw new ConnectorError("operation_disabled", "the resource map does not tell these apart");
     }
