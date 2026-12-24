@@ -27,6 +27,7 @@ import {
   policyProblems,
   POLICIES,
   Result,
+  type ResultDraft,
   scoreAnswer,
   syntheticCohort,
   syntheticResults,
@@ -43,6 +44,8 @@ const gate = (cohort: CohortManifest, results: GateInput["results"], more = {}) 
     leakReport: clean,
     ...more,
   });
+const failFirst = (d: ResultDraft, outcome: "fail" | "skip") =>
+  d.checks.map((c, i) => (i === 0 ? { ...c, outcome } : c));
 const rejects = (fn: () => unknown, code: string) => {
   assert.throws(fn, (e) => e instanceof ContractError && e.code === code);
 };
@@ -110,6 +113,67 @@ describe("evidence that cannot pass", () => {
         if (i === 0) change?.(r, i);
       }),
     );
+
+  it("names the exact reason for each single defect", () => {
+    const cohort = syntheticCohort("L3");
+    const one = (change: (d: ResultDraft) => void) => {
+      const results = syntheticResults(cohort, 100, (d, i) => {
+        if (i === 0) change(d);
+      });
+      const [item] = gate(cohort, results).items;
+      return [item?.state, ...(item?.reasons ?? [])];
+    };
+    const unfinished = { outputDigest: null, checks: [], oracle: null, review: null };
+    for (const [expected, change] of [
+      [["accepted"], () => undefined],
+      [
+        ["pending", "not_run"],
+        (d) => Object.assign(d, unfinished, { status: "not_run", reasonCode: "no_runner" }),
+      ],
+      [
+        ["rejected", "status_timeout"],
+        (d) => Object.assign(d, unfinished, { status: "timeout", reasonCode: "too_slow" }),
+      ],
+      [["rejected", "check_failed"], (d) => (d.checks = failFirst(d, "fail"))],
+      [["pending", "check_missing"], (d) => (d.checks = failFirst(d, "skip"))],
+      [["pending", "oracle_not_run"], (d) => (d.oracle = null)],
+      [["pending", "oracle_not_run"], (d) => d.oracle && (d.oracle.outcome = "skip")],
+      [["rejected", "oracle_failed"], (d) => d.oracle && (d.oracle.outcome = "fail")],
+      [["invalid", "oracle_replaced"], (d) => d.oracle && (d.oracle.digest = sha256("easier"))],
+      [["pending", "review_missing"], (d) => (d.review = null)],
+      [
+        ["pending", "review_is_for_another_output"],
+        (d) => d.review && (d.review.outputDigest = sha256("older")),
+      ],
+      [["rejected", "reviewer_rejected"], (d) => d.review && (d.review.verdict = "reject")],
+      [["invalid", "self_review"], (d) => d.review && (d.review.reviewer = "candidate-1")],
+      [["pending", "critical_regression_unchecked"], (d) => (d.criticalRegression = null)],
+      [["pending", "receipt_missing"], (d) => (d.receiptDigest = null)],
+      [["rejected", "too_many_attempts"], (d) => (d.attempts = 2)],
+      [["pending", "time_not_measured"], (d) => (d.activeMs = null)],
+      [["rejected", "over_time_budget"], (d) => (d.activeMs = 10 ** 9)],
+      [["invalid", "started_before_freeze"], (d) => (d.startedAt = "2026-01-20T00:00:00.000Z")],
+      [["invalid", "evidence_class_mismatch"], (d) => (d.evidenceClass = "observed")],
+    ] as [string[], (d: ResultDraft) => unknown][]) {
+      assert.deepEqual(one(change), expected);
+    }
+    const authored = syntheticCohort("L3", (d) => {
+      d.authors.push("candidate-1");
+    });
+    const [item] = gate(authored, syntheticResults(authored, 100)).items;
+    assert.deepEqual(item?.reasons, ["candidate_wrote_the_cohort"]);
+  });
+
+  it("tells a result of another cohort from one for an unknown item", () => {
+    const cohort = syntheticCohort("L1");
+    const results = syntheticResults(cohort, 50);
+    const moved = syntheticResults(cohort, 50, (d, i) => {
+      if (i === 0) d.cohortDigest = sha256("another cohort");
+    });
+    assert.deepEqual(gate(cohort, moved).reasons, ["result_for_another_cohort"]);
+    const extra = syntheticResults(cohort, 50, (d) => (d.itemId = "unknown-item")).slice(0, 1);
+    assert.deepEqual(gate(cohort, [...results, ...extra]).reasons, ["result_for_unknown_item"]);
+  });
 
   it("treats a missing result, check, review, receipt or measurement as incomplete", () => {
     const missing = gate(cohort, syntheticResults(cohort, 50).slice(1));

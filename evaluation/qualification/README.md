@@ -2,7 +2,15 @@
 
 Owned by [#37](https://github.com/GeneratedArt/model/issues/37). Records which configuration of which specialist did what on which cohort, and works out what it may do now. The levels and gates come from [`evaluation/protocol`](../protocol/README.md).
 
-**No specialist has been evaluated.** No model, 100-task cohort, 200-task cohort or L5 round exists yet. Every number in this package's tests is synthetic.
+**No model has been evaluated at any level**, and no 100-task cohort, 200-task cohort or L5 round exists yet. Every number in this package's tests is synthetic.
+
+One retrieval tool, without a model, has run at L1:
+
+| Date       | Candidate                                           | Cohort                                                                            | Result                                                                                                          |
+| ---------- | --------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 2026-12-24 | `apps/ask` at `5f3a199`, default variant (`rerank`) | [`l1-website-363e142-a`](../protocol/cohorts/l1-website-363e142-a.json), 50 items | **Not met.** At most 36 of 50 could be accepted, and 45 are needed. 40 of 45 factual answers cite a right line. |
+
+The 36 is an upper bound, not a score: it counts every output that cites a right line and contains the expected value, plus four abstentions. No independent reader judged the answers, because none could raise the result to 45. The key has one author and no second verifier. The cohort is now used up for this candidate. This run is not in a ledger, because it has no receipts or reviews.
 
 ```bash
 node evaluation/qualification/src/cli.ts example

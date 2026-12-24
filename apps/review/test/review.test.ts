@@ -454,6 +454,11 @@ describe("supplied receipts", () => {
     assert.ok(problems.includes("false_green:oracle"));
     assert.ok(problems.includes("check_omitted:test-integrity"));
     assert.deepEqual(compareReceipts(observed.receipt, observed.receipt), []);
+    // No approval helps a patch whose independent oracle failed.
+    const approved = gate(observed, [decide(observed)], { currentPatch: broken });
+    assert.equal(approved.disposition, "blocked");
+    assert.ok(approved.reasons.includes("check_oracle_fail"));
+    assert.ok(approved.reasons.includes("receipt_not_passing"));
   });
 });
 
