@@ -105,8 +105,23 @@ void test("a migration that removes something needs a recent test restore", asyn
   for (const sql of [
     ...["DROP TABLE works", "DELETE FROM works", "UPDATE works SET title = ''"],
     ...['ALTER TABLE "works" RENAME TO w', "REPLACE INTO works VALUES (1, '')"],
+    ...['ALTER TABLE "main"."works" DROP COLUMN title', "ALTER TABLE main . works DROP title"],
+    ...["ALTER TABLE/**/[main].`works`\nRENAME COLUMN title TO t", 'DROP TABLE "main"."works"'],
+    "INSERT INTO works VALUES (1, '') ON CONFLICT (id) DO UPDATE SET title = ''",
+    ...["INSERT INTO works SELECT 1, '' WHERE true ON CONFLICT DO\nUPDATE SET title = 'x'"],
+    "INSERT OR REPLACE INTO works VALUES (1, '')",
   ]) {
-    assert.equal((await run(sql)).isDestructive, true, sql);
+    const report = await run(sql);
+    assert.deepEqual([report.isDestructive, report.isEligible], [true, false], sql);
+  }
+  for (const sql of [
+    "INSERT OR IGNORE INTO works VALUES (1, 'DO UPDATE')",
+    "INSERT OR ROLLBACK INTO works VALUES (1, '')",
+    "INSERT INTO works VALUES (1, '') ON CONFLICT DO NOTHING",
+    'ALTER TABLE "main"."works" ADD COLUMN "DROP" TEXT',
+  ]) {
+    const report = await run(sql);
+    assert.deepEqual([report.isDestructive, report.isEligible], [false, true], sql);
   }
 });
 
@@ -122,6 +137,8 @@ void test("statements that are not known are never run", async () => {
     "CREATE TEMP TABLE t (x)",
     "SELECT 1",
     "WITH a AS (SELECT 1) DELETE FROM works",
+    "WITH a AS (SELECT 1) INSERT INTO works SELECT 1, ''",
+    "CREATE TABLE t (id INTEGER PRIMARY KEY ON CONFLICT REPLACE)",
     "/* CREATE TABLE */ PRAGMA user_version = 1",
   ]) {
     const report = await run(sql, { restoreTest: PROOF });

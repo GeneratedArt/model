@@ -15,6 +15,7 @@ import {
   type Row,
 } from "../planner/index.ts";
 import {
+  KIND_OF,
   loadRelease,
   releaseTag,
   type ArtifactStore,
@@ -32,6 +33,8 @@ export type HealthCheck = (
 type Share = { readonly version: string; readonly percent: number };
 
 const malformed = (what: string) => new ConnectorError("malformed_response", what);
+/** Stands for a deployed version that the list of versions does not have. */
+const GONE = "gone";
 const RELEASE_TAG = /^ga-[0-9a-f]{16}$/;
 
 interface Version {
@@ -79,7 +82,7 @@ const traffic =
       const { version_id: id, percentage: percent } = share;
       const version = versions.find((one) => one.id === id);
       if (typeof percent !== "number") throw malformed("a deployment is odd");
-      return { version: version?.label ?? "gone", percent };
+      return { version: version?.label ?? GONE, percent };
     });
     const answer = await health(
       target,
@@ -107,7 +110,11 @@ const uploads: Observer = async (reader, target) => {
 
 const sharesOf = (state: State): readonly Share[] => {
   if (state === null) throw conflict("the Worker was never deployed; create it first");
-  return state["traffic"] as unknown as Share[];
+  const shares = state["traffic"] as unknown as Share[];
+  if (shares.some(({ version }) => version === GONE)) {
+    throw conflict("a version that has traffic is not listed any more, so nothing leads back");
+  }
+  return shares;
 };
 
 const deployCall = (target: ResourceRef, shares: readonly Share[], message: string): StepCall => ({
@@ -130,14 +137,20 @@ const LIMITS = [
   "resources that a former version is bound to are not restored",
 ];
 
+const labelsOf = (shares: readonly Share[]) => shares.map(({ version }) => version);
+
+const WAY_BACK = ["the former code must still fit the data that the new one wrote"];
+
 /** Keeps one old version next to the new one, because the provider allows two. */
-function share(before: readonly Share[], label: string, percent: number): Share[] {
+function share(before: readonly Share[], label: string, percent: number): readonly Share[] {
+  if (percent === 0 && !labelsOf(before).includes(label)) return before;
   if (percent === 100) return [{ version: label, percent }];
   const others = before.filter(({ version }) => version !== label);
   const [old] = others;
   if (old === undefined || others.length > 1) {
     throw conflict("a partial rollout needs exactly one other version; finish the last one first");
   }
+  if (percent === 0) return [{ version: old.version, percent: 100 }];
   return [
     { version: old.version, percent: 100 - percent },
     { version: label, percent },
@@ -236,7 +249,7 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
       if ((await migrationTag(reader, target)) !== release.migrationTag) {
         throw conflict("the release changes Durable Object classes; a gradual upload cannot");
       }
-      const notes = await compare(reader, target, release);
+      await requireInherited(reader, target, release);
       const label = releaseTag(releaseRef);
       const state = await reader.observe("uploads", target);
       const isUploaded = Object.hasOwn((state?.["releases"] ?? {}) as object, label);
@@ -245,21 +258,32 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
         steps.push({
           ...{ id: "upload", ...uploadCall(target, release, label) },
           ...{ recoverability: "inert", recovery: null },
-          ...(notes.removed.length > 0 ? { risk: "HIGH" as const } : {}),
         });
       }
-      const shares = trafficPercent > 0 ? share(current, label, trafficPercent) : current;
+      const shares = share(current, label, trafficPercent);
+      const others = labelsOf(current).filter((version) => version !== label);
+      const isRetreat = trafficPercent === 0 && others.length < current.length;
+      const bindings = isRetreat
+        ? { isRisky: false, notes: [] }
+        : await compare(reader, target, others, ofRelease(release));
       if (JSON.stringify(inOrder(shares)) !== JSON.stringify(current)) {
         steps.push({
           ...{ id: "deploy", ...deployCall(target, shares, label) },
+          ...(bindings.isRisky ? { risk: "HIGH" as const } : {}),
           recoverability: "reversible",
-          recovery: deployCall(target, current, `undo ${label}`),
+          recovery: { ...deployCall(target, current, `undo ${label}`), notes: WAY_BACK },
         });
       }
       return {
         steps,
         impact: {
-          ...{ affects: [], notes: notes.all, quota: null, cost: null },
+          ...{ affects: [], quota: null, cost: null },
+          notes: [
+            ...bindings.notes,
+            ...(release.notApplied.length === 0
+              ? []
+              : [`configured but not applied by this plan: ${release.notApplied.join(", ")}`]),
+          ],
         },
         recoveryLimits: LIMITS,
       };
@@ -285,19 +309,30 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
       if ((await migrationTag(reader, target)) !== (runtime["migration_tag"] ?? null)) {
         throw conflict("Durable Object classes changed since that version");
       }
-      await requireResources(reader, target, rows(resources["bindings"] ?? []));
+      const wantedBindings = rows(resources["bindings"] ?? []);
+      await requireResources(reader, target, wantedBindings);
+      const current = sharesOf(before);
+      const others = labelsOf(current).filter((label) => label !== version.label);
+      const bindings = await compare(
+        ...([reader, target, others] as const),
+        ofProvider(reader, target, wantedBindings),
+      );
       const shares = [{ version: version.label, percent: 100 }];
       return {
         steps: [
           {
             ...{ id: "roll_back", ...deployCall(target, shares, `return to ${version.label}`) },
+            ...(bindings.isRisky ? { risk: "HIGH" as const } : {}),
             recoverability: "reversible",
-            recovery: deployCall(target, sharesOf(before), `undo return to ${version.label}`),
+            recovery: {
+              ...deployCall(target, current, `undo return to ${version.label}`),
+              notes: ["traffic goes back to the versions that were left"],
+            },
           },
         ],
         impact: {
           ...{ affects: [], quota: null, cost: null },
-          notes: ["the code must still fit the data that newer versions wrote"],
+          notes: ["the code must still fit the data that newer versions wrote", ...bindings.notes],
         },
         recoveryLimits: LIMITS,
       };
@@ -327,7 +362,10 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
                 {
                   ...{ id: "configure", ...settingsCall(target, spec) },
                   recoverability: "compensable",
-                  recovery: settingsCall(target, old),
+                  recovery: {
+                    ...settingsCall(target, old),
+                    notes: ["logs that the former settings do not keep are lost from then on"],
+                  },
                 },
               ],
           impact: {
@@ -388,8 +426,114 @@ const uploadCall = (target: ResourceRef, release: WorkerRelease, label: string):
   summary: `upload ${label} without traffic`,
 });
 
-/** What the release changes about the bindings of the last uploaded version. */
-async function compare(reader: Reader, target: ResourceRef, release: WorkerRelease) {
+/** What a binding leads to, by name. Only compared, never shown: it can hold a provider ID. */
+type Bindings = ReadonlyMap<string, { readonly type: string; readonly leadsTo: string }>;
+
+const ofRelease = (release: WorkerRelease): Bindings =>
+  new Map(
+    release.bindings.map((binding) => {
+      const { type, name } = binding;
+      if ("of" in binding) return [name, { type, leadsTo: `alias ${binding.of.alias}` }];
+      if (type === "plain_text") return [name, { type, leadsTo: binding.text }];
+      if (type === "queue") return [name, { type, leadsTo: binding.queueName }];
+      const isClass = type === "durable_object_namespace";
+      return [name, { type, leadsTo: isClass ? binding.className : "" }];
+    }),
+  );
+
+const ofProvider = (reader: Reader, target: ResourceRef, bindings: readonly Row[]): Bindings =>
+  new Map(
+    bindings.map((one) => {
+      const [type, name] = [String(one["type"]), String(one["name"])];
+      const text = (...keys: string[]) => {
+        const found = keys.map((key) => one[key]).find((value) => typeof value === "string");
+        return typeof found === "string" ? found : "unknown";
+      };
+      if (type === "plain_text") return [name, { type, leadsTo: text("text") }];
+      if (type === "queue") return [name, { type, leadsTo: text("queue_name") }];
+      if (type === "secret_text") return [name, { type, leadsTo: "" }];
+      if (type === "durable_object_namespace") {
+        return [name, { type, leadsTo: text("class_name") }];
+      }
+      if (!Object.hasOwn(KIND_OF, type)) return [name, { type, leadsTo: "unknown" }];
+      const id = text("namespace_id", "bucket_name", "database_id", "id", "service");
+      const kind = KIND_OF[type as keyof typeof KIND_OF];
+      const alias = reader.aliasOf(kind, target.scopeAlias, id);
+      return [name, { type, leadsTo: alias === null ? `foreign ${id}` : `alias ${alias}` }];
+    }),
+  );
+
+/** The bindings of a version, or null if they cannot be read. */
+async function bindingsOf(
+  reader: Reader,
+  target: ResourceRef,
+  versions: readonly Version[],
+  label: string,
+): Promise<Bindings | null> {
+  // The settings of a Worker are those of its newest version.
+  if (versions[0]?.label === label) {
+    const { bindings } = row(await reader.read("workers.settings.get", target));
+    return ofProvider(reader, target, rows(bindings ?? []));
+  }
+  // Another version can only be read by an alias, which few of them have.
+  const id = versions.find((version) => version.label === label)?.id ?? "";
+  const alias = reader.aliasOf("worker_version", target.scopeAlias, id);
+  if (alias === null) return null;
+  const ref: ResourceRef = { ...target, kind: "worker_version", alias };
+  const { bindings } = row(row(await reader.read("workers.versions.get", ref))["resources"]);
+  return ofProvider(reader, target, rows(bindings ?? []));
+}
+
+/** What moving traffic to `next` changes about the bindings, against every version that has it. */
+async function compare(
+  reader: Reader,
+  target: ResourceRef,
+  serving: readonly string[],
+  next: Bindings,
+): Promise<{ readonly isRisky: boolean; readonly notes: readonly string[] }> {
+  const versions = await versionsOf(reader, target);
+  const changes = new Map<string, Set<string>>(
+    ["removed", "added", "of another type", "that lead elsewhere"].map((key) => [key, new Set()]),
+  );
+  const variables = new Set<string>();
+  let isUnknown = false;
+  for (const label of serving) {
+    const old = await bindingsOf(reader, target, versions, label);
+    if (old === null) {
+      isUnknown = true;
+      continue;
+    }
+    for (const name of old.keys()) if (!next.has(name)) changes.get("removed")?.add(name);
+    for (const [name, { type, leadsTo }] of next) {
+      const before = old.get(name);
+      if (before === undefined) changes.get("added")?.add(name);
+      else if (before.type !== type) changes.get("of another type")?.add(name);
+      else if (before.leadsTo === leadsTo) continue;
+      else if (type === "plain_text") variables.add(name);
+      else changes.get("that lead elsewhere")?.add(name);
+    }
+  }
+  const shown = (names: ReadonlySet<string>) => [...names].sort().join(", ");
+  return {
+    isRisky: isUnknown || [...changes].some(([key, names]) => key !== "added" && names.size > 0),
+    notes: [
+      ...[...changes].flatMap(([key, names]) =>
+        names.size === 0 ? [] : [`bindings ${key}: ${shown(names)}`],
+      ),
+      ...(variables.size === 0 ? [] : [`variables with another value: ${shown(variables)}`]),
+      ...(isUnknown
+        ? ["the bindings of a version that has traffic cannot be read, so some may be lost"]
+        : []),
+    ],
+  };
+}
+
+/** Refuses a release whose secrets or queues are not there. */
+async function requireInherited(
+  reader: Reader,
+  target: ResourceRef,
+  release: WorkerRelease,
+): Promise<void> {
   const current = row(await reader.read("workers.settings.get", target));
   const old = new Map(rows(current["bindings"] ?? []).map((one) => [String(one["name"]), one]));
   for (const { type, name } of release.bindings) {
@@ -398,30 +542,12 @@ async function compare(reader: Reader, target: ResourceRef, release: WorkerRelea
     }
   }
   const queues = release.bindings.filter((one) => one.type === "queue");
-  if (queues.length > 0) {
-    const scope = accountOf(target);
-    const existing = rows(await reader.read("queues.list", scope));
-    for (const { queueName } of queues) {
-      const queue = existing.find((one) => one["queue_name"] === queueName);
-      const alias = reader.aliasOf("queue", target.scopeAlias, String(queue?.["queue_id"]));
-      if (alias === null) throw new ConnectorError("policy_denied", "a queue is not granted here");
-    }
+  if (queues.length === 0) return;
+  const scope = accountOf(target);
+  const existing = rows(await reader.read("queues.list", scope));
+  for (const { queueName } of queues) {
+    const queue = existing.find((one) => one["queue_name"] === queueName);
+    const alias = reader.aliasOf("queue", target.scopeAlias, String(queue?.["queue_id"]));
+    if (alias === null) throw new ConnectorError("policy_denied", "a queue is not granted here");
   }
-  const names = new Set(release.bindings.map(({ name }) => name));
-  const removed = [...old.keys()].filter((name) => !names.has(name)).sort();
-  const added = [...names].filter((name) => !old.has(name)).sort();
-  const retyped = release.bindings.filter(
-    ({ name, type }) => old.has(name) && old.get(name)?.["type"] !== type,
-  );
-  const list = (label: string, found: readonly string[]) =>
-    found.length === 0 ? [] : [`${label}: ${found.join(", ")}`];
-  return {
-    removed: [...removed, ...retyped.map(({ name }) => name)],
-    all: [
-      ...list("bindings removed", removed),
-      ...list("bindings added", added),
-      ...list("bindings of another type", retyped.map(({ name }) => name).sort()),
-      ...list("configured but not applied by this plan", release.notApplied),
-    ],
-  };
 }

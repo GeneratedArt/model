@@ -212,8 +212,11 @@ export function lockedWrangler(lock: string): string {
   return version;
 }
 
-const KIND_OF = {
-  ...{ kv_namespace: "kv_namespace", r2_bucket: "r2_bucket", d1: "d1_database" },
+/** Bindings that lead to a resource with an alias. */
+export const KIND_OF = {
+  kv_namespace: "kv_namespace",
+  r2_bucket: "r2_bucket",
+  d1: "d1_database",
   service: "worker",
 } as const satisfies Record<string, ResourceKind>;
 
