@@ -46,7 +46,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "A glider followed right round a torus, and a block that must stay put.",
+    "checks": "A glider followed right round a torus, a block that must stay put, and birth and survival for every neighbour count.",
     "independence": "The glider’s path is known in advance.",
     "counterexample": "An in-place update."
   },

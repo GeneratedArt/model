@@ -29,7 +29,7 @@
     "status": "tested",
     "targets": ["webgpu-wgsl", "webgl-glsl", "three"]
   },
-  "needs": ["webgpu"],
+  "needs": [],
   "sources": [
     {
       "id": "webgpu-spec",

@@ -13,7 +13,7 @@
     "preservation": []
   },
   "history": "Mandelbrot and Van Ness (1968) named fractional Brownian motion. Computer graphics borrowed the idea as a finite sum of noise octaves.",
-  "specification": "f(x) = Σ gainⁱ · n(lacunarityⁱ · x) for i = 0 … octaves − 1.",
+  "specification": "f(x) = Σ gainⁱ · noise(lacunarityⁱ · x) for i = 0 … octaves − 1.",
   "parameters": [
     {
       "name": "octaves",
@@ -30,14 +30,15 @@
   ],
   "complexity": "O(octaves) noise calls per sample.",
   "precision": "High octaves multiply the coordinate and so bring forward the precision limit of the base noise.",
-  "expected": ["|f| ≤ (1 − gainⁿ) / (1 − gain) · max|n|."],
+  "expected": ["|f| ≤ (1 − gain^octaves) / (1 − gain) · max|noise|."],
   "failures": [
     "Not normalising the sum clips when it is mapped to a colour.",
     "Octaves above half the sampling rate alias."
   ],
   "limitations": [
     "A finite sum is not fractional Brownian motion. It only resembles it over a range of scales.",
-    "A lacunarity of exactly 2 lines up lattice zeros across octaves."
+    "A lacunarity of exactly 2 lines up lattice zeros across octaves.",
+    "Defined after the octave loop inside p5’s noise(). p5 starts at amplitude ½ where this starts at 1."
   ],
   "implementation": {
     "status": "tested",
@@ -50,14 +51,14 @@
       "role": "history"
     },
     {
-      "id": "perlin-2002",
+      "id": "p5-2-4-0",
       "role": "definition"
     }
   ],
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "With a cosine base the sum equals a Weierstrass partial sum, and a constant base gives the geometric series.",
+    "checks": "With a cosine base the sum equals a Weierstrass partial sum. A constant and a ramp cover other settings and the second axis.",
     "independence": "Replacing the base noise turns the sum into one with a known value.",
     "counterexample": "A gain that is ignored."
   },

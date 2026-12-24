@@ -54,7 +54,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Zeros on the lattice, the range bound, slopes that match across cell borders, and repeatability.",
+    "checks": "Zeros and unit slopes on the lattice, the range bound, smoothness to second order across cell borders, the period, and repeatability.",
     "independence": "These are properties of the definition and need no reference picture.",
     "counterexample": "A linear fade."
   },

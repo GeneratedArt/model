@@ -50,7 +50,7 @@
   "oracle": {
     "kind": "executable",
     "checks": "One simulation under steady and uneven timing, compared exactly.",
-    "independence": "The uneven timing is made up by the test.",
+    "independence": "The uneven timing is made up by the test. The example never sees the clock, so the check shows the mistake and cannot fail for the example.",
     "counterexample": "A step taken from the clock."
   },
   "fixture": {

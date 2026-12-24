@@ -87,6 +87,7 @@ const escape = experiment<typeof fields.escapeTime>(
     // On the real axis every c above 1/4 escapes, more slowly the closer it is.
     assert.ok((f(0.26, 0, 1000) ?? 0) > (f(0.5, 0, 1000) ?? Infinity));
     assert.equal(f(1, 0, 10), 3, "0, 1, 2, 5");
+    assert.equal(f(2.5, 0, 10), 1, "anything beyond 2 has escaped");
     assert.equal(f(0.3, 0.6, 1000), f(0.3, -0.6, 1000), "symmetry");
   },
 );
@@ -134,6 +135,15 @@ const gradient = experiment<(seed: number) => fields.Field>(
       const left = (f(b, y) - f(b - h, y)) / h;
       const right = (f(b + h, y) - f(b, y)) / h;
       near(left, right, 5e-3, "smooth across a border");
+      const [d, by] = [1e-3, Math.round(y)];
+      for (const side of [d, -d]) {
+        const bend = (f(b + 2 * side, y) - 2 * f(b + side, y) + f(b, y)) / (d * d);
+        near(bend, 0, 0.2, "no curvature on the border, so the second derivative is continuous");
+      }
+      const slope = [f(b + h, by) / h, f(b, by + h) / h];
+      near(Math.hypot(...slope), 1, 1e-3, "the slope at a lattice point is its unit gradient");
+      near(f(x + 256, y - 256), f(x, y), 1e-9, "period");
+      assert.notEqual(f(x + 128, y), f(x, y), "no shorter period");
     }
     assert.deepEqual(
       points.map(([x, y]) => f(x, y)),
@@ -149,7 +159,7 @@ const gradient = experiment<(seed: number) => fields.Field>(
 const octaves = experiment<typeof fields.fbm>(
   "fields.ts#fbm",
   fields.fbm,
-  (field, n) => fields.fbm(field, n, 2, 1),
+  (field, n, lacunarity) => fields.fbm(field, n, lacunarity),
   (f) => {
     // With a cosine as the base field the sum is a Weierstrass partial sum.
     const cosine: fields.Field = (x) => Math.cos(2 * Math.PI * x);
@@ -163,6 +173,8 @@ const octaves = experiment<typeof fields.fbm>(
       );
     }
     near(f(() => 1, 6)(0, 0), 2 - 2 ** -5, 1e-12, "largest possible amplitude");
+    const ramp: fields.Field = (x, y) => x + 10 * y;
+    near(f(ramp, 3, 3, 0.25)(1, 2), 21 * (1 + 3 / 4 + 9 / 16), 1e-12, "other settings");
   },
 );
 
@@ -220,6 +232,17 @@ const elementary = experiment<typeof systems.elementaryStep>(
     }
     // Rule 2 only answers to a live right neighbour, so one cell walks left.
     assert.equal(step(2, seed).indexOf(1), 63, "left and right are not swapped");
+    // Every neighbourhood of every rule, on a ring of three where all cells wrap.
+    for (let rule = 0; rule < 256; rule += 1) {
+      const digits = rule.toString(2).padStart(8, "0");
+      for (const hood of ["000", "001", "010", "011", "100", "101", "110", "111"]) {
+        const [l = 0, c = 0, right = 0] = Array.from(hood, Number);
+        const want = Number(digits[7 - parseInt(hood, 2)]);
+        assert.equal(step(rule, [l, c, right])[1], want, "centre");
+        assert.equal(step(rule, [c, right, l])[0], want, "wraps on the left");
+        assert.equal(step(rule, [right, l, c])[2], want, "wraps on the right");
+      }
+    }
   },
 );
 
@@ -262,6 +285,15 @@ const life = experiment<typeof systems.lifeStep>(
       [6, 6],
     ];
     assert.deepEqual(step(board(block), w), board(block));
+    // Birth on 3 and survival on 2 or 3, for every count of neighbours.
+    const around = [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x): Point => [x, y]));
+    const ring = around.filter(([x, y]) => x !== 0 || y !== 0);
+    for (let n = 0; n <= 8; n += 1) {
+      const live = ring.slice(0, n).map(([x, y]): Point => [x + 5, y + 5]);
+      const centre = 5 * w + 5;
+      assert.equal(step(board(live), w)[centre], Number(n === 3), "birth");
+      assert.equal(step(board([...live, [5, 5]]), w)[centre], Number(n === 2 || n === 3), "stay");
+    }
   },
 );
 
@@ -282,6 +314,7 @@ const lsystem = experiment<typeof systems.rewrite>(
       assert.equal(words[n], (words[n - 1] ?? "") + (words[n - 2] ?? ""), "Fibonacci word");
     }
     assert.equal(f("A[+x]", algae, 1), "AB[+x]", "constants are kept");
+    assert.equal(f("🌱A", { "🌱": "A🌱" }, 2), "AA🌱A", "one symbol is one code point");
   },
 );
 
@@ -467,6 +500,7 @@ const halton = experiment<typeof random.radicalInverse>(
       0,
       "base 2",
     );
+    assert.equal(f(2 ** 40, 2), 2 ** -41, "indices beyond 32 bits");
     for (const base of [2, 3, 5]) {
       const block = base ** 4;
       const cells = new Set<number>();
@@ -502,6 +536,17 @@ const grayScott = experiment<typeof systems.grayScottStep>(
     near(sum(next.u) + sum(next.v), want, 1e-9, "mass balance");
     const rest = step(new Float64Array(w * w).fill(1), new Float64Array(w * w), w, pearson);
     assert.ok(rest.u.every((x) => x === 1) && rest.v.every((x) => x === 0), "the empty state");
+    // A uniform state does not diffuse, which leaves the reaction: 0.5 · 0.4² = 0.08.
+    const flat = (x: number): Float64Array => new Float64Array(w * w).fill(x);
+    const mixed = step(flat(0.5), flat(0.4), w, pearson);
+    near(mixed.u[0] ?? NaN, 0.5 - 0.08 + 0.035 * 0.5, 1e-12, "reaction and feed");
+    near(mixed.v[0] ?? NaN, 0.4 + 0.08 - 0.1 * 0.4, 1e-12, "reaction and removal");
+    // Without reaction a cosine wave keeps its shape and shrinks by a known factor.
+    const wave = Float64Array.from({ length: w * w }, (_, i) => Math.cos((2 * Math.PI * i) / w));
+    const still = { ...pearson, feed: 0, kill: 0 };
+    const factor = (d: number): number => 1 + d * (2 * Math.cos((2 * Math.PI) / w) - 2);
+    near(step(wave, flat(0), w, still).u[0] ?? NaN, factor(0.16), 1e-12, "diffusion of u");
+    near(step(flat(0), wave, w, still).v[0] ?? NaN, factor(0.08), 1e-12, "diffusion of v");
   },
 );
 
@@ -533,6 +578,34 @@ const flock = experiment<typeof systems.flockStep>(
     });
     const alone = step([{ at: [2, 3], velocity: [1, 0] }], 1, 0.5)[0];
     assert.deepEqual(alone, { at: [2.5, 3], velocity: [1, 0] }, "a lone boid flies straight");
+    // Two boids show each rule by itself. With these weights attraction and repulsion balance
+    // at a distance of 2.
+    const closing = (gap: number, speed: number): number => {
+      const [a, b] = step(
+        [
+          { at: [0, 0], velocity: [0, 0] },
+          { at: [gap, 0], velocity: [0, speed] },
+        ],
+        10,
+        1,
+      );
+      return speed === 0
+        ? (a?.velocity[0] ?? 0) - (b?.velocity[0] ?? 0)
+        : (b?.velocity[1] ?? 0) - (a?.velocity[1] ?? 0);
+    };
+    near(closing(4, 0), 2 * (0.05 * 4 - 0.2 / 4), 1e-12, "a far pair moves together");
+    near(closing(1, 0), 2 * (0.05 - 0.2), 1e-12, "a close pair moves apart");
+    near(closing(2, 1), 0.8, 1e-12, "velocities become more alike");
+    const order = boids.map((_, i) => (i * 5) % 12);
+    const shuffled = step(
+      order.map((i) => boids[i] ?? { at: [0, 0], velocity: [0, 0] }),
+      0.5,
+      0.1,
+    );
+    const plain = step(boids, 0.5, 0.1);
+    order.forEach((i, k) => {
+      each(shuffled[k]?.at ?? [], plain[i]?.at ?? [], 1e-12, "the order of boids does not matter");
+    });
   },
 );
 
@@ -549,6 +622,7 @@ const transfer = experiment<Transfer>(
     near(decode(128 / 255), 0.21586050010324415, 1e-9, "mid grey");
     each([0.4, 0.2, 0.6].map(decode), [0.13286832, 0.0331047666, 0.3185467781], 1e-8, "purple");
     for (let i = 0; i <= 255; i += 1) near(encode(decode(i / 255)), i / 255, 1e-9, "round trip");
+    near(decode(-0.4), -0.13286832, 1e-8, "negative values are mirrored");
     near(decode(0.04045 + 1e-9), decode(0.04045), 1e-6, "no step where the pieces meet");
   },
 );
@@ -604,6 +678,7 @@ const density = experiment<typeof graphics.backingStore>(
       [300, 150, 2],
       [333, 101, 1.5],
       [7, 5, 2.625],
+      [303, 303, 1.25],
     ] as const) {
       const s = f(w, h, ratio);
       assert.ok(Number.isInteger(s.width) && Number.isInteger(s.height), "whole pixels");
@@ -654,16 +729,21 @@ const box = experiment<typeof geometry.boxDistance>(
   geometry.boxDistance,
   (p, half) => Math.max(Math.abs(p[0]) - half[0], Math.abs(p[1]) - half[1]),
   (f) => {
-    const half = [1, 0.5] as const;
-    const edge: Point[] = [];
-    for (let i = 0; i <= 2000; i += 1) {
-      const t = (i / 2000) * 2 - 1;
-      edge.push([t, 0.5], [t, -0.5], [1, t / 2], [-1, t / 2]);
-    }
-    for (const [x, y] of cloud(100, 51).map(([a, b]): Point => [a * 4 - 2, b * 4 - 2])) {
-      const nearest = Math.min(...edge.map(([a, b]) => Math.hypot(a - x, b - y)));
-      const inside = Math.abs(x) < 1 && Math.abs(y) < 0.5;
-      near(f([x, y], half), inside ? -nearest : nearest, 1e-3, "distance to the outline");
+    for (const half of [
+      [1, 0.5],
+      [0.3, 1.2],
+    ] as const) {
+      const edge: Point[] = [];
+      for (let i = 0; i <= 2000; i += 1) {
+        const t = (i / 2000) * 2 - 1;
+        edge.push([t * half[0], half[1]], [t * half[0], -half[1]]);
+        edge.push([half[0], t * half[1]], [-half[0], t * half[1]]);
+      }
+      for (const [x, y] of cloud(100, 51).map(([a, b]): Point => [a * 4 - 2, b * 4 - 2])) {
+        const nearest = Math.min(...edge.map(([a, b]) => Math.hypot(a - x, b - y)));
+        const inside = Math.abs(x) < half[0] && Math.abs(y) < half[1];
+        near(f([x, y], half), inside ? -nearest : nearest, 1e-3, "distance to the outline");
+      }
     }
   },
 );
@@ -714,6 +794,12 @@ const working = experiment<(hex: number) => number[]>(
   (f) => {
     // new Color(0xff8000).toArray() in three 0.188.0.
     each(f(0xff8000), [1, 0.21586050010324415, 0], 1e-9, "working colour");
+    each(
+      f(0x0a0a0a),
+      [1, 1, 1].map((x) => (x * 10) / 255 / 12.92),
+      1e-12,
+      "a dark colour",
+    );
   },
 );
 
@@ -745,6 +831,9 @@ const layout = experiment<typeof graphics.structLayout>(
     assert.deepEqual(f(["vec3f", "f32", "vec2f"]), { offsets: [0, 12, 16], size: 32 });
     assert.deepEqual(f(["f32", "mat3x3f", "f32"]), { offsets: [0, 16, 64], size: 80 });
     assert.deepEqual(f(["vec3f", "vec3f"]), { offsets: [0, 16], size: 32 });
+    assert.deepEqual(f(["f32", "vec2f"]), { offsets: [0, 8], size: 16 });
+    assert.deepEqual(f(["vec2f", "vec4f"]), { offsets: [0, 16], size: 32 });
+    assert.deepEqual(f(["f32", "mat4x4f", "f32"]), { offsets: [0, 16, 80], size: 96 });
   },
 );
 
@@ -767,6 +856,8 @@ const frames = experiment<Player>(
     const steady = Array.from({ length: 121 }, (_, i) => (i * 1000) / 60);
     const uneven = steady.map((t, i) => t + (i % 7) * 1.3);
     assert.equal(play(steady, 120), play(uneven, 120), "frame 120 does not depend on timing");
+    near(play(steady, 0), 1, 0, "frame 0 is the start");
+    near(play(steady, 1), 1 - Math.sin(1) / 3600, 1e-9, "one step reaches frame 1");
   },
 );
 

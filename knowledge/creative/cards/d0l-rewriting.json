@@ -28,7 +28,7 @@
       "domain": "whole number ≥ 0"
     }
   ],
-  "complexity": "O(length of the result), which usually grows exponentially with the steps.",
+  "complexity": "O(total length of all words produced). For growing systems that is close to the length of the last word.",
   "precision": "Exact.",
   "expected": [
     "With A → AB and B → A, each word is the previous one followed by the one before it."
@@ -49,11 +49,11 @@
   "sources": [
     {
       "id": "lindenmayer-1968",
-      "role": "definition"
+      "role": "history"
     },
     {
       "id": "abop-1990",
-      "role": "history"
+      "role": "definition"
     }
   ],
   "versions": [],

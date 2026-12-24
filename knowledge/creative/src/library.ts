@@ -53,6 +53,12 @@ export interface History {
   readonly cards: readonly string[];
 }
 
+/** What a target needs from the browser, whatever the card. */
+const TARGET_NEEDS: Partial<Record<Target, string>> = {
+  "webgl-glsl": "webgl2",
+  "webgpu-wgsl": "webgpu",
+};
+
 export class Library {
   readonly #cards = new Map<string, Card>();
   readonly #sources = new Map<string, Source>();
@@ -175,12 +181,17 @@ export class Library {
   #browser(card: Card, q: Query): string[] {
     const { browser } = q;
     if (browser === undefined) return [];
-    return card.needs.flatMap((need) => {
+    const who = `${browser.name} ${browser.version}`;
+    const targets = card.implementation.targets.filter(
+      (t) => q.target === undefined || t === q.target,
+    );
+    const needs = new Set([...card.needs, ...targets.flatMap((t) => TARGET_NEEDS[t] ?? [])]);
+    return [...needs].flatMap((need) => {
       const support = this.#support.get(need);
-      const full = support?.full[browser.name] ?? null;
-      const partial = support?.partial[browser.name] ?? null;
+      if (support === undefined) return [`Support for ${need} is unknown.`];
+      const full = support.full[browser.name];
+      const partial = support.partial[browser.name];
       if (full !== null && compareVersions(browser.version, full) >= 0) return [];
-      const who = `${browser.name} ${browser.version}`;
       if (partial !== null && compareVersions(browser.version, partial) >= 0) {
         return [`${need} is only partly supported in ${who}.`];
       }

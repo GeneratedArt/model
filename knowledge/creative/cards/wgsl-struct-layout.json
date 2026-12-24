@@ -35,7 +35,7 @@
     "status": "tested",
     "targets": ["webgpu-wgsl"]
   },
-  "needs": ["webgpu"],
+  "needs": [],
   "sources": [
     {
       "id": "wgsl-spec",
@@ -45,7 +45,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Four structs whose offsets were worked out by hand.",
+    "checks": "Seven structs whose offsets were worked out by hand.",
     "independence": "The offsets were written from the published table before the code ran.",
     "counterexample": "Tight packing."
   },

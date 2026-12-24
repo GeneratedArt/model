@@ -49,7 +49,7 @@
   "oracle": {
     "kind": "executable",
     "checks": "Listing order, four near-miss bundles, and a known SHA-256 value.",
-    "independence": "The near misses are built to collide under naive joining.",
+    "independence": "One near miss collides under naive joining. The others change one thing each.",
     "counterexample": "Names and contents joined directly."
   },
   "fixture": {

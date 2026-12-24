@@ -50,8 +50,8 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "A mass balance over the grid after one step, and the empty state.",
-    "independence": "Diffusion on a torus sums to zero, so the balance is known without simulating.",
+    "checks": "A mass balance, the empty state, a uniform state worked by hand, and the decay of a cosine wave for each field.",
+    "independence": "Each case has a known result without simulating.",
     "counterexample": "The second field reads the updated first field."
   },
   "fixture": {

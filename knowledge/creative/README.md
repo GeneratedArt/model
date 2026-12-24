@@ -16,14 +16,14 @@ library.query({ target: "webgpu-wgsl", browser: { name: "chrome", version: "120"
 
 [`src/card.ts`](src/card.ts) is the interface. A card has its history, specification, parameter domains, complexity, precision, expected behaviour, failure cases, limitations, sources, oracle and a proposed fixture. Unknown properties, missing fields and unknown sources are refused.
 
-| Part             | Rule                                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `implementation` | `tested` means a local example passes an oracle here. `specified` means it was only described.                 |
-| `oracle`         | States why it is independent of the example, and names a realistic mistake that it rejects.                    |
-| `sources`        | A `history` source shows influence only and can never be a card's sole support.                                |
-| `versions`       | Statements that hold for some versions of a library. A query without a version gets all of them and a warning. |
-| `needs`          | Browser features. Support comes from MDN data of 2026-12-17, with partial support kept separate.               |
-| `fixture`        | Always `proposed`. Building fixtures belongs to the issues for each renderer.                                  |
+| Part             | Rule                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `implementation` | `tested` means a local example passes an oracle here. `specified` means it was only described.                                                                      |
+| `oracle`         | States why it is independent of the example, and names a realistic mistake that it rejects.                                                                         |
+| `sources`        | A `history` source shows influence only and can never be a card's sole support.                                                                                     |
+| `versions`       | Statements that hold for some versions of a library. A query without a version gets all of them and a warning.                                                      |
+| `needs`          | Browser features beyond those of the target. WebGL and WebGPU targets add their own. Support comes from MDN data of 2026-12-17, with partial support kept separate. |
+| `fixture`        | Always `proposed`. Building fixtures belongs to the issues for each renderer.                                                                                       |
 
 ## Evidence
 
@@ -32,6 +32,8 @@ library.query({ target: "webgpu-wgsl", browser: { name: "chrome", version: "120"
 Expected values for the p5, three.js and Oklab cards were printed by p5 2.4.0, three 0.188.0 and color.js 0.6.1. Those packages are not dependencies here.
 
 **The examples run in Node.** No GLSL, WGSL, canvas or SVG was run, so no card says how a renderer or browser behaves in practice.
+
+An agent that did not write the cards audited ten random ones at `15d2f7b`. It found no wrong formula, but several cards needed corrections and several oracles were too weak. Both were fixed. The audited mutants and 32 more were then run against the new oracles. Three pass, and none is a wrong result: a mirrored snowflake, the older sRGB threshold of 0.03928, and a different spread of Poisson-disc candidates. This audit is not an approval, and the corrected cards have not been audited again.
 
 ## Sources and rights
 

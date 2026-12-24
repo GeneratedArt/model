@@ -35,7 +35,7 @@
     "status": "tested",
     "targets": ["any"]
   },
-  "needs": ["css-oklab"],
+  "needs": [],
   "sources": [
     {
       "id": "ottosson-2020",

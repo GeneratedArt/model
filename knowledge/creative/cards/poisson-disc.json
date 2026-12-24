@@ -33,6 +33,7 @@
   ],
   "limitations": [
     "The result is not guaranteed to be maximal: small gaps can remain.",
+    "The oracle does not check how candidates are spread over the ring.",
     "The order of random draws is part of the result, so any change alters every point."
   ],
   "implementation": {

@@ -39,7 +39,7 @@
     "status": "tested",
     "targets": ["webgl-glsl", "webgpu-wgsl", "any"]
   },
-  "needs": ["webgl2"],
+  "needs": [],
   "sources": [
     {
       "id": "hart-1996",

@@ -53,8 +53,8 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "The same step in a moved and turned world, and a lone boid.",
-    "independence": "Symmetry has to hold for any weights.",
+    "checks": "Each rule by itself on a pair of boids, worked by hand. Also a moved and turned world, a changed order, and a lone boid.",
+    "independence": "The pair results are arithmetic on the stated weights, and symmetry has to hold for any weights.",
     "counterexample": "Cohesion that uses absolute positions."
   },
   "fixture": {

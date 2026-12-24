@@ -40,6 +40,7 @@
   ],
   "limitations": [
     "Never escaping within the limit is not proof of membership.",
+    "The 1980 paper’s title uses λz(1 − z), which is equivalent to z² + c after a change of variable.",
     "Smooth colouring needs a larger bailout and is not covered."
   ],
   "implementation": {

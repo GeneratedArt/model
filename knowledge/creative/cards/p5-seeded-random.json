@@ -24,7 +24,7 @@
   "precision": "The product stays below 2⁵³, so binary64 is exact.",
   "expected": ["randomSeed(42) gives the same numbers on every engine."],
   "failures": [
-    "Without randomSeed the start comes from Math.random.",
+    "Without randomSeed every value comes from Math.random and not from this generator.",
     "32-bit signed arithmetic gives negative values."
   ],
   "limitations": [

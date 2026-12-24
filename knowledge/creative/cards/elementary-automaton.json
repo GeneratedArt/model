@@ -48,8 +48,8 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Rule 90 against Lucas’ theorem, and rule 2 for direction.",
-    "independence": "Binomial parity is computed with one bit operation and no automaton.",
+    "checks": "Rule 90 against Lucas’ theorem, rule 2 for direction, and every neighbourhood of all 256 rules, wrapping included.",
+    "independence": "Binomial parity uses no automaton, and the rule table is read from binary digits as text.",
     "counterexample": "A mirrored neighbourhood."
   },
   "fixture": {

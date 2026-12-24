@@ -181,6 +181,18 @@ describe("queries", () => {
     assert.match(ask("safari", "18.2") ?? "", /not supported/);
   });
 
+  it("warn only about the target that was asked for", () => {
+    const old = { name: "chrome", version: "50" } as const;
+    const ask = (target: "any" | "webgl-glsl" | "webgpu-wgsl") =>
+      real
+        .query({ text: "signed distance", target, browser: old })
+        .find((h) => h.card.id === "signed-distance-box")
+        ?.warnings.filter((w) => /supported/.test(w));
+    assert.deepEqual(ask("any"), []);
+    assert.deepEqual(ask("webgl-glsl"), ["webgl2 is not supported in chrome 50."]);
+    assert.deepEqual(ask("webgpu-wgsl"), ["webgpu is not supported in chrome 50."]);
+  });
+
   it("give the statement for the asked library version, and warn when none was named", () => {
     const ask = (version?: string) => {
       const library = version === undefined ? {} : { library: { name: "p5", version } };
@@ -234,8 +246,8 @@ describe("review and revocation", () => {
 
   it("does the same in the published library", () => {
     const lib = loadLibrary();
-    const gone = lib.revoke("perlin-2002");
-    assert.deepEqual(gone, ["fractal-octave-sum", "gradient-noise"]);
-    assert.ok(lib.query({ text: "noise" }).every((h) => !gone.includes(h.card.id)));
+    const gone = lib.revoke("abop-1990");
+    assert.deepEqual(gone, ["d0l-rewriting", "koch-turtle"]);
+    assert.ok(lib.query({ family: "l-systems" }).every((h) => !gone.includes(h.card.id)));
   });
 });
