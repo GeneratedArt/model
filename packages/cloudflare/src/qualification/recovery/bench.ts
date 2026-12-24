@@ -66,14 +66,22 @@ export function truthOf(mock: MockCloudflare): string {
   );
   const serving = mock.store.listLatest("worker_deployment", "alpha", "gallery-api").at(-1)
     ?.document["versions"];
-  const [first] = (serving ?? []) as readonly JsonObject[];
-  const version = mock.store
-    .listLatest("worker_version", "alpha", "gallery-api")
-    .find(({ document }) => document["id"] === first?.["version_id"]);
-  const lines = kept.map(({ kind, account, document }) =>
-    canonicalize([kind, account, strip(document)]),
+  const versions = mock.store.listLatest("worker_version", "alpha", "gallery-api");
+  const shares = ((serving ?? []) as readonly JsonObject[]).map((share) => {
+    const found = versions.find(({ document }) => document["id"] === share["version_id"]);
+    return `${String(Number(found?.document["number"]))} at ${String(Number(share["percentage"]))}%`;
+  });
+  // The parent by its name, because IDs differ: the same record in another zone is another thing.
+  const names = new Map(
+    all.flatMap(({ key, document }) => {
+      const name = document["name"] ?? document["queue_name"] ?? document["title"];
+      return typeof name === "string" ? [[key, name] as const] : [];
+    }),
   );
-  return [`serving ${String(Number(version?.document["number"]))}`, ...lines.toSorted()].join("\n");
+  const lines = kept.map(({ kind, account, parent, document }) =>
+    canonicalize([kind, account, names.get(parent) ?? parent, strip(document)]),
+  );
+  return [`serving ${shares.toSorted().join(", ")}`, ...lines.toSorted()].join("\n");
 }
 
 /** Where a process dies. Everything it would do afterwards does not happen. */

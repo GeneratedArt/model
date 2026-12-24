@@ -307,7 +307,6 @@ function workers(owner: Account, put: Put): void {
         annotations: { "workers/triggered_by": "deployment" },
       });
     }
-    put("worker_secret", name, "SIGNING_KEY", { name: "SIGNING_KEY", type: "secret_text" });
   }
   const domain = hex(owner.alias, "domain");
   const zone = owner.zones[0];
@@ -330,7 +329,7 @@ function storage(owner: Account, small: boolean, put: Put): void {
       uuid: id,
       name,
       version: "production",
-      num_tables: 12 + index,
+      num_tables: 2 + index,
       file_size: 1_048_576 * (index + 1),
       created_at: instant(400 + index),
       read_replication: { mode: "disabled" },

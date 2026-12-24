@@ -28,4 +28,6 @@ export {
   seedDigest,
 } from "./seed.ts";
 export type { Address, Kind, Resource } from "./store.ts";
+export { matchRoute } from "./catalogue.ts";
+export { isObject } from "./json.ts";
 export { describeRoutes, fixtureDigests } from "./manifest.ts";

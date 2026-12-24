@@ -299,3 +299,17 @@ void test("no route is hidden by another one", () => {
   }
   assert.equal(new Set(ROUTES.map((route) => route.operation)).size, ROUTES.length);
 });
+
+void test("code goes up as a form, and nothing else does", async () => {
+  const mock = new MockCloudflare();
+  const port = new MockHttpPort(mock);
+  const { signal } = new AbortController();
+  const body = JSON.stringify({ metadata: { main_module: "a.js" }, modules: { "a.js": "x" } });
+  const upload = `/accounts/${alpha.id}/workers/scripts/gallery-api/versions`;
+  for (const type of ["text/plain", "application/json"]) {
+    const { headers } = request(mock, upload);
+    const sent = { method: "POST" as const, body, headers: { ...headers, "content-type": type } };
+    await assert.rejects(port.send(request(mock, upload, sent), signal), /content-type/u);
+  }
+  assert.equal(mock.recorder.commits.length, 0);
+});

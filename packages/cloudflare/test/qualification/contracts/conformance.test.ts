@@ -47,6 +47,27 @@ for (const { id, run } of TRANSPORT_SCENARIOS) {
   });
 }
 
+test("transport: a client that spoils or cuts lists is found out", async () => {
+  const lists = TRANSPORT_SCENARIOS.find(({ id }) => id.startsWith("lists are complete"));
+  assert.ok(lists);
+  type Read = CloudflareTransport["read"];
+  const spoil = (change: (outcome: Awaited<ReturnType<Read>>) => object) =>
+    lists.run((ports) => {
+      const client = new CloudflareTransport(ports);
+      const read = async (...args: Parameters<Read>) => {
+        const outcome = await client.read(...args);
+        return { ...outcome, ...change(outcome) };
+      };
+      return { live: client.live, mutate: client.mutate.bind(client), read: read as never };
+    });
+  const emptied = await spoil(({ data }) => ({
+    data: Array.isArray(data) ? data.map(() => ({})) : data,
+  }));
+  const cut = await spoil(() => ({ nextCursor: null }));
+  assert.ok(emptied.some(({ rule }) => rule === "list_is_not_the_providers"));
+  assert.ok(cut.some(({ rule }) => rule === "list_differs_by_page_size"));
+});
+
 test("tools: every tool works when it may, and does nothing for each reason to refuse", async (t) => {
   const result = await toolMatrix((ports) => new Connector(ports));
   accept(result.findings);

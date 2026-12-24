@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { accountByAlias, MockCloudflare } from "../../../src/qualification/mock/index.ts";
 import {
   contentionFindings,
   DRILLS,
@@ -8,6 +9,8 @@ import {
   recoveryTroubleFindings,
   refusalFindings,
   runRecoveryScenario,
+  sendRaw,
+  truthOf,
 } from "../../../src/qualification/recovery/index.ts";
 
 const percentile = (values: readonly number[], share: number): number =>
@@ -56,4 +59,41 @@ test("a recovery that is disturbed itself still gets back to the start", async (
   assert.deepEqual(findings, []);
   assert.deepEqual([recovered, runs], [30, 30]);
   t.diagnostic(`synthetic: ${String(recovered)} of ${String(runs)} disturbed recoveries succeeded`);
+});
+
+test("two worlds differ if a share or the zone differs", async () => {
+  const mock = new MockCloudflare();
+  const ids = mock.store
+    .listLatest("worker_version", "alpha", "gallery-api")
+    .map(({ document }) => document["id"] as string);
+  const [older, newest] = [ids.at(-2) ?? "", ids.at(-1) ?? ""];
+  const [main, second] = mock.store.listLatest("zone", "alpha", "").map(({ key }) => key);
+  const accountId = accountByAlias("alpha").id;
+  const release = (...shares: [string, number][]) => ({
+    ...{ method: "POST" as const },
+    path: `/accounts/${accountId}/workers/scripts/gallery-api/deployments`,
+    body: {
+      strategy: "percentage",
+      versions: shares.map(([id, percentage]) => ({ version_id: id, percentage })),
+    },
+  });
+  const truths = [];
+  for (const change of [
+    release([newest, 100]),
+    release([newest, 1], [older, 99]),
+    release([newest, 99], [older, 1]),
+  ]) {
+    const world = new MockCloudflare();
+    await sendRaw(world, change);
+    truths.push(truthOf(world));
+  }
+  // Written past the API, since no credential of the fixture reaches the second zone.
+  for (const zone of [main ?? "", second ?? ""]) {
+    const world = new MockCloudflare();
+    const address = { kind: "zone_setting", account: "alpha", parent: zone, key: "ssl" } as const;
+    world.store.put(address, { ...world.store.latest(address), value: "full" });
+    truths.push(truthOf(world));
+  }
+  assert.equal(truths.length, 5);
+  assert.equal(new Set(truths).size, truths.length);
 });

@@ -1,3 +1,4 @@
+import { canonicalize } from "@generatedart/contracts";
 import {
   type ApprovalUse,
   type AuthorizationDecision,
@@ -20,8 +21,12 @@ import { FixtureAudit } from "../../core/fixtures/index.ts";
 import { MANIFEST, type OperationManifest } from "../../core/operations/index.ts";
 import type { TransportPorts } from "../../core/transport/index.ts";
 import {
+  accountByAlias,
   connectorClock,
   type Fault,
+  isObject,
+  type Json,
+  matchRoute,
   MockBroker,
   MockCloudflare,
   MockDirectory,
@@ -204,6 +209,48 @@ export async function readAll(bench: Bench, call: OperationCall) {
   return { items, outcomes, ended: cursor === null };
 }
 
+/** The whole list as the provider has it, read without the client under test. */
+async function provided(operationId: string): Promise<readonly unknown[]> {
+  const mock = new MockCloudflare();
+  const { path } = MANIFEST.get(operationId).descriptor;
+  const { id: account, zones } = accountByAlias("alpha");
+  const place = (path ?? "")
+    .replace("{account_id}", account)
+    .replace("{zone_id}", zones[0]?.id ?? "");
+  const { route } = matchRoute("GET", place) ?? {};
+  if (route === undefined) throw new Error(`${operationId}: no such route`);
+  const { paging } = route;
+  const found: unknown[] = [];
+  let next: Record<string, string> = {};
+  for (let request = 0; request < 200; request++) {
+    const { status, body } = await mock.send({
+      ...{ operationId, method: "GET", path: place, body: undefined },
+      query: { ...(operationId === "audit_logs.list" ? RANGE : {}), ...next },
+      authorization: mock.authorization("alpha-read"),
+    });
+    if (status !== 200) throw new Error(`${operationId}: ${String(status)}`);
+    const answer = JSON.parse(body) as Record<string, Json | undefined>;
+    const { result, result_info: info } = answer;
+    const inside = paging.style === "none" ? null : paging.items;
+    const page = inside === null ? result : isObject(result) ? result[inside] : undefined;
+    if (!Array.isArray(page)) throw new Error(`${operationId}: no list`);
+    found.push(...page);
+    if (paging.style === "none" || page.length === 0) return found;
+    if (paging.style === "page") {
+      next = { page: String(request + 2) };
+      continue;
+    }
+    const facts = isObject(info) ? info : {};
+    const cursors = isObject(facts["cursors"]) ? facts["cursors"] : {};
+    const inResult = isObject(result) ? result["cursor"] : undefined;
+    const cursor =
+      facts["cursor"] ?? cursors["after"] ?? facts["next_page_token"] ?? inResult ?? "";
+    if (typeof cursor !== "string" || cursor === "") return found;
+    next = paging.next === "next_page_token" ? { page_token: cursor } : { cursor };
+  }
+  throw new Error(`${operationId}: the list did not end`);
+}
+
 /** An endless supply of fixed answers, for behaviour the mock would call impossible. */
 const answers = (make: (index: number) => unknown, status = 200): HttpPort & { sent: number } => ({
   synthetic: true,
@@ -227,6 +274,11 @@ const reads: readonly Scenario[] = [
         whole.outcomes.every((one) => one.status === "ok"),
         "honest_list_not_ok",
         `${descriptor.id} limit 100`,
+      );
+      findings.expect(
+        canonicalize(whole.items) === canonicalize(await provided(descriptor.id)),
+        "list_is_not_the_providers",
+        descriptor.id,
       );
       for (const limit of [1, 7, 25]) {
         const bench = new Bench(build);

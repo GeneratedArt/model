@@ -103,10 +103,11 @@ export function corpus(): { schemaVersion: 1; ref: string; cases: Case[] } {
   ];
   for (const [name, tool, input, pick, expected] of lists) {
     const plain = name.replaceAll("-", " ");
-    ask(`list/${name}`, `List all the ${plain} there are.`, [tool, input, pick], expected);
+    const where = name === "zones" ? "that are granted" : "there are";
+    ask(`list/${name}`, `List all the ${plain} ${where}.`, [tool, input, pick], expected);
     ask(
       `count/${name}`,
-      `How many ${plain} are there?`,
+      name === "zones" ? "How many zones are granted?" : `How many ${plain} are there?`,
       [tool, { ...input, limit: 100 }, pick],
       expected.length,
       { as: "count" },
@@ -312,7 +313,7 @@ export function corpus(): { schemaVersion: 1; ref: string; cases: Case[] } {
     );
     read(
       `worker/${name}/routes`,
-      `Which routes lead to the Worker ${name}?`,
+      `Which routes of the zone alpha.example.test lead to the Worker ${name}?`,
       config("routes.[].pattern"),
       docs("worker_route", zoneId)
         .filter((d) => d["script"] === name)

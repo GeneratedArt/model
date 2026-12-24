@@ -89,10 +89,12 @@ const versions: Observer = async (reader, target) => {
 };
 const traffic: Observer = async (reader, target) => {
   const [current] = items(await reader.read("workers.deployments.list", target));
-  const [first] = items(current?.["versions"] ?? []);
+  const [first, second] = items(current?.["versions"] ?? []);
+  // A version that serves only a part of the requests is not the one that serves.
+  if (second !== undefined || first?.["percentage"] !== 100) return { state: { version: null } };
   const found = items(await reader.read("workers.versions.list", target));
-  const version = found.find(({ id }) => id === first?.["version_id"]);
-  if (first === undefined || version === undefined) return { state: { version: null } };
+  const version = found.find(({ id }) => id === first["version_id"]);
+  if (version === undefined) return { state: { version: null } };
   return { state: { version: numberOf(version) } };
 };
 const serve = (number: number): StepCall =>

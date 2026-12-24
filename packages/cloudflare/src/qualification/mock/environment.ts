@@ -116,8 +116,10 @@ export class MockCloudflare implements Transport {
       claimedOperation: request.operationId,
       operation: null,
       method: request.method,
-      path: request.path,
-      query: { ...request.query },
+      path: withoutTokens(request.path),
+      query: Object.fromEntries(
+        Object.entries(request.query).map(([key, value]) => [key, withoutTokens(value)]),
+      ),
       bodyDigest: request.body === undefined ? null : sha256(canonical(request.body)),
       credential: null,
       account: null,
@@ -774,9 +776,26 @@ function errorResponse(
 
 // --- Leaks -------------------------------------------------------------------------------------
 
+/** A token in the wrong place is a mistake of the caller. The record must not keep it. */
+const withoutTokens = (value: string): string =>
+  CREDENTIALS.reduce((rest, { token }) => rest.replaceAll(token, "(credential)"), value);
+
+/** What a text looks like inside base64, wherever it starts there. */
+const inBase64 = (value: string): string[] =>
+  [0, 1, 2].map((shift) => {
+    const all = Buffer.from("\0".repeat(shift) + value).toString("base64");
+    // The first and last characters also depend on what is beside the text.
+    return all.slice(
+      Math.ceil((shift * 4) / 3),
+      Math.floor((all.replace(/=+$/u, "").length - 1) / 4) * 4,
+    );
+  });
+
 /**
  * Every trace of data that must not appear in `output`: anything from an account other than
  * `allowed`, any credential, and any marked secret. The result names what was found, not its text.
+ * Both accounts have things of the same name on purpose. If only such a name crosses over, there
+ * is no trace in the text, so a test of a list has to compare it with the provider's own state.
  */
 export function findLeaks(output: unknown, allowed: string | null): readonly string[] {
   const haystack = typeof output === "string" ? output : JSON.stringify(output ?? null);
@@ -786,14 +805,18 @@ export function findLeaks(output: unknown, allowed: string | null): readonly str
     forms.some((form) => (typeof needle === "string" ? form.includes(needle) : needle.test(form)));
   for (const owner of ACCOUNTS) {
     if (owner.alias === allowed) continue;
-    const id = new RegExp(`(?<![0-9a-f])${owner.idPrefix}[0-9a-f]{4}(?:[0-9a-f]{24}|-)`, "u");
+    const id = new RegExp(
+      `(?<![0-9a-f])${owner.idPrefix}(?:[0-9a-f]{4}(?:[0-9a-f]{24}|-)|-)`,
+      "iu",
+    );
     if (seen(id)) found.add(`identifier of ${owner.alias}`);
     if (seen(owner.name)) found.add(`name of ${owner.alias}`);
     if (seen(new RegExp(`(?:^|[^a-z0-9-])${owner.alias}\\.example\\.test`, "u"))) {
       found.add(`zone of ${owner.alias}`);
     }
   }
-  if (CREDENTIALS.some((entry) => seen(entry.token))) found.add("credential");
+  if (CREDENTIALS.some(({ token }) => [token, ...inBase64(token)].some(seen)))
+    found.add("credential");
   if (seen(SECRET_MARK)) found.add("marked secret");
   return [...found].sort();
 }

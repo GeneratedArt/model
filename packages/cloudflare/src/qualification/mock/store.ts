@@ -10,7 +10,6 @@ export type Kind =
   | "worker_deployment"
   | "worker_route"
   | "worker_domain"
-  | "worker_secret"
   | "d1_database"
   | "d1_bookmark"
   | "r2_bucket"

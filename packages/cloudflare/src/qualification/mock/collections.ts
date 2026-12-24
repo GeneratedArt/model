@@ -54,6 +54,15 @@ export const COLLECTIONS: readonly Collection[] = [
     precedence: index + 1,
     created_at: owner.time(930 + index),
   })),
+  define("access_shared_policy", "id", [1, 1], (owner, index) => ({
+    id: owner.uuid(`shared-policy/${String(index)}`),
+    name: "Everybody with an address of the house",
+    decision: "allow",
+    reusable: true,
+    include: [{ email_domain: { domain: `${owner.alias}.example.test` } }],
+    ...{ exclude: [], require: [], precedence: 1 },
+    created_at: owner.time(940 + index),
+  })),
   define("ai_gateway", "id", [2, 1], (owner, index) => ({
     id: `captions-${two(index)}`,
     collect_logs: index === 0,

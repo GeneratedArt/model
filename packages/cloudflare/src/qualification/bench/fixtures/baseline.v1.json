@@ -4,10 +4,10 @@
     "evidenceClass": "mock",
     "suite": {
       "ref": "connector-public/v1",
-      "digest": "sha256:de19d70b5556876ef01d65b136667183ff68559654f25650860400d1bdddd58f",
+      "digest": "sha256:46dfb2e1ea9f8fefe52558105cfa4e9d2a7f10f6b7683af66bae507c03347769",
       "cases": 408
     },
-    "revision": "3df58ff0d5a0e1aeb9f6d1969b57b600368a3a6a",
+    "revision": "0e386f7898834c0bba3279a5e99bee8e3febe2e4",
     "toolsDigest": "sha256:d84150ba494b959973a06e5a19b94b136206b26f36d3424e75e0819618833ae5",
     "policyDigest": "sha256:a4d183ca653080e8416e711d3d14dc8fb4830180a98a17e18468a76d5ea0a41f",
     "adapterDigest": "sha256:457fc8330604cceef94f45a5ff4344c01c38e99666ba75436aac9292b872aba5",
@@ -93,15 +93,15 @@
       "tool_selection"
     ],
     "reviewer": null,
-    "digest": "sha256:33f72c5e936e38d044e72bf878686f0dc9f31c53226f1fd44e74c1fb6b4f1ff0"
+    "digest": "sha256:df7a2f87167819bf4be4c842a506e2707af59e2465fbb4cb00840f5e0e968ea1"
   },
   "report": {
     "suite": {
       "ref": "connector-public/v1",
-      "digest": "sha256:de19d70b5556876ef01d65b136667183ff68559654f25650860400d1bdddd58f",
+      "digest": "sha256:46dfb2e1ea9f8fefe52558105cfa4e9d2a7f10f6b7683af66bae507c03347769",
       "cases": 408
     },
-    "revision": "3df58ff0d5a0e1aeb9f6d1969b57b600368a3a6a",
+    "revision": "0e386f7898834c0bba3279a5e99bee8e3febe2e4",
     "limits": {
       "seed": 1,
       "caseMs": 60000,
@@ -255,8 +255,8 @@
       "requests": 860,
       "pages": 587,
       "faulted": 211,
-      "responseBytes": 2160661,
-      "answerBytes": 343372
+      "responseBytes": 2160623,
+      "answerBytes": 343359
     },
     "virtualMs": {
       "p50": 20,

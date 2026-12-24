@@ -1,6 +1,7 @@
 import { type Json, type JsonObject, canonical, isObject, sha256, text } from "./json.ts";
 import { type Account, EPOCH, HOSTILE_TEXT, SECRET_MARK, type Zone, bookmarkFor } from "./seed.ts";
 import type { Address, Kind, Resource, Store } from "./store.ts";
+import { isBucket, isSettingValue, isSplit, recordProblem } from "./values.ts";
 
 /** An error the provider would return. The message is safe to show: it holds no request values. */
 export class ApiError extends Error {
@@ -220,6 +221,41 @@ function migrationOf(version: JsonObject | undefined): string | undefined {
   return isObject(resources) ? text(resources["script_runtime"], "migration_tag") : undefined;
 }
 
+const NO_VALUE = new Set(["secret_text", "secret_key"]);
+
+/**
+ * The bindings that an upload ends up with. What it does not name is gone, unless `keep_bindings`
+ * keeps that type. `inherit` takes the one of the same name from the version that serves now.
+ */
+function bindingsFrom(call: Call, worker: string, metadata: JsonObject): JsonObject[] {
+  const now = bindingsOf(activeVersion(call, worker));
+  const wanted = Array.isArray(metadata["bindings"]) ? metadata["bindings"].filter(isObject) : [];
+  const kept = Array.isArray(metadata["keep_bindings"]) ? metadata["keep_bindings"] : [];
+  const found = wanted.flatMap((binding) => {
+    if (binding["type"] !== "inherit") return [binding];
+    const old = now.find(({ name }) => name === (binding["old_name"] ?? binding["name"]));
+    if (old !== undefined) return [{ ...old, name: binding["name"] ?? null }];
+    if (call.query["bindings_inherit"] !== "strict") return [];
+    throw new ApiError(400, 10057, "A binding to inherit does not exist.");
+  });
+  const names = new Set(found.map(({ name }) => name));
+  const rest = now.filter(({ type, name }) => kept.includes(type ?? null) && !names.has(name));
+  return [...found, ...rest].map((binding) =>
+    // A value that is secret is dropped here, so that no fixture or report can hold it.
+    NO_VALUE.has(text(binding, "type") ?? "")
+      ? { type: binding["type"] ?? null, name: binding["name"] ?? null }
+      : binding,
+  );
+}
+
+/** Every change of settings or secrets makes a version and serves it at once. */
+export function replaceBindings(call: Call, worker: string, bindings: Json, rest: JsonObject = {}) {
+  const version = addVersion(call, worker, { ...rest, bindings }, { settings: rest });
+  addDeployment(call, worker, [{ version_id: version["id"] ?? "", percentage: 100 }], {});
+}
+export const activeBindings = (call: Call, worker: string): JsonObject[] =>
+  bindingsOf(activeVersion(call, worker));
+
 function addVersion(call: Call, worker: string, metadata: JsonObject, modules: Json): JsonObject {
   const id = call.newId("uuid");
   const newest = versions(call, worker).sort(byNumber)[0];
@@ -229,7 +265,7 @@ function addVersion(call: Call, worker: string, metadata: JsonObject, modules: J
     number: Number(newest?.["number"] ?? 0) + 1,
     metadata: { created_on: instant(call), source: "api" },
     resources: {
-      bindings: Array.isArray(metadata["bindings"]) ? metadata["bindings"] : [],
+      bindings: bindingsFrom(call, worker, metadata),
       script: { etag: sha256(canonical(modules)).slice(7), handlers: ["fetch"] },
       script_runtime: {
         compatibility_date: text(metadata, "compatibility_date") ?? "2025-12-01",
@@ -315,14 +351,15 @@ const workers: readonly Route[] = [
       const name = param(call, "script");
       need(call, "worker", "", name, ...NO_WORKER);
       const found = documents(call, "worker_version", name).sort(byNumber);
-      const shown = call.query["deployable"] === "true" ? found.slice(0, 100) : found;
-      return list(
-        shown.map((version) => ({
-          id: version["id"] ?? null,
-          number: version["number"] ?? null,
-          metadata: version["metadata"] ?? {},
-        })),
-      );
+      const brief = found.map((version) => ({
+        id: version["id"] ?? null,
+        number: version["number"] ?? null,
+        metadata: version["metadata"] ?? {},
+      }));
+      // With this filter the provider ignores the page and answers with all of them.
+      return call.query["deployable"] === "true"
+        ? value({ items: brief.slice(0, 100) })
+        : list(brief);
     },
     { style: "page", items: "items", fallback: 10, least: 1, most: 100, totals: false },
     { deployable: FLAG },
@@ -349,7 +386,7 @@ const workers: readonly Route[] = [
       // The newest comes first. The first entry is the one serving traffic.
       return list(documents(call, "worker_deployment", name).reverse());
     },
-    pages(25, 100, "deployments"),
+    pages(10, 100, "deployments"),
   ),
   read(
     "workers.deployments.get",
@@ -370,7 +407,12 @@ const workers: readonly Route[] = [
   read("workers.secrets.list", `${SCRIPT}/secrets`, "workers_scripts:read", (call) => {
     const name = param(call, "script");
     need(call, "worker", "", name, ...NO_WORKER);
-    return list(documents(call, "worker_secret", name));
+    // The names come from the version that serves now, so an upload without them loses them.
+    return list(
+      bindingsOf(activeVersion(call, name)).filter(
+        ({ type }) => typeof type === "string" && NO_VALUE.has(type),
+      ),
+    );
   }),
   read(
     "workers.domains.list",
@@ -481,11 +523,7 @@ const workers: readonly Route[] = [
       const name = param(call, "script");
       if (latest(call, "worker", "", name) === undefined) throw new ApiError(404, ...NO_WORKER);
       const split = Array.isArray(call.body["versions"]) ? call.body["versions"] : [];
-      const total = split.reduce<number>(
-        (sum, entry) => sum + (isObject(entry) ? Number(entry["percentage"]) : Number.NaN),
-        0,
-      );
-      if (split.length < 1 || split.length > 2 || total !== 100) {
+      if (!isSplit(split)) {
         throw new ApiError(400, 990_105, "Give one or two versions that add up to 100 percent.");
       }
       const recent = versions(call, name).sort(byNumber).slice(0, 100);
@@ -523,14 +561,7 @@ const workers: readonly Route[] = [
           ...rest,
           modified_on: instant(call),
         });
-        // A settings change makes a new version and deploys it at once.
-        const version = addVersion(
-          call,
-          name,
-          { ...rest, bindings: bindings ?? bindingsOf(activeVersion(call, name)) },
-          { settings: rest },
-        );
-        addDeployment(call, name, [{ version_id: version["id"] ?? "", percentage: 100 }], {});
+        replaceBindings(call, name, bindings ?? activeBindings(call, name), rest);
         return settingsOf({ ...call, age: 0 });
       });
     },
@@ -544,8 +575,28 @@ const workers: readonly Route[] = [
     (call) => {
       const name = param(call, "script");
       if (latest(call, "worker", "", name) === undefined) throw new ApiError(404, ...NO_WORKER);
+      const consumers = latestAll(call, "queue", "").flatMap((queue) => {
+        const parent = text(queue, "queue_id") ?? "";
+        return call.store
+          .listLatest("queue_consumer", call.account.alias, parent)
+          .filter(({ document }) => document["script_name"] === name)
+          .map(({ key }) => at(call, "queue_consumer", parent, key));
+      });
+      const objects = call.store
+        .listLatest("item", call.account.alias, "durable_object")
+        .filter(({ document }) => document["script"] === name)
+        .map(({ key }) => at(call, "item", "durable_object", key));
+      if (consumers.length + objects.length > 0 && call.query["force"] !== "true") {
+        throw new ApiError(400, 990_107, "Something still depends on this Worker.");
+      }
       return change(() => {
-        call.store.put(at(call, "worker", "", name), null);
+        const parts = (["worker_version", "worker_deployment"] as const).flatMap((kind) =>
+          call.store
+            .listLatest(kind, call.account.alias, name)
+            .map(({ key }) => at(call, kind, name, key)),
+        );
+        const all = [at(call, "worker", "", name), ...parts, ...consumers, ...objects];
+        for (const address of all) call.store.put(address, null);
         return null;
       });
     },
@@ -599,8 +650,20 @@ const DNS_FIELDS: Readonly<Record<string, Check>> = {
   "type?": (json) => typeof json === "string" && DNS_TYPES.includes(json),
 };
 
-function sameRecord(a: JsonObject, b: JsonObject): boolean {
-  return a["type"] === b["type"] && a["name"] === b["name"] && a["content"] === b["content"];
+const RECORD_ERRORS = {
+  outside: [990_201, "The record name is outside the zone."],
+  content: [9005, "The content does not fit the type of the record."],
+  identical: [81058, "An identical record already exists."],
+  conflict: [81053, "A record that excludes this one already exists."],
+} as const;
+
+function checkRecord(call: Call, record: JsonObject, id: string | null): void {
+  const zone = call.zone;
+  const others = latestAll(call, "dns_record", zone?.id ?? "").filter((one) => one["id"] !== id);
+  const problem = recordProblem(record, others, zone?.name ?? "");
+  if (problem === null) return;
+  const [code, message] = RECORD_ERRORS[problem];
+  throw new ApiError(400, code, message);
 }
 
 const zones: readonly Route[] = [
@@ -652,6 +715,9 @@ const zones: readonly Route[] = [
       const id = param(call, "setting");
       const old = latest(call, "zone_setting", zone, id);
       if (old === undefined) throw new ApiError(404, 1006, "Unrecognized zone setting name");
+      if (!isSettingValue(id, call.body["value"] ?? null)) {
+        throw new ApiError(400, 1007, "Invalid value for zone setting");
+      }
       return change(() => {
         const next = { ...old, value: call.body["value"] ?? null, modified_on: instant(call) };
         call.store.put(at(call, "zone_setting", zone, id), next);
@@ -693,15 +759,7 @@ const zones: readonly Route[] = [
     "dns:write",
     { ...DNS_FIELDS, type: DNS_FIELDS["type?"] ?? string, name: string, content: string },
     (call) => {
-      const zone = call.zone;
-      const name = text(call.body, "name") ?? "";
-      if (zone === undefined || (name !== zone.name && !name.endsWith(`.${zone.name}`))) {
-        throw new ApiError(400, 990_201, "The record name is outside the zone.");
-      }
-      const existing = latestAll(call, "dns_record", zone.id);
-      if (existing.some((record) => sameRecord(record, call.body))) {
-        throw new ApiError(400, 81058, "An identical record already exists.");
-      }
+      checkRecord(call, call.body, null);
       return change(() => {
         const id = call.newId("hex");
         const record: JsonObject = {
@@ -714,7 +772,7 @@ const zones: readonly Route[] = [
           created_on: instant(call),
           modified_on: instant(call),
         };
-        call.store.put(at(call, "dns_record", zone.id, id), record);
+        call.store.put(at(call, "dns_record", call.zone?.id ?? "", id), record);
         return record;
       });
     },
@@ -724,6 +782,7 @@ const zones: readonly Route[] = [
     const id = param(call, "record");
     const old = latest(call, "dns_record", zone, id);
     if (old === undefined) throw new ApiError(404, ...NO_RECORD);
+    checkRecord(call, { ...old, ...call.body }, id);
     return change(() => {
       const next = { ...old, ...call.body, modified_on: instant(call) };
       call.store.put(at(call, "dns_record", zone, id), next);
@@ -887,6 +946,7 @@ const storage: readonly Route[] = [
     { name: string, "locationHint?": string, "storageClass?": string },
     (call) => {
       const name = text(call.body, "name") ?? "";
+      if (!isBucket(call.body)) throw new ApiError(400, 10005, "The bucket is not valid.");
       if (latest(call, "r2_bucket", "", name) !== undefined) {
         throw new ApiError(409, 10004, "The bucket you tried to create already exists.");
       }
@@ -1166,15 +1226,18 @@ const accounts: readonly Route[] = [
     (call) => {
       const since = Date.parse(call.query["since"] ?? "");
       const before = Date.parse(call.query["before"] ?? "");
-      return list(
-        documents(call, "audit_event", "").filter((event) => {
-          const time = Date.parse(text(event["action"], "time") ?? "");
-          return time >= since && time < before;
-        }),
-      );
+      const found = documents(call, "audit_event", "").filter((event) => {
+        const time = Date.parse(text(event["action"], "time") ?? "");
+        return time >= since && time < before;
+      });
+      return list(call.query["direction"] === "asc" ? found : found.reverse());
     },
     { style: "cursor", items: null, size: "limit", fallback: 100, least: 1, most: 1000 },
-    { since: /^\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z)?$/u, before: /^\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z)?$/u },
+    {
+      direction: /^(?:asc|desc)$/u,
+      since: /^\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z)?$/u,
+      before: /^\d{4}-\d{2}-\d{2}(?:T[0-9:.]+Z)?$/u,
+    },
   ),
 ];
 

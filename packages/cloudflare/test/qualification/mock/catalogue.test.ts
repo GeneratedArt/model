@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  CREDENTIALS,
+  findLeaks,
   type JsonObject,
   MockCloudflare,
   type TransportResponse,
@@ -105,4 +107,176 @@ test("what protects a zone or an app can be changed by its owner alone", async (
     assert.equal((await put("alpha-owner")).status, 200, path);
     assert.deepEqual(result(await ask(mock, path))[key], wanted, "and it can be read back");
   }
+});
+
+test("a value that the provider would refuse is refused here too", async () => {
+  const mock = new MockCloudflare();
+  const zone = `/zones/${alphaMain}`;
+  const account = `/accounts/${alpha.id}`;
+  const [queue] = list(await ask(mock, `${account}/queues`));
+  const [first, second] = list(await ask(mock, `${zone}/dns_records`));
+  const { versions } = (
+    result(await ask(mock, `${account}/workers/scripts/gallery-api/deployments`))[
+      "deployments"
+    ] as JsonObject[]
+  )[0] as { versions: JsonObject[] };
+  const ids = (
+    result(await ask(mock, `${account}/workers/scripts/gallery-api/versions`))[
+      "items"
+    ] as JsonObject[]
+  ).map((one) => word(one, "id"));
+  const split = (...shares: [string | undefined, number][]) => ({
+    strategy: "percentage",
+    versions: shares.map(([id, percentage]) => ({ version_id: id ?? "", percentage })),
+  });
+  const record = (type: string, name: string, content: string) => ({
+    ...{ type, content, name: name === "" ? "alpha.example.test" : `${name}.alpha.example.test` },
+  });
+  const deployments = `${account}/workers/scripts/gallery-api/deployments`;
+  const settings = `${account}/queues/${word(queue, "queue_id")}`;
+  const old = `${zone}/dns_records/${word(first, "id")}`;
+  const refused: [string, string, JsonObject][] = [
+    ["PATCH", `${zone}/settings/min_tls_version`, { value: "9.9" }],
+    ["PATCH", `${zone}/settings/ssl`, { value: true }],
+    ["PATCH", `${zone}/settings/browser_cache_ttl`, { value: -1 }],
+    ["POST", `${zone}/dns_records`, record("A", "new", "not an address")],
+    ["POST", `${zone}/dns_records`, record("AAAA", "new", "192.0.2.1")],
+    ["POST", `${zone}/dns_records`, record("CNAME", "", "other.example.test")],
+    ["POST", `${zone}/dns_records`, record("NS", "", "ns.example.test")],
+    ["PATCH", old, { name: "www.beta.example.test" }],
+    ["PATCH", old, { name: second?.["name"] ?? "", content: second?.["content"] ?? "" }],
+    ["PATCH", old, { content: "300.1.1.1" }],
+    ["POST", `${account}/r2/buckets`, { name: "X" }],
+    ["POST", `${account}/r2/buckets`, { name: "fine", locationHint: "moon" }],
+    ["POST", `${account}/r2/buckets`, { name: "fine", storageClass: "Free" }],
+    ["PATCH", settings, { settings: { delivery_delay: "soon" } }],
+    ["PATCH", settings, { settings: { unheard_of: 1 } }],
+    ["POST", deployments, split([ids[0], 150], [ids[1], -50])],
+    ["POST", deployments, split([ids[0], 50], [ids[0], 50])],
+    ["POST", deployments, split([ids[0], 100], [ids[1], 0])],
+  ];
+  const before = mock.store.snapshot();
+  for (const [method, path, body] of refused) {
+    const { status } = await ask(mock, path, { method, as: "alpha-owner", body });
+    assert.equal(status, 400, `${path} ${JSON.stringify(body)}`);
+  }
+  assert.deepEqual(mock.store.snapshot(), before);
+  assert.equal(versions.length, 1);
+  const good: [string, string, JsonObject][] = [
+    ["PATCH", `${zone}/settings/min_tls_version`, { value: "1.3" }],
+    ["POST", `${zone}/dns_records`, record("CNAME", "new", "other.example.test")],
+    ["POST", `${zone}/dns_records`, record("AAAA", "", "2001:db8::1")],
+    ["PATCH", old, { content: "192.0.2.200" }],
+    ["POST", deployments, split([ids[0], 0.5], [ids[1], 99.5])],
+    ["PATCH", settings, { settings: { delivery_delay: 5 } }],
+  ];
+  for (const [method, path, body] of good)
+    assert.equal((await ask(mock, path, { method, as: "alpha-owner", body })).status, 200, path);
+});
+
+test("each app and database answers for itself", async () => {
+  const mock = new MockCloudflare();
+  const account = `/accounts/${alpha.id}`;
+  const apps = list(await ask(mock, `${account}/access/apps`));
+  const policies = async (app: JsonObject | undefined) =>
+    list(await ask(mock, `${account}/access/apps/${word(app, "id")}/policies`));
+  const own = await policies(apps[0]);
+  const shared = await policies(apps[1]);
+  assert.notDeepEqual(own, shared);
+  const foreign = `${account}/access/apps/${word(apps[1], "id")}/policies/${word(own[0], "id")}`;
+  assert.equal((await ask(mock, foreign)).status, 404);
+
+  const sql = "SELECT m.name FROM sqlite_schema m";
+  for (const database of list(await ask(mock, `${account}/d1/database`))) {
+    const path = `${account}/d1/database/${word(database, "uuid")}/query`;
+    const [answer] = list(await ask(mock, path, { method: "POST", body: { sql } }));
+    const tables = new Set((answer?.["results"] as JsonObject[]).map((row) => row["object"]));
+    assert.equal(tables.size, database["num_tables"]);
+  }
+});
+
+test("a Worker's bindings, secrets and parts live and go with it", async () => {
+  const mock = new MockCloudflare();
+  const script = `/accounts/${alpha.id}/workers/scripts/gallery-index`;
+  const as = "alpha-dev";
+  const secrets = async () =>
+    list(await ask(mock, `${script}/secrets`)).map((one) => word(one, "name"));
+  const newest = async () =>
+    (result(await ask(mock, `${script}/versions`))["items"] as JsonObject[])[0];
+  const before = await newest();
+  const secret = { name: "EXTRA", type: "secret_text", text: "sentinel-value" };
+  assert.equal(
+    (await ask(mock, `${script}/secrets`, { method: "PUT", as, body: secret })).status,
+    200,
+  );
+  assert.deepEqual(await secrets(), ["SIGNING_KEY", "EXTRA"]);
+  assert.equal(Number((await newest())?.["number"]), Number(before?.["number"]) + 1);
+
+  const upload = (bindings: JsonObject[], more: JsonObject = {}) => ({
+    metadata: { main_module: "a.js", bindings, ...more },
+    modules: { "a.js": "x" },
+  });
+  const inherit = [{ type: "inherit", name: "NOWHERE" }];
+  const strict = { query: { bindings_inherit: "strict" }, method: "POST", as };
+  const missing = await ask(mock, `${script}/versions`, { ...strict, body: upload(inherit) });
+  assert.equal(missing.status, 400);
+  assert.match(missing.body, /10057/u);
+  const known = upload([{ type: "inherit", name: "DB" }]);
+  assert.equal((await ask(mock, `${script}/versions`, { ...strict, body: known })).status, 200);
+
+  const put = (body: JsonObject) => ask(mock, script, { method: "PUT", as, body });
+  await put(upload([], { keep_bindings: ["secret_text"] }));
+  assert.deepEqual(await secrets(), ["SIGNING_KEY", "EXTRA"]);
+  await put(upload([]));
+  assert.deepEqual(await secrets(), [], "an upload without them loses them");
+  assert.equal(JSON.stringify(mock.store.snapshot()).includes("sentinel-value"), false);
+
+  const version = word(await newest(), "id");
+  const remove = (query: Record<string, string>) =>
+    ask(mock, script, { method: "DELETE", as, query });
+  assert.equal((await remove({})).status, 400, "a queue still uses it");
+  assert.equal((await remove({ force: "true" })).status, 200);
+  assert.equal((await ask(mock, `${script}/versions/${version}`)).status, 404);
+  const left = mock.store
+    .snapshot()
+    .filter(
+      ({ account, document }) =>
+        account === "alpha" && /consumer/u.test(Object.keys(document).join()),
+    )
+    .map(({ document }) => document["script_name"]);
+  assert.ok(!left.includes("gallery-index"));
+});
+
+test("a filter for deployable versions ignores pages, and events come newest first", async () => {
+  const mock = new MockCloudflare();
+  const versions = `/accounts/${alpha.id}/workers/scripts/gallery-api/versions`;
+  const count = async (query: Record<string, string>) =>
+    (result(await ask(mock, versions, { query }))["items"] as JsonObject[]).length;
+  assert.equal(await count({ per_page: "1" }), 1);
+  assert.equal(await count({ per_page: "1", deployable: "true" }), 4);
+
+  const times = async (more: Record<string, string>) =>
+    list(
+      await ask(mock, `/accounts/${alpha.id}/logs/audit`, {
+        query: { since: "2025-01-01", before: "2027-01-01", ...more },
+      }),
+    ).map((event) => word(event, "action", "time"));
+  const newest = await times({});
+  assert.deepEqual(newest, newest.toSorted().reverse());
+  assert.deepEqual(await times({ direction: "asc" }), newest.toReversed());
+});
+
+test("traces are found in other spellings, and a misplaced token is not kept", async () => {
+  const token = CREDENTIALS[0]?.token ?? "";
+  for (const text of [
+    "be7a-gallery-assets",
+    beta.id.toUpperCase(),
+    ...["", "x", "xy"].map((before) => Buffer.from(`${before}${token}!`).toString("base64")),
+  ])
+    assert.equal(findLeaks({ text }, "alpha").length, 1, text);
+  assert.deepEqual(findLeaks({ text: "be7a and a be7a.txt" }, "alpha"), []);
+
+  const mock = new MockCloudflare();
+  await ask(mock, "/zones", { query: { name: `x${token}` } });
+  assert.equal(JSON.stringify(mock.recorder.requests).includes(token), false);
 });

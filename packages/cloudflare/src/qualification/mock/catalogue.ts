@@ -6,6 +6,7 @@ import {
   type Paging,
   type Route,
   WORD,
+  activeBindings,
   array,
   at,
   boolean,
@@ -20,10 +21,12 @@ import {
   pages,
   param,
   read,
+  replaceBindings,
   string,
   value,
   write,
 } from "./routes.ts";
+import { isQueueSettings } from "./values.ts";
 import { HOSTILE_TEXT, SECRET_MARK } from "./seed.ts";
 
 // Operations that the core lanes do not need, but that the connector's manifest offers.
@@ -35,6 +38,12 @@ const GONE = [990_600, "The resource does not exist."] as const;
 const items = (call: Call, collection: string) => list(documents(call, "item", collection));
 const one = (call: Call, collection: string, name: string) =>
   value(need(call, "item", collection, param(call, name), ...GONE).document);
+
+/** The first app has policies of its own. All others share one that can be reused. */
+function policiesOf(call: Call): string {
+  const app = need(call, "item", "access_app", param(call, "app"), ...GONE).document;
+  return app["name"] === "studio-00" ? "access_policy" : "access_shared_policy";
+}
 
 /** The parent must exist, so that a list below nothing is an error and not an empty list. */
 function below(call: Call, kind: "worker" | "queue", key: string): void {
@@ -69,15 +78,11 @@ const security: readonly Route[] = [
     "access.policies.list",
     `${A}/access/apps/{app}/policies`,
     "access:read",
-    (call) => {
-      need(call, "item", "access_app", param(call, "app"), ...GONE);
-      return items(call, "access_policy");
-    },
+    (call) => items(call, policiesOf(call)),
     pages(25, 1000),
   ),
   read("access.policies.get", `${A}/access/apps/{app}/policies/{policy}`, "access:read", (call) => {
-    need(call, "item", "access_app", param(call, "app"), ...GONE);
-    return one(call, "access_policy", "policy");
+    return one(call, policiesOf(call), "policy");
   }),
   write(
     "access.policies.update",
@@ -95,13 +100,12 @@ const security: readonly Route[] = [
     },
     (call) => {
       const id = param(call, "policy");
-      const old = latest(call, "item", "access_policy", id);
-      if (latest(call, "item", "access_app", param(call, "app")) === undefined || !old) {
-        throw new ApiError(404, ...GONE);
-      }
+      const collection = policiesOf(call);
+      const old = latest(call, "item", collection, id);
+      if (old === undefined) throw new ApiError(404, ...GONE);
       return change(() => {
         const next = { ...old, ...call.body, updated_at: instant(call) };
-        call.store.put(at(call, "item", "access_policy", id), next);
+        call.store.put(at(call, "item", collection, id), next);
         return next;
       });
     },
@@ -271,7 +275,8 @@ const compute: readonly Route[] = [
       return change(() => {
         // The value is dropped here, so that no fixture or report can hold it.
         const secret = { name: call.body["name"] ?? "", type: "secret_text" };
-        call.store.put(at(call, "worker_secret", worker, text(secret, "name") ?? ""), secret);
+        const others = activeBindings(call, worker).filter(({ name }) => name !== secret.name);
+        replaceBindings(call, worker, [...others, secret]);
         return secret;
       });
     },
@@ -481,7 +486,7 @@ const data: readonly Route[] = [
     // A POST that only reads, but whose text decides what it does. The mock answers the one
     // shape a schema reader needs, and refuses text that could change or read rows.
     ...read("d1.query", `${A}/d1/database/{database}/query`, "d1:read", (call) => {
-      need(call, "d1_database", "", param(call, "database"), ...GONE);
+      const { document } = need(call, "d1_database", "", param(call, "database"), ...GONE);
       const column = (object: string, name: string, type: string, key: number) => ({
         ...{ object, kind: "table", parent: object, column_name: name },
         ...{ column_type: type, primary_key: key },
@@ -491,9 +496,17 @@ const data: readonly Route[] = [
         column("artists", "name", "TEXT", 0),
         column("works", "id", "INTEGER", 1),
         column("works", "artist_id", "INTEGER", 0),
+        // Each database has as many tables as it says, so that no two of them look the same.
+        ...["editions", "sales"]
+          .slice(0, Number(document["num_tables"]) - 2)
+          .map((name) => column(name, "id", "INTEGER", 1)),
       ];
       return value([
-        { success: true, results, meta: { rows_read: 4, rows_written: 0, changed_db: false } },
+        {
+          success: true,
+          results,
+          meta: { rows_read: results.length, rows_written: 0, changed_db: false },
+        },
       ]);
     }),
     method: "POST",
@@ -570,6 +583,9 @@ const data: readonly Route[] = [
       const id = param(call, "queue");
       const old = latest(call, "queue", "", id);
       if (old === undefined) throw new ApiError(404, ...GONE);
+      if (!isQueueSettings(call.body["settings"])) {
+        throw new ApiError(400, 990_605, "The queue settings are not valid.");
+      }
       return change(() => {
         const before = isObject(old["settings"]) ? old["settings"] : {};
         const wanted = isObject(call.body["settings"]) ? call.body["settings"] : {};
