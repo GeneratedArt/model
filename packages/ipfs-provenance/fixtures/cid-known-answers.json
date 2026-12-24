@@ -1,0 +1,638 @@
+{
+  "schema": "generatedart.cid-known-answers",
+  "version": 1,
+  "generator": "ipfs-unixfs-importer 15.3.1",
+  "content": "byte i is (i*31 + (i>>8)*7 + 7) mod 256",
+  "cases": [
+    {
+      "name": "file v0 0/262144/174",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 0
+        }
+      ],
+      "cid": "QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH"
+    },
+    {
+      "name": "file v0 1/262144/174",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1
+        }
+      ],
+      "cid": "QmXC9WjuLo7EfydBdbWyvpGif62nrxbDCX2vcz9ZqLTQvV"
+    },
+    {
+      "name": "file v0 262144/262144/174",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 262144
+        }
+      ],
+      "cid": "QmcLf5giaVWM7amyp7YcjXDdDcxK1z9oAodqA7CV3jcxFc"
+    },
+    {
+      "name": "file v0 262145/262144/174",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 262145
+        }
+      ],
+      "cid": "QmTtUGTseZs5gKSPp8hwqPmwdFuE4GvT57FcjUe7WVNhXz"
+    },
+    {
+      "name": "file v0 1000000/262144/174",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000000
+        }
+      ],
+      "cid": "QmPbYYC8Tv86mVaucGBcAMwpfBrg2eSk4bVTtuhGM7dp13"
+    },
+    {
+      "name": "file v0 1000000/1048576/1024",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 1048576,
+        "maxLinks": 1024
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000000
+        }
+      ],
+      "cid": "QmVjr17SPX7jfPj4CcM8Qq6nPRCDCVp2oxyqHNMTRBLfYf"
+    },
+    {
+      "name": "file v0 1000/64/3",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 64,
+        "maxLinks": 3
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000
+        }
+      ],
+      "cid": "QmTtkB3BxL1tK8FZxTeNj9pVjNBHMSL36ftSWaJQozVKdU"
+    },
+    {
+      "name": "file v0 193/64/3",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 64,
+        "maxLinks": 3
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 193
+        }
+      ],
+      "cid": "Qmd9X2TdoAD2iNpdqwMf48P7ootzh3z1w16GnFS1qSYkvv"
+    },
+    {
+      "name": "directory v0 262144",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": true,
+      "files": [
+        {
+          "path": "index.html",
+          "byteLength": 300
+        },
+        {
+          "path": "lib/a.js",
+          "byteLength": 120
+        },
+        {
+          "path": "lib/deep/b.bin",
+          "byteLength": 700
+        },
+        {
+          "path": "1.json",
+          "byteLength": 20
+        },
+        {
+          "path": "Z",
+          "byteLength": 5
+        },
+        {
+          "path": "é.txt",
+          "byteLength": 9
+        }
+      ],
+      "cid": "QmU7CzUWBT2JxSFoysNQj5G1kJYmyC9gsW7p1Fw6byJkL6"
+    },
+    {
+      "name": "directory v0 100",
+      "parameters": {
+        "cidVersion": 0,
+        "rawLeaves": false,
+        "chunkSize": 100,
+        "maxLinks": 3
+      },
+      "directory": true,
+      "files": [
+        {
+          "path": "index.html",
+          "byteLength": 300
+        },
+        {
+          "path": "lib/a.js",
+          "byteLength": 120
+        },
+        {
+          "path": "lib/deep/b.bin",
+          "byteLength": 700
+        },
+        {
+          "path": "1.json",
+          "byteLength": 20
+        },
+        {
+          "path": "Z",
+          "byteLength": 5
+        },
+        {
+          "path": "é.txt",
+          "byteLength": 9
+        }
+      ],
+      "cid": "QmdVeSGiaXxPosdgbjLcDzxnPgxHacyUaTbv6RWnNyDNiL"
+    },
+    {
+      "name": "file v1 0/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 0
+        }
+      ],
+      "cid": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+    },
+    {
+      "name": "file v1 1/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1
+        }
+      ],
+      "cid": "bafkreigkgwdvr5wspzwpiutssn4xpj2i7wedshnwphhnu7ohx4pqaxxipe"
+    },
+    {
+      "name": "file v1 262144/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 262144
+        }
+      ],
+      "cid": "bafkreieeeytqjvogg44ljtoyxydasetlq7yco6lg4jnf42wgenj7icoope"
+    },
+    {
+      "name": "file v1 262145/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 262145
+        }
+      ],
+      "cid": "bafybeibaocoy7gq3ownff3logcu7fzdqoyqygzz5f6glg6624dcg35avaq"
+    },
+    {
+      "name": "file v1 1000000/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000000
+        }
+      ],
+      "cid": "bafybeidfxgdohuaddkyfxasfv775fb7yrohoxoptdb7hdywhv5osasr6tu"
+    },
+    {
+      "name": "file v1 1000000/1048576/1024",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 1048576,
+        "maxLinks": 1024
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000000
+        }
+      ],
+      "cid": "bafkreid3puixbxqfdeudzrx7g7kfg5bjbubybhqqpk7o7qitktxygcxzbm"
+    },
+    {
+      "name": "file v1 1000/64/3",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 64,
+        "maxLinks": 3
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000
+        }
+      ],
+      "cid": "bafybeic4bndfinvmutmqd7hpfnhkjinl76zt6es5txn5bdalrluhxmn7mm"
+    },
+    {
+      "name": "file v1 193/64/3",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 64,
+        "maxLinks": 3
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 193
+        }
+      ],
+      "cid": "bafybeifhbifl2ka5hhaovb7vtpudzwbhbdnn7hy5odj6jm52toqqe6dyre"
+    },
+    {
+      "name": "directory v1 262144",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": true,
+      "files": [
+        {
+          "path": "index.html",
+          "byteLength": 300
+        },
+        {
+          "path": "lib/a.js",
+          "byteLength": 120
+        },
+        {
+          "path": "lib/deep/b.bin",
+          "byteLength": 700
+        },
+        {
+          "path": "1.json",
+          "byteLength": 20
+        },
+        {
+          "path": "Z",
+          "byteLength": 5
+        },
+        {
+          "path": "é.txt",
+          "byteLength": 9
+        }
+      ],
+      "cid": "bafybeierqlq4garnh7ag6ailqwcynkduj4dxnvhwklvwuopdqvzpbphfv4"
+    },
+    {
+      "name": "directory v1 100",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": true,
+        "chunkSize": 100,
+        "maxLinks": 3
+      },
+      "directory": true,
+      "files": [
+        {
+          "path": "index.html",
+          "byteLength": 300
+        },
+        {
+          "path": "lib/a.js",
+          "byteLength": 120
+        },
+        {
+          "path": "lib/deep/b.bin",
+          "byteLength": 700
+        },
+        {
+          "path": "1.json",
+          "byteLength": 20
+        },
+        {
+          "path": "Z",
+          "byteLength": 5
+        },
+        {
+          "path": "é.txt",
+          "byteLength": 9
+        }
+      ],
+      "cid": "bafybeic4jhkshigecp2s3j4bmqh5x5gwppnusb6vkgechh6r4gc2jajlrq"
+    },
+    {
+      "name": "file v1-dagpb 0/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 0
+        }
+      ],
+      "cid": "bafybeif7ztnhq65lumvvtr4ekcwd2ifwgm3awq4zfr3srh462rwyinlb4y"
+    },
+    {
+      "name": "file v1-dagpb 1/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1
+        }
+      ],
+      "cid": "bafybeiedrodbz2jurqdnrqz6dc7w55d3f5bi7anusfiqoh7xlcxz3dihti"
+    },
+    {
+      "name": "file v1-dagpb 262144/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 262144
+        }
+      ],
+      "cid": "bafybeigqaqe2gt4guornrui6y5h24gxb5m73nfydqs5l53s2o43rzwol4m"
+    },
+    {
+      "name": "file v1-dagpb 262145/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 262145
+        }
+      ],
+      "cid": "bafybeig6uiwubr4wjj6jfernvzreggqsqxqmr2frs2awfanupgpnqq3ad4"
+    },
+    {
+      "name": "file v1-dagpb 1000000/262144/174",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000000
+        }
+      ],
+      "cid": "bafybeiblvlj3o6qpdy62cjgtmatkrr3mj3imtgqhnl33xl6zvgi2wdrtzu"
+    },
+    {
+      "name": "file v1-dagpb 1000000/1048576/1024",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 1048576,
+        "maxLinks": 1024
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000000
+        }
+      ],
+      "cid": "bafybeidn6lx3i3cjyaq6itkwodtr36m5hppcvavtcl7jm6etdoqqeqwotq"
+    },
+    {
+      "name": "file v1-dagpb 1000/64/3",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 64,
+        "maxLinks": 3
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 1000
+        }
+      ],
+      "cid": "bafybeihxr7wt3zkrkolpef6tno23xv23hwfgfqfpvmbdni5yj2zqdv5e7q"
+    },
+    {
+      "name": "file v1-dagpb 193/64/3",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 64,
+        "maxLinks": 3
+      },
+      "directory": false,
+      "files": [
+        {
+          "path": "f",
+          "byteLength": 193
+        }
+      ],
+      "cid": "bafybeihmf3bki5wcopplfxtb6pzashpo5fwzedzttt4umikplq54z4njvy"
+    },
+    {
+      "name": "directory v1-dagpb 262144",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 262144,
+        "maxLinks": 174
+      },
+      "directory": true,
+      "files": [
+        {
+          "path": "index.html",
+          "byteLength": 300
+        },
+        {
+          "path": "lib/a.js",
+          "byteLength": 120
+        },
+        {
+          "path": "lib/deep/b.bin",
+          "byteLength": 700
+        },
+        {
+          "path": "1.json",
+          "byteLength": 20
+        },
+        {
+          "path": "Z",
+          "byteLength": 5
+        },
+        {
+          "path": "é.txt",
+          "byteLength": 9
+        }
+      ],
+      "cid": "bafybeidg3mgsdcad42kojsftnkntjpppjim2vvusmtcrzswykczlhiw5ke"
+    },
+    {
+      "name": "directory v1-dagpb 100",
+      "parameters": {
+        "cidVersion": 1,
+        "rawLeaves": false,
+        "chunkSize": 100,
+        "maxLinks": 3
+      },
+      "directory": true,
+      "files": [
+        {
+          "path": "index.html",
+          "byteLength": 300
+        },
+        {
+          "path": "lib/a.js",
+          "byteLength": 120
+        },
+        {
+          "path": "lib/deep/b.bin",
+          "byteLength": 700
+        },
+        {
+          "path": "1.json",
+          "byteLength": 20
+        },
+        {
+          "path": "Z",
+          "byteLength": 5
+        },
+        {
+          "path": "é.txt",
+          "byteLength": 9
+        }
+      ],
+      "cid": "bafybeib5z4gleyrx2yabogea3t2geeqraazeg2zbbpvhds3ttoyyjipmjq"
+    }
+  ]
+}

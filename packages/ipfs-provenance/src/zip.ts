@@ -1,0 +1,116 @@
+import { crc32, inflateRawSync } from "node:zlib";
+import { IpfsError } from "./errors.ts";
+import { assertSafePaths } from "./manifest.ts";
+
+export interface ZipLimits {
+  maxEntries: number;
+  maxTotalBytes: number;
+}
+
+export const DEFAULT_ZIP_LIMITS: ZipLimits = { maxEntries: 10_000, maxTotalBytes: 256 * 2 ** 20 };
+
+const EOCD = 0x06054b50;
+const CENTRAL = 0x02014b50;
+const LOCAL = 0x04034b50;
+const SYMLINK = 0o120000;
+const FILE_TYPE = 0o170000;
+
+const inBounds = (zip: Buffer, at: number, length: number): void => {
+  if (at < 0 || at + length > zip.length) throw new IpfsError("zip_malformed");
+};
+
+function findEnd(zip: Buffer): number {
+  for (let at = zip.length - 22; at >= Math.max(0, zip.length - 22 - 0xffff); at--) {
+    if (zip.readUInt32LE(at) === EOCD && at + 22 + zip.readUInt16LE(at + 20) === zip.length) {
+      return at;
+    }
+  }
+  throw new IpfsError("zip_malformed");
+}
+
+/** The first bytes identify a ZIP. Used to recognise an archive pinned where a directory belongs. */
+export function looksLikeZip(bytes: Uint8Array): boolean {
+  const head = Buffer.from(bytes.subarray(0, 4));
+  return head.length === 4 && [LOCAL, EOCD].includes(head.readUInt32LE(0));
+}
+
+/**
+ * Unpacks a ZIP in memory. Refuses encryption, ZIP64, multiple disks, links, unsafe or ambiguous
+ * paths, overlapping entries, disagreeing headers, bad checksums and output above the limits.
+ */
+export function readZip(input: Uint8Array, limits = DEFAULT_ZIP_LIMITS): Map<string, Uint8Array> {
+  const zip = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  const end = findEnd(zip);
+  const count = zip.readUInt16LE(end + 10);
+  const start = zip.readUInt32LE(end + 16);
+  if (count === 0xffff || start === 0xffffffff) throw new IpfsError("zip_unsupported", "zip64");
+  if (zip.readUInt32LE(end + 4) !== 0 || zip.readUInt16LE(end + 8) !== count) {
+    throw new IpfsError("zip_unsupported", "multiple disks");
+  }
+  if (count > limits.maxEntries) throw new IpfsError("limit_exceeded", "entries");
+
+  const files = new Map<string, Uint8Array>();
+  const ranges: [number, number][] = [];
+  let remaining = limits.maxTotalBytes;
+  let at = start;
+  for (let i = 0; i < count; i++) {
+    inBounds(zip, at, 46);
+    if (zip.readUInt32LE(at) !== CENTRAL) throw new IpfsError("zip_malformed");
+    const flags = zip.readUInt16LE(at + 8);
+    const method = zip.readUInt16LE(at + 10);
+    const crc = zip.readUInt32LE(at + 16);
+    const packed = zip.readUInt32LE(at + 20);
+    const size = zip.readUInt32LE(at + 24);
+    const nameLength = zip.readUInt16LE(at + 28);
+    const mode = zip.readUInt32LE(at + 38) >>> 16;
+    const offset = zip.readUInt32LE(at + 42);
+    inBounds(zip, at + 46, nameLength);
+    const nameBytes = zip.subarray(at + 46, at + 46 + nameLength);
+    const name = nameBytes.toString("utf8");
+    at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+
+    if (!Buffer.from(name, "utf8").equals(nameBytes)) throw new IpfsError("zip_unsafe", "name");
+    if ((flags & 1) !== 0) throw new IpfsError("zip_unsupported", "encryption");
+    if ((mode & FILE_TYPE) === SYMLINK) throw new IpfsError("zip_unsafe", name);
+    if (name.endsWith("/")) {
+      assertSafePaths([name.slice(0, -1)]);
+      if (size !== 0) throw new IpfsError("zip_malformed", name);
+      continue;
+    }
+    if (files.has(name)) throw new IpfsError("zip_unsafe", name);
+    remaining -= size;
+    if (remaining < 0) throw new IpfsError("limit_exceeded", name);
+
+    inBounds(zip, offset, 30);
+    const localName = zip.readUInt16LE(offset + 26);
+    const dataAt = offset + 30 + localName + zip.readUInt16LE(offset + 28);
+    inBounds(zip, offset + 30, localName);
+    inBounds(zip, dataAt, packed);
+    const sameHeader =
+      zip.readUInt32LE(offset) === LOCAL &&
+      zip.readUInt16LE(offset + 8) === method &&
+      zip.subarray(offset + 30, offset + 30 + localName).equals(nameBytes);
+    if (!sameHeader || dataAt + packed > start) throw new IpfsError("zip_malformed", name);
+    ranges.push([offset, dataAt + packed]);
+
+    const body = zip.subarray(dataAt, dataAt + packed);
+    let bytes: Buffer;
+    if (method === 0) bytes = Buffer.from(body);
+    else if (method === 8) {
+      try {
+        bytes = inflateRawSync(body, { maxOutputLength: Math.max(size, 1) });
+      } catch {
+        throw new IpfsError("zip_malformed", name);
+      }
+    } else throw new IpfsError("zip_unsupported", "compression method");
+    if (bytes.length !== size || crc32(bytes) !== crc) throw new IpfsError("zip_malformed", name);
+    files.set(name, bytes);
+  }
+  if (at !== end) throw new IpfsError("zip_malformed");
+  ranges.sort((a, b) => a[0] - b[0]);
+  if (ranges.some(([from], i) => i > 0 && from < (ranges[i - 1]?.[1] ?? 0))) {
+    throw new IpfsError("zip_unsafe", "overlapping entries");
+  }
+  assertSafePaths([...files.keys()]);
+  return files;
+}
