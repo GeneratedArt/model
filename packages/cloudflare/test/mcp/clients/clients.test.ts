@@ -135,6 +135,37 @@ function local(script: FakeScript, edits: Partial<ModelDescriptor> = {}, maxRoun
   };
 }
 
+test("one synthetic answer makes the whole local run synthetic", async () => {
+  type Kind = "synthetic" | "observed";
+  const run = async (models: readonly Kind[], tool: Kind) => {
+    const { connector } = local(() => says("unused"));
+    let round = 0;
+    const gateway = {
+      run: () => {
+        const last = round === models.length - 1;
+        const proposedCalls = last ? [] : [{ name: "get_account", arguments: {} }];
+        const output = { kind: "text", text: "done", finish: "stop", proposedCalls };
+        return Promise.resolve({ evidenceClass: models[round++], output });
+      },
+    } as unknown as Gateway;
+    const invoke: Connector["invoke"] = async (...args) => {
+      const outcome = await connector.invoke(...args);
+      return { ...outcome, provenance: { ...outcome.provenance, evidenceClass: tool } };
+    };
+    const tools = connector.tools.bind(connector);
+    const context = () =>
+      createContext({
+        ...{ ...SESSIONS["atlas"]!, requestId: "req_local_02" },
+        deadline: new Date(Date.now() + 10_000).toISOString(),
+      });
+    const agent = { gateway, connector: { tools, invoke }, context, maxRounds: 4 };
+    return (await runLocal(agent, request, [{ role: "user", content: "?" }])).evidenceClass;
+  };
+  assert.equal(await run(["observed", "observed"], "observed"), "observed");
+  assert.equal(await run(["observed", "observed"], "synthetic"), "synthetic");
+  assert.equal(await run(["synthetic", "observed"], "observed"), "synthetic");
+});
+
 type Ask = (tool: string, input: Record<string, unknown>) => Promise<Outcome<unknown>>;
 
 async function overStdio(mode: VersionNegotiationMode) {
