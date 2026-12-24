@@ -14,7 +14,10 @@ export interface Limits {
 
 export const DEFAULT_LIMITS: Limits = { maxBytes: 256 * 2 ** 20, maxBlocks: 100_000, maxDepth: 32 };
 
-/** Reads UnixFS content and hashes every block before using it. */
+/**
+ * Reads UnixFS content and hashes every block before using it. The limits apply to each read, so that
+ * many small reads of one release do not add up to a refusal.
+ */
 export class VerifiedReader {
   private readonly getBlock: GetBlock;
   private readonly limits: Limits;
@@ -62,6 +65,8 @@ export class VerifiedReader {
 
   /** The node at `<root>/<path>`. An empty path is the root itself. */
   lookup(root: string, path = ""): Node {
+    this.blocks = 0;
+    this.bytes = 0;
     let node = this.node(parseCid(root));
     for (const segment of path === "" ? [] : path.split("/")) {
       if (node.kind !== "directory") throw new IpfsError("path_is_file", path);

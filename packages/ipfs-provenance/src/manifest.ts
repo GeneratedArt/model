@@ -14,6 +14,9 @@ export interface FileManifest {
   digest: string;
 }
 
+/** Deeper trees could not be read back either, see `DEFAULT_LIMITS.maxDepth`. */
+const MAX_SEGMENTS = 32;
+
 /**
  * Rejects paths that could leave the bundle or that two systems could read differently, including
  * names that differ only by case or Unicode normalisation.
@@ -22,6 +25,7 @@ export function assertSafePaths(paths: readonly string[]): void {
   const seen = new Set<string>();
   for (const path of paths) {
     const segments = path.split("/");
+    if (segments.length > MAX_SEGMENTS) throw new IpfsError("limit_exceeded", "path depth");
     // eslint-disable-next-line no-control-regex
     const unsafe = /[\u0000-\u001f\u007f\\]/.test(path) || !path.isWellFormed();
     if (unsafe || segments.some((s) => s === "" || s === "." || s === "..")) {

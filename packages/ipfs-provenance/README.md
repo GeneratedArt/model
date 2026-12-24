@@ -43,7 +43,7 @@ node --test packages/ipfs-provenance/test/*.test.ts
 ## Limits and rollback
 
 - SHA-256, `raw` and `dag-pb` only. Sharded directories, symlinks and UnixFS metadata are refused, not approximated.
-- Dependencies come from a static scan of HTML, scripts and CSS. Paths built at run time are not seen, and neither are `fetch`, `srcset` or `<base>`.
+- Dependencies come from a static scan of HTML, scripts and CSS. Paths built at run time are not seen, and neither are `fetch`, `srcset`, `<base>`, or a tag, import list or reference longer than 2,000 characters. Comments are skipped only where they begin a line.
 - Metadata is bound to a token through the `cid` and `hash` in `animation_url`, following the comment in `GenArtProject.sol`. ArtworkManifest v1 (#21) should replace that when it lands.
 - All content is synthetic. No gateway, provider or token was contacted.
 

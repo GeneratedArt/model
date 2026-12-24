@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { crc32, deflateRawSync } from "node:zlib";
 import { test } from "node:test";
 import {
   approve,
@@ -164,6 +165,16 @@ test("changed import parameters change the CID of identical bytes", () => {
   throwsCode(() => importFile(bytes(1), { ...base, cidVersion: 0 }), "parameters_invalid");
 });
 
+test("a path deeper than can be read back is refused", () => {
+  const nested = (depth: number) => new Map([[`${"d/".repeat(depth)}f`, bytes(1)]]);
+  const made = importDirectory(nested(31), PARAMETERS);
+  assert.equal(new VerifiedReader(from(made.blocks)).readDirectory(made.root).size, 1);
+  for (const depth of [32, 32_000]) {
+    throwsCode(() => importDirectory(nested(depth), PARAMETERS), "limit_exceeded");
+    throwsCode(() => buildManifest(nested(depth)), "limit_exceeded");
+  }
+});
+
 test("a directory large enough to be sharded is refused rather than given a wrong CID", () => {
   const files = new Map(
     Array.from({ length: 4000 }, (_, i) => [`${i}-${"x".repeat(60)}`, bytes(1)]),
@@ -184,6 +195,10 @@ test("missing, altered and substituted blocks are distinct errors", () => {
   throwsCode(() => new VerifiedReader(from(altered)).readFile(root), "block_mismatch");
   const limits = { maxBytes: 500, maxBlocks: 100, maxDepth: 5 };
   throwsCode(() => new VerifiedReader(from(blocks), limits).readFile(root), "limit_exceeded");
+  // The limit is for one read. Repeating a read that fits never runs out.
+  const small = importFile(bytes(400), PARAMETERS);
+  const reader = new VerifiedReader(from(small.blocks), limits);
+  for (let i = 0; i < 200; i++) assert.equal(reader.readFile(small.root).length, 400);
 });
 
 test("a node whose declared sizes do not match its children is malformed", () => {
@@ -250,7 +265,38 @@ test("ZIP reading returns exact files and refuses hostile archives", () => {
   for (const at of [14, 18, 22]) refuse([{ ...a, local: [[at, 7]] }], "zip_malformed");
   refuse([{ ...a, local: [[6, 0x0008_0800]] }], "zip_malformed");
   const deferred: [number, number][] = [14, 18, 22].map((at) => [at, 0]);
-  assert.equal(readZip(writeZip([{ ...a, flags: 8, local: deferred }])).size, 1);
+  const plain = { name: "n", bytes: utf8("x") };
+  const values = [crc32(plain.bytes), 1, 1];
+  const streamed = (descriptor: number[]) => ({ ...plain, flags: 8, local: deferred, descriptor });
+  for (const signature of [[], [0x08074b50]]) {
+    assert.equal(readZip(writeZip([streamed([...signature, ...values]), a])).size, 2);
+  }
+  for (const wrong of [[], [1, 1, 1], [values[0]!, 2, 1], [values[0]!, 1, 2]]) {
+    refuse([streamed(wrong), a], "zip_malformed");
+  }
+  // Names that another reader would take from elsewhere or decode differently.
+  refuse([{ ...a, extra: Uint8Array.from([0x75, 0x70, 1, 0, 1]) }], "zip_unsafe");
+  refuse([{ ...a, extra: Uint8Array.from([1, 2, 9, 0]) }], "zip_malformed");
+  refuse([{ ...a, extra: Uint8Array.from([1, 2, 3]) }], "zip_malformed");
+  assert.equal(readZip(writeZip([{ ...a, extra: Uint8Array.from([1, 2, 0, 0]) }])).size, 1);
+  refuse([{ ...a, name: "é" }], "zip_unsafe");
+  assert.equal(readZip(writeZip([{ ...a, name: "é", flags: 0x800 }])).size, 1);
+  // Bytes after the compressed stream, an entry missing from the directory, and a comment.
+  const padded = Buffer.concat([deflateRawSync(utf8("x")), utf8("more")]);
+  refuse([{ ...plain, raw: padded, method: 8 }], "zip_malformed");
+  const pair = Buffer.from(writeZip([plain, a]));
+  const record = pair.length - 22;
+  const second = pair.lastIndexOf("PK\u0001\u0002");
+  const firstOnly = pair.indexOf("PK\u0001\u0002");
+  const hiding = Buffer.concat([pair.subarray(0, firstOnly), pair.subarray(second)]);
+  for (const at of [8, 10]) hiding.writeUInt16LE(1, record - (second - firstOnly) + at);
+  throwsCode(() => readZip(hiding), "zip_malformed");
+  const whole = Buffer.from(writeZip([a]));
+  const loose = [whole.subarray(0, -22), utf8("?"), whole.subarray(-22)];
+  throwsCode(() => readZip(Buffer.concat(loose)), "zip_malformed");
+  const commented = Buffer.concat([writeZip([a]), utf8("c")]);
+  commented.writeUInt16LE(1, commented.length - 3);
+  throwsCode(() => readZip(commented), "zip_malformed");
   refuse([{ ...a, local: deferred }], "zip_malformed");
   refuse([{ ...a, flags: 8, local: [[14, 7]] }], "zip_malformed");
   refuse([{ name: "d/", bytes: utf8("x") }], "zip_malformed");
@@ -269,6 +315,11 @@ test("ZIP reading returns exact files and refuses hostile archives", () => {
     [(z, end) => z.writeUInt16LE(1, end + 4), "zip_unsupported"], // a second disk
     [(z, end) => z.writeUInt16LE(0, end + 8) && z.writeUInt16LE(0, end + 10), "zip_malformed"],
     [(z, _, central) => (z[30] = z[central + 46] = 0xff), "zip_unsafe"], // not UTF-8
+    [
+      // The same with the UTF-8 flag set, so that only the bytes are wrong.
+      (z, _, central) => (z[7] = z[central + 9] = 8) && (z[30] = z[central + 46] = 0xff),
+      "zip_unsafe",
+    ], // not UTF-8
     [(z, _, central) => (z[8] = z[central + 10] = 1), "zip_unsupported"], // unknown compression
   ];
   for (const [edit, code] of cases)
@@ -494,6 +545,24 @@ test("metadata must resolve and match the token and the release", () => {
   ]);
 });
 
+test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }, () => {
+  // Each of these took minutes, or seconds per case, with unbounded patterns.
+  for (const [name, part] of [
+    ["index.html", "<!--"],
+    ["index.html", '<img "'],
+    ["index.html", "<script>"],
+    ["a.js", "import "],
+    ["a.js", "/*\n"],
+    ["a.css", "url("],
+  ] as const) {
+    const files = new Map([["index.html", utf8("<link href=a.js><link href=a.css>")]]);
+    files.set(name, utf8(part.repeat(2 ** 18 / part.length)));
+    const made = importDirectory(files, PARAMETERS);
+    const roots = { bundleCid: made.root, metadataCid: null, tokens: [] };
+    assert.ok(checkLayout(new VerifiedReader(from(made.blocks)), roots).length > 0);
+  }
+});
+
 test("a report names what it covers, and metadata without a token is not called resolved", () => {
   const report = reportRelease(release());
   const published = { bundleCid: bundle.root, metadataCid: metadata.root };
@@ -555,6 +624,21 @@ test("dependencies must resolve inside the bundle", () => {
     "<script type=module>new URL('./gone', import.meta.url)</script>",
   ]) {
     assert.deepEqual(check(html, { "ok.js": "" }), ["dependency_unresolved gone"], html);
+  }
+  const module = (code: string): string[] => check(`<script type=module>${code}</script>`);
+  assert.deepEqual(module('export const palette = "warm";'), []);
+  assert.deepEqual(module("// import './old.js'\n  /* import './older.js'\n*/ draw()"), []);
+  assert.deepEqual(module("draw(); /* unclosed\nimport './gone'"), ["dependency_unresolved gone"]);
+  for (const code of [
+    "import'./gone'",
+    "import{a}from'./gone'",
+    "import * as a from './gone'",
+    "import a, {\n b } from './gone'",
+    "export{a}from'./gone'",
+    "import ( './gone' )",
+    "const url = 'https://x.invalid'; import('./gone')",
+  ]) {
+    assert.deepEqual(module(code), ["dependency_unresolved gone"], code);
   }
   // A worker started by a nested script is still resolved against the page.
   const nested = { "js/a.js": 'new Worker("w.js")', "w.js": "" };
