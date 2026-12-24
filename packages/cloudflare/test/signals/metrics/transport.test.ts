@@ -84,6 +84,44 @@ void test("a metric query runs through the transport with IDs from the grant", a
   assert.ok(!JSON.stringify(outcome).includes(CREDENTIAL_CANARY));
 });
 
+void test("every query names the thing that it is about", () => {
+  // A grant refuses a call about one thing when the request does not name it.
+  const variable = {
+    account: "accountTag",
+    zone: "zoneTag",
+    worker: "scriptName",
+    queue: "queueId",
+  };
+  for (const { descriptor, document } of ENTRIES) {
+    const { id, scope, targetKind } = descriptor;
+    const kind = (targetKind ?? scope) as keyof typeof variable;
+    assert.ok(document?.includes(`$${variable[kind]}:`), id);
+    // The other way round, a query that names one thing is not about the whole account.
+    const isNarrow = /\$(?:scriptName|queueId):/.test(document ?? "");
+    assert.equal(isNarrow, kind === "worker" || kind === "queue", id);
+  }
+});
+
+void test("the settings are asked of the account and the rows of the Worker", async () => {
+  const { authorizer, clock, ports } = connect(
+    ENTRIES.map(enabled),
+    data(settingsData(accountData)),
+    data(accountData({ rows: [workerRow(NOW - 11 * MIN, 7, 0)] })),
+  );
+  const asked = new Set<string>();
+  authorizer.rule = ({ target }) => {
+    asked.add([target?.scopeAlias, target?.kind, target?.alias].join("/"));
+    return true;
+  };
+  await clock.drive(queryWorkerAnalytics(ports, context(), query));
+  assert.deepEqual([...asked], ["main/account/main", "main/worker/render"]);
+  // Without the account, nothing is known and nothing else is sent.
+  const without = connect(ENTRIES.map(enabled));
+  without.authorizer.rule = ({ target }) => target?.kind !== "account";
+  const outcome = await without.clock.drive(queryWorkerAnalytics(without.ports, context(), query));
+  assert.deepEqual([outcome.status, without.http.requests.length], ["denied", 0]);
+});
+
 void test("a security query is limited to the granted zone", async () => {
   const row = { datetime: seconds(NOW - 11 * MIN), action: "block", source: "waf" };
   const { http, clock, ports } = connect(

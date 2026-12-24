@@ -558,15 +558,19 @@ void test("only an unbroken view of a zone supports a good assessment", async ()
 
 void test("every operation names the kind of its target and its permission", () => {
   const table = METRIC_OPERATIONS.map(({ descriptor: d, permission }) => [
-    ...[d.id.replace(/\.(settings|by_hour|by_minute)$/, ""), d.scope, d.targetKind],
+    ...[d.id.replace(/\.(settings|by_hour|by_minute)$/, ""), d.scope, d.targetKind ?? "whole"],
     ...[d.permissionCandidates.join(), permission],
   ]);
   assert.deepEqual(
     [...new Set(table.map((row) => row.join(" ")))],
     [
+      "signals.worker_invocations account whole Account Analytics Read absent",
       "signals.worker_invocations account worker Account Analytics Read absent",
+      "signals.queue_operations account whole Account Analytics Read absent",
       "signals.queue_operations account queue Account Analytics Read absent",
+      "signals.queue_backlog account whole Account Analytics Read conflict",
       "signals.queue_backlog account queue Account Analytics Read conflict",
+      "signals.queue_consumers account whole Account Analytics Read absent",
       "signals.queue_consumers account queue Account Analytics Read absent",
       "signals.zone_requests zone zone Analytics Read absent",
       "signals.zone_errors zone zone Analytics Read absent",

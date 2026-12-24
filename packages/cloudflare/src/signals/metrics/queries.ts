@@ -168,6 +168,9 @@ export const GRAPHQL_QUERIES: Readonly<Record<string, string>> = Object.freeze(
 
 const graphql = (id: string, name: DatasetName): SignalOperation => {
   const { scope } = DATASETS[name];
+  const named = scope === "zone" ? "zone" : name.startsWith("queue") ? "queue" : "worker";
+  // What an account may read is not about one Worker or queue, and the query names neither.
+  const isAboutAccount = scope === "account" && id === settingsId(name);
   const candidate = scope === "account" ? "Account Analytics Read" : "Analytics Read";
   return signalOperation(
     {
@@ -176,7 +179,7 @@ const graphql = (id: string, name: DatasetName): SignalOperation => {
       method: "POST",
       path: id,
       scope,
-      targetKind: scope === "zone" ? "zone" : name.startsWith("queue") ? "queue" : "worker",
+      targetKind: isAboutAccount ? null : named,
       permissionCandidates: [candidate],
     },
     name === "queue_backlog" ? "conflict" : "absent",

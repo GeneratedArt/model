@@ -167,8 +167,15 @@ export async function readDataset(
   };
   const result = () => [...buckets.values()];
 
+  const { scopeAlias } = target.ref;
   const settings = await reader.read(
-    { operationId: settingsId(datasetName), target: target.ref },
+    {
+      operationId: settingsId(datasetName),
+      target:
+        spec.scope === "zone"
+          ? target.ref
+          : { ...target.ref, kind: "account" as const, alias: scopeAlias },
+    },
     (data) => only(settingsCheck(data)).settings.dataset,
   );
   if (settings.gap !== null) {
