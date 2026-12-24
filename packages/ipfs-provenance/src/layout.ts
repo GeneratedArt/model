@@ -1,4 +1,4 @@
-import { ENTRY, isScanned, scanFile } from "./scan.ts";
+import { ENTRY, isReadAs, isScanned, scanFile, type Use } from "./scan.ts";
 import { decodeUtf8, parseStrictJson } from "./text.ts";
 import { IpfsError } from "./errors.ts";
 import type { VerifiedReader } from "./resolve.ts";
@@ -68,40 +68,55 @@ function target(from: string, reference: string): { path: string } | { code: Lay
 }
 
 function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
-  const findings: LayoutFinding[] = [];
-  const seen = new Set([ENTRY]);
-  const queue = [ENTRY];
-  const missing = new Set<string>();
-  /** Files that run or display something, under a name that the scan does not read. */
-  const unread = new Set<string>();
-  for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+  const findings = new Map<string, LayoutFinding>();
+  const add = (code: LayoutCode, path: string, why: string | null = null): void => {
+    findings.set(`${code} ${path}`, { code, path, cause: why });
+  };
+  const seen = new Set([`page ${ENTRY}`]);
+  const queue: { path: string; use: Use }[] = [{ path: ENTRY, use: "page" }];
+  const bare = new Set<string>();
+  let importMap = false;
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    const { path, use } = next;
     let text: string;
     try {
       const bytes = reader.readFile(root, path);
+      if (!isReadAs(path, use)) add("scan_incomplete", path);
       if (!isScanned(path)) continue;
       text = Buffer.from(bytes).toString("utf8");
+      if (!Buffer.from(text, "utf8").equals(bytes)) {
+        // Not UTF-8, so a browser may see other characters.
+        add("scan_incomplete", path);
+        continue;
+      }
     } catch (error) {
-      const code = path === ENTRY ? "entry_unresolved" : "dependency_unresolved";
-      findings.push({ code, path, cause: cause(error) });
-      unread.delete(path);
-      missing.add(path);
+      add(path === ENTRY ? "entry_unresolved" : "dependency_unresolved", path, cause(error));
       continue;
     }
-    const scan = scanFile(path, text);
-    if (!scan.complete) findings.push({ code: "scan_incomplete", path, cause: null });
-    for (const { from, to, code } of scan.references) {
-      const found = target(from, to);
-      if (found === null) continue;
-      if ("code" in found) findings.push({ code: found.code, path, cause: null });
-      else if (code && !isScanned(found.path) && !missing.has(found.path)) unread.add(found.path);
-      if ("path" in found && !seen.has(found.path)) {
-        seen.add(found.path);
-        queue.push(found.path);
+    const scan = scanFile(path, text, use);
+    if (!scan.complete) add("scan_incomplete", path);
+    importMap ||= scan.importMap;
+    for (const reference of scan.references) {
+      if (reference.bare === true) {
+        bare.add(path);
+        continue;
       }
+      const found = target(reference.from, reference.to);
+      if (found === null) continue;
+      if ("code" in found) {
+        add(found.code, path);
+        continue;
+      }
+      // A file can be used in more than one way, and each way reads it differently.
+      const key = `${reference.use} ${found.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      queue.push({ path: found.path, use: reference.use });
     }
   }
-  for (const path of unread) findings.push({ code: "scan_incomplete", path, cause: null });
-  return findings;
+  // Without an import map, a browser refuses a bare module name.
+  if (!importMap) for (const path of bare) add("dependency_not_portable", path);
+  return [...findings.values()];
 }
 
 function checkToken(
@@ -168,10 +183,10 @@ function checkToken(
  * file holds something the scan cannot read, so that a missing file may have gone unseen.
  */
 export function checkLayout(reader: VerifiedReader, roots: ReleaseRoots): LayoutFinding[] {
-  const findings: LayoutFinding[] = [];
+  let findings: LayoutFinding[] = [];
   try {
     const root = reader.lookup(roots.bundleCid);
-    if (root.kind === "directory") findings.push(...checkArtwork(reader, roots.bundleCid));
+    if (root.kind === "directory") findings = checkArtwork(reader, roots.bundleCid);
     else {
       const zip = looksLikeZip(reader.readFile(roots.bundleCid));
       findings.push({

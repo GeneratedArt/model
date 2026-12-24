@@ -44,9 +44,9 @@ node --test packages/ipfs-provenance/test/*.test.ts
 
 - A ZIP is refused when two readers could see different files in it. That includes names outside ASCII without the UTF-8 flag, which some versions of Info-ZIP write.
 - SHA-256, `raw` and `dag-pb` only. Sharded directories, symlinks and UnixFS metadata are refused, not approximated.
-- Dependencies come from a static scan of HTML, scripts and CSS. Paths that a script builds or passes to `fetch` are not seen, and nor are the contents of an SVG image. Where the scan meets something else it cannot read, such as `srcset`, `<base>`, a script called `art.txt` or an import of a variable, it reports `scan_incomplete` and the layout is `unknown`.
-- A clean scan does not prove that nothing is missing. For example, `new Image().src`, `new Audio()`, `new Worker(new URL("x", location.href))` and import maps are not followed. A capture in a real browser is the stronger check.
-- Common libraries can be `unknown`, because words such as `import` in their strings or comments are not told apart from code. The review found this for p5, `three.module.js` and Tone. `three.module.min.js`, d3 and regl were clean.
+- Dependencies come from a static scan of HTML, scripts and CSS. Where it meets markup, an import or a style that it recognises but cannot read, such as `srcset`, `<base>`, an import map or an import of a variable, it reports `scan_incomplete` and the layout is `unknown`.
+- **A clean scan does not prove that nothing is missing.** Any path that a script uses at run time is unseen: `loadImage("a.png")`, `new Image().src`, `fetch`, a worker started from a variable. Contrived markup may also escape it. Loading the artwork in a real browser and watching its requests is the stronger check.
+- `p5.js`, `p5.min.js` 1.11.2, `three.module.js` and `three.module.min.js` 0.170.0, Tone 15.0.4, d3 7.9.0, regl 2.1.1 and PixiJS 8.6.0 were read completely when this was written.
 - Metadata is bound to a token through the `cid` and `hash` in `animation_url`, following the comment in `GenArtProject.sol`. ArtworkManifest v1 (#21) should replace that when it lands.
 - All content is synthetic. No gateway, provider or token was contacted.
 

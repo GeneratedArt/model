@@ -1,7 +1,7 @@
 /** What a browser would read from a page before running any script. */
 export interface Page {
   tags: { name: string; attributes: Map<string, string> }[];
-  scripts: string[];
+  scripts: { type: string; body: string }[];
   styles: string[];
   /**
    * False when a browser may split the page differently, and the difference may hide a tag. That can
@@ -110,6 +110,8 @@ export function readPage(html: string): Page {
     ) {
       open.push(name);
     }
+    // Where a paragraph came before, HTML rules apply again and the slash means nothing.
+    if (closed && foreign && TEXT_ONLY.includes(name)) page.complete = false;
     if (closed || !(foreign ? ["script", "style"] : TEXT_ONLY).includes(name)) continue;
     const start = at;
     const body = html.slice(start, skipTo(new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi")));
@@ -118,7 +120,9 @@ export function readPage(html: string): Page {
     const comment = name === "script" ? body.indexOf("<!--") : -1;
     if (comment >= 0 && /<script/i.test(body.slice(comment))) page.complete = false;
     if (at < html.length) at -= name.length + 2; // The closing tag is read as a tag of its own.
-    if (name === "script") page.scripts.push(body);
+    if (name === "script") {
+      page.scripts.push({ type: (attributes.get("type") ?? "").trim().toLowerCase(), body });
+    }
     if (name === "style") page.styles.push(body);
   }
   return page;

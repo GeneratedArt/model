@@ -626,7 +626,6 @@ test("the scan sees every script that a browser loads", () => {
     `<title\u00a0><!-- </title\u00a0> -->${load}<title></title>`,
     `</p title="<!--">${load}<!-- end -->`,
     `<svg><title>${load}</title></svg>`,
-    `<svg><script href="gone"/></svg>`,
     `<svg/><title><!--</title>${load}<!-- end -->`,
     `<svg></svg><title><!--</title>${load}<!-- end -->`,
     `<style>/*</style>${load}`,
@@ -667,7 +666,7 @@ test("what the scan cannot read is never called clean", () => {
   };
   const load = '<script src="gone"></script>';
   const script = (code: string): string => `<script type=module>${code}</script>`;
-  // Chromium requested `gone` for 19 of these 31. The others are ambiguous, or need an element or a
+  // When this was written, Chromium requested `gone` for most of these. The others are ambiguous, or need an element or a
   // worker that the page lacks.
   for (const html of [
     `<noscript><title></noscript>${load}`,
@@ -676,6 +675,8 @@ test("what the scan cannot read is never called clean", () => {
     `<noscript><p title="</noscript>${load}`,
     '<svg><style><img src="gone"></style></svg>',
     `<svg><script><p>${load}</p></script></svg>`,
+    `<svg><script href="gone"/></svg>`,
+    `<svg><p><script/>import("./gone")</script>`,
     `<svg><title></svg><title></title><style></title></svg>${load}</style>`,
     `<svg><![CDATA[><!--]]></svg>${load}`,
     `<![CDATA[<img src="gone">`,
@@ -696,6 +697,17 @@ test("what the scan cannot read is never called clean", () => {
     '<style>p{background:url("go\\6e e")}</style>',
     script("import './\\x67one'"),
     script("import(`./gone`)"),
+    script("import('./x.png' + 'gone')"),
+    script("({ ...import('./gone') })"),
+    script("export { 'a b' as a } from './gone'"),
+    script("import { import as a } from './gone'"),
+    script("new Worker/**/('gone')"),
+    '<script type="speculationrules">{"prefetch":[{"urls":["gone"]}]}</script>',
+    '<script type="importmap">{"imports":{"./a.js":"./gone"}}</script>',
+    '<script type="importmap">{</script>',
+    "<style>p{background:u\\rl(gone)}</style>",
+    '<svg><image><set attributeName="href" to="gone"/></image></svg>',
+    `<img src="x.png" onload="&#105;mport('./gone')">`,
     script("const u = './gone'; import(u)"),
     script("import { 'a b' as a } from './gone'"),
     script("new URL(`gone`, import.meta.url)"),
@@ -748,10 +760,68 @@ test("what the scan cannot read is never called clean", () => {
     script("export const a = 1; export { a }; export default a; import.meta.env; a.import(1)"),
     script("new URL('./', import.meta.url); const importance = $import"),
     '<style>p{content:"\\201C"}</style>',
+    "<script>r({'../internals/export':50},e('./import')) // to import from 'x'</script>",
+    "<script>g = /^import(?:\\s)/; h = /import(.*)/</script>",
+    "<script>typeof importScripts; new Worker(blob); a.importScripts || b</script>",
+    script("f() // used to export a scalar, or export { a }\ng() // we import a file"),
+    script("a = 'an import or export of { a }'; import.meta.env.BASE"),
+    '<script type="x-shader/x-vertex">import("./gone")</script>',
+    '<a href="x?a=1&copy;">a</a><img alt="&lt;" src="data:,a&amp;b">',
   ]) {
-    const expected = html.includes("import.meta.env") ? "unknown" : "clean";
-    assert.equal(status({ "index.html": html }), expected, html);
+    assert.equal(status({ "index.html": html }), "clean", html);
   }
+});
+
+test("an incomplete scan alone makes the layout unknown, not resolved or broken", () => {
+  const page = new Map([["index.html", utf8('<img srcset="a.png 2x">')]]);
+  const made = importDirectory(page, PARAMETERS);
+  const url = `${RENDERER}?cid=${made.root}&hash=${HASH}`;
+  const entry = utf8(JSON.stringify({ name: "x", animation_url: url }));
+  const about = importDirectory(new Map([["0.json", entry]]), PARAMETERS);
+  const { layout } = reportRelease(
+    release({
+      published: { bundleCid: made.root, metadataCid: about.root },
+      providers: [provider("one", from(made.blocks, about.blocks))],
+    }),
+  );
+  assert.deepEqual(layout.findings, [{ code: "scan_incomplete", path: "index.html", cause: null }]);
+  assert.equal(layout.status, "unknown");
+});
+
+test("a file is read in every way in which it is used", () => {
+  const codes = (files: Record<string, string>): string[] => {
+    const all = Object.entries(files).map(([name, text]) => [name, utf8(text)] as const);
+    const made = importDirectory(new Map(all), PARAMETERS);
+    const roots = { bundleCid: made.root, metadataCid: null, renderer: RENDERER, tokens: [] };
+    return checkLayout(new VerifiedReader(from(made.blocks)), roots)
+      .filter((f) => f.code !== "metadata_absent")
+      .map((f) => `${f.code} ${f.path}`);
+  };
+  const classic = '<script src="a.js"></script>';
+  const module = '<script type="module" src="a.js"></script>';
+  const code = { "a.js": "import './gone'" };
+  // A classic script with a static import is a syntax error, so it loads nothing.
+  assert.deepEqual(codes({ ...code, "index.html": classic }), []);
+  assert.deepEqual(codes({ ...code, "index.html": classic + module }), [
+    "dependency_unresolved gone",
+  ]);
+  assert.deepEqual(codes({ "a.css": "", "index.html": '<script src="a.css"></script>' }), [
+    "scan_incomplete a.css",
+  ]);
+  const broken = new Map([["index.html", Uint8Array.from([0x3c, 0x70, 0x3e, 0xe9])]]);
+  const other = importDirectory(broken, PARAMETERS);
+  const roots = { bundleCid: other.root, metadataCid: null, renderer: RENDERER, tokens: [] };
+  assert.equal(
+    checkLayout(new VerifiedReader(from(other.blocks)), roots)[0]?.code,
+    "scan_incomplete",
+  );
+  // A bare name needs an import map. With one, only a missing target is certain.
+  const three = { "index.html": '<script type=module>import * as T from "three"</script>' };
+  assert.deepEqual(codes(three), ["dependency_not_portable index.html"]);
+  const map = '<script type="importmap">{"imports":{"three":"./three.js","three/":"./"}}</script>';
+  const mapped = { "index.html": map + three["index.html"] };
+  assert.deepEqual(codes({ ...mapped, "three.js": "" }), ["scan_incomplete index.html"]);
+  assert.deepEqual(codes(mapped), ["scan_incomplete index.html", "dependency_unresolved three.js"]);
 });
 
 test("checking many tokens reads their directory once", () => {
