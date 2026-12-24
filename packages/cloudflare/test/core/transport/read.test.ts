@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ConnectorError } from "@generatedart/cloudflare/core/contracts";
 import type { ErrorCode, Outcome } from "@generatedart/cloudflare";
 import {
   CREDENTIAL_CANARY,
@@ -373,20 +374,20 @@ void test("cancelling or revoking stops a request that is under way", async () =
 
 void test("a credential that ends between two pages keeps the first one back", async () => {
   const { http, broker, read } = setup();
-  const answer = paged(30, true, 10);
-  http.onSend = (request) => {
-    if (http.requests.length === 2) {
-      setImmediate(() => {
-        broker.rotate();
-      });
-      return "hang";
-    }
-    return answer(request);
-  };
+  http.onSend = paged(30, true, 10);
+  const acquire = broker.acquire.bind(broker);
+  // The next signature is refused, and nothing else tells the transport about it.
+  broker.acquire = async () => ({
+    ...(await acquire()),
+    sign: () =>
+      http.requests.length === 0
+        ? Promise.resolve({ authorization: "Bearer fixture" })
+        : Promise.reject(new ConnectorError("credential_unavailable", "ended")),
+  });
   const outcome = await read("queues.list", accountRef);
   assert.equal(code(outcome), "credential_unavailable");
   assert.equal(outcome.data, null);
-  assert.equal(http.requests.length, 2);
+  assert.equal(http.requests.length, 1);
 });
 
 void test("access that ends during a call keeps the answer back", async () => {
