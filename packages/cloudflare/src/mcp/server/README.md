@@ -16,7 +16,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - Policy is asked for the tool, then for each operation, then again by the broker before it signs. A grant names tools and operations separately, and both are needed.
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
-- The resource maps hold no names yet. Where Cloudflare gives a name and no ID, as for a queue binding or a dead-letter queue, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
+- Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
 - Tools for metrics, logs, plans and changes have no adapter here yet and are not offered.
 
 ## In an application

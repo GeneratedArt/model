@@ -1,9 +1,8 @@
 import {
   ConnectorError,
-  type Context,
   type Outcome,
+  refKey,
   type ResourceKind,
-  type ResourceRef,
   type Schema,
 } from "../../core/contracts/index.ts";
 import type { InventoryDirectory, InventoryHost, Tool } from "../../inventory/graph/index.ts";
@@ -69,31 +68,32 @@ export function withInventory(
   return all;
 }
 
-/** What the inventory asks of a directory, answered from the grants. */
+/** Kinds whose provider ID is their name. For any other kind, a map without a name lacks it. */
+const NAMED_BY_ID: readonly ResourceKind[] = ["worker", "r2_bucket", "pages_project"];
+
+/**
+ * What the inventory asks of a directory, answered from the grants. To the inventory, null for a
+ * name means "not granted". Where the grants cannot tell, this refuses, and the inventory leaves
+ * that part out and says that it is missing.
+ */
 export function directoryOf(grants: GrantRegistry): InventoryDirectory {
-  const refs = (context: Context, kind: ResourceKind): ResourceRef[] => {
-    const held = grants.holdings(context);
-    if ("reason" in held) return [];
-    return held.items.filter(({ ref, id }) => ref.kind === kind && id !== null).map((i) => i.ref);
-  };
   return {
     resolve: (context, ref) => grants.resolve(context, ref),
     aliasOf: (context, kind, scope, id) => grants.aliasOf(context, kind, scope, id),
-    granted: (context, kind, scopeAlias) => {
+    granted: (context, kind, scope) => grants.granted(context, kind, scope),
+    aliasOfName: (context, kind, scope, name) => {
+      const found = grants.aliasOfName(context, kind, scope, name);
+      if (found) return found;
       const held = grants.holdings(context);
-      if ("reason" in held) return [];
-      const { accountAlias } = held.grant;
-      return refs(context, kind).filter(
-        (ref) =>
-          scopeAlias === null ||
-          ref.scopeAlias === scopeAlias ||
-          (kind === "zone" && scopeAlias === accountAlias),
-      );
-    },
-    // The resource maps hold IDs and no names yet. Null would mean "not granted", which nobody
-    // knows. After a refusal the inventory leaves the part out and says that it is missing.
-    aliasOfName: () => {
-      throw new ConnectorError("operation_disabled", "names are not mapped yet");
+      if ("reason" in held) return null;
+      const within = new Set(grants.granted(context, kind, scope).map(refKey));
+      const items = held.items.filter(({ ref }) => within.has(refKey(ref)));
+      const nameless = items.some((i) => i.name === null && i.id !== null);
+      if (nameless && !NAMED_BY_ID.includes(kind))
+        throw new ConnectorError("operation_disabled", "a granted resource has no known name");
+      if (items.some((i) => (i.name ?? i.id) === name))
+        throw new ConnectorError("conflict", "two granted resources have this name");
+      return null;
     },
   };
 }

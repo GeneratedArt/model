@@ -68,7 +68,15 @@ function provider(request: HttpRequest) {
   return answer({ success: false, errors: [{ code: 7003, message: "no route" }] }, 404);
 }
 
-async function setUp(over: Parameters<typeof grant>[0] = {}) {
+const queue = (alias: string, name: string | null) => ({
+  ...({ kind: "queue", alias, scopeAlias: "shared", environment: "development", name } as const),
+  path: [{ name: "queue_id", id: id(`queue ${alias}`) }],
+});
+
+async function setUp(
+  over: Parameters<typeof grant>[0] = {},
+  queues: readonly ReturnType<typeof queue>[] = [],
+) {
   const http = new Recorder();
   http.respond = (request) => Promise.resolve(provider(request));
   const world = new World({ http });
@@ -80,7 +88,8 @@ async function setUp(over: Parameters<typeof grant>[0] = {}) {
     planIsCurrent: () => Promise.resolve(true),
   });
   Object.assign(world, { identity });
-  for (const map of Object.values(maps))
+  const alpha = { ...maps.alpha, resources: [...maps.alpha.resources, ...queues] };
+  for (const map of [alpha, maps.beta, maps.gamma])
     identity.grants.loadMap(keys.issuer.seal("resource-map", map));
   const allowed = { allowedToolIds: TOOLS, allowedOperationIds: OPERATIONS };
   world.load(
@@ -160,23 +169,45 @@ test("a zone is found by name and in the list of its account", async () => {
   );
 });
 
-test("a link that has only a name is missing, and not reported as not granted", async () => {
-  const { http, invoke } = await setUp();
-  const { respond } = http;
-  const binding = { type: "queue", name: "JOBS", queue_name: "private-queue" };
-  const plain = { type: "plain_text", name: "MODE", text: "private-text" };
-  http.respond = (request, ...rest) =>
-    request.url.endsWith("/settings")
-      ? Promise.resolve(
-          answer({ success: true, errors: [], result: { bindings: [binding, plain] } }),
-        )
-      : respond(request, ...rest);
-  const got = await invoke("get_worker_configuration", { workerAlias: "api-dev" });
-  assert.equal(got.status, "partial", JSON.stringify(got.error));
-  const { bindings, variables } = got.data as { bindings: unknown[]; variables: string[] };
-  assert.deepEqual([bindings, variables], [[], ["MODE"]]);
-  assert.ok(got.provenance.coverage.missing.some((m) => m.includes("binding")));
-  assert.doesNotMatch(JSON.stringify(got), /not_granted|private-/);
+test("a link by name is granted, not granted or missing, and never guessed", async () => {
+  const names = ["jobs-queue", "mail-queue"];
+  const resourceAliases = ["api-dev", ...names];
+  const bindings = [
+    { type: "queue", name: "JOBS", queue_name: "private-queue" },
+    { type: "plain_text", name: "MODE", text: "private-text" },
+  ];
+  const ask = async (queues: readonly ReturnType<typeof queue>[]) => {
+    const { http, invoke } = await setUp({ resourceAliases }, queues);
+    const { respond } = http;
+    http.respond = (request, ...rest) =>
+      request.url.endsWith("/settings")
+        ? Promise.resolve(answer({ success: true, errors: [], result: { bindings } }))
+        : respond(request, ...rest);
+    const got = await invoke("get_worker_configuration", { workerAlias: "api-dev" });
+    assert.equal(got.status, "partial", "routes and domains are not granted here");
+    assert.doesNotMatch(JSON.stringify(got), /private-/);
+    const data = got.data as {
+      bindings: { target: { alias: string } | null; targetState: string }[];
+      variables: string[];
+    };
+    assert.deepEqual(data.variables, ["MODE"]);
+    const { missing } = got.provenance.coverage;
+    return {
+      seen: data.bindings.map((b) => [b.target?.alias ?? null, b.targetState]),
+      isMissing: missing.some((m) => m.startsWith("binding")),
+    };
+  };
+  const [jobs, mail] = names as [string, string];
+  const other = queue(mail, "another-queue");
+  assert.deepEqual(await ask([queue(jobs, "private-queue"), other]), {
+    ...{ seen: [[jobs, "granted"]], isMissing: false },
+  });
+  assert.deepEqual(await ask([other]), { seen: [[null, "not_granted"]], isMissing: false });
+  // The name of a granted queue is not known, or fits two.
+  assert.deepEqual(await ask([queue(jobs, null), other]), { seen: [], isMissing: true });
+  assert.deepEqual(await ask([queue(jobs, "private-queue"), queue(mail, "private-queue")]), {
+    ...{ seen: [], isMissing: true },
+  });
 });
 
 test("an account is described by its alias, without its ID", async () => {
