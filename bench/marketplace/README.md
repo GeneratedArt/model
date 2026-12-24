@@ -20,23 +20,23 @@ import { explain, reconcile } from "@generatedart/bench-marketplace";
 
 Each problem blocks only the actions that depend on it. A finding is `missing` when no evidence was supplied and `diverged` when evidence disagrees. `eligible` means that nothing in the evidence is a reason to stop. It is not an authorisation.
 
-| Evidence                                | Display               | Mint     | Render               | Physical request           |
-| --------------------------------------- | --------------------- | -------- | -------------------- | -------------------------- |
-| Grant for that use                      | required              | required | required             | required (`print`)         |
-| Stored artwork                          | required              | required | required             | through the render receipt |
-| Metadata checked for this very token    | required              |          |                      |                            |
-| Release trace                           |                       | required |                      | required                   |
-| Contract matches approved terms         | metadata and renderer | required | required             | required                   |
-| Price, remaining supply                 |                       | required |                      |                            |
-| Token hash                              | required              |          | required             | required                   |
-| Index agrees with finality evidence     | required              | required | required             | required                   |
-| Final mint and owner                    |                       |          |                      | required                   |
-| Render receipt                          |                       |          | only if it disagrees | required                   |
-| One signed request by the present owner |                       |          |                      | required                   |
+| Evidence                                | Display                            | Mint     | Render               | Physical request           |
+| --------------------------------------- | ---------------------------------- | -------- | -------------------- | -------------------------- |
+| Grant for that use                      | required                           | required | required             | required (`print`)         |
+| Stored artwork                          | required                           | required | required             | through the render receipt |
+| Metadata checked for this very token    | required                           |          |                      |                            |
+| Release trace                           |                                    | required |                      | required                   |
+| Contract matches approved terms         | known block, metadata and renderer | required | required             | required                   |
+| Price, remaining supply                 |                                    | required |                      |                            |
+| Token hash                              | required                           |          | required             | required                   |
+| Index agrees with finality evidence     | required                           | required | required             | required                   |
+| Final mint and owner                    |                                    |          |                      | required                   |
+| Render receipt                          |                                    |          | only if it disagrees | required                   |
+| One signed request by the present owner |                                    |          |                      | required                   |
 
 - An artifact report counts only for the bundle, metadata, token and hash named in its `subject`, and only while the ledger confirms that hash and the contract names that metadata and renderer.
 - The report is `synthetic` when any of its evidence is. A denied rights review blocks every action.
-- Artwork that the dependency scan could not fully read is `artwork_unread` until a person has checked it. A contract read before the last indexed block is `contract_stale`.
+- Artwork that the dependency scan could not fully read is `artwork_unread`, which blocks display, mint and render. No input records a person's check yet, so nothing here can lift it. A contract read before the last indexed block is `contract_stale`.
 - A release trace is digested again here. One that was edited is `release_altered`.
 - Owning a token never provides a print grant. A royalty is always reported as `signal_only`.
 - A transfer after a request blocks the request, even if the token has since come back.

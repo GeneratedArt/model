@@ -126,7 +126,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract on Base Sepolia",
     { contract: { ...contract, chainId: 84532 } },
-    "dMRP",
+    "DMRP",
     "chain_differs",
   ],
   [
@@ -152,7 +152,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract names another artist",
     { contract: { ...contract, artist: B } },
-    "dMRP",
+    "DMRP",
     "contract_differs,contract_not_indexed",
   ],
   [
@@ -170,13 +170,13 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract of another project",
     { contract: { ...contract, slug: "other" } },
-    "dMRP",
+    "DMRP",
     "contract_differs,contract_not_indexed",
   ],
   [
     "contract read in an unknown block",
     { contract: { ...contract, blockHash: "0x00" } },
-    "dMRP",
+    "DMRP",
     "contract_not_indexed",
   ],
   [

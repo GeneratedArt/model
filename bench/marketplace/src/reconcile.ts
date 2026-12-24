@@ -179,7 +179,7 @@ function checkContract(input: EditionEvidence, out: Findings): void {
   const price = parseUint(contract.priceWei, "contract.priceWei");
   const royalty = parseUint(contract.royaltyBps, "contract.royaltyBps");
   if (contract.chainId !== terms.chainId) {
-    out.add("diverged", "chain_differs", blocks, "contract", "terms");
+    out.add("diverged", "chain_differs", ["display", ...blocks], "contract", "terms");
   }
   const matches =
     contract.slug === terms.slug &&
@@ -202,8 +202,9 @@ function checkContract(input: EditionEvidence, out: Findings): void {
     project?.slug === contract.slug &&
     same(project.artist, contract.artist) &&
     index.state.blocks.some((b) => b.hash === contract.blockHash && b.number >= project.block);
-  if (!known) out.add("diverged", "contract_not_indexed", blocks, "contract", "index");
-  else if (index.state.blocks.at(-1)?.hash !== contract.blockHash) {
+  if (!known) {
+    out.add("diverged", "contract_not_indexed", ["display", ...blocks], "contract", "index");
+  } else if (index.state.blocks.at(-1)?.hash !== contract.blockHash) {
     out.add("missing", "contract_stale", ["display", "mint"], "contract", "index");
   }
 }
