@@ -1,20 +1,26 @@
 import { isSafeRelativePath } from "@generatedart/contracts";
 
-// Compared without case, because some file systems treat a/B and a/b as one file.
-const fold = (path: string) => path.normalize("NFC").toLowerCase();
+// Compared without case, because some file systems treat a/B and a/b as one file. Going through
+// both cases also joins letters with several forms, such as the two lowercase sigmas.
+const fold = (path: string) =>
+  path.normalize("NFC").toLowerCase().toUpperCase().normalize("NFC").replace(/\/$/, "");
+
+/** Whether one is the other or a directory above it. A path cannot be both file and directory. */
+function related(a: string, b: string): boolean {
+  const [x, y] = [fold(a), fold(b)];
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
 
 /** A scope is an exact file, or a directory ending in a slash that covers everything below. */
-export function covers(scope: string, path: string): boolean {
-  return scope.endsWith("/") ? fold(path).startsWith(fold(scope)) : fold(scope) === fold(path);
+export function scopesOverlap(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => related(x, y)));
 }
 
-export function scopesOverlap(a: readonly string[], b: readonly string[]): boolean {
-  return a.some((x) => b.some((y) => covers(x, y) || covers(y, x)));
-}
+export const isGitMetadata = (name: string) => fold(name) === ".GIT";
 
 /** A path Git reported, checked before it is trusted. Git metadata is never in scope. */
 export function isAllowedPath(path: string): boolean {
-  return isSafeRelativePath(path) && !fold(path).split("/").includes(".git");
+  return isSafeRelativePath(path) && !path.split("/").some(isGitMetadata);
 }
 
 /**

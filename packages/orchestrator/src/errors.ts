@@ -16,6 +16,8 @@ export type OrchestratorErrorCode =
   | "wrong_target"
   | "not_approved"
   | "stale_patch"
+  | "integrating"
+  | "already_open"
   | "verification_failed"
   | "git_failed";
 
@@ -23,8 +25,8 @@ export type OrchestratorErrorCode =
 export class OrchestratorError extends Error {
   override readonly name = "OrchestratorError";
   readonly code: OrchestratorErrorCode;
-  constructor(code: OrchestratorErrorCode, message: string) {
-    super(`${code}: ${message}`);
+  constructor(code: OrchestratorErrorCode, message: string, options?: ErrorOptions) {
+    super(`${code}: ${message}`, options);
     this.code = code;
   }
 }

@@ -205,6 +205,43 @@ describe("dispatch", () => {
     assert.doesNotMatch(JSON.stringify(o.exportRecords()), /private detail/);
   });
 
+  it("takes over from a lease that a crash left behind", async () => {
+    await o.addTasks([b.task("one"), b.task("two")]);
+    await o.acquire("tsk_one", "writer-1");
+    b.now += LEASE_MS;
+    const { ended } = await dispatch(o, {
+      principals: PRINCIPALS,
+      workers: {
+        coder: ({ worktree }) => {
+          write(worktree, { "src/a.txt": "x\n" });
+          return Promise.resolve(PASS);
+        },
+      },
+      heartbeatMs: 1000,
+    });
+    assert.equal(ended.length, 2);
+  });
+
+  it("does not mistake an empty result for a stopped session", async () => {
+    await o.addTasks([b.reader("one")]);
+    let calls = 0;
+    const { ended } = await dispatch(o, {
+      principals: PRINCIPALS,
+      workers: {
+        analyst: () => {
+          assert.ok(++calls < 10);
+          return Promise.resolve((calls === 1 ? null : undefined) as never);
+        },
+      },
+      heartbeatMs: 1000,
+    });
+    assert.deepEqual(
+      ended.map((e) => e.outcome),
+      ["fail", "fail"],
+    );
+    assert.equal(stateOf(o, "tsk_one"), "failed");
+  });
+
   it("ends only the offending task when a worker leaves its scope", async () => {
     await o.addTasks([b.task("one"), b.reader("two")]);
     const { ended } = await dispatch(o, {

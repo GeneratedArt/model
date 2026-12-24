@@ -135,13 +135,22 @@ const SCHEMA = `
     UNIQUE (worktree, diff)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS integrations (
-    epoch INTEGER PRIMARY KEY, task TEXT NOT NULL, commit_id TEXT NOT NULL
+    epoch INTEGER PRIMARY KEY, task TEXT NOT NULL UNIQUE, commit_id TEXT NOT NULL,
+    promotion TEXT NOT NULL
   ) STRICT;
   CREATE TABLE IF NOT EXISTS head (one INTEGER PRIMARY KEY CHECK (one = 1), revision TEXT NOT NULL) STRICT;
 `;
 
 const FINAL: readonly TaskState[] = ["done", "failed", "blocked", "cancelled"];
 const worktreeName = (epoch: number) => `lease-${epoch}`;
+
+/** Workers are not trusted to keep to the type. The contract then checks each check. */
+function isWorkResult(value: unknown): value is WorkResult {
+  if (typeof value !== "object" || value === null) return false;
+  const { outcome, reasonCode, checks } = value as Partial<Record<keyof WorkResult, unknown>>;
+  const hasReason = reasonCode === null || typeof reasonCode === "string";
+  return typeof outcome === "string" && hasReason && Array.isArray(checks);
+}
 
 /** The digest a gate decision must target. */
 export const gateDigest = (project: string, gate: string): Sha256 =>
@@ -155,6 +164,7 @@ export const gateDigest = (project: string, gate: string): Sha256 =>
  */
 export class Orchestrator {
   readonly #options: OrchestratorOptions;
+  readonly #lock: ReturnType<typeof openPrivateDatabase>;
   readonly #db: ReturnType<typeof openPrivateDatabase>;
   readonly #workspace: Workspace;
   readonly #drafts: DigestStore;
@@ -168,25 +178,39 @@ export class Orchestrator {
     if (this.#principals.size !== options.principals.length) {
       throw new OrchestratorError("unknown_principal", "a principal is listed twice");
     }
+    // Held until this process closes it or dies, so a crash cannot leave it behind.
+    this.#lock = openPrivateDatabase(join(options.dir, "lock.sqlite"));
+    try {
+      this.#lock.exec("BEGIN EXCLUSIVE");
+    } catch {
+      this.#lock.close();
+      throw new OrchestratorError("already_open", "another coordinator uses this directory");
+    }
     this.#db = openPrivateDatabase(join(options.dir, "orchestrator.sqlite"));
     this.#db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
     this.#db.exec(SCHEMA);
-    this.#workspace = new Workspace(options.gitDir, join(options.dir, "worktrees"));
+    this.#workspace = new Workspace(options.gitDir, options.dir);
     this.#drafts = new DigestStore(join(options.dir, "drafts"));
     this.#now = options.now ?? Date.now;
   }
 
-  /** Opens or resumes. One coordinator process at a time. */
+  /** Opens or resumes. A second coordinator on the same directory is refused. */
   static async open(options: OrchestratorOptions): Promise<Orchestrator> {
     const self = new Orchestrator(options);
-    const head = await self.#workspace.resolve(`refs/heads/${options.branch}`);
-    self.#db.prepare("INSERT OR IGNORE INTO head VALUES (1, ?)").run(head);
-    await self.recover();
-    return self;
+    try {
+      const head = await self.#workspace.resolve(options.branch);
+      self.#run("INSERT OR IGNORE INTO head VALUES (1, ?)", head);
+      await self.recover();
+      return self;
+    } catch (error) {
+      self.close();
+      throw error;
+    }
   }
 
   close(): void {
     this.#db.close();
+    this.#lock.close();
   }
 
   // Storage
@@ -237,7 +261,7 @@ export class Orchestrator {
 
   /** Registers tasks together. Nothing is stored unless the whole graph is valid. */
   async addTasks(tasks: readonly Task[]): Promise<void> {
-    const head = await this.#workspace.resolve(`refs/heads/${this.#options.branch}`);
+    const head = await this.#workspace.resolve(this.#options.branch);
     for (const task of tasks) {
       validateRecord(task);
       const { id, subject } = task;
@@ -420,16 +444,26 @@ export class Orchestrator {
       return this.#all<LeaseRow>("SELECT * FROM leases ORDER BY epoch DESC LIMIT 1")[0];
     });
     if (row === undefined) throw new OrchestratorError("lease_not_live", taskId);
+    const name = worktreeName(row.epoch);
+    // The lease can be cancelled or expire while Git runs. It is then no longer ours to change.
+    const isLive = () =>
+      this.#all("SELECT 1 FROM leases WHERE epoch = ? AND live = 1", row.epoch).length > 0;
+    let worktree: string;
     try {
-      const worktree = await this.#workspace.create(worktreeName(row.epoch), row.base);
-      return this.#lease(row, worktree);
+      worktree = await this.#workspace.create(name, row.base);
     } catch (error) {
       this.#transaction(() => {
+        if (!isLive()) return;
         this.#end(row, "incomplete", "worktree_unavailable");
         this.#retry(taskId);
       });
       throw error;
     }
+    if (!isLive()) {
+      this.#workspace.remove(name);
+      throw new OrchestratorError("lease_not_live", taskId);
+    }
+    return this.#lease(row, worktree);
   }
 
   #lease(row: LeaseRow, worktree = this.#workspace.path(worktreeName(row.epoch))): Lease {
@@ -542,10 +576,39 @@ export class Orchestrator {
         this.#end(row, "timeout", "lease_expired");
         this.#retry(row.task);
       }
+      this.#lapse();
       return expired;
     });
     for (const row of rows) await this.#quarantine(row, "lease_expired");
     return rows.map((row) => row.task);
+  }
+
+  /** Sends patches whose approval ran out back to review. Runs inside a transaction. */
+  #lapse(): void {
+    const rows = this.#all<SubmissionRow & { approval: string }>(
+      "SELECT * FROM submissions WHERE status = 'approved' AND task NOT IN (SELECT task FROM integrations)",
+    );
+    const now = new Date(this.#now()).toISOString();
+    for (const row of rows) {
+      const { expiresAt } = parseRecord(row.approval) as Decision;
+      const isPatch = this.#task(row.task).row.state === "approved";
+      if (expiresAt === null || expiresAt > now || !isPatch) continue;
+      this.#run(
+        "UPDATE submissions SET status = 'submitted', approval = NULL WHERE epoch = ?",
+        row.epoch,
+      );
+      this.#setState(row.task, "in_review");
+    }
+  }
+
+  /**
+   * Once an integration is recorded, the branch may move at any moment. Until that is settled
+   * nothing may withdraw the task, or the withdrawal would be reported and still land.
+   */
+  #requireSettled(taskId: string): void {
+    if (this.#all("SELECT 1 FROM integrations WHERE task = ?", taskId).length > 0) {
+      throw new OrchestratorError("integrating", taskId);
+    }
   }
 
   /** Stops a task for good. A worker still holding its lease can no longer submit. */
@@ -553,6 +616,7 @@ export class Orchestrator {
     const rows = this.#transaction(() => {
       const { row } = this.#task(taskId);
       if (FINAL.includes(row.state)) return [];
+      this.#requireSettled(taskId);
       this.#setState(taskId, "cancelled");
       this.#run(
         "UPDATE submissions SET status = 'stale' WHERE task = ? AND status IN ('submitted', 'approved')",
@@ -563,6 +627,15 @@ export class Orchestrator {
       return live;
     });
     for (const row of rows) await this.#quarantine(row, "task_cancelled");
+  }
+
+  /** Removes a worktree. One that cannot be removed now is left for `recover`. */
+  #discard(name: string): void {
+    try {
+      this.#workspace.remove(name);
+    } catch {
+      // The step that used it has already been recorded, so this must not fail that step.
+    }
   }
 
   /**
@@ -579,7 +652,6 @@ export class Orchestrator {
       return;
     }
     // A cancelled worker may still be writing. The directory then stays for `recover`.
-    const remove = () => this.#workspace.remove(name).catch(() => undefined);
     if (change.files.length > 0) {
       const diff = this.#drafts.put(change.diff);
       this.#run(
@@ -590,7 +662,7 @@ export class Orchestrator {
         reason,
       );
     }
-    await remove();
+    this.#discard(name);
   }
 
   quarantined(): { worktree: string; diff: Sha256; files: string[]; reason: string }[] {
@@ -607,10 +679,12 @@ export class Orchestrator {
    */
   async submit(
     lease: Lease,
-    result: WorkResult,
+    reported: WorkResult,
   ): Promise<{ receipt: Receipt; submission: Submission | null }> {
     const live = this.#requireLive(lease);
     const { task } = this.#task(live.task);
+    const invalid: WorkResult = { outcome: "fail", reasonCode: "invalid_result", checks: [] };
+    const result = isWorkResult(reported) ? { ...reported } : invalid;
     const name = worktreeName(live.epoch);
     let change: Change | null = null;
     let refusal: OrchestratorError | null = null;
@@ -679,16 +753,19 @@ export class Orchestrator {
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
       // Includes a claimed pass whose required checks did not all pass.
-      const invalid = { outcome: "fail" as const, reasonCode: "invalid_result", checks: [] };
       outcome = this.#transaction(settle(invalid));
     }
     if (outcome.submission === null) await this.#quarantine(live, outcome.receipt.outcome);
-    else await this.#workspace.remove(name);
+    else this.#discard(name);
     if (refusal !== null) throw refusal;
     return outcome;
   }
 
   #insertSubmission(row: LeaseRow, digest: Sha256, diff: Sha256, files: readonly string[]): void {
+    // A decision on an earlier submission may be as recent as this instant. A resubmission is
+    // dated just after it, so that decision is always older.
+    const previous = this.#latest(row.task)?.submitted;
+    const submitted = previous === undefined ? this.#now() : Math.max(this.#now(), previous) + 1;
     this.#run(
       "INSERT INTO submissions (digest, task, author, epoch, base, diff, files, status, submitted) VALUES (?, ?, ?, ?, ?, ?, ?, 'submitted', ?)",
       digest,
@@ -698,7 +775,7 @@ export class Orchestrator {
       row.base,
       diff,
       JSON.stringify(files),
-      this.#now(),
+      submitted,
     );
     this.#setState(row.task, "in_review");
   }
@@ -733,6 +810,7 @@ export class Orchestrator {
   /** Applies an independent review. Only the latest submission of the task can be decided. */
   review(taskId: string, decision: Decision): void {
     this.#transaction(() => {
+      this.#lapse();
       const row = this.#latest(taskId);
       if (row === undefined) throw new OrchestratorError("wrong_target", "nothing was submitted");
       this.#requireDecisionOn(row, decision, "review");
@@ -778,7 +856,11 @@ export class Orchestrator {
   revoke(taskId: string, decision: Decision): void {
     this.#transaction(() => {
       const row = this.#latest(taskId);
-      if (row?.status !== "approved") throw new OrchestratorError("not_approved", taskId);
+      // A finished task stays finished, because later work may already depend on it.
+      if (row === undefined || this.#task(taskId).row.state !== "approved") {
+        throw new OrchestratorError("not_approved", taskId);
+      }
+      this.#requireSettled(taskId);
       this.#requireDecisionOn(row, decision, "revocation");
       if (!["verifier", "owner"].includes(decision.decidedBy.role)) {
         throw new OrchestratorError("role_mismatch", "only a verifier or owner revokes");
@@ -796,23 +878,27 @@ export class Orchestrator {
    * their approval and go back to the queue without being charged a failure.
    */
   async refresh(): Promise<void> {
-    const seen = this.#head();
-    const head = await this.#workspace.resolve(`refs/heads/${this.#options.branch}`);
-    if (head === seen) return;
-    const changed = await this.#workspace.changedBetween(seen, head);
-    this.#transaction(() => {
-      this.#invalidate(changed);
-      this.#run("UPDATE head SET revision = ?", head);
-    });
+    for (;;) {
+      const seen = this.#head();
+      const head = await this.#workspace.resolve(this.#options.branch);
+      if (head === seen) return;
+      const changed = await this.#workspace.changedBetween(seen, head);
+      this.#transaction(() => {
+        // Someone else may have refreshed meanwhile. Then compare again from there.
+        if (this.#head() !== seen) return;
+        this.#invalidate(changed);
+        this.#run("UPDATE head SET revision = ?", head);
+      });
+    }
   }
 
-  #invalidate(changed: readonly string[], except?: string): void {
+  #invalidate(changed: readonly string[]): void {
     const rows = this.#all<SubmissionRow>(
-      "SELECT * FROM submissions WHERE status IN ('submitted', 'approved')",
+      "SELECT * FROM submissions WHERE status IN ('submitted', 'approved') AND task NOT IN (SELECT task FROM integrations)",
     );
     for (const row of rows) {
       const { task } = this.#task(row.task);
-      if (row.task === except || task.role !== "writer") continue;
+      if (task.role !== "writer") continue;
       if (!scopesOverlap(task.fileScopes, changed)) continue;
       this.#run("UPDATE submissions SET status = 'stale' WHERE epoch = ?", row.epoch);
       this.#setState(row.task, "pending");
@@ -831,7 +917,11 @@ export class Orchestrator {
   }
 
   async #integrate(taskId: string, promotion: Decision, verify: Verifier): Promise<string> {
+    await this.#settleIntegrations();
     await this.refresh();
+    this.#transaction(() => {
+      this.#lapse();
+    });
     const approved = (): SubmissionRow => {
       const [row] = this.#all<SubmissionRow & { approval: string | null }>(
         "SELECT * FROM submissions WHERE task = ? ORDER BY epoch DESC LIMIT 1",
@@ -852,7 +942,7 @@ export class Orchestrator {
     const { task } = this.#task(taskId);
     const head = this.#head();
     const name = `integrate-${row.epoch}`;
-    await this.#workspace.remove(name);
+    this.#workspace.remove(name);
     const path = await this.#workspace.create(name, head);
     try {
       const diff = Buffer.from(this.#drafts.get(row.diff));
@@ -864,33 +954,107 @@ export class Orchestrator {
         this.#reject(row, "stale");
         throw new OrchestratorError("stale_patch", "patch no longer applies");
       }
+      const landed = (await this.#workspace.changedBetween(head, commit)).sort();
+      if (JSON.stringify(landed) !== row.files) {
+        this.#reject(row, "rejected");
+        throw new OrchestratorError("unsafe_change", "the commit is not what was approved");
+      }
       // Committed first, so nothing the checks write can enter the result.
-      const { outcome, checks } = await verify(path, task, commit);
-      if (outcome !== "pass" || checks.some((c) => c.required && c.outcome !== "pass")) {
+      const started = this.#now();
+      const receipt = this.#sealVerification(
+        row,
+        commit,
+        started,
+        await verify(path, task, commit),
+      );
+      this.#store(receipt);
+      if (receipt.outcome !== "pass") {
         this.#reject(row, "rejected");
         throw new OrchestratorError("verification_failed", taskId);
       }
       // Cancellation, expiry or a newer decision may have happened during the checks.
       this.#transaction(() => {
         if (approved().epoch !== row.epoch) throw new OrchestratorError("stale_patch", taskId);
-        this.#store(promotion);
         this.#run(
-          "INSERT OR REPLACE INTO integrations VALUES (?, ?, ?)",
+          "INSERT INTO integrations VALUES (?, ?, ?, ?)",
           row.epoch,
           taskId,
           commit,
+          serializeRecord(promotion),
         );
       });
+      let moved: unknown;
       try {
         await this.#workspace.advance(this.#options.branch, commit, head);
-      } catch {
-        this.#run("DELETE FROM integrations WHERE epoch = ?", row.epoch);
-        throw new OrchestratorError("stale_patch", "branch moved during integration");
+      } catch (error) {
+        // The branch may have moved even so. Only the branch itself can tell.
+        moved = error;
       }
-      this.#finishIntegration(row.epoch, taskId, commit);
+      await this.#settleIntegrations();
+      if (this.#latest(taskId)?.status !== "integrated") {
+        await this.refresh();
+        throw new OrchestratorError("stale_patch", "branch moved during integration", {
+          cause: moved,
+        });
+      }
       return commit;
     } finally {
-      await this.#workspace.remove(name);
+      this.#discard(name);
+    }
+  }
+
+  /** Passes only if at least one required check ran and all of them passed. */
+  #sealVerification(
+    row: SubmissionRow,
+    commit: string,
+    started: number,
+    result: Awaited<ReturnType<Verifier>>,
+  ): Receipt {
+    const { task } = this.#task(row.task);
+    const usable = isWorkResult({ reasonCode: null, ...result });
+    const checks = usable ? result.checks : [];
+    const passed = usable && result.outcome === "pass" && checks.some((check) => check.required);
+    const finishedAt = new Date(Math.max(this.#now(), started)).toISOString();
+    const startedAt = new Date(started).toISOString();
+    const [lease] = this.#all<LeaseRow>("SELECT * FROM leases WHERE epoch = ?", row.epoch);
+    const seal = (
+      outcome: Receipt["outcome"],
+      reasonCode: string | null,
+      checks: Receipt["checks"],
+    ) =>
+      sealRecord<"Receipt">({
+        schema: "Receipt",
+        schemaVersion: 1,
+        id: `rcp_verify-${row.epoch}-${sha256(`${commit}/${startedAt}`).slice(7, 23)}`,
+        project: task.project,
+        classification: task.classification,
+        policyVersion: task.policyVersion,
+        createdAt: finishedAt,
+        provenance: {
+          producer: "orchestrator",
+          method: "deterministic",
+          evidenceClass: task.provenance.evidenceClass,
+          derivedFrom: [task.digest],
+        },
+        subject: { ...task.subject, revision: commit },
+        task: { id: task.id, digest: task.digest },
+        actor: { id: "orchestrator", role: "verifier" },
+        action: "verify_integration",
+        outcome,
+        reasonCode,
+        attempt: lease?.attempt ?? 1,
+        leaseEpoch: row.epoch,
+        startedAt,
+        finishedAt,
+        patchDigest: row.digest,
+        checks,
+        artifacts: [],
+      } satisfies Draft<Receipt>);
+    try {
+      return passed ? seal("pass", null, checks) : seal("fail", "verification_failed", checks);
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      return seal("fail", "invalid_result", []);
     }
   }
 
@@ -907,15 +1071,39 @@ export class Orchestrator {
     });
   }
 
-  #finishIntegration(epoch: number, taskId: string, commit: string): void {
-    this.#transaction(() => {
-      const [row] = this.#all<SubmissionRow>("SELECT * FROM submissions WHERE epoch = ?", epoch);
-      this.#run("UPDATE submissions SET status = 'integrated' WHERE epoch = ?", epoch);
-      this.#setState(taskId, "done");
-      this.#invalidate(JSON.parse(row?.files ?? "[]") as string[], taskId);
-      this.#run("UPDATE head SET revision = ?", commit);
-      this.#run("DELETE FROM integrations WHERE epoch = ?", epoch);
-    });
+  /** Completes each recorded integration if its commit is on the branch, and drops it if not. */
+  async #settleIntegrations(): Promise<void> {
+    for (const row of this.#all<{
+      epoch: number;
+      task: string;
+      commit_id: string;
+      promotion: string;
+    }>("SELECT * FROM integrations")) {
+      const { epoch, task, commit_id: commit, promotion } = row;
+      const head = await this.#workspace.resolve(this.#options.branch);
+      const landed = await this.#workspace.contains(head, commit);
+      // Refreshes skipped this task while it was recorded, so catch up on what they saw.
+      const others = landed
+        ? []
+        : await this.#workspace.changedBetween(`${commit}^`, head).catch(() => null);
+      this.#transaction(() => {
+        this.#run("DELETE FROM integrations WHERE epoch = ?", epoch);
+        // The promotion is used up only now, so the owner need not repeat one that did nothing.
+        if (landed) this.#store(parseRecord(promotion));
+        const [{ files } = { files: "[]" }] = this.#all<SubmissionRow>(
+          "SELECT * FROM submissions WHERE epoch = ?",
+          epoch,
+        );
+        const own = JSON.parse(files) as string[];
+        if (!landed) {
+          this.#invalidate(others ?? own);
+          return;
+        }
+        this.#run("UPDATE submissions SET status = 'integrated' WHERE epoch = ?", epoch);
+        this.#setState(task, "done");
+        this.#invalidate(own);
+      });
+    }
   }
 
   /**
@@ -924,15 +1112,7 @@ export class Orchestrator {
    * left alone, because their workers may still be running.
    */
   async recover(): Promise<void> {
-    const pending = this.#all<{ epoch: number; task: string; commit_id: string }>(
-      "SELECT * FROM integrations",
-    );
-    for (const { epoch, task, commit_id: commit } of pending) {
-      const head = await this.#workspace.resolve(`refs/heads/${this.#options.branch}`);
-      if (await this.#workspace.contains(head, commit)) {
-        this.#finishIntegration(epoch, task, commit);
-      } else this.#run("DELETE FROM integrations WHERE epoch = ?", epoch);
-    }
+    await this.#settleIntegrations();
     await this.refresh();
     await this.expire();
     for (const name of this.#workspace.list()) {
@@ -942,7 +1122,7 @@ export class Orchestrator {
         : this.#all<LeaseRow>("SELECT * FROM leases WHERE epoch = ?", epoch);
       if (row?.live === 1) continue;
       if (row !== undefined) await this.#quarantine(row, "session_interrupted");
-      else if (name.startsWith("integrate-")) await this.#workspace.remove(name);
+      else if (name.startsWith("integrate-")) this.#discard(name);
     }
   }
 

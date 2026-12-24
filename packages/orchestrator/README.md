@@ -22,11 +22,12 @@ await dispatch(orchestrator, { principals, workers, heartbeatMs: 10_000, signal 
 
 ## Guarantees
 
-- **One writer per path.** Scopes are exact files or directories. They are compared without case, because some file systems treat `A` and `a` as one file.
+- **One writer per path.** Scopes are exact files or directories, and a path one writer uses as a file cannot be a directory for another. They are compared without case, because some file systems treat `A` and `a` as one file.
 - **Fenced leases.** Every lease has a higher epoch than the last. A worker whose lease ended cannot renew, submit or overwrite. Its draft is kept in quarantine.
-- **The patch is computed here.** It is read from the worktree with a private Git index. The worker's report and the worktree's own Git state are not used. Ignored files are included. Links, submodules and anything outside the scope end the task.
-- **Approvals bind one submission.** A new diff, a new base, a commit in the task's scope, a revocation or an expiry each invalidate an approval. Identical work submitted again needs a new decision.
-- **Compare and swap.** The branch moves only from the commit that was verified. If someone else moved it, the patch goes back to the queue.
+- **The patch is computed here.** It is read byte for byte through a Git directory only the coordinator uses, so no setting, filter, hook or replaced object from a worktree or the clone takes effect. The worker's report and the worktree's own Git state are not used. Ignored files are included. Links, submodules, nested repositories and anything outside the scope end the task.
+- **Approvals bind one submission.** A new submission, a commit in the task's scope, a revocation or an expiry each invalidate an approval. A commit elsewhere does not. The patch then lands on a base the reviewer did not see, which is why verification runs on the combined tree. Identical work submitted again needs a new decision.
+- **Verified and recorded.** At least one required check must pass on the combined tree. Every verification leaves a receipt.
+- **Compare and swap.** The branch moves only from the commit that was verified. If someone else moved it, the promotion stays usable. Between recording an integration and settling it, cancelling and revoking are refused with `integrating`.
 - **Recoverable.** State is one SQLite file. `open` finishes or drops an interrupted integration, expires old leases and quarantines orphaned worktrees.
 
 Staleness and a stopped session are not charged as failed attempts. Everything else that ends a lease early is.
@@ -42,6 +43,8 @@ Staleness and a stopped session are not charged as failed attempts. Everything e
 
 - A worktree is not a sandbox. A worker can write elsewhere on the machine unless its runner prevents that, which is #17.
 - Principals are names in configuration. The caller must establish who produced a decision before passing it in.
-- One coordinator process at a time. After a crash, its leases block their paths until they expire.
+- One coordinator per directory, enforced by a lock that ends with the process. After a crash, its leases block their paths until they expire.
+- Files are checked out as stored. A repository that relies on `eol=crlf` or Git LFS sees the stored form.
+- Setting the clock back can make an unused decision look newer than identical work submitted again.
 - A cancelled worker that ignores its signal keeps running. Its output is discarded, not stopped.
 - `allowedTools`, `maxTokens` and `maxCostMicros` are passed to the worker, not enforced here. The gateway and budget packages enforce the latter two.

@@ -1,9 +1,21 @@
 import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Sha256, structuredDigest, sha256 } from "@generatedart/contracts";
 import { OrchestratorError } from "./errors.ts";
+import { isGitMetadata } from "./scope.ts";
 
 const MAX_DIFF_BYTES = 32 * 1024 * 1024;
 
@@ -21,25 +33,60 @@ interface RunOptions {
   readonly input?: Buffer;
 }
 
+/** Overrides every .gitattributes, so files are checked out and read back byte for byte. */
+const RAW = "* -text -ident -filter -working-tree-encoding\n";
+
+/** Creates a Git directory whose only settings are the ones written here. */
+function layOut(gitDir: string, head: string): void {
+  for (const dir of ["objects/info", "refs", "info"]) {
+    mkdirSync(join(gitDir, dir), { recursive: true, mode: 0o700 });
+  }
+  writeFileSync(join(gitDir, "HEAD"), `${head}\n`);
+  writeFileSync(join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n");
+  writeFileSync(join(gitDir, "info/attributes"), RAW);
+}
+
 /**
- * Local worktrees of one repository. Runs Git without hooks, prompts, credentials, or the
- * user's configuration, and never contacts a remote.
+ * Working copies of one local clone. Each is its own small repository that borrows the
+ * clone's objects, so a worker shares no configuration, refs or hooks with anyone.
+ *
+ * All content is read and written through a private Git directory, which has no remote, filter,
+ * monitor or replacement ref. The clone itself is only asked for one branch and to move it.
+ * Git runs without hooks, prompts, credentials or the user's settings.
  */
 export class Workspace {
-  readonly #gitDir: string;
+  readonly #clone: string;
+  readonly #own: string;
   readonly #root: string;
 
-  constructor(gitDir: string, root: string) {
-    this.#gitDir = realpathSync(gitDir);
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    this.#root = realpathSync(root);
+  /** `gitDir` is the clone's main Git directory, not that of a linked worktree. */
+  constructor(gitDir: string, dir: string) {
+    this.#clone = realpathSync(gitDir);
+    if (!existsSync(join(this.#clone, "objects"))) {
+      throw new OrchestratorError("git_failed", "not a main Git directory");
+    }
+    mkdirSync(join(dir, "worktrees"), { recursive: true, mode: 0o700 });
+    this.#root = realpathSync(join(dir, "worktrees"));
+    this.#own = join(realpathSync(dir), "coordinator.git");
+    // Holds no state, so every start gets a fresh one.
+    rmSync(this.#own, { recursive: true, force: true });
+    layOut(this.#own, "ref: refs/heads/none");
+    for (const name of readdirSync(this.#root)) {
+      if (name.endsWith(".new")) rmSync(join(this.#root, name), { recursive: true, force: true });
+    }
   }
 
   #git(args: readonly string[], options: RunOptions = {}): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const child = execFile(
         "git",
-        ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args],
+        [
+          ...["core.hooksPath=/dev/null", "core.protectHFS=true"].flatMap((setting) => [
+            "-c",
+            setting,
+          ]),
+          ...args,
+        ],
         {
           cwd: options.cwd ?? this.#root,
           encoding: "buffer",
@@ -52,6 +99,8 @@ export class Workspace {
             GIT_CONFIG_NOSYSTEM: "1",
             GIT_CONFIG_GLOBAL: "/dev/null",
             GIT_TERMINAL_PROMPT: "0",
+            GIT_ALLOW_PROTOCOL: "none",
+            GIT_NO_LAZY_FETCH: "1",
             GIT_AUTHOR_NAME: "orchestrator",
             GIT_AUTHOR_EMAIL: "orchestrator@localhost",
             GIT_COMMITTER_NAME: "orchestrator",
@@ -62,7 +111,13 @@ export class Workspace {
         (error, stdout) => {
           // Git's own message can quote file content, so only the command is named.
           if (error === null) resolve(stdout);
-          else reject(new OrchestratorError("git_failed", args[0] ?? "git"));
+          else
+            reject(
+              new OrchestratorError(
+                "git_failed",
+                args.find((arg) => !arg.startsWith("-")) ?? "git",
+              ),
+            );
         },
       );
       child.stdin?.on("error", () => undefined);
@@ -70,16 +125,27 @@ export class Workspace {
     });
   }
 
+  /** Runs in the private Git directory, on the clone's objects. */
   #repo(args: readonly string[], options: RunOptions = {}): Promise<Buffer> {
-    return this.#git([`--git-dir=${this.#gitDir}`, ...args], options);
+    const shallow = join(this.#clone, "shallow");
+    return this.#git([`--git-dir=${this.#own}`, ...args], {
+      ...options,
+      env: {
+        GIT_OBJECT_DIRECTORY: join(this.#clone, "objects"),
+        ...(existsSync(shallow) ? { GIT_SHALLOW_FILE: shallow } : {}),
+        ...options.env,
+      },
+    });
   }
 
   async #line(output: Promise<Buffer>): Promise<string> {
     return (await output).toString("utf8").trim();
   }
 
-  resolve(ref: string): Promise<string> {
-    return this.#line(this.#repo(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]));
+  /** The commit a branch of the clone points to. */
+  resolve(branch: string): Promise<string> {
+    const ref = `refs/heads/${branch}`;
+    return this.#line(this.#git([`--git-dir=${this.#clone}`, "rev-parse", "--verify", ref]));
   }
 
   path(name: string): string {
@@ -91,26 +157,64 @@ export class Workspace {
     return readdirSync(this.#root).filter((name) => /^[a-z0-9_-]+$/.test(name));
   }
 
+  /** Built aside and then renamed, so a listed worktree is always complete. */
   async create(name: string, revision: string): Promise<string> {
     const path = this.path(name);
-    await this.#repo(["worktree", "add", "--detach", "--quiet", path, revision]);
-    return path;
+    const draft = `${path}.new`;
+    const gitDir = join(draft, ".git");
+    rmSync(draft, { recursive: true, force: true });
+    try {
+      layOut(gitDir, revision);
+      const objects = join(this.#clone, "objects");
+      writeFileSync(join(gitDir, "objects/info/alternates"), `${objects}\n`);
+      const shallow = join(this.#clone, "shallow");
+      if (existsSync(shallow)) copyFileSync(shallow, join(gitDir, "shallow"));
+      const options = { cwd: draft, env: { GIT_INDEX_FILE: join(gitDir, "index") } };
+      await this.#repo([`--work-tree=${draft}`, "read-tree", revision], options);
+      await this.#repo([`--work-tree=${draft}`, "checkout-index", "--all", "-u"], options);
+      if (existsSync(path)) throw new OrchestratorError("git_failed", "the worktree exists");
+      renameSync(draft, path);
+      return path;
+    } catch (error) {
+      rmSync(draft, { recursive: true, force: true });
+      throw error;
+    }
   }
 
   /** Idempotent. */
-  async remove(name: string): Promise<void> {
+  remove(name: string): void {
     rmSync(this.path(name), { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    await this.#repo(["worktree", "prune"]);
+  }
+
+  /** Refuses what Git would skip without a word: nested repositories, sockets and the like. */
+  #refuseSkipped(root: string, below = ""): void {
+    for (const entry of readdirSync(join(root, below), { withFileTypes: true })) {
+      const path = below === "" ? entry.name : `${below}/${entry.name}`;
+      if (path === ".git") continue;
+      if (isGitMetadata(entry.name)) {
+        throw new OrchestratorError("unsafe_change", `${path} is Git metadata`);
+      }
+      if (entry.isDirectory()) this.#refuseSkipped(root, path);
+      else if (!entry.isFile() && !entry.isSymbolicLink()) {
+        throw new OrchestratorError("unsafe_change", `${path} is not a regular file`);
+      }
+    }
   }
 
   /**
    * Everything that differs from the base, including untracked files. It uses its own index
    * and ignores the worktree's Git state, which the worker could have changed. Files hidden
-   * by .gitignore are included, so nothing is dropped silently.
+   * by .gitignore are included, and anything Git cannot record is refused.
    */
   async collect(name: string, baseRevision: string): Promise<Change> {
     if (!lstatSync(this.path(name), { throwIfNoEntry: false })?.isDirectory()) {
       throw new OrchestratorError("unsafe_change", "the worktree was replaced");
+    }
+    try {
+      this.#refuseSkipped(this.path(name));
+    } catch (error) {
+      if (error instanceof OrchestratorError) throw error;
+      throw new OrchestratorError("unsafe_change", "a directory cannot be read");
     }
     const scratch = mkdtempSync(join(tmpdir(), "ga-index-"));
     const env = { GIT_INDEX_FILE: join(scratch, "index") };
@@ -118,6 +222,14 @@ export class Workspace {
       this.#repo([`--work-tree=${this.path(name)}`, ...args], { env, cwd: this.path(name) });
     try {
       await git("read-tree", baseRevision);
+      for (const entry of (await git("ls-files", "--stage", "-z")).toString("utf8").split("\0")) {
+        const path = entry.slice(entry.indexOf("\t") + 1);
+        const full = join(this.path(name), path);
+        const isDirectory = lstatSync(full, { throwIfNoEntry: false })?.isDirectory() === true;
+        if (entry.startsWith("160000 ") && isDirectory && readdirSync(full).length > 0) {
+          throw new OrchestratorError("unsafe_change", `${path} is a submodule with files in it`);
+        }
+      }
       await git("add", "--all", "--force", "--", ".");
       const compare = ["diff-index", "--cached", "--no-renames", "--no-ext-diff"];
       const raw = (await git(...compare, "--raw", "-z", "--full-index", baseRevision))
@@ -187,14 +299,15 @@ export class Workspace {
 
   /** Moves a branch only if it still points where the caller last saw it. */
   async advance(branch: string, to: string, from: string): Promise<void> {
-    await this.#repo(["update-ref", `refs/heads/${branch}`, to, from]);
+    const ref = `refs/heads/${branch}`;
+    await this.#git([`--git-dir=${this.#clone}`, "update-ref", ref, to, from]);
   }
 
-  /** Whether `commit` is `head` or one of its ancestors. */
+  /** Whether `commit` is `head` or one of its ancestors. An unknown commit is not. */
   async contains(head: string, commit: string): Promise<boolean> {
-    const missing = await this.#line(
-      this.#repo(["rev-list", "--max-count=1", commit, `^${head}`]).catch(() => Buffer.from("x")),
-    );
-    return missing === "";
+    const input = Buffer.from(`${commit}\n`);
+    const found = await this.#line(this.#repo(["cat-file", "--batch-check"], { input }));
+    if (!/ commit \d+$/.test(found)) return false;
+    return (await this.#line(this.#repo(["rev-list", "-n1", commit, `^${head}`]))) === "";
   }
 }

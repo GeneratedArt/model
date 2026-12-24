@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -25,6 +25,12 @@ const goldenTask = golden.find((r) => r.schema === "Task")!;
 const goldenDecision = golden.find((r) => r.schema === "Decision")!;
 
 export const PASS: WorkResult = { outcome: "pass", reasonCode: null, checks: [] };
+/** What a verifier returns when its one required check passed. */
+export const verified = () =>
+  Promise.resolve({
+    outcome: "pass" as const,
+    checks: [{ id: "tests", required: true, outcome: "pass" as const }],
+  });
 export const LEASE_MS = 10_000;
 export const START = Date.parse("2026-06-01T00:00:00.000Z");
 
@@ -83,7 +89,7 @@ export class Bench {
     return this.git("show", `refs/heads/main:${path}`);
   }
 
-  open(overrides: { writable?: boolean } = {}): Promise<Orchestrator> {
+  open(overrides: { writable?: boolean; gitDir?: string } = {}): Promise<Orchestrator> {
     return Orchestrator.open({
       dir: join(this.root, "state"),
       gitDir: join(this.repo, ".git"),
@@ -136,6 +142,21 @@ export class Bench {
       decidedBy: { id: "owner-1", role: "owner" },
       ...overrides,
     });
+  }
+
+  /** Runs `work` while every Git call goes through a script, where `git` is the real one. */
+  async withGit<T>(script: string, work: () => Promise<T>): Promise<T> {
+    const before = process.env["PATH"];
+    const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const bin = join(this.root, "bin");
+    write(bin, { git: `#!/bin/bash\ngit() { ${real} "$@"; }\n${script}\n` });
+    chmodSync(join(bin, "git"), 0o755);
+    process.env["PATH"] = `${bin}:${before}`;
+    try {
+      return await work();
+    } finally {
+      process.env["PATH"] = before;
+    }
   }
 
   close(): void {

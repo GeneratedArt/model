@@ -42,6 +42,13 @@ export async function dispatch(
 
   const start = async (): Promise<boolean> => {
     if (options.signal?.aborted === true || failures.length > 0) return false;
+    try {
+      // A lease left by a crash blocks its paths until someone notices that it ran out.
+      await orchestrator.expire();
+    } catch (error) {
+      failures.push(error);
+      return false;
+    }
     for (const task of orchestrator.ready()) {
       const worker = Object.hasOwn(options.workers, task.profile)
         ? options.workers[task.profile]
@@ -61,7 +68,7 @@ export async function dispatch(
         // Another coordinator call may have taken the task or its paths first.
         if (
           error instanceof OrchestratorError &&
-          (error.code === "scope_conflict" || error.code === "not_ready")
+          ["scope_conflict", "not_ready", "lease_not_live"].includes(error.code)
         ) {
           continue;
         }
@@ -102,6 +109,9 @@ function every(ms: number, callback: () => void): () => void {
   };
 }
 
+/** Not a value a worker can return. */
+const STOPPED = Symbol("stopped");
+
 async function runJob(
   orchestrator: Orchestrator,
   task: Task,
@@ -123,11 +133,11 @@ async function runJob(
       abort();
     }
   });
-  const ended = new Promise<null>((resolve) => {
+  const ended = new Promise<typeof STOPPED>((resolve) => {
     controller.signal.addEventListener("abort", () => {
-      resolve(null);
+      resolve(STOPPED);
     });
-    if (controller.signal.aborted) resolve(null);
+    if (controller.signal.aborted) resolve(STOPPED);
   });
   const { attempt, epoch: leaseEpoch, worktree, baseRevision } = lease;
   try {
@@ -140,7 +150,7 @@ async function runJob(
     ]);
     // An ended lease rejects both calls, which is how a late result is discarded.
     const receipt =
-      result === null
+      result === STOPPED
         ? await orchestrator.release(lease)
         : (await orchestrator.submit(lease, result)).receipt;
     return receipt.outcome;
