@@ -135,6 +135,19 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/render-jobs:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+    devDependencies:
+      '@generatedart/artwork-sandbox':
+        specifier: workspace:*
+        version: link:../artwork-sandbox
+
   packages/repo-graph:
     dependencies:
       '@generatedart/contracts':
