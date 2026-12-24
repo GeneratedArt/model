@@ -110,9 +110,11 @@ function checkArtifact(input: EditionEvidence, out: Findings): string[] {
   const { artifact, terms, loadChecks } = input;
   const now = parseInstant(input.asOf, "asOf");
   // Someone has to have looked, and not the artist whose work it is.
-  const isNamed = ({ reviewer }: LoadCheck): boolean =>
-    reviewer.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, "") !== "" &&
-    !same(reviewer.trim(), terms.artist);
+  const artist = terms.artist.toLowerCase().replace(/^0x/, "");
+  const isNamed = ({ reviewer }: LoadCheck): boolean => {
+    const visible = reviewer.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, "");
+    return visible !== "" && !visible.toLowerCase().includes(artist);
+  };
   if (!loadChecks.every(isNamed)) throw new TermsError("loadCheck.reviewer");
   const checks = loadChecks.filter(
     (c) =>
@@ -140,12 +142,14 @@ function checkArtifact(input: EditionEvidence, out: Findings): string[] {
   }
   const clean = checks.filter((c) => c.outcome === "nothing_missing");
   const unread = codes.includes("scan_incomplete");
-  // A report that calls the layout unknown without a reason is not taken for a clean one.
+  // A layout that is not called sound, without a reason given, is not taken for a sound one.
+  const { status } = artifact.layout;
   const unexplained =
-    artifact.layout.status === "unknown" &&
     artifact.layout.findings.length === 0 &&
-    artifact.subject.tokens.length > 0 &&
-    !artifact.integrity.findings.includes("bytes_not_retrieved");
+    (status === "broken" ||
+      (status === "unknown" &&
+        artifact.subject.tokens.length > 0 &&
+        !artifact.integrity.findings.includes("bytes_not_retrieved")));
   if (unexplained || (unread && clean.length === 0)) {
     out.add("missing", "artwork_unread", blocks, "artifact", "loadChecks");
   }

@@ -340,6 +340,15 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "artwork_unread",
   ],
   [
+    "a layout called broken without a reason",
+    {
+      artifact: { ...artifact(), layout: { status: "broken", findings: [] } },
+      loadChecks: [loadCheck()],
+    },
+    "DMRp",
+    "artwork_unread",
+  ],
+  [
     "a load check with an outcome that is not known",
     { artifact: unread, loadChecks: [loadCheck({ outcome: "fine" as "nothing_missing" })] },
     "DMRp",
@@ -569,6 +578,9 @@ test("a load check names a reviewer and settles nothing but the scan", () => {
     "\u3164",
     "\u2800",
     ` ${artist.toUpperCase()}`,
+    artist.slice(2),
+    `eip155:8453:${artist}`,
+    `${artist.slice(0, 9)}\u200b${artist.slice(9)}`,
   ];
   for (const reviewer of nobody) {
     const input = complete({ loadChecks: [loadCheck({ reviewer })] });
