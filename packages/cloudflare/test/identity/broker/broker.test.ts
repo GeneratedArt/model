@@ -201,6 +201,23 @@ describe("credentials", () => {
     assert.equal((await read(world)).sent, true);
   });
 
+  it("does not let a late answer revive a token that a newer check found disabled", async () => {
+    const world = await ready();
+    const { respond } = new Recorder();
+    let late: () => void = () => undefined;
+    world.http.respond = async (request, signal) => {
+      await new Promise<void>((resolve) => (late = resolve));
+      return respond(request, signal);
+    };
+    const first = verify(world, "alpha-read");
+    while (world.sent < 1) await new Promise((resolve) => setImmediate(resolve));
+    world.http.respond = () => Promise.resolve(verified({ status: "disabled" }));
+    assert.equal((await verify(world, "alpha-read")).state, "refused");
+    late();
+    assert.deepEqual(await first, { state: "unknown", reasons: ["newer_check_started"] });
+    assert.deepEqual(await read(world), { sent: false, reason: "credential_not_verified" });
+  });
+
   it("stops using a token as soon as a later check fails", async () => {
     const world = await ready();
     world.http.respond = () => Promise.resolve(verified({ status: "disabled" }));
@@ -344,6 +361,8 @@ describe("what gets signed", () => {
       { headers: { Cookie: "a=b" } },
       { headers: { "X-Auth-Key": "other" } },
       { headers: { host: "example.test" } },
+      { headers: { accept: "application/json", Accept: "text/html" } },
+      { url: `${url}?a=1` },
     ] as Partial<HttpRequest>[]) {
       await assert.rejects(lease.sign({ ...good, ...change }), /policy_denied/, inspect(change));
     }
@@ -424,7 +443,22 @@ describe("tokens stay in the broker", () => {
       const forms = [
         ...[secret, encodeURIComponent(secret), `${secret.slice(0, 20)} ${secret.slice(20)}`],
         ...(["base64", "hex"] as const).map((as) => Buffer.from(secret).toString(as)),
+        Buffer.from(secret).toString("hex").toUpperCase(),
+        ...["Bearer ", "a", "ab", "abc"].map((before) =>
+          Buffer.from(`${before}${secret} and more`).toString("base64"),
+        ),
+        ...[1, 2].map((times) => {
+          let text = secret;
+          for (let i = 0; i < times; i += 1) {
+            text = text.replace(/[^]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+          }
+          return text;
+        }),
       ];
+      const [start, end] = [secret.slice(0, 20), secret.slice(20)];
+      for (const split of [[start, end], { a: start, b: end }, { [start]: 1, [end]: 2 }]) {
+        await assert.rejects(lease.scrub(split), /credential/);
+      }
       for (const form of forms) {
         await assert.rejects(lease.scrub({ note: `seen ${form}` }), /credential/);
       }

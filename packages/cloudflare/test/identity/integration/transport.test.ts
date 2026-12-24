@@ -8,6 +8,7 @@ import {
 } from "@generatedart/cloudflare";
 import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
+import { readProblem } from "../../../src/identity/broker/read.ts";
 import { createIdentity, requestDigest } from "@generatedart/cloudflare/identity/policy";
 import {
   account,
@@ -45,7 +46,7 @@ class Connected extends World {
     this.identity = createIdentity({
       ...{ path: ":memory:", http, clock: this.clock },
       keys: [keys.issuer.trusted, keys.operator.trusted, keys.owner.trusted],
-      manifest: (name) => MANIFEST.list().find((e) => e.descriptor.id === name)?.descriptor,
+      manifest: (name) => MANIFEST.list().find((e) => e.descriptor.id === name),
       vault: { read: (name, generation) => this.vaultRead(`${name}/${generation}`) },
       planIsCurrent: () => Promise.resolve(true),
     });
@@ -91,10 +92,11 @@ const wish = (): Wish => ({
   descriptor: MANIFEST.get("workers.settings.update").descriptor,
   target: ref(),
 });
+type Sent = Pick<HttpRequest, "headers" | "body">;
 /** Approves the bytes that the transport will really send. */
-function approve(world: Connected, sent: HttpRequest["body"]): ApprovalUse {
+function approve(world: Connected, sent: Sent): ApprovalUse {
   const operationId = "workers.settings.update";
-  const requestDigests = [requestDigest({ operationId, query: "", body: sent })];
+  const requestDigests = [requestDigest({ operationId, query: "", ...sent })];
   return world.approve(wish(), {}, { requestDigests });
 }
 const call = (approval: ApprovalUse, over: Partial<MutationCall> = {}): MutationCall => ({
@@ -103,22 +105,22 @@ const call = (approval: ApprovalUse, over: Partial<MutationCall> = {}): Mutation
   ...over,
 });
 /** What the transport builds for this change, learned from a run whose signature is refused. */
-async function bytes(): Promise<HttpRequest["body"]> {
+async function bytes(): Promise<Sent> {
   const world = await connected();
   const { broker } = world.identity;
   const acquire = broker.acquire.bind(broker);
-  let built: HttpRequest["body"] = null;
+  let built: Sent = { headers: {}, body: null };
   broker.acquire = async (context, descriptor) => {
     const lease = await acquire(context, descriptor);
     return {
       ...lease,
       sign: (request) => {
-        built = request.body;
+        built = request;
         return lease.sign(request);
       },
     };
   };
-  const got = await world.change(call(approve(world, null)));
+  const got = await world.change(call(approve(world, built)));
   assert.equal(got.status, "denied");
   assert.equal(world.sent, 0);
   return built;
@@ -187,16 +189,100 @@ describe("with the real transport", () => {
     assert.equal((await world.identity.policy.consume(context, approval)).allowed, true);
     const other = await world.change(call(approval, { body: { settings: { mode: "slow" } } }));
     assert.deepEqual([other.status, world.sent], ["denied", 0], "another body");
-    // The provider clearly refuses. The step was not carried out, so it may be tried again.
+    // The provider clearly refuses. Trying again is another request, so it needs another approval.
     world.http.respond = () => Promise.resolve(answer({ success: false, errors: [] }, 429));
     assert.equal((await world.change(call(approval))).status, "unavailable");
     world.clock.advance(1500);
     world.http.respond = () => Promise.resolve(answer({ success: true, errors: [], result: {} }));
-    assert.equal((await world.change(call(approval))).status, "ok");
+    assert.equal((await world.change(call(approval))).data, null);
+    assert.equal(world.sent, 1);
+    const second = approve(world, sent);
+    assert.equal((await world.identity.policy.consume(context, second)).allowed, true);
+    assert.equal((await world.change(call(second))).status, "ok");
     assert.equal(world.sent, 2);
-    assert.equal((await world.change(call(approval))).status, "denied", "done is done");
+    for (const used of [approval, second]) {
+      assert.equal((await world.change(call(used))).data, null, "done is done");
+    }
     assert.equal(world.sent, 2);
     assert.deepEqual(world.identity.log.verify("alpha").problems, []);
+  });
+
+  it("signs a read only with the content that was reviewed", async () => {
+    const world = await connected();
+    const { broker, grants } = world.identity;
+    grants.loadGrant(
+      keys.issuer.seal("project-grant", {
+        ...grant({ allowedOperationIds: ["d1.schema.inspect", "dns.records.list"] }),
+        ...{ revision: 2, resourceAliases: ["real-db"] },
+      }),
+    );
+    const database = { kind: "d1_database", alias: "real-db", scopeAlias: "shared" } as const;
+    grants.loadMap(
+      keys.issuer.seal("resource-map", {
+        ...{ ...maps.alpha, revision: 2 },
+        resources: [
+          {
+            ...{ ...database, environment: "development", name: null, objectPrefixes: null },
+            path: [{ name: "database_id", id: id("real db") }],
+          },
+        ],
+      }),
+    );
+    broker.revoke("alpha-read");
+    await world.credential("alpha-both", "read", { permissions: ["D1 Read", "DNS Read"] });
+    world.http.requests.length = 0;
+    let built: HttpRequest | undefined;
+    world.http.respond = (request) => {
+      built = request;
+      return Promise.resolve(answer({ success: true, errors: [], result: [] }));
+    };
+    const attempt = async (operationId: string, changes: Partial<HttpRequest>[]) => {
+      const { descriptor } = MANIFEST.get(operationId);
+      const lease = await broker.acquire(world.context(), descriptor);
+      const { headers, ...rest } = built as HttpRequest;
+      const { authorization: _secret, ...own } = headers;
+      const good = { ...rest, headers: own };
+      assert.ok(await lease.sign(good));
+      for (const change of changes) {
+        await assert.rejects(lease.sign({ ...good, ...change }), /policy_denied: \w+_differs/);
+      }
+    };
+    assert.equal((await world.read("d1.schema.inspect", ref(database))).error, null);
+    const json = { "content-type": "application/json" };
+    await attempt("d1.schema.inspect", [
+      { body: null },
+      { body: JSON.stringify({ sql: "SELECT email FROM users; DROP TABLE users" }) },
+      { body: Buffer.from(String((built as HttpRequest).body)) },
+      { headers: {} },
+      { headers: { "content-type": "text/plain" } },
+      { url: `${(built as HttpRequest).url}?raw=1` },
+    ]);
+    const zone = ref({ kind: "zone", alias: "main-zone", scopeAlias: "main-zone" });
+    assert.equal((await world.read("dns.records.list", zone)).error, null);
+    const [address = ""] = (built as HttpRequest).url.split("?");
+    await attempt("dns.records.list", [
+      ...["account.id=x", "type=A&type=TXT", "type=NONE", "typ%65=A", "page=1&page=2"].map(
+        (query) => ({ url: `${address}?${query}` }),
+      ),
+      { headers: json },
+    ]);
+  });
+
+  it("compares the fields of a read that a caller may fill in", () => {
+    const entry = MANIFEST.get("telemetry.events.query");
+    const headers = { "content-type": "application/json" };
+    const problem = (body: string) => readProblem(entry, "", { headers, body });
+    assert.equal(problem('{"queryId":"q","limit":5}'), null);
+    for (const body of [
+      '{"other":1}',
+      '{"limit":1,"limit":2}',
+      "[]",
+      "null",
+      "{",
+      '{ "limit":1}',
+    ]) {
+      assert.equal(problem(body), "body_differs", body);
+    }
   });
 
   it("can hold a credential for every permission that an operation names", async () => {

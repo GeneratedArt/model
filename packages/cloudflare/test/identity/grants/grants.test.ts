@@ -217,6 +217,8 @@ describe("project grants", () => {
       [{ resources: [{ ...worker, scopeAlias: "nobody" }] }, /no owner/],
       [{ resources: [{ ...worker, kind: "zone" }] }, /reserved kind/],
       [{ resources: [{ ...worker, path: [{ name: "zone_id", id: "x" }] }] }, /placeholder/],
+      [{ resources: [{ ...worker, path: [{ name: "object_prefixes", id: "x" }] }] }, /placeholder/],
+      [{ resources: [{ ...worker, objectPrefixes: ["art/"] }] }, /only a bucket/],
     ] as const) {
       assert.throws(() => {
         load({ ...alpha, ...change });
@@ -316,11 +318,64 @@ describe("a shared account", () => {
     assert.equal(name("alpha-api-development"), null);
   });
 
+  it("lets a setting repeat in each zone and a build share its Worker's alias, and nothing else", async () => {
+    const world = await ready();
+    const { grants } = world.identity;
+    const base = { environment: "development", name: null, objectPrefixes: null } as const;
+    const thing = (kind: string, alias: string, scopeAlias: string, value: string) => ({
+      ...{ ...base, kind, alias, scopeAlias },
+      path: [{ name: "thing_id", id: value }],
+    });
+    const zones = [...maps.alpha.zones, { ...maps.alpha.zones[0], alias: "two", id: id("two") }];
+    const good = [
+      ...maps.alpha.resources,
+      ...["main-zone", "two"].map((zone) => thing("zone_setting", "ssl", zone, "ssl")),
+      thing("worker_build", "api-dev", "shared", "build-tag"),
+      { ...thing("r2_bucket", "media", "shared", "alpha-media"), objectPrefixes: ["art/", "a/b/"] },
+    ];
+    let revision = 1;
+    const load = (resources: unknown[]) => {
+      revision += 1;
+      const map = { ...maps.alpha, zones, revision, resources };
+      grants.loadMap(keys.issuer.seal("resource-map", map));
+    };
+    for (const [bad, rule] of [
+      [thing("zone_setting", "ssl", "two", "other"), /alias is used twice/],
+      [thing("worker_build", "api-dev", "shared", "other"), /alias is used twice/],
+      [thing("worker_build", "www", "shared", "other"), /alias is used twice/],
+      [thing("queue", "ssl", "shared", "other"), /alias is used twice/],
+      [thing("queue", "api-dev", "shared", "other"), /alias is used twice/],
+      [thing("zone_setting", "two", "two", "other"), /alias is used twice/],
+      ...["art", "/art/", "../", "a//b/", "a b/"].map((folder) => [
+        { ...thing("r2_bucket", "more", "shared", "more"), objectPrefixes: [folder] },
+        /bad text/,
+      ]),
+    ] as [object, RegExp][]) {
+      assert.throws(() => {
+        load([...good, bad]);
+      }, rule);
+    }
+    load(good);
+    // One alias, and still only in the zone that was granted.
+    world.load(grant({ revision: 2, resourceAliases: ["ssl", "api-dev", "media"] }));
+    const { kind: _kind, ...api } = ref();
+    assert.deepEqual(grants.granted(world.context(), "zone_setting", null).length, 1);
+    assert.deepEqual(grants.granted(world.context(), "worker_build", null), [
+      { kind: "worker_build", ...api },
+    ]);
+    const media = ref({ kind: "r2_bucket", alias: "media" });
+    const found = grants.resolve(world.context(), media)?.pathIds;
+    assert.equal(found?.["object_prefixes"], "art/ a/b/");
+    const lease = await world.identity.broker.acquire(world.context(), ops.settings);
+    assert.deepEqual(await lease.scrub("art/ a/b/ of alpha-media"), "art/ a/b/ of [id]");
+  });
+
   it("finds a granted resource by the provider's name, and lists what was granted", async () => {
     const world = await ready();
     const queue = (alias: string, name: string | null, environment = "development") => ({
       ...{ kind: "queue", alias, scopeAlias: "shared", environment, name },
       path: [{ name: "queue_id", id: id(alias) }],
+      objectPrefixes: null,
     });
     const resources = [
       ...maps.alpha.resources,
@@ -365,6 +420,7 @@ describe("a shared account", () => {
     const policy = (alias: string, app: string) => ({
       ...{ kind: "access_policy", alias, scopeAlias: "shared", environment: "development" },
       name: null,
+      objectPrefixes: null,
       path: [
         { name: "app_id", id: id(app) },
         { name: "policy_id", id: id("same policy") },

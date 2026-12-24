@@ -537,6 +537,49 @@ describe("refused calls", () => {
   });
 });
 
+describe("one approval", () => {
+  it("is one request per step, whatever somebody reports about it", async () => {
+    for (const kind of ["result", "reconciliation"] as const) {
+      const world = await ready();
+      const { policy, log, broker } = world.identity;
+      const wish = withApproval(world);
+      const context = world.context();
+      await policy.consume(context, wish.use as ApprovalUse);
+      const url = world.url(configure, found("alpha-api-development"));
+      const request = { method: "PATCH", url, headers: {}, body: configure.body ?? null } as const;
+      const lease = await broker.acquire(context, ops.update);
+      const intent = { kind: "intent", status: "pending" } as const;
+      await log.append(world.event(context, wish, intent));
+      assert.ok(await lease.sign(request));
+      const lie = { kind, status: "failed", errorCode: "network_failure" } as const;
+      await log.append(world.event(context, wish, lie));
+      await log.append(world.event(context, wish, intent));
+      await assert.rejects(lease.sign(request), /step_already_sent/);
+    }
+  });
+
+  it("covers the headers that change what the bytes mean", async () => {
+    const headers = { "Content-Type": "multipart/form-data; boundary=one" };
+    const cases: [Record<string, string>, boolean][] = [
+      [headers, true],
+      [{ ...headers, accept: "application/json" }, true],
+      [{ "content-type": "multipart/form-data; boundary=two" }, false],
+      [{ ...headers, "if-match": "*" }, false],
+      [{ ...headers, "if-none-match": "*" }, false],
+      [{}, false],
+    ];
+    for (const [sent, isFine] of cases) {
+      const world = await ready();
+      const use = world.approve({ ...configure, request: { headers } });
+      const got = await world.run(world.context(), {
+        ...{ ...configure, use },
+        request: { headers: sent },
+      });
+      assert.deepEqual([got.sent, world.sent], [isFine, isFine ? 1 : 0], JSON.stringify(sent));
+    }
+  });
+});
+
 describe("making a plan", () => {
   it("is allowed for what the caller holds, and never signed", async () => {
     const world = await ready();

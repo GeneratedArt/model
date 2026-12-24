@@ -7,10 +7,12 @@ import {
   type CredentialLease,
   type HttpPort,
   type HttpRequest,
+  isMutation,
   type OperationDescriptor,
   requireContext,
   type Risk,
 } from "../../core/contracts/index.ts";
+import type { ManifestEntry } from "../../core/operations/index.ts";
 import { fits, type GrantRegistry, placeholders } from "../grants/registry.ts";
 import {
   alias,
@@ -27,6 +29,7 @@ import {
 import type { IdentityStore, Row } from "../grants/store.ts";
 import { requestDigest } from "../policy/approvals.ts";
 import type { Policy } from "../policy/policy.ts";
+import { readProblem } from "./read.ts";
 import { type Json, redact } from "./redact.ts";
 
 /** Where tokens live. The broker reads one for a single signature and keeps no copy. */
@@ -94,6 +97,7 @@ export interface BrokerParts {
   readonly store: IdentityStore;
   readonly grants: GrantRegistry;
   readonly policy: Policy;
+  readonly manifest: (operationId: string) => ManifestEntry | undefined;
   readonly vault: Vault;
   readonly http: HttpPort;
   readonly clock: Clock;
@@ -110,8 +114,9 @@ const denied = (rule: string) => new ConnectorError("policy_denied", rule);
 
 /**
  * The only part that ever holds a token, and only while it signs. What it signs is one request
- * whose address, target and approval it checked itself, so a caller that skipped every other
- * check still gets nothing it can send.
+ * whose address, target, content and approval it checked itself, so a caller that skipped every
+ * other check still gets nothing it can send. The header it returns holds the token, so what
+ * receives it, the transport, has to be trusted.
  */
 export class Broker implements CredentialBroker {
   readonly #p: BrokerParts;
@@ -195,6 +200,10 @@ export class Broker implements CredentialBroker {
     if (signal.aborted) return refuse("unknown", "verification_no_answer");
 
     const url = `${API_ROOT}${known.record.tokenType === "user" ? "/user" : `/accounts/${account}`}/tokens/verify`;
+    const check = store.get(
+      "UPDATE generations SET checks = checks + 1 WHERE alias = ? AND generation = ? RETURNING checks",
+      ...[credentialAlias, generation],
+    )?.["checks"];
     let seen: ReturnType<typeof readVerification>;
     try {
       const work = this.#ask(url, secret, signal);
@@ -213,6 +222,10 @@ export class Broker implements CredentialBroker {
       const now = this.#generation(credentialAlias, generation);
       if (this.#credential(credentialAlias)?.revoked !== false || now?.["state"] === "retired") {
         return refuse("refused", "credential_revoked");
+      }
+      // A newer check may have found that the token has ended since. Bad news always counts.
+      if (bad.length === 0 && now?.["checks"] !== check) {
+        return refuse("unknown", "newer_check_started");
       }
       store.run(
         `UPDATE generations SET state = CASE WHEN state = 'active' THEN 'active' ELSE ? END,
@@ -320,7 +333,9 @@ export class Broker implements CredentialBroker {
           if (secret === null) throw unavailable("vault_fault");
           const held = this.#p.grants.holdings(context);
           if ("reason" in held) throw denied(held.reason);
-          const ids = held.items.flatMap((item) => Object.values(item.pathIds));
+          const ids = held.items.flatMap(({ pathIds }) =>
+            Object.entries(pathIds).flatMap(([name, id]) => (name === "object_prefixes" ? [] : id)),
+          );
           return redact(value, { secrets: [secret], ids: [...new Set(ids)] });
         },
       });
@@ -371,10 +386,13 @@ export class Broker implements CredentialBroker {
     if ("reason" in held) throw denied(held.reason);
     if (descriptor.transport !== "rest") throw denied("transport_not_supported");
     if (request.method !== descriptor.method) throw denied("method_differs");
-    if (Object.keys(request.headers).some((name) => !HEADERS.includes(name.toLowerCase()))) {
+    const headers = Object.keys(request.headers).map((name) => name.toLowerCase());
+    if (
+      headers.some((name) => !HEADERS.includes(name)) ||
+      new Set(headers).size !== headers.length
+    ) {
       throw denied("header_not_allowed");
     }
-    if (request.method === "GET" && request.body !== null) throw denied("body_not_expected");
     const [address = "", query = "", ...rest] = request.url.split("?");
     const names = readPath(descriptor.path ?? "", address);
     if (names === null || rest.length > 0 || !/^[\x21-\x7e]*$/.test(query) || query.includes("#")) {
@@ -386,7 +404,13 @@ export class Broker implements CredentialBroker {
       .map((item) => item.ref);
     if (targets.length === 0) throw denied("not_granted");
     const { id: operationId } = descriptor;
-    const digest = requestDigest({ operationId, query, body: request.body });
+    if (!isMutation(descriptor.risk)) {
+      const entry = this.#p.manifest(operationId);
+      const problem =
+        entry === undefined ? "unknown_operation" : readProblem(entry, query, request);
+      if (problem !== null) throw denied(problem);
+    }
+    const digest = requestDigest({ operationId, query, ...request });
     return { context, descriptor, targets, requestDigest: digest };
   }
 

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
+import type { Readable } from "node:stream";
 import { describe, it } from "node:test";
 import type { ActivityEvent } from "../../../src/core/contracts/index.ts";
 import type { ReceiptFilter } from "../../../src/identity/audit/index.ts";
@@ -26,6 +29,13 @@ const filled = async (n = 5, path?: string) => {
   return { world, log: world.identity.log, ids };
 };
 const intent = { kind: "intent", status: "pending", finishedAt: null } as const;
+/** Stores an intent and signs its request, without sending anything. */
+const begin = async (world: World, wish: Wish, context = world.context()) => {
+  const { log } = world.identity;
+  const { eventId } = await log.append(world.event(context, wish, intent));
+  assert.ok(log.sign(eventId));
+  return eventId;
+};
 const reading = { kind: "reconciliation", status: "ok" } as const;
 
 describe("activity receipts", () => {
@@ -47,7 +57,7 @@ describe("activity receipts", () => {
     );
     assert.equal(got.provenance.evidenceClass, "synthetic", "not all of it was observed");
     const report = log.verify("alpha");
-    assert.deepEqual([report.problems, report.byEvidence], [[], { synthetic: 3, observed: 1 }]);
+    assert.deepEqual([report.problems, report.byEvidence], [[], { synthetic: 4, observed: 1 }]);
   });
 
   it("has no field for text, and names the place without the value", async () => {
@@ -142,6 +152,82 @@ describe("activity receipts", () => {
     });
   });
 
+  it("finds any edit to a change, also after an unrelated withdrawal", async () => {
+    const edits = [
+      ...["outcome = 'failed'", "outcome = NULL", "signedAt = NULL"],
+      ...["approvalRef = 'apr_other'", "target = 'other'", "operationId = 'other.op'"],
+      ...["requestId = 'request-9'", "principalId = 'ops-a'"],
+    ];
+    await withFile(async (path) => {
+      const { world, log, ids } = await filled(1, path);
+      const context = world.context({ requestId: "request-2" });
+      await world.run(context, { ...configure, use: world.approve(configure) });
+      log.withdraw("alpha", ids[0] ?? "", "old");
+      assert.deepEqual(log.verify("alpha").problems, []);
+      const db = new DatabaseSync(path);
+      const row = db.prepare("SELECT * FROM changes").get() as Record<string, string>;
+      const all = Object.keys(row);
+      const restore = db.prepare(`UPDATE changes SET ${all.map((c) => `${c} = ?`).join()}`);
+      for (const edit of edits) {
+        db.exec(`UPDATE changes SET ${edit}`);
+        assert.deepEqual(log.verify("alpha").problems, ["changes_differ"], edit);
+        restore.run(...Object.values(row));
+        assert.deepEqual(log.verify("alpha").problems, [], "put back");
+      }
+      db.close();
+      world.identity.close();
+    });
+  });
+
+  it("finds a second value under one name, which would hide a receipt from the list", async () => {
+    await withFile(async (path) => {
+      const { world, log } = await filled(2, path);
+      const db = new DatabaseSync(path);
+      const start = `'{"environment":"production",'`;
+      db.exec(`UPDATE events SET body = ${start} || substr(body, 2) WHERE seq = 1`);
+      db.close();
+      assert.deepEqual(log.verify("alpha").problems, ["changed_receipt_at_1"]);
+      world.identity.close();
+    });
+  });
+
+  it("raises no alarm while another process writes", async () => {
+    await withFile(async (path) => {
+      const world = await ready({ path });
+      const code = `
+        const { DatabaseSync } = require("node:sqlite");
+        const db = new DatabaseSync(process.argv[1]);
+        db.exec("PRAGMA busy_timeout = 5000");
+        const last = db.prepare("SELECT * FROM events ORDER BY seq DESC LIMIT 1").get();
+        const back = db.prepare("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)");
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        // Before and after the result was written. Both are sound, and a mix of them is not.
+        for (;;) {
+          db.exec("BEGIN IMMEDIATE; UPDATE changes SET outcome = NULL");
+          db.exec("DELETE FROM events WHERE seq = " + last.seq + "; COMMIT");
+          Atomics.wait(pause, 0, 0, 1);
+          db.exec("BEGIN IMMEDIATE; UPDATE changes SET outcome = 'ok'");
+          back.run(...Object.values(last));
+          db.exec("COMMIT");
+          Atomics.wait(pause, 0, 0, 1);
+          process.stdout.write(".");
+        }`;
+      await world.run(world.context(), { ...configure, use: world.approve(configure) });
+      const other = spawn(process.execPath, ["-e", code, path], { stdio: ["ignore", "pipe", 2] });
+      const ended = once(other, "exit");
+      await once(other.stdout as Readable, "data");
+      const problems = new Set<string>();
+      for (let i = 0; i < 300; i += 1) {
+        for (const one of world.identity.log.verify("alpha").problems) problems.add(one);
+      }
+      assert.equal(other.exitCode, null, "it was writing all the time");
+      other.kill();
+      await ended;
+      assert.deepEqual([...problems], []);
+      world.identity.close();
+    });
+  });
+
   it("keeps the chain when content is withdrawn, and says so", async () => {
     const { world, log, ids } = await filled(3);
     const [first = "", second = ""] = ids;
@@ -170,15 +256,14 @@ describe("activity receipts", () => {
     const wish: Wish = { ...configure, use: world.approve(configure) };
     const event = (over: Partial<ActivityEvent>) =>
       log.append(world.event(world.context(), wish, over));
-    const started = await event(intent);
+    const started = await begin(world, wish);
     const unsure = await event({ status: "unknown", errorCode: "mutation_uncertain" });
-    for (const one of [started, unsure]) {
-      assert.throws(() => {
-        log.withdraw("alpha", one.eventId, "old");
-      }, /no known result/);
-    }
     const settled = await event({ kind: "reconciliation" });
-    for (const one of [settled, started, unsure]) log.withdraw("alpha", one.eventId, "old");
+    for (const one of [started, unsure.eventId, settled.eventId]) {
+      assert.throws(() => {
+        log.withdraw("alpha", one, "old");
+      }, /belongs to a change/);
+    }
     assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
   });
 });
@@ -198,7 +283,11 @@ describe("changes in the log", () => {
     await assert.rejects(event({ ...intent, target: null }), /names its plan/);
     // Refused before anything was tried: there is nothing to settle.
     await event({ status: "denied", errorCode: "policy_denied" });
-    await event(intent);
+    const { eventId } = await event(intent);
+    for (const kind of ["result", "reconciliation"] as const) {
+      await assert.rejects(event({ kind, attempt: 0 }), /no request was signed/);
+    }
+    assert.deepEqual([log.sign(eventId), log.sign(eventId)], [true, false]);
     await assert.rejects(event(intent), /was not written/, "the same intent twice");
     const other = world.event(world.context({ requestId: "request-2" }), wish);
     await assert.rejects(log.append(other), /no change fits/, "another request");
@@ -207,7 +296,7 @@ describe("changes in the log", () => {
     await event();
     await assert.rejects(event(), /no change fits/);
     const report = log.verify("alpha");
-    assert.deepEqual([report.problems, report.receipts], [[], 4], "nothing refused was kept");
+    assert.deepEqual([report.problems, report.receipts], [[], 5], "nothing refused was kept");
   });
 
   it("lets a reading confirm or correct the answer to the last step", async () => {
@@ -235,7 +324,7 @@ describe("changes in the log", () => {
     // Somebody else now changes the same target, and nobody knows how that ended.
     const second = world.approve(configure);
     const context = world.context({ requestId: "request-2" });
-    await log.append(world.event(context, { ...configure, use: second }, intent));
+    await begin(world, { ...configure, use: second }, context);
     await log.append(world.event(world.ops(), { ...configure, use: first }, reading));
     assert.equal(log.open("alpha").length, 1);
     await log.append(world.event(world.ops(), { ...configure, use: second }, reading));
@@ -257,13 +346,20 @@ describe("changes in the log", () => {
     const use = world.approve(configure);
     const event = (over: Partial<ActivityEvent>) =>
       log.append(world.event(world.context(), { ...configure, use }, over));
-    await event(intent);
+    await begin(world, { ...configure, use });
     for (const kind of ["result", "reconciliation"] as const) {
       await event({ kind, status: "partial" });
       assert.deepEqual([log.open("alpha").length, log.done(use.approvalRef)], [1, 0]);
     }
     await event(reading);
     assert.deepEqual([log.open("alpha").length, log.done(use.approvalRef)], [0, 1]);
+    // A later reading that leaves a doubt takes the answer back.
+    for (const status of ["partial", "unknown"] as const) {
+      await event({ ...reading, status });
+      assert.deepEqual([log.open("alpha").length, log.done(use.approvalRef)], [1, 0]);
+      assert.deepEqual(log.verify("alpha").problems, []);
+      await event(reading);
+    }
     assert.deepEqual(log.verify("alpha").problems, []);
   });
 

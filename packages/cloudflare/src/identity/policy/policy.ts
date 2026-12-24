@@ -209,6 +209,8 @@ export class Policy implements Authorizer, ApprovalGate {
         reason = "not_the_next_step";
         continue;
       }
+      // One approval is one request per step. Whatever became of it, a second one needs another.
+      if (this.#p.log.signed(ref) !== this.#p.log.done(ref)) return "step_already_sent";
       const target = refKey(step.target);
       const intent = this.#p.log
         .open(context.projectKey)

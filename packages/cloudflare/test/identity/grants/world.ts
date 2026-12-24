@@ -17,6 +17,7 @@ import {
   type ResourceRef,
 } from "../../../src/core/contracts/index.ts";
 import { VirtualClock } from "../../../src/core/fixtures/index.ts";
+import type { ManifestEntry } from "../../../src/core/operations/index.ts";
 import {
   type Envelope,
   type ProjectGrant,
@@ -70,11 +71,13 @@ const worker = (
   ...{ kind: "worker", alias, scopeAlias, environment },
   name: null,
   path: [{ name: "script_name", id: script }],
+  objectPrefixes: null,
 });
 const record = (alias: string, name: string): ResourceMap["resources"][number] => ({
   ...{ kind: "dns_record", alias, scopeAlias: "main-zone", environment: "development" },
   name: null,
   path: [{ name: "dns_record_id", id: id(name) }],
+  objectPrefixes: null,
 });
 const shared = {
   schema: "resource-map/1",
@@ -97,7 +100,7 @@ export const maps = {
       {
         // It does not exist yet, so it has no ID.
         ...{ kind: "d1_database", alias: "new-db", scopeAlias: "shared" },
-        ...{ environment: "development", name: null, path: [] },
+        ...{ environment: "development", name: null, path: [], objectPrefixes: null },
       },
     ],
   },
@@ -178,7 +181,16 @@ export const ops = {
     ...{ permissionCandidates: [], entitlement: null, sourceRevision: null, disabledReason: null },
   }),
 } as const;
-const OPERATIONS = new Map<string, OperationDescriptor>(Object.values(ops).map((o) => [o.id, o]));
+const OPERATIONS = new Map<string, ManifestEntry>(
+  Object.values(ops).map((descriptor) => [
+    descriptor.id,
+    {
+      descriptor,
+      query: { type: "object", additionalProperties: false, required: [], properties: {} },
+      ...{ paging: null, itemsAt: "", body: null, document: null },
+    },
+  ]),
+);
 
 export const TOOLS = ["workers_list", "workers_configure", "workers_delete"];
 export function grant(over: Partial<ProjectGrant> = {}): ProjectGrant {
@@ -349,6 +361,7 @@ export class World {
         requestDigest({
           operationId: w.descriptor.id,
           query: w.query ?? "",
+          headers: w.request?.headers ?? {},
           body: w.body ?? null,
         }),
       ),

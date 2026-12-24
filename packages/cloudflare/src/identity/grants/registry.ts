@@ -180,7 +180,7 @@ export class GrantRegistry implements AliasDirectory {
       });
     }
     const granted = new Set(grant.resourceAliases);
-    for (const { path, name, ...ref } of resources) {
+    for (const { path, name, objectPrefixes, ...ref } of resources) {
       // What a zone owns also needs the zone itself to be granted.
       const within = scopes.get(ref.scopeAlias);
       if (within === undefined || ref.environment !== environment || !granted.has(ref.alias)) {
@@ -188,7 +188,12 @@ export class GrantRegistry implements AliasDirectory {
       }
       items.push({
         ref,
-        pathIds: { ...within, ...Object.fromEntries(path.map((p) => [p.name, p.id])) },
+        pathIds: {
+          ...within,
+          ...Object.fromEntries(path.map((p) => [p.name, p.id])),
+          // For the adapter that lists objects. No address has a place for it.
+          ...(objectPrefixes === null ? {} : { object_prefixes: objectPrefixes.join(" ") }),
+        },
         own: path.map((p) => p.name),
         id: path.at(-1)?.id ?? null,
         name,

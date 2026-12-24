@@ -50,6 +50,8 @@ const mapShape = object({
        * the resource's own ID. Empty means that it does not exist yet and may be created.
        */
       path: list(object({ name: text(/^[a-z][a-z_]{0,39}$/), id: providerId }), 4),
+      /** Folders of a bucket whose objects may be looked at. Null for everything else. */
+      objectPrefixes: nullable(list(text(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/){1,10}$/), 50)),
     }),
     5000,
   ),
@@ -60,15 +62,29 @@ function unique(values: readonly string[], rule: string, path: string): void {
   if (new Set(values).size !== values.length) throw new ShapeError(rule, path);
 }
 
+/**
+ * An alias stands for one thing, with two exceptions, because the provider's own names repeat: a
+ * setting such as `ssl` exists in every zone, and the builds of a Worker go by its alias.
+ */
+function checkAliases({ accounts, zones, resources }: ResourceMap, path: string): void {
+  const place = (r: ResourceMap["resources"][number]) =>
+    [r.scopeAlias, r.environment, r.alias].join(" ");
+  const workers = new Set(resources.filter((r) => r.kind === "worker").map(place));
+  const settings = resources.filter((r) => r.kind === "zone_setting");
+  const builds = resources.filter((r) => r.kind === "worker_build" && workers.has(place(r)));
+  const others = resources.filter((r) => !settings.includes(r) && !builds.includes(r));
+  const rule = "alias is used twice";
+  unique(settings.map(place), rule, path);
+  unique(builds.map(place), rule, path);
+  const names = [...accounts, ...zones, ...others].map((x) => x.alias);
+  unique([...names, ...new Set(settings.map((r) => r.alias))], rule, path);
+}
+
 /** Which provider IDs a project's aliases stand for. Private: it never reaches a model. */
 export const resourceMap: Parser<ResourceMap> = (value, path = "") => {
   const map = mapShape(value, path);
   const { accounts, zones, resources } = map;
-  unique(
-    [...accounts, ...zones, ...resources].map((x) => x.alias),
-    "alias is used twice",
-    path,
-  );
+  checkAliases(map, path);
   unique(
     [...accounts, ...zones].map((x) => x.id),
     "ID is used twice",
@@ -85,8 +101,15 @@ export const resourceMap: Parser<ResourceMap> = (value, path = "") => {
     if (!known.has(r.scopeAlias) && !zoneAliases.has(r.scopeAlias)) {
       throw new ShapeError("resource has no owner", at);
     }
+    if (r.objectPrefixes !== null && r.kind !== "r2_bucket") {
+      throw new ShapeError("only a bucket has folders", `${at}/objectPrefixes`);
+    }
     const names = r.path.map((p) => p.name);
-    unique(["account_id", "zone_id", ...names], "placeholder is used twice", `${at}/path`);
+    unique(
+      ["account_id", "zone_id", "object_prefixes", ...names],
+      "placeholder is used twice",
+      `${at}/path`,
+    );
   }
   unique(
     resources.flatMap((r) =>

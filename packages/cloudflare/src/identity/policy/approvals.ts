@@ -67,11 +67,19 @@ export interface StepRequest {
   readonly operationId: string;
   /** Everything after the question mark, as sent. Empty when there is none. */
   readonly query: string;
+  /** As sent. Those that change what the body means or when it is applied are part of the digest. */
+  readonly headers: Readonly<Record<string, string>>;
   readonly body: string | Uint8Array | null;
 }
-export const requestDigest = ({ operationId, query, body }: StepRequest): Sha256 =>
-  structuredDigest("cloudflare-request/v1", {
+/** The same bytes are another script under another boundary. */
+const MEANINGFUL = ["content-type", "if-match", "if-none-match"];
+export const requestDigest = ({ operationId, query, headers, body }: StepRequest): Sha256 =>
+  structuredDigest("cloudflare-request/v2", {
     ...{ operationId, query },
+    headers: Object.entries(headers)
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .filter(([name]) => MEANINGFUL.includes(name))
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
     body: body === null ? null : sha256(body),
   });
 

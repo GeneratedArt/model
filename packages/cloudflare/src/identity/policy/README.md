@@ -12,7 +12,7 @@ await policy.consume(context, use); // ApprovalGate, for the plan executor (#83)
 policy.explain(request); // every reason against, for an operator
 ```
 
-`manifest` returns the reviewed descriptor of an operation. A descriptor that differs from it in any field is refused, so an operation cannot claim a lower risk. Tools and operations are granted separately, and both are needed. The planner's own `PLAN_OPERATION` is not in the provider's manifest, so the host has to add it to `manifest`. Without it nobody can make a plan.
+`manifest` returns the reviewed entry of an operation (#73). A descriptor that differs from it in any field is refused, so an operation cannot claim a lower risk. Tools and operations are granted separately, and both are needed. The planner's own `PLAN_OPERATION` is not in the provider's manifest, so the host has to add it to `manifest`. Without it nobody can make a plan.
 
 | Risk                  | Roles                       | Approval                                 |
 | --------------------- | --------------------------- | ---------------------------------------- |
@@ -27,16 +27,16 @@ policy.explain(request); // every reason against, for an operator
 A person signs a `change-approval/1` elsewhere. It holds the `ApprovalBinding`: plan digest, project, requester, environment, risk, ordered steps with targets, policy revision, grant revision and expiry. It also holds one **request digest** per step:
 
 ```ts
-requestDigest({ operationId, query, body }); // query without "?", body as sent
+requestDigest({ operationId, query, headers, body }); // query without "?", the rest as sent
 ```
 
-`ApprovalBinding` names operations and targets but not their arguments. Without these digests, someone could get a harmless body approved and send another one. The planner (#83) must supply them to the person who approves.
+Of the headers, `content-type`, `if-match` and `if-none-match` count: the same bytes are another script under another multipart boundary. `ApprovalBinding` names operations and targets but not their arguments. Without these digests, someone could get a harmless body approved and send another one. The planner (#83) must supply them to the person who approves.
 
 A step whose body holds a value that exists only after an earlier step, such as a new version ID, has no digest yet and cannot be approved. That is open between this lane and #83.
 
 - The caller presents an opaque reference, and nobody approves their own request.
-- An approval is used up once, in any process and after any restart. Another process may finish an interrupted plan, with a new request ID but as the same principal. Each step is still signed once. The planner must confirm that the plan is still current, and no answer means no.
-- Steps run in order, each once. A step that clearly failed may be tried again. After an uncertain result nothing else touches that target until a reading settles it.
+- An approval is used up once, in any process and after any restart. Another process may finish an interrupted plan, with a new request ID but as the same principal. The planner must confirm that the plan is still current, and no answer means no.
+- Steps run in order. Each step gets one signature under one approval, however it ended, so trying again needs a new approval. After an uncertain result nothing else touches that target until a reading settles it.
 - An approval ends with its expiry, after an hour, or with any change to the grant or the policy.
 
 ## Limits
