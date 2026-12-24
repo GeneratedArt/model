@@ -530,7 +530,7 @@ void test("an incomplete page still leads to the items that did not fit", async 
     },
   });
   const first = await more.read("queues.list", accountRef);
-  assert.equal(first.status, "partial");
+  assert.deepEqual(first.provenance.coverage.missing, ["provider errors"]);
   assert.notEqual(first.nextCursor, null);
 });
 
