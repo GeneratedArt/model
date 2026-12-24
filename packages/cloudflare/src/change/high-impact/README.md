@@ -65,7 +65,7 @@ A model may see the plan. The vault references are the operator's input and neve
 
 ## Limits
 
-- The provider does not show writes to KV and R2, so a write after the retirement goes unseen there. A D1 write shows only if it changes the size or the number of tables.
+- The provider does not show writes to KV and R2, so a write after the retirement goes unseen there. A D1 write shows only if it changes the size of the file.
 - Requests to a `workers.dev` address, other accounts, and tokens that reach a resource directly are not seen.
 - A rotation has no journal. After `unknown`, plan again: storing the same value twice does no harm. Two processes are not kept apart, except by the approval.
 - The provider's permission names come from its pinned schema and were not tried.

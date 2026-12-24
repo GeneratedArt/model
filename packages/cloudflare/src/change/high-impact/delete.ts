@@ -157,8 +157,9 @@ const PRODUCTS: readonly Product[] = [
     async seen(reader, target) {
       const database = row(await reader.read("d1.databases.get", target));
       return {
-        ...{ createdAt: text(database["created_at"]), size: count(database["file_size"]) },
-        tables: count(database["num_tables"]),
+        createdAt: text(database["created_at"]),
+        // Its count of tables is no longer accurate, as the provider says itself.
+        size: count(database["file_size"]),
       };
     },
     limits: [

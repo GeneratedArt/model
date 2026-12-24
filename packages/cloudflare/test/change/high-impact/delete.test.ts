@@ -78,7 +78,7 @@ function world() {
     [`GET ${A}/workers/domains`]: () => state.domains,
     [`GET ${A}/d1/database`]: () => state.databases,
     [`GET ${A}/d1/database/*`]: () => ({
-      ...{ created_at: "2025-01-01T00:00:00Z", file_size: state.size, num_tables: 2 },
+      ...{ created_at: "2025-01-01T00:00:00Z", file_size: state.size },
     }),
     [`DELETE ${A}/d1/database/*`]: () => {
       state.databases = [];
