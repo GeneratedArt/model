@@ -23,9 +23,9 @@ It takes two phases, days apart:
 | Retirement | 7 days old, for this resource, and the state still has the recorded digest                                                               |
 | Backup     | Taken after the retirement and at most 7 days ago, restored and found the same, kept for 30 more days                                    |
 | Contents   | Worker: code, configuration and each secret. D1 and KV: data. R2: data and configuration. Queue: configuration, and data if it holds any |
-| Use        | No binding, Pages project, route, domain, timer, queue or public access leads to it                                                      |
+| Use        | No binding, Pages project, route, domain, timer, queue, public access or custom domain leads to it                                       |
 
-A Worker, zone or project that the grant does not cover may use the resource, so it counts as a user. The executor looks at all of this once more right before it deletes. The step is `irreversible` and has no recovery. A lost answer is settled by looking, and the request is never sent twice.
+A Worker, zone or project that the grant does not cover may use the resource, so it counts as a user. An answer of the provider that lacks a list, a name or a time is refused, and never read as "not used". The executor checks all of this again, records included, before it uses the approval and right before it deletes. The step is `irreversible` and has no recovery. A lost answer is settled by looking, and the request is never sent twice.
 
 Records come from an `EvidenceStore` that the owner keeps. This module checks what they say, not whether it is true.
 
@@ -45,7 +45,7 @@ Nothing here empties a bucket. The provider refuses to delete one that holds an 
 
 `SecretRotator` plans, runs and undoes one rotation. No type has a place for a value: the channel, which only the trusted broker implements, takes it from the vault. The [planner](../planner/README.md) and the [transport](../../core/transport/README.md) still refuse every operation of data class `secret`.
 
-- Only a registered secret can be rotated. The vault must hold the new value and the one in use now, both usable for 7 more days.
+- Only a registered secret can be rotated. The vault must hold the new value and the one in use now, both usable for 7 more days. It must also say that the old one is in use (`isInUse`), or `undo` could bring back something else. The provider cannot confirm that.
 - The approval is for one plan and is used once.
 - `rotated` needs a stored value, a record and a healthy Worker. `unknown` means that either value may be in use. `unhealthy` means that `undo` is due, which is another plan with another approval.
 
@@ -53,7 +53,7 @@ A model may see the plan. The vault references are the operator's input and neve
 
 ## Migrations
 
-`simulateMigration` judges a [dry run](../storage/README.md). `isEligible` needs an approved repository change with exactly these files, whose author did not approve it, a recent test restore, and a rehearsal on a restored copy whose questions about the rows all passed. `isApplied` is always `false`: no operation of the connector applies a migration.
+`simulateMigration` judges a [dry run](../storage/README.md). `isEligible` needs an approved repository change with exactly these files, whose author did not approve it, and a dry run, a test restore and a rehearsal on a restored copy that are each at most 7 days old and whose questions about the rows all passed. `isApplied` is always `false`: no operation of the connector applies a migration.
 
 ## Tools
 
@@ -67,7 +67,7 @@ A model may see the plan. The vault references are the operator's input and neve
 
 - The provider does not show writes to KV and R2, so a write after the retirement goes unseen there. A D1 write shows only if it changes the size of the file.
 - Requests to a `workers.dev` address, other accounts, and tokens that reach a resource directly are not seen.
-- A rotation has no journal. After `unknown`, plan again: storing the same value twice does no harm. Two processes are not kept apart, except by the approval.
+- A rotation has no journal. After `unknown`, run a new plan with the same two references: storing the same value twice does no harm. `undo` works once the vault says which value is in use. Two processes are not kept apart, except by the approval.
 - The provider's permission names come from its pinned schema and were not tried.
 
 ```bash

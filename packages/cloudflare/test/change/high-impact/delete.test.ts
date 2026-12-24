@@ -54,9 +54,13 @@ function world() {
     namespaces: [{ id: KV_ID, title: "ga-cache" }],
     buckets: [{ name: "ga-media", creation_date: "2025-01-01T00:00:00Z" }],
     isPublic: false,
+    customDomains: [] as object[],
     objects: 0,
     queues: [
-      { queue_id: QUEUE_ID, queue_name: "ga-jobs", modified_on: "2025-12-01T00:00:00Z" },
+      {
+        ...{ queue_id: QUEUE_ID, queue_name: "ga-jobs", modified_on: "2025-12-01T00:00:00Z" },
+        ...{ consumers: [], producers: [], consumers_total_count: 0, producers_total_count: 0 },
+      },
     ] as {
       queue_id: string;
       [key: string]: unknown;
@@ -91,6 +95,7 @@ function world() {
     },
     [`GET ${A}/r2/buckets`]: () => ({ buckets: state.buckets }),
     [`GET ${A}/r2/buckets/*/domains/managed`]: () => ({ enabled: state.isPublic }),
+    [`GET ${A}/r2/buckets/*/domains/custom`]: () => ({ domains: state.customDomains }),
     [`DELETE ${A}/r2/buckets/*`]: () => {
       if (state.objects > 0) throw new Refusal(409);
       state.buckets = [];
@@ -277,30 +282,55 @@ void test("whatever may still use it stops the deletion", async () => {
     [
       "a queue it reads",
       ...(["worker.delete", worker] as const),
-      (s) => (s.queues = [{ queue_id: id, consumers: [{ script_name: "old-api" }] }]),
+      (s) =>
+        (s.queues = [
+          { queue_id: id, producers: [], consumers: [{ type: "worker", script_name: "old-api" }] },
+        ]),
     ],
     [
       "a queue it writes",
       ...(["worker.delete", worker] as const),
-      (s) => (s.queues = [{ queue_id: id, producers: [{ script: "old-api" }] }]),
+      (s) =>
+        (s.queues = [
+          { queue_id: id, consumers: [], producers: [{ type: "worker", script: "old-api" }] },
+        ]),
     ],
     ["public access", "r2.delete", bucket, (s) => (s.isPublic = true)],
     [
+      "a custom domain",
+      ...(["r2.delete", bucket] as const),
+      (s) =>
+        (s.customDomains = [
+          { domain: "old.example.com", enabled: false },
+          { domain: "media.example.com", enabled: true },
+        ]),
+    ],
+    [
       "bucket events",
       ...(["r2.delete", bucket] as const),
-      (s) => (s.queues = [{ queue_id: id, producers: [{ bucket_name: "ga-media" }] }]),
+      (s) =>
+        (s.queues = [
+          {
+            ...{ queue_id: id, consumers: [] },
+            producers: [{ type: "r2_bucket", bucket_name: "ga-media" }],
+          },
+        ]),
     ],
     [
       "a consumer",
       ...(["queue.delete", queue] as const),
-      (s) => (s.queues = s.queues.map((q) => ({ ...q, consumers: [{ type: "http_pull" }] }))),
+      (s) =>
+        (s.queues = s.queues.map((q) => ({
+          ...{ ...q, consumers: [{ type: "http_pull" }], consumers_total_count: 1 },
+        }))),
     ],
     [
       "a dead letter queue",
       ...(["queue.delete", queue] as const),
       (s) =>
         s.queues.push({
-          ...{ queue_id: id, queue_name: "x", consumers: [{ dead_letter_queue: "ga-jobs" }] },
+          ...{ queue_id: id, queue_name: "x", producers: [] },
+          consumers: [{ type: "worker", script_name: "site", dead_letter_queue: "ga-jobs" }],
         }),
     ],
   ];
@@ -314,6 +344,122 @@ void test("whatever may still use it stops the deletion", async () => {
       name,
     );
     assert.deepEqual(env.cloud.changes, [], name);
+  }
+});
+
+void test("what the provider leaves out is not read as unused or unchanged", async () => {
+  type State = ReturnType<typeof world>["state"];
+  const without = (key: string) => (s: State) => {
+    s.queues = s.queues.map((q) => ({ ...q, [key]: undefined }));
+  };
+  const with_ = (fields: object) => (s: State) => {
+    s.queues = s.queues.map((q) => ({ ...q, ...fields }));
+  };
+  const cases: readonly [string, string, ResourceRef, (state: State) => void][] = [
+    [
+      "only the counts of a queue",
+      ...(["queue.delete", queue] as const),
+      with_({
+        ...{ consumers: undefined, producers: undefined },
+        ...{ consumers_total_count: 2, producers_total_count: 1 },
+      }),
+    ],
+    ["a cut list", "queue.delete", queue, with_({ consumers_total_count: 3 })],
+    [
+      "neither list nor count",
+      "queue.delete",
+      queue,
+      with_({ producers: undefined, producers_total_count: undefined }),
+    ],
+    ["when a queue changed", "queue.delete", queue, without("modified_on")],
+    [
+      "the ID of a queue",
+      "worker.delete",
+      worker,
+      with_({
+        queue_id: "",
+        consumers: [{ type: "worker", script_name: "old-api" }],
+        consumers_total_count: 1,
+      }),
+    ],
+    [
+      "the Worker of a consumer",
+      "worker.delete",
+      worker,
+      with_({ consumers: [{ type: "worker" }], consumers_total_count: 1 }),
+    ],
+    [
+      "the bucket of a producer",
+      "r2.delete",
+      bucket,
+      with_({ producers: [{ type: "r2_bucket" }], producers_total_count: 1 }),
+    ],
+    ["bindings", "d1.delete", database, (s) => (s.bindings = undefined as never)],
+    [
+      "when a Worker changed",
+      ...(["worker.delete", worker] as const),
+      (s) => (s.scripts = [{ id: "old-api" } as never]),
+    ],
+    ["the name of a Worker", "d1.delete", database, (s) => s.scripts.push({} as never)],
+    ["the Worker of a domain", "worker.delete", worker, (s) => (s.domains = [{ hostname: "x" }])],
+    ["the name of a secret", "worker.delete", worker, (s) => s.secrets.push({} as never)],
+    ["custom domains", "r2.delete", bucket, (s) => (s.customDomains = undefined as never)],
+    [
+      "when a bucket was made",
+      ...(["r2.delete", bucket] as const),
+      (s) => (s.buckets = [{ name: "ga-media" } as never]),
+    ],
+  ];
+  for (const [name, kind, target, change] of cases) {
+    const env = world();
+    change(env.state);
+    await assert.rejects(env.prepare(kind, target), code("malformed_response"), name);
+  }
+  // A count of nothing is an answer.
+  const env = world();
+  with_({ consumers: undefined, producers: undefined })(env.state);
+  assert.equal(isUnused(await env.prepare("queue.delete", queue)), true);
+});
+
+void test("records that are withdrawn after the plan stop the deletion", async () => {
+  type World = ReturnType<typeof world>;
+  const cases: readonly [string, (env: World) => void][] = [
+    ["no backup", ({ backups }) => backups.clear()],
+    ["no retirement", ({ retirements }) => retirements.clear()],
+    [
+      "a backup found to differ",
+      ({ backups }) =>
+        backups.set("bak_0001", { ...(backups.get("bak_0001") as Backup), isSame: false }),
+    ],
+    [
+      "a store that fails",
+      ({ backups }) =>
+        (backups.get = () => {
+          throw new Error("canary");
+        }),
+    ],
+  ];
+  for (const [name, withdraw] of cases) {
+    const early = world();
+    await early.prepare("d1.delete", database);
+    const stored = await early.propose("d1.delete", database);
+    withdraw(early);
+    await assert.rejects(early.run(stored), code("conflict", /not eligible/), name);
+    assert.deepEqual(early.cloud.changes, [], name);
+
+    // Between the use of the approval and the request.
+    const late = world();
+    await late.prepare("d1.delete", database);
+    const second = await late.propose("d1.delete", database);
+    const consume = late.approvals.consume.bind(late.approvals);
+    late.approvals.consume = (...args) => {
+      withdraw(late);
+      return consume(...args);
+    };
+    const receipt = await late.run(second);
+    assert.equal(receipt.status, "failed", name);
+    assert.match(receipt.reason ?? "", /not eligible/, name);
+    assert.deepEqual(late.cloud.changes, [], name);
   }
 });
 

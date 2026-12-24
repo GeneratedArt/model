@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type Context, createContext, type Outcome } from "@generatedart/cloudflare";
+import {
+  ConnectorError,
+  type Context,
+  createContext,
+  type Outcome,
+} from "@generatedart/cloudflare";
 import {
   buildGraph,
   defineTool,
@@ -137,6 +142,27 @@ describe("the configured graph", () => {
       assert.equal(e?.state, "unknown");
       assert.ok(codes(p).includes("placeholder_binding"));
     }
+  });
+
+  it("survives a directory that cannot look up a name, and says so", () => {
+    const directory = new TestDirectory(baseRows());
+    const asked = new Set<string>();
+    directory.aliasOfName = (_context, kind) => {
+      asked.add(kind);
+      throw new ConnectorError("operation_disabled", "no names");
+    };
+    const parts = readSource(source(), namesOf(directory, context()));
+    assert.deepEqual([...asked], ["queue"]);
+    assert.ok(parts.nodes.some((n) => n.key === "main/worker/api"));
+    assert.ok(!parts.nodes.some((n) => n.key === "main/queue/render-jobs"));
+    assert.deepEqual(
+      parts.issues.filter((i) => i.subjects.length === 0),
+      [{ code: "name_unresolved", subjects: [], evidence: [] }],
+    );
+    directory.aliasOfName = () => {
+      throw new TypeError("a fault");
+    };
+    assert.throws(() => readSource(source(), namesOf(directory, context())), TypeError);
   });
 
   it("keeps a Worker that is called and has no file here", () => {

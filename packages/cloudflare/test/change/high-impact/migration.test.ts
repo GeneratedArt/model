@@ -19,12 +19,18 @@ const dryRun = (fields: Partial<MigrationReport> = {}): MigrationReport => {
     ...{ schema: "D1MigrationDryRun", version: 1, database, pending: [file] },
     ...{ schemaDigest: sha256("schema"), differences: [], dataStatements: 0, notes: [] },
     ...{ isDestructive: false, restore: "proven", problems: [], alternative: "", isEligible: true },
+    ...{ inspectedAt: "2026-01-08T00:00:00.000Z", restoredAt: "2026-01-07T00:00:00.000Z" },
     ...fields,
   };
   return { ...report, digest: structuredDigest("d1-migration-dry-run/v1", report) };
 };
 const simulate = (
-  options: { report?: MigrationReport; change?: object | null; rehearsal?: object | null } = {},
+  options: {
+    migrationRef?: string;
+    report?: MigrationReport;
+    change?: object | null;
+    rehearsal?: object | null;
+  } = {},
 ) => {
   const report = options.report ?? dryRun();
   const change = {
@@ -37,7 +43,7 @@ const simulate = (
     ...options.rehearsal,
   } as unknown as Rehearsal;
   return simulateMigration(
-    { migrationRef: "mig_0002", report },
+    { migrationRef: options.migrationRef ?? "mig_0002", report },
     {
       evidence: {
         change: () => Promise.resolve(options.change === null ? null : change),
@@ -63,6 +69,19 @@ void test("anything missing, old, failed or changed makes it ineligible", async 
   const cases: readonly [string, Parameters<typeof simulate>[0], RegExp][] = [
     ["a failed dry run", { report: dryRun({ problems: ["statement 1 fails"] }) }, /statement 1/],
     ["no restore test", { report: dryRun({ restore: "unproven" }) }, /test restore/],
+    ["an old dry run", { report: dryRun({ inspectedAt: "2025-01-08T00:00:00.000Z" }) }, /dry run/],
+    [
+      "a dry run from tomorrow",
+      { report: dryRun({ inspectedAt: "2026-01-11T00:00:00.000Z" }) },
+      /dry run/,
+    ],
+    [
+      "an old restore test",
+      { report: dryRun({ restoredAt: "2025-01-08T00:00:00.000Z", isDestructive: true }) },
+      /test restore/,
+    ],
+    ["a restore test without a date", { report: dryRun({ restoredAt: null }) }, /test restore/],
+    ["the same person", { change: { author: "alice", approvedBy: "Alice " } }, /author approved/],
     ["no change", { change: null }, /repository change/],
     ["a branch as commit", { change: { commit: "main" } }, /repository change/],
     ["own approval", { change: { approvedBy: "a" } }, /author approved/],
@@ -90,4 +109,15 @@ void test("anything missing, old, failed or changed makes it ineligible", async 
     assert.match(result.problems.join(), reason, name);
   }
   await assert.rejects(simulate({ report: { ...dryRun(), problems: ["x"] } }), ConnectorError);
+  // What could be a token is not repeated in a report.
+  for (const migrationRef of [
+    ["ghp", "canarycanary"].join("_"),
+    `mig_${"a".repeat(37)}`,
+    "mig 1",
+  ]) {
+    await assert.rejects(
+      simulate({ migrationRef }),
+      (error) => error instanceof ConnectorError && !error.reason.includes("canary"),
+    );
+  }
 });

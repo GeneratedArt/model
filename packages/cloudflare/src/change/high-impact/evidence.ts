@@ -50,7 +50,13 @@ export interface EvidenceRules {
 
 export const DEFAULT_RULES: EvidenceRules = { retiredDays: 7, backupDays: 7, keptDays: 30 };
 
-export const EVIDENCE_REF: Schema = { type: "string", pattern: "^[a-z]{3}_[A-Za-z0-9_-]{4,64}$" };
+/**
+ * The opaque name of a record. Plans and logs repeat it, so what looks like the start of a
+ * common access token is not one.
+ */
+const OPAQUE = /^(?!gh[a-z]_|xox|npm_|glp)[a-z]{3}_[A-Za-z0-9_-]{4,36}$/;
+export const isOpaqueRef = (value: string): boolean => OPAQUE.test(value);
+export const EVIDENCE_REF: Schema = { type: "string", pattern: OPAQUE.source };
 export const INSTANT: Schema = {
   ...{ type: "string", pattern: "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$" },
 };
