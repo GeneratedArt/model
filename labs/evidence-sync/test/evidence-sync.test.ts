@@ -369,6 +369,7 @@ describe("a writer with other records", () => {
     // The backup never saw the old version, so comparing it with the backup shows nothing.
     for (const wrong of [
       [...known, old, decide(old)],
+      [...known, at(2, "approved")],
       [...known, origin],
     ]) {
       assert.throws(
@@ -393,21 +394,23 @@ describe("a writer with other records", () => {
   it("cannot drop or reorder records even if it trusts the last checkpoint", () => {
     const full = [...records, revocation];
     const old = claim("two", { statement: "Old." });
-    const current = claim("two", { statement: "Current.", status: "received" });
+    const status = "received";
+    const current = claim("two", { statement: "Current.", status, createdAt: day(3) });
     const versions = [origin, old, decide(old), current];
-    for (const [before, after] of [
-      [full, records],
-      [versions, [origin, current, old, decide(old)]],
+    for (const [before, after, code] of [
+      [full, records, "checkpoint_conflict"],
+      [versions, [origin, decide(old), old, current], "checkpoint_conflict"],
+      [versions, [origin, current, old, decide(old)], "invalid_source"],
     ] as const) {
       const { remote } = setup();
       const folder = fresh();
       const trusted = sync(source({ records: before }), remote);
       copyToFolder(source({ records: before }), folder, authenticator, { trusted: null }, NOW);
       const changed = source({ records: after });
-      assert.throws(() => sync(changed, remote, trusted), failsWith("checkpoint_conflict"));
+      assert.throws(() => sync(changed, remote, trusted), failsWith(code));
       assert.throws(
         () => copyToFolder(changed, folder, authenticator, { trusted }, NOW),
-        failsWith("checkpoint_conflict"),
+        failsWith(code),
       );
       const target = fresh();
       restore(remoteBackup(remote), target, options({ trusted }));
@@ -431,7 +434,7 @@ describe("a writer with other records", () => {
     const restricted = source({
       records: [
         ...records,
-        claim("kept", { classification: "private", statement: "Now private." }),
+        claim("kept", { classification: "private", statement: "Now private.", createdAt: day(3) }),
       ],
     });
     assert.throws(() => sync(restricted, remote), failsWith("checkpoint_conflict"));
@@ -561,7 +564,7 @@ describe("what may leave the machine", () => {
 
   it("never lets a withheld record change what the rest means", () => {
     const old = claim("edited", { statement: "Superseded." });
-    const edited = claim("edited", { statement: "Current.", ...secret });
+    const edited = claim("edited", { statement: "Current.", createdAt: day(3), ...secret });
     const from = source({
       records: [
         origin,
@@ -678,6 +681,39 @@ describe("restoring", () => {
       () => restore(remoteBackup(remote), fresh(), list(decide(claim("other")))),
       failsWith("not_a_revocation"),
     );
+  });
+
+  it("puts older versions of a revocation in order, so the machine can still back up", () => {
+    const { remote } = setup();
+    const at = (n: number, target: Claim) =>
+      decide(target, "revoke", { id: "dec_same", createdAt: day(n) });
+    const all = [...records, at(5, later)];
+    const trusted = sync(source({ records: all }), remote);
+    const kept = records.find((r): r is Claim => r.schema === "Claim" && r.id === "clm_kept");
+    assert.ok(kept !== undefined);
+    // Newest first, and one older than the version in the backup. It still counts.
+    const decisions = [at(7, later), at(6, later), at(3, kept)];
+    const target = fresh();
+    restore(
+      remoteBackup(remote),
+      target,
+      options({ trusted, revocations: { decisions, withdrawn: new Set() } }),
+    );
+    const restored = readBack(target);
+    assert.deepEqual(
+      restored.filter((r) => r.id === "dec_same").map((r) => r.createdAt),
+      [3, 5, 6, 7].map(day),
+    );
+    assert.deepEqual(active(restored), []);
+    const next = sync(source({ records: restored }), remote, trusted);
+    // Two versions of the same time cannot be put in order, so nothing is restored.
+    const tied = { decisions: [at(5, kept)], withdrawn: new Set<Sha256>() };
+    const other = fresh();
+    assert.throws(
+      () => restore(remoteBackup(remote), other, options({ trusted: next, revocations: tied })),
+      failsWith("invalid_source"),
+    );
+    assert.equal(existsSync(join(other, "records.jsonl")), false);
   });
 
   it("writes nothing inside a Git work tree", () => {

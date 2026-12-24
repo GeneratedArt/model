@@ -1,0 +1,13 @@
+{
+  "name": "@generatedart/github-release",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/ipfs-provenance": "workspace:*"
+  }
+}

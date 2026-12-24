@@ -28,5 +28,10 @@ One issue owns each path. The issue's assignee is the only writer. Paths come fr
 | `packages/artwork-sandbox`                                        | [#23](https://github.com/GeneratedArt/model/issues/23) |
 | `packages/render-jobs`                                            | [#30](https://github.com/GeneratedArt/model/issues/30) |
 | `bench/operations`                                                | [#34](https://github.com/GeneratedArt/model/issues/34) |
+| `packages/github-release`                                         | [#28](https://github.com/GeneratedArt/model/issues/28) |
+| `packages/ipfs-provenance`                                        | [#29](https://github.com/GeneratedArt/model/issues/29) |
+| `bench/contracts`                                                 | [#31](https://github.com/GeneratedArt/model/issues/31) |
+| `bench/indexer`                                                   | [#32](https://github.com/GeneratedArt/model/issues/32) |
+| `bench/marketplace`                                               | [#33](https://github.com/GeneratedArt/model/issues/33) |
 
 Issues not listed here choose a new directory under an existing top-level group, add a row, and request review from the #2 owner. Directories under `packages/`, `apps/`, `adapters/`, `labs/`, `bench/`, `security/`, `governance/`, `evaluation/`, `research/` and `knowledge/` that contain a `package.json` join the workspace automatically.

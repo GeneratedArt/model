@@ -31,7 +31,7 @@ node bench/inference/src/cli.ts synthetic
 - The runtime name, revision and weights digest are what the operator configured. A runtime confirms only the model's name, so results call them `declaredModel`. Check the weights files against the digest before a run.
 - An answer that breaks the tool schema or cannot be parsed counts as a failure of the model. It is not taken for a lost runtime.
 - If the last requests time out, the cell stops as `unresponsive`. A slow model and a hung runtime cannot be told apart from here.
-- `closed: false` in a result means the runtime did not shut down. Stop it by hand before the next cell.
+- `closed: false` in a result means that nobody knows whether the runtime is down: it failed to start or to stop, or took over 30 seconds to stop. Stop it by hand before the next cell.
 - A candidate's other text routes are planned but blocked as `same_workload_as_first_route`, because they would repeat the same probe.
 - Lookup prompts are unique from their first line across requests, cells and runs, so a cached prefix cannot help. The result records the seed.
 - A cell stops as `misconfigured` if a prompt fills less than three quarters of its target, by the runtime's own count. Without a count it completes but cannot qualify.
