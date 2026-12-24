@@ -102,6 +102,35 @@ describe("results", () => {
     assert.equal(events[0]?.refused, true);
   });
 
+  it("does not take an impossible zero for a measurement", async () => {
+    const zero: FakeStep = { type: "usage", inputTokens: 0, outputTokens: 0 };
+    const usageOf = async (...steps: FakeStep[]) =>
+      (
+        await setup({ adapter: scripted([...steps, zero, done]) }).gateway.run(
+          request({ input: proposeInput }),
+        )
+      ).usage;
+    const call: FakeStep = {
+      type: "tool_call",
+      name: "read_file",
+      argumentsJson: '{"path":"a"}',
+    };
+    for (const wrote of [say("x"), call]) {
+      assert.deepEqual(await usageOf(wrote), { inputTokens: null, outputTokens: null });
+    }
+    // An empty answer may well have cost nothing.
+    assert.deepEqual(await usageOf(), { inputTokens: null, outputTokens: 0 });
+  });
+
+  it("reports usage as unknown once an earlier attempt failed", async () => {
+    const usage: FakeStep = { type: "usage", inputTokens: 3, outputTokens: 1 };
+    const adapter = scripted([say("par")], [say("whole"), usage, done]);
+    const { gateway, events } = setup({ adapter });
+    const result = await gateway.run(request({ budget: { maxOutputTokens: 50, maxAttempts: 2 } }));
+    assert.deepEqual(result.usage, { inputTokens: 3, outputTokens: 1 });
+    assert.deepEqual(events[0]?.usage, { inputTokens: null, outputTokens: null });
+  });
+
   it("keeps unreported usage unknown", async () => {
     const { gateway } = setup({ adapter: scripted([say("x"), done]) });
     const { usage } = await gateway.run(request());

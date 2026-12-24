@@ -137,7 +137,7 @@ export interface RoutePolicy {
 }
 
 export interface Usage {
-  /** Null when the runtime did not report it. Never estimated. */
+  /** Null when the runtime did not report it, or reported an impossible zero. Never estimated. */
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
 }
@@ -167,6 +167,7 @@ export interface GatewayResult {
   /** The adapter's `runtime`. */
   readonly runtime: string;
   readonly output: OperationOutput;
+  /** Of the successful attempt. */
   readonly usage: Usage;
   readonly promptTokens: { readonly count: number; readonly method: "exact" | "upper_bound" };
   readonly timing: Timing;
@@ -197,6 +198,7 @@ export interface GatewayEvent {
   readonly adapterId: string | null;
   readonly evidenceClass: "synthetic" | "observed" | null;
   readonly refused: boolean;
+  /** Across all attempts, so unknown once an attempt failed after it was dispatched. */
   readonly usage: Usage;
   readonly timing: Timing | null;
   readonly totalMs: number;

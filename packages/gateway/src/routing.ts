@@ -1,5 +1,5 @@
-import { classificationRank } from "@generatedart/contracts";
-import { isInstant, isLocal, isUsable } from "./descriptor.ts";
+import { classificationRank, isTimestamp } from "@generatedart/contracts";
+import { isLocal, isUsable } from "./descriptor.ts";
 import type { Rejection } from "./errors.ts";
 import type {
   GatewayRequest,
@@ -43,7 +43,7 @@ function ineligible(
   }
   if (model.rights.status !== "verified") return "rights_not_verified";
   const { expiresAt } = model.rights;
-  if (expiresAt !== null && !(isInstant(inputs.today) && inputs.today < expiresAt)) {
+  if (expiresAt !== null && !(isTimestamp(inputs.today) && inputs.today < expiresAt)) {
     return "rights_expired";
   }
   if (!model.rights.permittedPurposes.includes(request.purpose)) return "purpose_not_permitted";

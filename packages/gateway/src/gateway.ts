@@ -72,6 +72,19 @@ function requireUsage({ inputTokens, outputTokens }: Usage): Usage {
   return { inputTokens, outputTokens };
 }
 
+/**
+ * What a runtime reported, without a zero that its own result contradicts. A prompt always has
+ * tokens, and so does any text or tool call. Such a zero means the runtime did not measure.
+ */
+function measured({ output, usage }: Output): Usage {
+  const { inputTokens, outputTokens } = requireUsage(usage);
+  const wrote = output.kind === "text" && (output.text !== "" || output.proposedCalls.length > 0);
+  return {
+    inputTokens: inputTokens === 0 ? null : inputTokens,
+    outputTokens: outputTokens === 0 && wrote ? null : outputTokens,
+  };
+}
+
 function requireSize(bytes: number): void {
   if (bytes > MAX_OUTPUT_BYTES) throw new GatewayError("output_limit", "output_bytes");
 }
@@ -178,7 +191,7 @@ export class Gateway {
     const request = readRequest(input);
     const started = this.#clock.now();
     const attempts: Attempt[] = [];
-    const meter = { busyMs: 0 };
+    const meter = { busyMs: 0, unmeasured: false };
     let last: Candidate | null = null;
     const controller = new AbortController();
     const cancel = () => {
@@ -202,7 +215,7 @@ export class Gateway {
         adapterId: last?.adapter.id ?? null,
         evidenceClass: last === null ? null : last.adapter.synthetic ? "synthetic" : "observed",
         refused: result?.output.kind === "text" && result.output.finish === "refusal",
-        usage: result?.usage ?? UNKNOWN_USAGE,
+        usage: meter.unmeasured ? UNKNOWN_USAGE : (result?.usage ?? UNKNOWN_USAGE),
         timing: result?.timing ?? null,
         totalMs: this.#clock.now() - started,
         busyMs: meter.busyMs,
@@ -278,6 +291,8 @@ export class Gateway {
             index++;
             continue;
           }
+          // It may have used tokens before it failed, so the final attempt's use is not the total.
+          meter.unmeasured = true;
           const spent = attempts.filter((a) => a.outcome !== "context_overflow").length;
           if (progress.shown || !isRetryable(error) || spent >= request.budget.maxAttempts)
             throw error;
@@ -389,7 +404,7 @@ export class Gateway {
         },
         runtime: adapter.runtime,
         output: output.output,
-        usage: requireUsage(output.usage),
+        usage: measured(output),
         promptTokens,
         timing,
         evidenceClass: adapter.synthetic ? "synthetic" : "observed",

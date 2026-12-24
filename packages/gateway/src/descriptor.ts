@@ -1,4 +1,4 @@
-import { CLASSIFICATIONS } from "@generatedart/contracts";
+import { CLASSIFICATIONS, isTimestamp } from "@generatedart/contracts";
 import { isCount } from "./request.ts";
 import {
   type ModelAdapter,
@@ -11,13 +11,6 @@ import {
 
 const OPERATIONS: readonly Operation[] = [...new Set(Object.values(ROUTE_OPERATIONS).flat())];
 const RIGHTS: readonly ModelRights["status"][] = ["verified", "unverified", "revoked"];
-
-/** Whether a value is a UTC instant with milliseconds. Only that form sorts as text. */
-export function isInstant(value: unknown): value is string {
-  if (typeof value !== "string" || value.length !== 24) return false;
-  const time = Date.parse(value);
-  return !Number.isNaN(time) && new Date(time).toISOString() === value;
-}
 
 const isText = (value: unknown) => typeof value === "string" && value !== "";
 const isListOf = (value: unknown, allowed: readonly unknown[]) =>
@@ -45,7 +38,7 @@ export function isUsable(model: ModelDescriptor): boolean {
     RIGHTS.includes(rights.status) &&
     Array.isArray(rights.permittedPurposes) &&
     rights.permittedPurposes.every(isText) &&
-    (rights.expiresAt === null || isInstant(rights.expiresAt))
+    (rights.expiresAt === null || isTimestamp(rights.expiresAt))
   );
 }
 
