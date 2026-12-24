@@ -1,6 +1,6 @@
-import { sha256 } from "@generatedart/contracts";
+import { isPlainObject, sha256 } from "@generatedart/contracts";
 import { ConnectorError, type HttpRequest, type UploadFile } from "../contracts/index.ts";
-import type { ManifestEntry } from "../operations/index.ts";
+import type { Confinement, ManifestEntry } from "../operations/index.ts";
 
 export const REST_ROOT = "https://api.cloudflare.com/client/v4";
 const S3_SUFFIX = ".r2.cloudflarestorage.com";
@@ -89,6 +89,42 @@ function multipart(body: Readonly<Record<string, unknown>>, files: readonly Uplo
   };
 }
 
+/**
+ * Puts the filters that name the target around those of the caller, so that an "or" of the
+ * caller stays inside. Without parameters the provider would run a stored query instead.
+ */
+function confined(
+  { parameters: allowed, equals, targetKey, targetId, views }: Confinement,
+  body: Readonly<Record<string, unknown>>,
+  pathIds: Readonly<Record<string, string>>,
+) {
+  const { parameters = {}, view = "events" } = body;
+  if (!isPlainObject(parameters)) throw refuse("the parameters are not an object");
+  if (Object.keys(parameters).some((name) => !allowed.includes(name))) {
+    throw refuse("a parameter is not allowed");
+  }
+  if (typeof view !== "string" || !views.includes(view)) {
+    throw refuse("this view is not limited to the target");
+  }
+  const { filters = [], filterCombination = "and", ...others } = parameters;
+  if (!Array.isArray(filters) || (filterCombination !== "and" && filterCombination !== "or")) {
+    throw refuse("unusable filters");
+  }
+  const id = pathIds[targetId];
+  if (id === undefined) throw refuse(`no value for ${targetId}`);
+  const own = Object.entries({ ...equals, [targetKey]: id }).map(([key, value]) => ({
+    ...{ kind: "filter", key, operation: "eq", type: "string", value },
+  }));
+  const group = { kind: "group", filterCombination, filters: filters as unknown[] };
+  return {
+    ...{ ...body, view },
+    parameters: {
+      ...{ ...others, filterCombination: "and" },
+      filters: filters.length === 0 ? own : [...own, group],
+    },
+  };
+}
+
 function encodeBody({ entry, pathIds, params, body = {}, files = [] }: RequestInput) {
   const { body: allowed, document } = entry;
   if (document !== null) {
@@ -96,17 +132,21 @@ function encodeBody({ entry, pathIds, params, body = {}, files = [] }: RequestIn
     return { type: "application/json", body: JSON.stringify(content) };
   }
   const names = Object.keys(body);
-  if (allowed === null || allowed.fixed !== null) {
+  if (allowed === null || allowed.fields.length === 0) {
     if (names.length > 0 || files.length > 0) throw refuse("the operation takes no body");
     if (allowed === null) return null;
-    return { type: allowed.contentType, body: JSON.stringify(allowed.fixed) };
   }
   if (names.some((name) => !allowed.fields.includes(name))) {
     throw refuse("a body field is not allowed");
   }
-  if (allowed.contentType === "multipart/form-data") return multipart(body, files);
+  const { confine } = allowed;
+  const content = {
+    ...(confine === undefined ? body : confined(confine, body, pathIds)),
+    ...allowed.fixed,
+  };
+  if (allowed.contentType === "multipart/form-data") return multipart(content, files);
   if (files.length > 0) throw refuse("the operation takes no files");
-  return { type: allowed.contentType, body: JSON.stringify(body) };
+  return { type: allowed.contentType, body: JSON.stringify(content) };
 }
 
 /** The exact request for an operation. Host, path and method come only from the manifest. */
