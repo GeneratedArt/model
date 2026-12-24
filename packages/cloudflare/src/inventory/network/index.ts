@@ -92,7 +92,7 @@ export const listDnsRecords = defineTool<ListInput & { zoneAlias: string }, DnsR
         kind: "dns_record",
         scopeAlias: zoneAlias,
         rows,
-        match: (item) => refOf(session, "dns_record", zoneAlias, dig(item, "id")),
+        idPath: "id",
         read: readRecord,
       },
       asked,
@@ -146,8 +146,9 @@ export const inspectTlsConfiguration = defineTool<
     const settings: TlsSetting[] = [];
     for (const [name, known] of Object.entries(SETTINGS)) {
       await session.part(`setting ${name}`, async () => {
-        // Each setting is granted on its own, under the provider's name for it.
-        const target: ResourceRef = { ...zone, kind: "zone_setting", alias: name };
+        // Each setting is granted on its own. Its ID is the provider's name for it.
+        const target = refOf(session, "zone_setting", zone.scopeAlias, name);
+        if (target === null) throw new ConnectorError("policy_denied", "target is not granted");
         const { data } = await session.read("zones.settings.get", target);
         if (dig(data, "id") !== name) throw new ConnectorError("malformed_response", "setting");
         const enabled = dig(data, "value.strict_transport_security.enabled");
@@ -310,7 +311,7 @@ export const inspectAccessPolicies = defineTool<
           kind: "access_app",
           scopeAlias: ref.scopeAlias,
           rows,
-          match: (item) => refOf(session, "access_app", ref.scopeAlias, dig(item, "id")),
+          idPath: "id",
           read: (item) => appType.read(dig(item, "type")),
         },
         ref,
@@ -428,7 +429,7 @@ export const inspectZeroTrust = defineTool<ListInput & { accountAlias: string },
         kind: "gateway_rule",
         scopeAlias: accountAlias,
         rows,
-        match: (item) => refOf(session, "gateway_rule", accountAlias, dig(item, "id")),
+        idPath: "id",
         read: (item, ref) => ({
           ref,
           ...shape(gatewayFields).read(item),
