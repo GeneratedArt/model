@@ -57,7 +57,7 @@ describe("results", () => {
     assert.equal(result.evidenceClass, "synthetic");
     assert.equal(gateway.synthetic, true);
     assert.equal(result.model.revision, "r1");
-    assert.equal(result.model.runtimeName, "synthetic");
+    assert.equal(result.runtime, "fake");
     assert.deepEqual(result.promptTokens, { count: 3, method: "exact" });
     assert.deepEqual(result.usage, { inputTokens: 3, outputTokens: 2 });
     assert.equal(result.policyVersion, "policy-test");
@@ -227,6 +227,79 @@ describe("policy and routing", () => {
     assert.equal(hosted.calls.length, 0);
   });
 
+  it("treats an adapter as hosted unless it is known to be local", async () => {
+    for (const hosting of ["remote", undefined, null, "Loopback"]) {
+      const adapter = new FakeAdapter();
+      Object.assign(adapter, { hosting });
+      assert.throws(() => setup({ adapter }), /unknown hosting/);
+      // Changed after registration.
+      const later = setup();
+      Object.assign(later.adapter, { hosting });
+      const error = await fails(later.gateway.run(request()), "no_route");
+      assert.deepEqual(error.rejections, [
+        { modelId: "synthetic-coder", reason: "hosted_disabled" },
+      ]);
+    }
+  });
+
+  it("refuses a model description it cannot judge", async () => {
+    const bad: object[] = [
+      { enabled: "false" },
+      { contextTokens: NaN },
+      { maxOutputTokens: Infinity },
+      { imageTokens: undefined },
+      { maxClassification: "secret" },
+      { routes: ["shell"] },
+      { operations: "generate" },
+      { weightsDigest: "unknown" },
+      { runtimeName: "" },
+      { rights: undefined },
+      ...[undefined, "31 Dec 2020", "2099-01-01T00:00:00+14:00", "2099-01-01"].map((expiresAt) => ({
+        rights: { ...model().rights, expiresAt },
+      })),
+      { rights: { ...model().rights, permittedPurposes: "engineering" } },
+      { rights: { ...model().rights, status: "Verified" } },
+    ];
+    for (const overrides of bad) {
+      const broken = { ...model(), ...overrides };
+      assert.throws(() => setup({ models: [broken] }), /descriptor 0 is not valid/);
+      const changing = model();
+      const { gateway, adapter } = setup({ models: [changing] });
+      Object.assign(changing, overrides);
+      const error = await fails(gateway.run(request()), "no_route");
+      assert.equal(error.rejections[0]?.reason, "descriptor_invalid");
+      assert.equal(adapter.calls.length, 0);
+    }
+    const expiring = rights({ expiresAt: "2099-01-01T00:00:00.000Z" });
+    assert.ok(await setup(expiring).gateway.run(request()));
+    // Without a usable clock an expiry cannot be judged.
+    const today = () => "";
+    assert.deepEqual(await rejection({ ...expiring, today }), ["rights_expired"]);
+  });
+
+  it("considers only the first model without fallback, whatever ruled it out", async () => {
+    const hosted = () => new FakeAdapter({ id: "hosted", hosting: "hosted" });
+    const long = { contextLimit: 9000, budget: { maxOutputTokens: 50, maxAttempts: 5 } };
+    const cases: [Partial<ModelDescriptor>, GatewayErrorCode][] = [
+      [{ contextTokens: 51 }, "context_overflow"],
+      [{ enabled: false }, "no_route"],
+      [{ rights: { ...model().rights, status: "revoked" } }, "no_route"],
+    ];
+    for (const [overrides, code] of cases) {
+      const run = (fallback: boolean, other = hosted()) =>
+        setup({
+          models: [model(overrides), model({ id: "hosted-model", adapterId: "hosted" })],
+          adapters: [new FakeAdapter(), other],
+          routes: [{ route: "code", models: ["synthetic-coder", "hosted-model"], fallback }],
+          hosted: "enabled",
+        }).gateway.run(request(long));
+      const unused = hosted();
+      await fails(run(false, unused), code);
+      assert.equal(unused.calls.length, 0);
+      assert.equal((await run(true)).model.id, "hosted-model");
+    }
+  });
+
   it("moves to the next local model only when the route allows it", async () => {
     const second = new FakeAdapter({ id: "second" });
     const run = (fallback: boolean) =>
@@ -366,6 +439,23 @@ describe("streaming, retries and limits", () => {
     await fails(setup({ adapter: late }).gateway.run(request()), "malformed_response");
   });
 
+  it("bounds the size of the answer, tool calls included", async () => {
+    const half = "x".repeat(5 * 1024 * 1024);
+    const text = scripted([say(half), say(half), done]);
+    await fails(setup({ adapter: text }).gateway.run(request()), "output_limit", "output_bytes");
+    const call = {
+      type: "tool_call",
+      name: "read_file",
+      argumentsJson: `"${half}${half}"`,
+    } as const;
+    const calls = scripted([call, done]);
+    await fails(
+      setup({ adapter: calls }).gateway.run(request({ input: proposeInput })),
+      "output_limit",
+      "output_bytes",
+    );
+  });
+
   it("refuses an overlong prompt before dispatch", async () => {
     const content = "word ".repeat(960);
     const input = { operation: "generate", messages: [{ role: "user", content }] } as const;
@@ -375,11 +465,16 @@ describe("streaming, retries and limits", () => {
     assert.equal(adapter.calls.length, 0);
     assert.ok(await gateway.run(request({ contextLimit: 53 })));
     // A larger listed model is a valid choice, and skipping ahead costs no attempt.
-    const larger = setup({
-      models: [model(), model({ id: "large", contextTokens: 2000 })],
-      routes: [{ route: "code", models: ["synthetic-coder", "large"], fallback: false }],
-    });
-    const result = await larger.gateway.run(request({ input, contextLimit: 2000 }));
+    const larger = (fallback: boolean) =>
+      setup({
+        models: [model(), model({ id: "large", contextTokens: 2000 })],
+        routes: [{ route: "code", models: ["synthetic-coder", "large"], fallback }],
+      });
+    await fails(
+      larger(false).gateway.run(request({ input, contextLimit: 2000 })),
+      "context_overflow",
+    );
+    const result = await larger(true).gateway.run(request({ input, contextLimit: 2000 }));
     assert.equal(result.model.id, "large");
   });
 
@@ -416,6 +511,12 @@ describe("streaming, retries and limits", () => {
       { principal: null },
       { budget: null },
       { project: () => "x" },
+      { maxTokens: 5 },
+      { budget: { maxOutputTokens: 5, maxAttempts: 1, maxCost: 0 } },
+      { sampling: { top_p: 1 } },
+      { principal: { id: "a", role: "reader", admin: true } },
+      { input: { ...request().input, tools: ["read_file"] } },
+      generate([{ role: "user", content: "x", image_url: "https://example.com/x.png" }]),
     ]) {
       const { gateway, adapter } = setup();
       await fails(gateway.run({ ...request(), ...overrides } as never), "invalid_request");
@@ -584,6 +685,28 @@ describe("time, cancellation and concurrency", () => {
     const outcome = fails(second, "policy_denied", "permission_ended_while_queued");
     await clock.drive(Promise.all([first, outcome]));
     assert.equal(adapter.calls.length, 1);
+  });
+
+  it("asks about tools again after queueing and reports the policy that allowed the run", async () => {
+    const clock = new VirtualClock();
+    const now = { tools: true, version: "p1" };
+    const { gateway, adapter } = setup({
+      adapter: slow(clock),
+      clock,
+      policy: ({ operation }) => ({
+        allow: operation !== "tool.propose" || now.tools,
+        reason: "tool_denied",
+        policyVersion: now.version,
+      }),
+    });
+    const first = gateway.run(request());
+    const second = gateway.run(request());
+    const third = gateway.run(request({ input: proposeInput }));
+    Object.assign(now, { tools: false, version: "p2" });
+    const denied = fails(third, "policy_denied", "tool_denied");
+    const [before, after] = await clock.drive(Promise.all([first, second, denied]));
+    assert.deepEqual([before.policyVersion, after.policyVersion], ["p1", "p2"]);
+    assert.equal(adapter.calls.length, 2);
   });
 
   it("applies the deadline while queued", async () => {

@@ -1,4 +1,5 @@
 import { classificationRank } from "@generatedart/contracts";
+import { isInstant, isLocal, isUsable } from "./descriptor.ts";
 import type { Rejection } from "./errors.ts";
 import type {
   GatewayRequest,
@@ -31,6 +32,8 @@ function ineligible(
   adapter: ModelAdapter,
   inputs: RoutingInputs,
 ): string | null {
+  // Checked on every request, because a descriptor may have been changed since it was registered.
+  if (!isUsable(model)) return "descriptor_invalid";
   if (!model.enabled) return "model_disabled";
   if (!model.routes.includes(request.route)) return "route_not_supported";
   if (!model.operations.includes(request.input.operation)) return "operation_not_supported";
@@ -39,18 +42,22 @@ function ineligible(
     return "classification_too_high";
   }
   if (model.rights.status !== "verified") return "rights_not_verified";
-  if (model.rights.expiresAt !== null && model.rights.expiresAt <= inputs.today) {
+  const { expiresAt } = model.rights;
+  if (expiresAt !== null && !(isInstant(inputs.today) && inputs.today < expiresAt)) {
     return "rights_expired";
   }
   if (!model.rights.permittedPurposes.includes(request.purpose)) return "purpose_not_permitted";
-  if (adapter.hosting === "hosted") {
+  if (!isLocal(adapter)) {
     if (!inputs.hostedEnabled) return "hosted_disabled";
     if (request.classification !== "public") return "hosted_requires_public";
   }
   return null;
 }
 
-/** Applies the explicit route list. There is no implicit candidate and no default model. */
+/**
+ * Applies the explicit route list. There is no implicit candidate and no default model.
+ * Without `fallback` only the first listed model counts, whatever the reason it cannot serve.
+ */
 export function selectCandidates(
   request: GatewayRequest,
   inputs: RoutingInputs,
@@ -58,7 +65,9 @@ export function selectCandidates(
   const candidates: Candidate[] = [];
   const rejections: Rejection[] = [];
   let policyDenied = false;
-  for (const modelId of inputs.routes.get(request.route)?.models ?? []) {
+  const route = inputs.routes.get(request.route);
+  const listed = route?.models ?? [];
+  for (const modelId of route?.fallback === true ? listed : listed.slice(0, 1)) {
     const model = inputs.models.get(modelId);
     const adapter = model === undefined ? undefined : inputs.adapters.get(model.adapterId);
     if (model === undefined || adapter === undefined) {
@@ -72,7 +81,7 @@ export function selectCandidates(
     }
     const decision = inputs.policy({
       principal: request.principal,
-      operation: adapter.hosting === "hosted" ? "model.invoke_hosted" : "model.invoke",
+      operation: isLocal(adapter) ? "model.invoke" : "model.invoke_hosted",
       resource: `model:${modelId}`,
       project: request.project,
       classification: request.classification,

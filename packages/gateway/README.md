@@ -12,15 +12,18 @@ const result = await gateway.run(request, signal);
 ## Guarantees
 
 - **Denied by default.** Without a policy function every request fails. Policy is asked once per candidate model and once per offered tool, and again if the request had to queue.
-- **No implicit model.** A route lists its candidates in order. Unlisted models are never used, and moving on after a runtime failure needs `fallback: true`.
-- **Rights and capabilities gate first.** A model runs only when it is enabled, its rights are verified, unexpired and cover the purpose, and it supports the route, operation, classification and output budget. Each refusal names its reason.
-- **Hosted inference is off.** It needs `hosted: "enabled"`, public data, an explicit route entry and policy approval. No hosted adapter ships here.
-- **Requests are copied and checked first.** Message content is plain text. Each route accepts only its own operations, so an image never reaches a text route.
+- **No implicit model.** A route lists its candidates in order. Unlisted models are never used. Without `fallback: true` only the first counts, whatever the reason it cannot serve.
+- **Rights and capabilities gate first.** A model runs only when it is enabled, its rights are verified, unexpired and cover the purpose, and it supports the route, operation, classification and output budget. Each refusal names its reason. A descriptor with a missing or malformed field is refused, because such a field could pass a later check.
+- **Hosted inference is off.** It needs `hosted: "enabled"`, public data, an explicit route entry and policy approval. No hosted adapter ships here. Only `in_process` and `loopback` count as local.
+- **Requests are copied and checked first.** Unknown properties are refused. Message content is plain text. Each route accepts only its own operations, so an image never reaches a text route.
 - **Tool calls are proposals.** Requests name registered tools. A call is returned only if that tool was offered and its arguments fit a schema that is closed at every depth. The gateway never executes one.
 - **Context is checked before dispatch.** Prompt plus reserved output must fit both the request's limit and the runtime's configured context, because runtimes may truncate silently.
 - **Failures stay visible.** Every attempt is listed. Only interrupted streams, unavailable runtimes and transient faults are retried, within `maxAttempts`, and never after text was streamed to the caller.
 - **One deadline** covers queueing, counting and all attempts, even if the runtime ignores cancellation. A finished answer waits at most one second for trailing usage.
+- **Output is bounded.** Text and tool arguments together stop at 8 MiB, as does any single streamed event.
 - **No content in errors or events.** `onEvent` receives counts, timings, identifiers and codes for telemetry (#15).
+
+`runtime` and `weightsDigest` in a result repeat what the operator configured. The adapter checks only that the runtime names the expected model.
 
 `evidenceClass` is `synthetic` for every fake adapter result. Such results never support a claim about a real model.
 

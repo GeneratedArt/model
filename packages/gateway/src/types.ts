@@ -129,7 +129,10 @@ export interface RoutePolicy {
   readonly route: Route;
   /** Candidates in order of preference. Models not listed here are never used. */
   readonly models: readonly string[];
-  /** Whether a runtime failure may move on to the next listed model. */
+  /**
+   * Whether a later model may serve when an earlier one cannot, for any reason: rights,
+   * policy, a prompt that is too long, or a runtime failure. If false, only the first counts.
+   */
   readonly fallback: boolean;
 }
 
@@ -159,8 +162,10 @@ export type OperationOutput =
 export interface GatewayResult {
   readonly model: Pick<
     ModelDescriptor,
-    "id" | "runtimeName" | "revision" | "weightsDigest" | "tokenizer" | "quantization"
+    "id" | "revision" | "weightsDigest" | "tokenizer" | "quantization"
   >;
+  /** The adapter's `runtime`. */
+  readonly runtime: string;
   readonly output: OperationOutput;
   readonly usage: Usage;
   readonly promptTokens: { readonly count: number; readonly method: "exact" | "upper_bound" };
@@ -225,6 +230,8 @@ export interface ModelAdapter {
   readonly id: string;
   /** Where inference happens, which a loopback address alone does not establish. */
   readonly hosting: "in_process" | "loopback" | "hosted";
+  /** The software behind the adapter, such as `llama.cpp`, as the operator configured it. */
+  readonly runtime: string;
   readonly synthetic: boolean;
   readonly concurrency: number;
   chat(call: ChatCall, signal: AbortSignal): AsyncIterable<AdapterEvent>;
