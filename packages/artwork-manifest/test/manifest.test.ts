@@ -155,7 +155,7 @@ describe("digests", () => {
     dependency: (m) => (m.dependencies[0]!.version = "1.11.12"),
     "library bytes": (m) => (m.bundle.files[2]!.digest = `sha256:${"0".repeat(64)}`),
     parameter: (m) => (m.parameters[0]!.value = 121),
-    seed: (m) => (m.seed.input = `0x${"0".repeat(64)}`),
+    "seed mapping": (m) => (m.seed.mapping = "artist-defined/other"),
     "random stream": (m) => (m.seed.streams[2]!.algorithm = "simplex"),
     "renderer revision": (m) => (m.runtime.renderer.revision = "other"),
     "pixel ratio": (m) => (m.frame.devicePixelRatio = 2),
@@ -178,6 +178,38 @@ describe("digests", () => {
     assert.equal(recipeDigest(after), recipeDigest(before));
     assert.equal(tokenIdentity(after), tokenIdentity(before));
     assert.notEqual(manifestDigest(after), manifestDigest(before));
+  });
+  it("one approval covers every token, and nothing else about the work", () => {
+    const [released, minted] = [load("minted"), load("minted")];
+    released.status = "released";
+    released.token = released.mint = null;
+    released.seed.source = "sample";
+    // Another token: a new hash, a new seed and so new pixels.
+    const hash = `0x${"12345678".repeat(8)}`;
+    minted.token = { tokenId: "7", tokenHash: hash };
+    minted.seed.input = hash;
+    minted.seed.seed32 = gaFirst8(hash);
+    assert.ok(minted.reproducibility.class === "frozen");
+    minted.reproducibility.checkpoints[0]!.rgbaDigest = `sha256:${"7".repeat(64)}`;
+    minted.verification = [];
+    assert.equal(intentDigest(minted), intentDigest(released));
+    assert.notEqual(recipeDigest(minted), recipeDigest(released));
+    assert.deepEqual(manifestProblems(minted), [], "the approval still stands");
+    minted.reproducibility.checkpoints[0]!.frame = 1;
+    assert.notEqual(intentDigest(minted), intentDigest(released));
+  });
+  it("a fixed seed and its pixels are part of what was approved", () => {
+    const fixed = () => {
+      const m = load("minted");
+      m.seed.source = "fixed";
+      return m;
+    };
+    const [seed, pixels] = [fixed(), fixed()];
+    seed.seed.input = `0x${"0".repeat(64)}`;
+    assert.ok(pixels.reproducibility.class === "frozen");
+    pixels.reproducibility.checkpoints[0]!.rgbaDigest = `sha256:${"7".repeat(64)}`;
+    assert.notEqual(intentDigest(seed), intentDigest(fixed()));
+    assert.notEqual(intentDigest(pixels), intentDigest(fixed()));
   });
   it("listing order does not matter", () => {
     const m = load("frozen"),
@@ -279,7 +311,24 @@ describe("replay", () => {
       judge(m, { frames: wrong.map((f) => ({ ...f, changedPixelRatio })) });
     assert.equal(at(0.01), "pass:");
     assert.equal(at(0.0101), "fail:outside_tolerance");
-    assert.equal(at(null), "inconclusive:difference_not_measured");
+    for (const share of [null, NaN, -0.1, 1.1, Infinity])
+      assert.equal(at(share), "inconclusive:difference_not_measured");
+  });
+  it("a result reported twice must hold both times", () => {
+    const twice = (name: FixtureName) => {
+      const m = load(name);
+      return judge(m, { frames: [...observe(m).frames, ...wrong] });
+    };
+    assert.equal(twice("frozen"), "fail:pixels_differ");
+    assert.equal(twice("bounded"), "fail:outside_tolerance");
+    const m = load("interactive");
+    const states = observe(m).states;
+    const other = states.map((s) => ({ ...s, stateDigest: "x" }));
+    assert.equal(judge(m, { states: [...states, ...other] }), "fail:state_differs");
+    const v = load("variable");
+    const { invariants } = observe(v);
+    const broken = invariants.map((i) => ({ ...i, held: false }));
+    assert.equal(judge(v, { invariants: [...invariants, ...broken] }), "fail:invariant_broken");
   });
   it("interactive ignores pixels and checks state", () => {
     const m = load("interactive");
@@ -308,7 +357,8 @@ describe("replay", () => {
       judge(m, { variation: { samples: 32, distinct: 1 } }),
       "fail:too_little_variation",
     );
-    assert.equal(judge(m, { variation: null }), "inconclusive:variation_not_measured");
+    for (const variation of [null, { samples: NaN, distinct: 32 }, { samples: 32, distinct: NaN }])
+      assert.equal(judge(m, { variation }), "inconclusive:variation_not_measured");
   });
   it("measures raster differences", () => {
     const a = new Uint8Array(16).fill(100),

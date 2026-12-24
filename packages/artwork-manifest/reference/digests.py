@@ -27,23 +27,33 @@ out = {}
 for path in sorted(pathlib.Path(sys.argv[1]).glob("*.json")):
     m = json.loads(path.read_text("utf-8"))
     tree = sorted([f["path"], f["digest"], f["byteLength"]] for f in m["bundle"]["files"])
-    recipe = digest("artwork-recipe/v1", {
-        "bundle": digest("artwork-bundle/v1", tree),
-        "entrypoint": m["bundle"]["entrypoint"],
-        "dependencies": by_name(m["dependencies"]),
-        "externalInputs": by_name(m["externalInputs"]),
-        "seed": {**m["seed"], "streams": by_name(m["seed"]["streams"])},
-        "parameters": by_name(m["parameters"]),
-        "runtime": m["runtime"],
-        "frame": m["frame"],
-    })
+    def recipe_with(seed):
+        return digest("artwork-recipe/v1", {
+            "bundle": digest("artwork-bundle/v1", tree),
+            "entrypoint": m["bundle"]["entrypoint"],
+            "dependencies": by_name(m["dependencies"]),
+            "externalInputs": by_name(m["externalInputs"]),
+            "seed": {**seed, "streams": by_name(seed["streams"])},
+            "parameters": by_name(m["parameters"]),
+            "runtime": m["runtime"],
+            "frame": m["frame"],
+        })
+
+    recipe = recipe_with(m["seed"])
+    approved, promise = recipe, m["reproducibility"]
+    if m["seed"]["source"] in ("sample", "token-hash"):
+        # One approval covers every token, so nothing that depends on a single hash is in it.
+        approved = recipe_with({**m["seed"], "source": "token-hash", "input": None, "seed32": None})
+        if "checkpoints" in promise:
+            at = [{k: v for k, v in c.items() if k in ("frame", "event")} for c in promise["checkpoints"]]
+            promise = {**promise, "checkpoints": at}
     token = None
     if m["mint"] and m["token"]:
         token = digest("artwork-token/v1", {
             "chainId": m["mint"]["chainId"], "contract": m["mint"]["contract"], **m["token"]})
     out[path.stem] = {
         "recipe": recipe,
-        "intent": digest("artwork-intent/v1", {"recipe": recipe, "reproducibility": m["reproducibility"]}),
+        "intent": digest("artwork-intent/v2", {"recipe": approved, "reproducibility": promise}),
         "token": token,
         "manifest": digest("artwork-manifest/v1", m),
     }

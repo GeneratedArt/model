@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { BrowserLab, SOFTWARE_WEBGPU_ARGS } from "@generatedart/bench-browser";
 import { capabilityRow, judge, ShaderLab } from "./lab.ts";
 import { DEFAULTS, shaderJob } from "./shaders.ts";
-import { draw, REFERENCE } from "./reference.ts";
+import { draw, REFERENCE, toleranceFor } from "./reference.ts";
 
 const CONFIGURATIONS: [string, string[]][] = [
   ["default options", []],
@@ -40,7 +40,7 @@ for (const [configuration, args] of CONFIGURATIONS) {
             configuration,
             shader: name,
             backend,
-            ...judge(result, expected, 2e-6),
+            ...judge(result, expected, toleranceFor(name, DEFAULTS)),
           });
         }
       }

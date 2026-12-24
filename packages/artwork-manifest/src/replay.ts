@@ -53,9 +53,10 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
       const at = pinned !== null && sameEnvironment(pinned, seen.environment);
       if (r.checkpoints.length === 0) open.push("no_checkpoints");
       for (const c of r.checkpoints) {
-        const frame = seen.frames.find((f) => f.frame === c.frame);
-        if (!frame) open.push("frame_missing");
-        else if (frame.rgbaDigest !== c.rgbaDigest) {
+        // A frame reported twice must agree both times.
+        const frames = seen.frames.filter((f) => f.frame === c.frame);
+        if (frames.length === 0) open.push("frame_missing");
+        else if (frames.some((f) => f.rgbaDigest !== c.rgbaDigest)) {
           // The promise covers the pinned environment only.
           if (at) fail.push("pixels_differ");
           else open.push("environment_differs");
@@ -66,11 +67,13 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
     case "bounded-visual":
       if (r.checkpoints.length === 0) open.push("no_checkpoints");
       for (const c of r.checkpoints) {
-        const frame = seen.frames.find((f) => f.frame === c.frame);
-        if (!frame) open.push("frame_missing");
-        else if (frame.rgbaDigest !== c.rgbaDigest) {
-          if (frame.changedPixelRatio === null) open.push("difference_not_measured");
-          else if (frame.changedPixelRatio > r.maxChangedPixelRatio) fail.push("outside_tolerance");
+        const frames = seen.frames.filter((f) => f.frame === c.frame);
+        if (frames.length === 0) open.push("frame_missing");
+        for (const { rgbaDigest, changedPixelRatio: share } of frames) {
+          if (rgbaDigest === c.rgbaDigest) continue;
+          // Written so that NaN and impossible shares count as not measured.
+          if (share === null || !(share >= 0 && share <= 1)) open.push("difference_not_measured");
+          else if (share > r.maxChangedPixelRatio) fail.push("outside_tolerance");
         }
       }
       break;
@@ -78,20 +81,23 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
       if (r.checkpoints.length === 0) open.push("no_checkpoints");
       if (r.traceDigest === null || seen.traceDigest !== r.traceDigest) fail.push("trace_differs");
       for (const c of r.checkpoints) {
-        const state = seen.states.find((s) => s.event === c.event);
-        if (!state) open.push("state_missing");
-        else if (state.stateDigest !== c.stateDigest) fail.push("state_differs");
+        const states = seen.states.filter((s) => s.event === c.event);
+        if (states.length === 0) open.push("state_missing");
+        else if (states.some((s) => s.stateDigest !== c.stateDigest)) fail.push("state_differs");
       }
       break;
     case "variable":
       for (const { id } of r.invariants) {
-        const seenIt = seen.invariants.find((i) => i.id === id);
-        if (!seenIt) open.push("invariant_not_checked");
-        else if (!seenIt.held) fail.push("invariant_broken");
+        const checks = seen.invariants.filter((i) => i.id === id);
+        if (checks.length === 0) open.push("invariant_not_checked");
+        else if (checks.some((i) => !i.held)) fail.push("invariant_broken");
       }
       if (r.expectedVariation !== null) {
         const v = seen.variation;
-        if (v === null || v.samples < r.expectedVariation.samples)
+        if (
+          v === null ||
+          !(v.samples >= r.expectedVariation.samples && v.distinct >= 0 && v.distinct <= v.samples)
+        )
           open.push("variation_not_measured");
         else if (v.distinct < r.expectedVariation.minDistinct) fail.push("too_little_variation");
       }

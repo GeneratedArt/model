@@ -24,12 +24,18 @@ A verdict is `pass`, `fail` or `inconclusive`. Something not measured is `inconc
 | Digest           | Covers                                                                  | Does not change when                                     |
 | ---------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
 | `recipeDigest`   | Bundle, dependencies, external inputs, seed, parameters, runtime, frame | An output is re-encoded, a CID, right or review is added |
-| `intentDigest`   | Recipe and reproducibility promise. The artist approves this            | As above                                                 |
+| `intentDigest`   | Recipe and reproducibility promise. The artist approves this            | As above, or a token brings its own hash                 |
 | `tokenIdentity`  | Chain, contract, token ID, full token hash                              | Anything about the recipe or outputs changes             |
 | `manifestDigest` | The whole record. Parent links use it                                   | Nothing: any edit changes it                             |
 | `rasterDigest`   | Dimensions and decoded RGBA rows                                        | The same pixels are encoded differently                  |
 
 Each is SHA-256 over `generatedart:<domain>\n` and RFC 8785 JSON, using `@generatedart/contracts`. Lists of named items are sorted first, so listing order does not matter.
+
+### One approval, many tokens
+
+An artist approves before the token hashes exist. For a work seeded by its token, `intentDigest` therefore covers the mapping, the streams and the promise, and leaves out the hash, the seed and the digests of the pixels or states it gave. The frame and event numbers stay in. A `released` record declares token seeding with `sample`, and its `minted` records use `token-hash`. Both have the same intent, so the approval carries over. With a `fixed` seed everything is covered.
+
+This changed with `artwork-intent/v2`. Version 1 would have asked for a new approval for every token.
 
 ## Conventions
 
@@ -61,7 +67,7 @@ Six valid fixtures, 31 rejected mutations and a Python recomputation of every di
 
 ## Limits
 
-- Independent review is outstanding. The digests' second implementation has the same author.
+- Session 2 reviewed the digests and `judgeReplay` at `a29be5c`, but not the schema or fixtures in full. Its findings are fixed and the fixes are not yet reviewed. The digests' second implementation has the same author.
 - The fixtures use placeholder digests. Manifests of rendered synthetic works are in `bench/p5/fixtures/manifests` and `bench/three/fixtures/manifests`.
 - Drive documents named in #21 could not be read from this session.
 - An approval records a claim that the artist agreed. Whoever accepts it must check the evidence.

@@ -19,6 +19,8 @@ It prints the measurements. Adding `record` rewrites the manifests, reference fr
 
 [`src/expected.ts`](src/expected.ts) repeats the numbers in the scene files on purpose. If both read one source, a wrong number would agree with itself.
 
+**How independent it is.** The expected values use no Three.js code, and rotations and projections are derived separately. The tone-mapping constants are not independent: they restate the published Reinhard and ACES fits, with the exposure factor of 0.6 that Three.js chose. Agreement shows that the pipeline applies them, not that they are right.
+
 **Colors** are compared after stating the spaces: work happens in linear light with sRGB primaries, output is 8-bit sRGB. The limit is one step in 255. No tone mapping, Reinhard and ACES filmic were checked.
 
 ## Faults that must be caught

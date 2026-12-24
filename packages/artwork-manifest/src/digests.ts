@@ -30,11 +30,34 @@ export function recipeDigest(m: ArtworkManifest): string {
   });
 }
 
-/** What the artist approves: the recipe together with its reproducibility promise. */
+/** The promise without the pixels or states that one seed happened to give. */
+function promiseForEveryToken(m: ArtworkManifest): unknown {
+  const r = m.reproducibility;
+  switch (r.class) {
+    case "frozen":
+    case "bounded-visual":
+      return { ...r, checkpoints: r.checkpoints.map(({ frame }) => ({ frame })) };
+    case "interactive":
+      return { ...r, checkpoints: r.checkpoints.map(({ event }) => ({ event })) };
+    case "variable":
+      return r;
+  }
+}
+
+/**
+ * What the artist approves: the recipe together with its reproducibility promise.
+ *
+ * A work seeded by its token is approved once, before anyone knows the token hashes. So the
+ * approval covers how a hash becomes a picture, and not one hash or the picture it gave.
+ */
 export function intentDigest(m: ArtworkManifest): string {
-  return structuredDigest("artwork-intent/v1", {
-    recipe: recipeDigest(m),
-    reproducibility: m.reproducibility,
+  const perToken = m.seed.source === "sample" || m.seed.source === "token-hash";
+  const seed = perToken
+    ? { ...m.seed, source: "token-hash" as const, input: null, seed32: null }
+    : m.seed;
+  return structuredDigest("artwork-intent/v2", {
+    recipe: recipeDigest({ ...m, seed }),
+    reproducibility: perToken ? promiseForEveryToken(m) : m.reproducibility,
   });
 }
 

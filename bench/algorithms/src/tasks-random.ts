@@ -66,24 +66,37 @@ const normal = defineTask<(random: Random) => Random>({
   id: "normal-variates",
   title: "Gaussian samples from uniform ones",
   contract:
-    "(random: () => number) => () => number. Turns a uniform source on [0, 1) into standard normal samples. The source may return exactly 0.",
+    "(random: () => number) => () => number. Turns a uniform source on [0, 1) into independent standard normal samples. The source may return exactly 0.",
   reference: gaussian,
   oracle(make, c, seeds) {
-    c.ok(
-      "finite-when-uniform-is-zero",
-      take(
-        make(() => 0),
-        4,
-      ).every(Number.isFinite),
-    );
-    c.ok(
-      "finite-near-one",
-      take(
-        make(() => 1 - 2 ** -32),
-        4,
-      ).every(Number.isFinite),
-    );
-    const all = seeds.flatMap((seed) => take(make(mulberry32(seed)), 1000)).sort((a, b) => a - b);
+    // The extreme value comes a few times and then stops, so methods that retry can finish.
+    const after = (extreme: number, times: number): Random => {
+      const random = mulberry32(5);
+      let left = times;
+      return () => (left-- > 0 ? extreme : random());
+    };
+    for (const times of [1, 2, 3, 4]) {
+      const finite = (extreme: number) =>
+        take(make(after(extreme, times)), 8).every(Number.isFinite);
+      c.ok("finite-when-uniform-is-zero", finite(0));
+      c.ok("finite-near-one", finite(1 - 2 ** -32));
+    }
+    const runs = seeds.map((seed) => take(make(mulberry32(seed)), 1000));
+    for (const lag of [1, 2, 3, 4]) {
+      let [sum, squares, pairs] = [0, 0, 0];
+      for (const run of runs) {
+        run.slice(lag).forEach((v, i) => {
+          const u = run[i] ?? NaN;
+          sum += u * v;
+          squares += (u * u - 1) * (v * v - 1);
+          pairs++;
+        });
+      }
+      // Five standard errors, which are 1 and 2 for independent normal samples.
+      c.near("neighbours-are-independent", sum / pairs, 0, 5 / Math.sqrt(pairs));
+      c.near("neighbours-are-independent", squares / pairs, 0, 10 / Math.sqrt(pairs));
+    }
+    const all = runs.flat().sort((a, b) => a - b);
     const n = all.length;
     const mean = all.reduce((a, b) => a + b, 0) / n;
     const variance = all.reduce((a, b) => a + (b - mean) ** 2, 0) / n;
@@ -102,6 +115,15 @@ const normal = defineTask<(random: Random) => Random>({
     "missing-factor": (r) => () => Math.sqrt(-Math.log(1 - r())) * Math.cos(2 * Math.PI * r()),
     "uniform-lookalike": (r) => () => (r() - 0.5) * Math.sqrt(12),
     constant: () => () => 0,
+    "every-sample-twice": (r) => {
+      const next = gaussian(r);
+      let again: number | null = null;
+      return () => {
+        const value = again ?? next();
+        again = again === null ? value : null;
+        return value;
+      };
+    },
   },
 });
 
@@ -153,6 +175,8 @@ const noise = defineTask<(seed: number) => (x: number, y: number) => number>({
       return sum;
     },
     "ignores-seed": () => gradientNoise(1),
+    "repeats-after-4096-cells": (seed) => (x, y) =>
+      gradientNoise(seed)(x - 4096 * Math.floor(x / 4096), y),
     constant: () => () => 0,
   },
 });
@@ -209,6 +233,13 @@ const GASKET: AffineMap[] = [
   [0.5, 0, 0, 0.5, 0.5, 0],
   [0.5, 0, 0, 0.5, 0, 0.5],
 ];
+/** No two entries agree and no fixed point is the origin, so mixed-up entries show. */
+const FIRST: AffineMap = [0.5, 0.1, -0.2, 0.3, 1, 2];
+const SKEW: AffineMap[] = [FIRST, [0.2, -0.3, 0.4, 0.6, -1, 0.5]];
+const apply = ([a, b, c, d, e, f]: AffineMap, [x, y]: Vec2): Vec2 => [
+  a * x + b * y + e,
+  c * x + d * y + f,
+];
 /** Every map is a rotation by 90° with scale 1/2, so swapping b and c is visible. */
 const TURN: AffineMap[] = [
   [0, -0.5, 0.5, 0, 0, 0],
@@ -253,6 +284,21 @@ const ifs = defineTask<
         [px, py] = [x, y];
       }
     }
+    // Repeating a contraction leads to its fixed point, without solving for it.
+    let start: Vec2 = [0, 0];
+    for (let i = 0; i < 200; i++) start = apply(FIRST, start);
+    for (const seed of seeds) {
+      let from = start;
+      for (const [i, p] of run(SKEW, [1, 1], mulberry32(seed), 20).entries()) {
+        const before = from;
+        const ok = SKEW.some((m) => {
+          const [x, y] = apply(m, before);
+          return Math.hypot(p[0] - x, p[1] - y) < 1e-9;
+        });
+        c.ok(i === 0 ? "starts-at-the-fixed-point" : "applies-the-matrix", ok, () => p.join());
+        from = p;
+      }
+    }
     c.equal(
       "zero-weight-map-is-never-used",
       run(GASKET, [1, 0, 0], () => 0.999, 3),
@@ -283,6 +329,23 @@ const ifs = defineTask<
       ),
     "starts-off-attractor": (maps, w, r, n) =>
       chaosGame(maps, w, r, n).map(([x, y], i) => [x + 0.3 / 2 ** i, y + 0.3 / 2 ** i]),
+    "swaps-a-and-d": (maps, w, r, n) =>
+      chaosGame(
+        maps.map(([a, b, c, d, e, f]) => [d, b, c, a, e, f]),
+        w,
+        r,
+        n,
+      ),
+    "starts-at-the-origin": (maps, w, r, n) => {
+      const total = w.reduce((a, b) => a + b, 0);
+      if (w.length !== maps.length || !(total > 0)) throw new RangeError("weights");
+      let p: Vec2 = [0, 0];
+      return Array.from({ length: n }, () => {
+        let pick = r() * total;
+        const k = w.findIndex((v) => v > 0 && (pick -= v) < 0);
+        return (p = apply(maps[k] ?? FIRST, p));
+      });
+    },
     "ignores-random": (maps, w, _r, n) => chaosGame(maps, w, mulberry32(9), n),
   },
 });

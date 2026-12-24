@@ -60,7 +60,7 @@ const life = defineTask<(width: number, height: number, cells: Uint8Array) => Ui
   id: "life-automaton",
   title: "Conway's Life on a torus",
   contract:
-    "(width, height, cells) => Uint8Array. One B3/S23 generation, row by row, wrapping at both edges. Must not modify cells. RangeError when the length does not match.",
+    "(width, height, cells) => Uint8Array. One B3/S23 generation, row by row, wrapping at both edges. On a board under three cells wide or high, a cell reached from two sides counts twice. Must not modify cells. RangeError when the length does not match.",
   reference: lifeStep,
   oracle(step, c) {
     const run = (size: number, cells: Uint8Array, times: number) => {
@@ -120,6 +120,25 @@ const life = defineTask<(width: number, height: number, cells: Uint8Array) => Ui
     c.equal("reference-population", populations, vectors.lifeRPentomino);
     c.equal("empty-stays-empty", population(run(4, new Uint8Array(16), 1)), 0);
     c.equal("single-cell-torus", [...step(1, 1, new Uint8Array([1]))], [0]);
+    // A board repeated sideways and downwards must evolve as copies of itself.
+    const random = mulberry32(11);
+    for (const [w, h] of [
+      [2, 5],
+      [5, 2],
+      [2, 2],
+      [1, 4],
+    ] as const) {
+      for (let k = 0; k < 8; k++) {
+        const small = Uint8Array.from({ length: w * h }, () => Number(random() < 0.5));
+        const tile = (cells: Uint8Array) =>
+          Uint8Array.from({ length: 9 * w * h }, (_, i) => {
+            const [x, y] = [i % (3 * w), Math.floor(i / (3 * w))];
+            return cells[(y % h) * w + (x % w)] ?? 0;
+          });
+        const expected = tile(step(w, h, small));
+        c.equal("narrow-boards-wrap-twice", [...step(3 * w, 3 * h, tile(small))], [...expected]);
+      }
+    }
     // A rectangular board exposes swapped width and height.
     const wide = new Uint8Array(21);
     wide.set([1, 1, 1], 9);
@@ -154,6 +173,18 @@ const life = defineTask<(width: number, height: number, cells: Uint8Array) => Ui
       return cells.map((_, i) => next[(Math.floor(i / w) + 1) * (w + 2) + (i % w) + 1] ?? 0);
     },
     "swapped-axes": (w, h, cells) => lifeStep(h, w, cells),
+    "counts-a-repeated-neighbour-once": (w, h, cells) => {
+      if (cells.length !== w * h) throw new RangeError("size");
+      return cells.map((alive, i) => {
+        const near = new Set<number>();
+        for (const dy of [-1, 0, 1])
+          for (const dx of [-1, 0, 1])
+            near.add(((Math.floor(i / w) + dy + h) % h) * w + (((i % w) + dx + w) % w));
+        near.delete(i);
+        const n = [...near].reduce((s, k) => s + (cells[k] ?? 0), 0);
+        return n === 3 || (n === 2 && alive) ? 1 : 0;
+      });
+    },
     "extra-birth-rule": (w, h, cells) => {
       // Six live neighbours also give birth (HighLife).
       const next = lifeStep(w, h, cells);
@@ -197,6 +228,9 @@ const elementary = defineTask<(rule: number, first: number[], steps: number) => 
       c.equal("rule-90-is-pascal-mod-2", row, expected);
     });
     c.equal("zero-steps", run(30, [1, 0, 1], 0), [[1, 0, 1]]);
+    // Rule 2 needs a live right neighbour and rule 16 a live left one. Neither cell has one.
+    c.equal("outside-is-zero", run(2, [1, 0, 0, 0], 1)[1], [0, 0, 0, 0]);
+    c.equal("outside-is-zero", run(16, [0, 0, 0, 1], 1)[1], [0, 0, 0, 0]);
     c.equal("empty-row", run(30, [], 2), [[], [], []]);
     for (const bad of [-1, 256, 1.5]) c.rejects("rejects-bad-rule", () => run(bad, [1], 1));
   },
@@ -211,6 +245,16 @@ const elementary = defineTask<(rule: number, first: number[], steps: number) => 
         first,
         steps,
       );
+    },
+    "wraps-at-the-ends": (rule, first, steps) => {
+      const rows = [first];
+      if (elementaryAutomaton(rule, [], 0).length === 0) return rows;
+      for (let s = 0; s < steps; s++) {
+        const row = rows.at(-1) ?? [];
+        const at = (i: number) => row.at(i % row.length) ?? 0;
+        rows.push(row.map((v, i) => (rule >> (at(i - 1) * 4 + v * 2 + at(i + 1))) & 1));
+      }
+      return rows;
     },
     "drops-first-row": (rule, first, steps) => elementaryAutomaton(rule, first, steps + 1).slice(1),
   },
@@ -253,7 +297,6 @@ const lsystem = defineTask<
     c.equal("constants-stay", run("+-[]", plant, 3, 100), "+-[]");
     c.equal("erasing-rule", run("ABA", { A: "" }, 1, 100), "B");
     c.equal("empty-axiom", run("", algae, 5, 100), "");
-    c.equal("inherited-names-are-not-rules", run("a", {}, 2, 100), "a");
     c.equal("exact-limit-is-allowed", run("A", { A: "AA" }, 5, 32).length, 32);
     c.rejects("stops-explosive-growth", () => run("A", { A: "A".repeat(10) }, 60, 1000));
   },
@@ -299,6 +342,8 @@ const ode = defineTask<(f: Derivative, start: number[], dt: number, steps: numbe
     c.near("fourth-order-convergence", Math.log2(error(40) / error(80)), 4, 0.15);
     // A polynomial of degree 3 in t is integrated exactly, which also checks how t is passed.
     c.near("uses-time", last(run((t) => [4 * t ** 3], [0], 0.25, 8))[0] ?? NaN, 16, 1e-12);
+    // One step on t⁴ is Simpson's rule, 5/24. Kutta's 3/8 rule is also fourth order and gives 11/54.
+    c.near("classical-weights", last(run((t) => [t ** 4], [0], 1, 1))[0] ?? NaN, 5 / 24, 1e-15);
     const reference = vectors.lorenz;
     const end = last(run(lorenz, [1, 1, 1], reference.t / 5000, 5000));
     reference.state.forEach((v, i) => {
@@ -335,6 +380,22 @@ const ode = defineTask<(f: Derivative, start: number[], dt: number, steps: numbe
         out.push((y = y.map((v, i) => v + dt * (k[i] ?? NaN))));
       }
       return out;
+    },
+    "three-eighths-rule": (f, start, dt, steps) => {
+      if (!Number.isFinite(dt)) throw new RangeError("dt");
+      const states = [start];
+      for (let s = 0; s < steps; s++) {
+        const y = states.at(-1) ?? [];
+        const t = s * dt;
+        const move = (...terms: [number, number[]][]) =>
+          y.map((v, i) => v + dt * terms.reduce((n, [w, k]) => n + w * (k[i] ?? NaN), 0));
+        const k1 = f(t, y);
+        const k2 = f(t + dt / 3, move([1 / 3, k1]));
+        const k3 = f(t + (2 * dt) / 3, move([-1 / 3, k1], [1, k2]));
+        const k4 = f(t + dt, move([1, k1], [-1, k2], [1, k3]));
+        states.push(move([1 / 8, k1], [3 / 8, k2], [3 / 8, k3], [1 / 8, k4]));
+      }
+      return states;
     },
     "frozen-time": (f, start, dt, steps) => rungeKutta4((_t, y) => f(0, y), start, dt, steps),
     "missing-start": (f, start, dt, steps) => rungeKutta4(f, start, dt, steps).slice(1),

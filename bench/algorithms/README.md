@@ -31,7 +31,8 @@ For held-out evaluation, keep a JSON array of at least 32 seeds outside the repo
 
 ## Limits
 
-- One session wrote the library, the oracles and the Python references. They are independent in method, not in authorship. Review by somebody else is outstanding.
+- One session wrote the library, the oracles and the Python references. They are independent in method, not in authorship. Session 2 reviewed the oracles at `a29be5c` with its own candidates. Ten wrong ones passed and two correct ones failed. All twelve are now covered by tests, and those fixes are not yet reviewed. More gaps are likely.
+- `poisson-disk` checks spacing and coverage, not arrangement. A regular hexagonal grid with a random offset passes.
 - Statistical checks use bounds of about one false alarm in 100,000 or rarer per seed set. They detect gross faults, not subtle bias.
 - Only V8 and CPython were compared. `Math.sin`, `Math.log` and similar may differ in the last digit in other engines, so equal output across browsers is not promised for methods that use them.
 - [`results/`](results) holds CPU timings from one machine. They are context, not thresholds.

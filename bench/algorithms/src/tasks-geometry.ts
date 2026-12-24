@@ -188,6 +188,9 @@ const triangulation = defineTask<(points: Vec2[]) => Triangle[]>({
       const points = integerPoints(seed, 30, 1000);
       const triangles = run(points);
       checkDelaunay(points, triangles, c, `seed ${seed}`);
+      // The same points within the unit square. A power of two keeps the scaling exact.
+      const small = points.map(([x, y]): Vec2 => [x / 1024, y / 1024]);
+      checkDelaunay(points, run(small), c, `seed ${seed}, fractions`);
       // Reordering the input may rename indices but not change the triangles. Skip cocircular sets.
       const generic = triangles.every(([i, j, k]) =>
         points.every(
@@ -220,6 +223,8 @@ const triangulation = defineTask<(points: Vec2[]) => Triangle[]>({
   defects: {
     // Still a valid triangulation, but one edge is not Delaunay.
     "one-bad-diagonal": (points) => flipFirstEdge(delaunay(points), points),
+    "rounds-coordinates": (points) =>
+      delaunay(points.map(([x, y]) => [Math.round(x), Math.round(y)])),
     "clockwise-output": (points) => delaunay(points).map(([a, b, d]) => [a, d, b]),
     "drops-a-hull-triangle": (points) => delaunay(points).slice(1),
     "repeats-duplicates": (points) => {
@@ -264,12 +269,13 @@ const cells = defineTask<(sites: Vec2[], width: number, height: number) => Vec2[
   id: "voronoi",
   title: "Clipped Voronoi diagram",
   contract:
-    "(sites, width, height) => polygons, one per site in input order: the part of [0, width] × [0, height] nearest that site, counter-clockwise (y up). A repeated site after the first gets [].",
+    "(sites, width, height) => polygons, one per site in input order: the part of [0, width] × [0, height] nearest that site, counter-clockwise (y up). Extra vertices on a straight edge are allowed. A repeated site after the first gets [].",
   reference: voronoi,
   oracle(run, c, seeds) {
     const [w, h] = [100, 60];
     const check = (sites: Vec2[], label: string) => {
       const polygons = run(sites, w, h);
+      const distinct = sites.filter((s, i) => sites.findIndex((o) => o.join() === s.join()) === i);
       c.equal("one-cell-per-site", polygons.length, sites.length);
       c.near(
         "cells-tile-the-box",
@@ -279,23 +285,32 @@ const cells = defineTask<(sites: Vec2[], width: number, height: number) => Vec2[
       );
       polygons.forEach((cell, i) => {
         c.ok("counter-clockwise", cell.length === 0 || areaOf(cell) > 0, () => label);
-        for (const [x, y] of cell) {
+        for (const [k, [x, y]] of cell.entries()) {
           c.ok(
             "inside-the-box",
             x >= -1e-9 && y >= -1e-9 && x <= w + 1e-9 && y <= h + 1e-9,
             () => label,
           );
           const own = Math.hypot(x - get(sites, i)[0], y - get(sites, i)[1]);
-          const distances = sites.map(([u, v]) => Math.hypot(x - u, y - v));
+          const distances = distinct.map(([u, v]) => Math.hypot(x - u, y - v));
           c.ok(
             "vertices-belong-to-the-site",
             own <= Math.min(...distances) + 1e-7,
             () => `${label}: cell ${i}`,
           );
-          // An inner vertex is where bisectors meet, so another site is exactly as far.
+          // An inner corner is where bisectors meet, so two other sites are exactly as far. On a
+          // straight edge there is one.
+          const before = get(cell, (k + cell.length - 1) % cell.length);
+          const after = get(cell, (k + 1) % cell.length);
+          const bend = (x - before[0]) * (after[1] - y) - (y - before[1]) * (after[0] - x);
+          const needed = Math.abs(bend) < 1e-6 ? 2 : 3;
           const wall = Math.min(x, y, w - x, h - y) < 1e-9;
           const ties = distances.filter((d) => Math.abs(d - own) < 1e-6).length;
-          c.ok("inner-vertices-are-equidistant", wall || ties >= 3, () => `${label}: (${x}, ${y})`);
+          c.ok(
+            "inner-vertices-are-equidistant",
+            wall || ties >= needed,
+            () => `${label}: (${x}, ${y})`,
+          );
         }
       });
       return polygons;
@@ -334,16 +349,15 @@ const cells = defineTask<(sites: Vec2[], width: number, height: number) => Vec2[
     );
     c.equal(
       "repeated-site-is-empty",
-      run(
+      check(
         [
           [20, 30],
           [20, 30],
           [40, 30],
         ],
-        w,
-        h,
-      ).map((p) => p.length > 0),
-      [true, false, true],
+        "repeated",
+      ).map((p) => Math.round(areaOf(p))),
+      [1800, 0, 4200],
     );
     check(
       Array.from(
@@ -381,6 +395,12 @@ const cells = defineTask<(sites: Vec2[], width: number, height: number) => Vec2[
     "skips-a-neighbour": (sites, w, h) =>
       voronoi(sites, w, h).map((cell, i) =>
         i === 0 && sites.length > 2 ? get(voronoi(sites.slice(0, -1), w, h), 0) : cell,
+      ),
+    "repeated-site-takes-the-box": (sites, w, h) =>
+      voronoi(sites, w, h).map((cell, i) =>
+        sites.some((o, j) => j > i && o.join() === get(sites, i).join())
+          ? get(voronoi([get(sites, i)], w, h), 0)
+          : cell,
       ),
     "clockwise-output": (sites, w, h) => voronoi(sites, w, h).map((cell) => cell.reverse()),
     "repeats-duplicates": (sites, w, h) =>
@@ -427,6 +447,26 @@ const mesh = defineTask<(major: number, minor: number, around: number, across: n
         ),
         () => label,
       );
+      // Every face joins grid neighbours, so a seam may not be out of line.
+      const angles = positions.map(([x, y, z]) => [
+        (Math.atan2(y, x) * m) / (2 * Math.PI),
+        (Math.atan2(z, Math.hypot(x, y) - R) * n) / (2 * Math.PI),
+      ]);
+      const apart = (i: number, j: number, axis: 0 | 1) => {
+        const [count, a, b] = [axis === 0 ? m : n, get(angles, i)[axis], get(angles, j)[axis]];
+        const d = Math.abs((a ?? NaN) - (b ?? NaN)) % count;
+        return Math.min(d, count - d);
+      };
+      c.ok(
+        "faces-join-neighbours",
+        triangles.every(([i, j, k]) =>
+          ([0, 1] as const).every(
+            (axis) =>
+              apart(i, j, axis) < 1.001 && apart(j, k, axis) < 1.001 && apart(k, i, axis) < 1.001,
+          ),
+        ),
+        () => label,
+      );
       c.equal("euler-characteristic-zero", positions.length - edges.size / 2 + triangles.length, 0);
       c.ok("faces-point-outward", signedVolume(positions, triangles) > 0, () => label);
     }
@@ -455,6 +495,18 @@ const mesh = defineTask<(major: number, minor: number, around: number, across: n
     "open-seam": (R, r, m, n) => {
       const t = torusMesh(R, r, m, n);
       return { ...t, triangles: t.triangles.slice(0, -2 * n) };
+    },
+    "twisted-seam": (R, r, m, n) => {
+      const t = torusMesh(R, r, m, n);
+      const last = 2 * n * (m - 1);
+      // In the last strip the vertices of the first ring are taken one place further on.
+      const shift = (v: number) => (v < n ? (v + 1) % n : v);
+      return {
+        ...t,
+        triangles: t.triangles.map(([a, b, d], i): Triangle =>
+          i < last ? [a, b, d] : [shift(a), shift(b), shift(d)],
+        ),
+      };
     },
     "one-flipped-face": (R, r, m, n) => {
       const t = torusMesh(R, r, m, n);
@@ -577,7 +629,7 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
   id: "two-opt-tour",
   title: "Two-opt tour improvement",
   contract:
-    "(points, tour) => tour. A permutation of the same stops, no longer than the input, that no reversal of one section can shorten. Always ends, including for repeated points. Must not modify the input.",
+    "(points, tour) => tour. The input may leave some points out. The result is a permutation of the same stops, no longer than the input, that no reversal of one section can shorten. Always ends, including for repeated points. Must not modify the input.",
   reference: twoOpt,
   oracle(run, c, seeds) {
     for (const seed of seeds) {
@@ -622,32 +674,18 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
       24 * Math.sin(Math.PI / 12),
       1e-9,
     );
-    c.equal(
-      "repeated-points",
-      run(
-        [
-          [1, 1],
-          [1, 1],
-          [1, 1],
-          [1, 1],
-        ],
-        [2, 0, 3, 1],
-      ).length,
-      4,
-    );
-    for (const few of [[], [0], [1, 0], [2, 0, 1]])
-      c.equal(
-        "short-tours",
-        run(
-          [
-            [0, 0],
-            [1, 0],
-            [0, 1],
-          ],
-          few,
-        ).length,
-        few.length,
-      );
+    const stops = (tour: number[]) => [...tour].sort((a, b) => a - b);
+    const same = Array.from({ length: 4 }, (): Vec2 => [1, 1]);
+    c.equal("repeated-points", stops(run(same, [2, 0, 3, 1])), [0, 1, 2, 3]);
+    const corners: Vec2[] = [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ];
+    for (const few of [[], [0], [3], [1, 0], [3, 1], [2, 0, 1], [3, 2, 1]])
+      c.equal("short-tours", stops(run(corners, [...few])), stops(few));
+    c.equal("visits-only-the-given-stops", stops(run(ring, [9, 2, 11, 4, 7])), [2, 4, 7, 9, 11]);
   },
   defects: {
     "single-pass": (points, t) => {
@@ -663,6 +701,11 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
       }
       return path;
     },
+    "tours-the-first-points": (points, t) =>
+      twoOpt(
+        points,
+        t.map((_, i) => i),
+      ),
     "drops-a-stop": (points, t) => twoOpt(points, t).slice(t.length > 3 ? 1 : 0),
     "accepts-equal-moves": (points, t) => {
       const path = twoOpt(points, t);

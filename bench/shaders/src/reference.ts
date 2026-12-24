@@ -72,6 +72,37 @@ export const REFERENCE = {
   },
 } satisfies Record<string, PixelFunction>;
 
+/**
+ * How far correct single-precision arithmetic may be from the double-precision reference.
+ * Noise positions are rounded twice, so their error grows with the scale: at most
+ * 2 · 2^-24 · scale on each axis, times a slope of at most 1.5. That is below 4e-7 · scale for
+ * both axes together. Each octave of fbm adds half of that again.
+ * This assumes correctly rounded division. A GPU may divide less exactly.
+ */
+export function toleranceFor(shader: keyof typeof REFERENCE, s: FieldSettings): number {
+  if (shader !== "value-noise" && shader !== "fbm") return 2e-6;
+  return 1e-6 + 4e-7 * Math.abs(s.scale) * (shader === "fbm" ? 2 : 1);
+}
+
+/**
+ * The sine hash in single precision, as a shader computes it, with a chosen `sin`. Comparing
+ * two of these separates an inexact `sin` from ordinary rounding of its argument.
+ */
+export function sineHashSingle(
+  s: FieldSettings,
+  sin: (v: number) => number = Math.sin,
+): Float64Array {
+  const f = Math.fround;
+  return Float64Array.from({ length: s.width * s.height }, (_, i) => {
+    const at = f(
+      f(f((i % s.width) * s.scale) * f(12.9898)) +
+        f(f(Math.floor(i / s.width) * s.scale) * f(78.233)),
+    );
+    const v = f(f(sin(at)) * f(43758.5453));
+    return f(v - Math.floor(v));
+  });
+}
+
 /** RGBA values, bottom row first, as WebGL reads them. */
 export function draw(field: PixelFunction, s: FieldSettings): Float64Array {
   const out = new Float64Array(s.width * s.height * 4);

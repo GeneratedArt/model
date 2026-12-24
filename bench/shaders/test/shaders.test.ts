@@ -12,13 +12,23 @@ import {
   percentile,
   REFERENCE,
   shaderJob,
+  sineHashSingle,
   ShaderLab,
   summarize,
   toHalf,
+  toleranceFor,
 } from "../src/index.ts";
 import type { FieldSettings, JobResult, ShaderName } from "../src/index.ts";
 
 const TOLERANCE = 2e-6;
+/** Share of values further apart than 0.01, where 0.999 and 0.001 are neighbours. */
+const scrambled = (a: ArrayLike<number>, b: ArrayLike<number>): number => {
+  const far = Array.from(a, (v, i) => {
+    const d = Math.abs(v - (b[i] ?? NaN));
+    return !(Math.min(d, 1 - d) <= 0.01);
+  });
+  return far.filter(Boolean).length / far.length;
+};
 
 describe("CPU reference", () => {
   it("rounds to 16-bit floats", () => {
@@ -34,6 +44,31 @@ describe("CPU reference", () => {
       [-2049, -2048],
     ];
     for (const [value, half] of known) assert.equal(toHalf(value) + 0, half + 0, String(value));
+  });
+  it("allows for single precision at the size and scale in use", () => {
+    const s = { ...DEFAULTS, width: 1920, height: 1080, scale: 50 };
+    const f = Math.fround;
+    // Rounding the position, as a shader must, is what moves the value.
+    const rounded = draw((x, y) => {
+      const [px, py] = [f(f((x + 0.5) / s.width) * s.scale), f(f((y + 0.5) / s.height) * s.scale)];
+      const unit = { ...s, width: 1, height: 1, scale: 1 };
+      return REFERENCE["value-noise"](px - 0.5, py - 0.5, unit);
+    }, s);
+    const seen = compare(
+      rounded,
+      draw(REFERENCE["value-noise"], s),
+      toleranceFor("value-noise", s),
+    );
+    assert.equal(seen.beyond, 0);
+    assert.ok(seen.largest > 2e-6, "a fixed limit that suits small pictures would fail here");
+  });
+  it("shows that the sine hash depends on how exact sin() is", () => {
+    const exact = sineHashSingle(DEFAULTS);
+    const ulp = sineHashSingle(DEFAULTS, (v) => Math.fround(Math.sin(v)) * (1 + 2 ** -23));
+    assert.equal(scrambled(ulp, exact), 0, "one unit in the last place is harmless");
+    // The error that WGSL allows for sin() between -π and π.
+    const allowed = sineHashSingle(DEFAULTS, (v) => Math.sin(v) + 2 ** -11);
+    assert.equal(scrambled(allowed, exact), 1);
   });
   it("is defined for negative and huge coordinates and repeats", () => {
     const far = { ...DEFAULTS, scale: -1e6 };
@@ -115,7 +150,7 @@ for (const [configuration, args] of [
       judge(
         await lab.runWebGl(shaderJob(shader, settings)),
         draw(REFERENCE[reference], { ...DEFAULTS, ...settings }),
-        TOLERANCE,
+        toleranceFor(reference, { ...DEFAULTS, ...settings }),
       );
 
     for (const name of ["gradient", "value-noise", "half-precision", "fbm"] as const) {
@@ -131,6 +166,12 @@ for (const [configuration, args] of [
         }
       });
     }
+    it("noise at a large scale stays within the limit for that scale", async () => {
+      for (const name of ["value-noise", "fbm"] as const) {
+        const seen = await against(name, name, { width: 256, height: 144, scale: 50 });
+        assert.equal(seen.outcome, "match", JSON.stringify(seen));
+      }
+    });
     it("value noise matches the CPU for 32 seeds", async () => {
       for (let seed = 0; seed < 32; seed++) {
         const seen = await against("value-noise", "value-noise", { seed: seed * 0x7ffffff });
@@ -138,10 +179,13 @@ for (const [configuration, args] of [
       }
     });
 
-    it("the sine hash is reported as numeric drift", async () => {
+    it("the sine hash differs because of sin(), and not only because of rounding", async () => {
       const seen = await against("sine-hash", "sine-hash");
       assert.equal(seen.outcome, "numeric_drift");
-      assert.ok("largest" in seen && seen.largest > 0.1);
+      const run = await lab.runWebGl(shaderJob("sine-hash"));
+      assert.ok(run.outcome === "ran");
+      const red = run.values.filter((_, i) => i % 4 === 0);
+      assert.ok(scrambled(red, sineHashSingle(DEFAULTS)) > 0.5);
     });
     it("16-bit rounding is visible once coordinates grow", async () => {
       const result = await lab.runWebGl(shaderJob("half-precision", { scale: 40.3 }));

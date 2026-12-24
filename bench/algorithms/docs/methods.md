@@ -27,7 +27,7 @@ Historical notes and publications are pointers from general knowledge. They were
 - **Rule.** Box–Muller: `√(−2 ln(1−u))` times the cosine and sine of `2πv`.
 - **Domain.** A uniform source on [0, 1) that may return exactly 0.
 - **Expected.** Mean 0, variance 1, and the normal distribution function.
-- **Oracle.** Moments within five standard errors and the distribution at 25 points against `erf` values.
+- **Oracle.** Moments within five standard errors the distribution at 25 points against `erf` values, and no correlation between nearby samples or their squares.
 - **Breaks when.** `ln(u)` is used directly, because one zero gives infinity. That happens about once in four billion draws, which is easy to miss in review.
 - **Precision.** With 32-bit input the largest value is about 6.66.
 - **Cost.** 33 ms per million.
@@ -86,10 +86,10 @@ Historical notes and publications are pointers from general knowledge. They were
 
 ### Life — `life-automaton`
 
-- **Rule.** A cell is born with three live neighbours and survives with two or three. Edges wrap.
+- **Rule.** A cell is born with three live neighbours and survives with two or three. Edges wrap, so on a board under three cells wide or high a cell reached from two sides counts twice.
 - **Domain.** Any width and height, cells 0 or 1.
 - **Expected.** The blinker repeats after 2 steps, the block is still, and a glider moves one cell diagonally in 4.
-- **Oracle.** Those patterns, a rectangular board, and 200 generations of the R-pentomino counted by a set-based program.
+- **Oracle.** Those patterns, a rectangular board, narrow boards against a tiled copy of themselves, and 200 generations of the R-pentomino counted by a set-based program.
 - **Breaks when.** The board is updated in place, or width and height are swapped. Square test boards hide the second fault.
 - **Cost.** 33 ms per 512 × 512 generation.
 - **Artistic variability.** Starting pattern, board shape and how age is drawn. On a finite board every run ends in a cycle.

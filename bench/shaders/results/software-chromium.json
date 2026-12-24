@@ -223,7 +223,7 @@
       "shader": "value-noise",
       "backend": "webgl2",
       "outcome": "match",
-      "tolerance": 0.000002,
+      "tolerance": 0.0000033999999999999996,
       "largest": 9.003265688534157e-8,
       "beyond": 0,
       "nonFinite": 0
@@ -274,7 +274,7 @@
       "shader": "fbm",
       "backend": "webgl2",
       "outcome": "match",
-      "tolerance": 0.000002,
+      "tolerance": 0.0000057999999999999995,
       "largest": 9.94499771422852e-8,
       "beyond": 0,
       "nonFinite": 0
@@ -311,7 +311,7 @@
       "shader": "value-noise",
       "backend": "webgl2",
       "outcome": "match",
-      "tolerance": 0.000002,
+      "tolerance": 0.0000033999999999999996,
       "largest": 9.003265688534157e-8,
       "beyond": 0,
       "nonFinite": 0
@@ -321,7 +321,7 @@
       "shader": "value-noise",
       "backend": "webgpu",
       "outcome": "match",
-      "tolerance": 0.000002,
+      "tolerance": 0.0000033999999999999996,
       "largest": 9.003265688534157e-8,
       "beyond": 0,
       "nonFinite": 0
@@ -368,7 +368,7 @@
       "shader": "fbm",
       "backend": "webgl2",
       "outcome": "match",
-      "tolerance": 0.000002,
+      "tolerance": 0.0000057999999999999995,
       "largest": 9.94499771422852e-8,
       "beyond": 0,
       "nonFinite": 0
@@ -458,13 +458,13 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 500.39999999990687,
+      "elapsedMs": 440.79999999981374,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 5.899999999906868,
-        "p95Ms": 7.100000000093132
+        "p50Ms": 5.199999999254942,
+        "p95Ms": 6.2000000001862645
       },
       "gpuTime": {
         "status": "unavailable",
@@ -481,13 +481,13 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 355.70000000018626,
+      "elapsedMs": 359.79999999981374,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 4.100000000093132,
-        "p95Ms": 4.800000000279397
+        "p50Ms": 4.199999999254942,
+        "p95Ms": 5.7000000001862645
       },
       "gpuTime": {
         "status": "unavailable",
@@ -504,18 +504,18 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 462.89999999990687,
+      "elapsedMs": 475.6000000005588,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
         "p50Ms": 5.2999999998137355,
-        "p95Ms": 6.899999999906868
+        "p95Ms": 7.2999999998137355
       },
       "gpuTime": {
         "status": "measured",
         "clock": "gpu",
-        "nanoseconds": 5091453
+        "nanoseconds": 4750095
       },
       "memory": {
         "status": "estimated",
@@ -528,18 +528,18 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 333.1999999997206,
+      "elapsedMs": 355.80000000074506,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 3.7000000001862645,
-        "p95Ms": 4.600000000093132
+        "p50Ms": 3.900000000372529,
+        "p95Ms": 5.400000000372529
       },
       "gpuTime": {
         "status": "measured",
         "clock": "gpu",
-        "nanoseconds": 3172153
+        "nanoseconds": 3967575
       },
       "memory": {
         "status": "estimated",

@@ -69,6 +69,15 @@ describe("variation", () => {
   });
 });
 
+describe("correct alternatives", () => {
+  for (const task of ["normal-variates", "voronoi"]) {
+    it(`${task}: another correct method passes`, async () => {
+      const r = await evaluate(task, { kind: "module", url: fixture("alternatives.ts") });
+      assert.deepEqual([r.outcome, failures(r)], ["pass", []]);
+    });
+  }
+});
+
 describe("runner", () => {
   it("reports missing functions, crashes and memory exhaustion without passing", async () => {
     const run = (name: string, task = "seeded-prng") =>

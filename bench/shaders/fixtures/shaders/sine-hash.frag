@@ -1,6 +1,6 @@
 #version 300 es
-// The well-known one-line hash. It multiplies the rounding error of sin() by 43758, so its
-// value depends on how each engine computes sin(). It is here to be caught.
+// The well-known one-line hash. It multiplies any error of sin() by 43758. An error of one
+// unit in the last place is harmless. An error of 2^-11, which WGSL allows, changes every value.
 precision highp float;
 uniform float u_scale;
 out vec4 color;
