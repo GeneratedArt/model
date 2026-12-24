@@ -31,6 +31,7 @@ import {
   restore,
   VerifiedReader,
 } from "../src/index.ts";
+import { scanFile } from "../src/scan.ts";
 import { writeZip, type ZipEntry } from "./zip-writer.ts";
 
 const utf8 = (text: string): Uint8Array => Buffer.from(text);
@@ -697,6 +698,9 @@ test("what the scan cannot read is never called clean", () => {
     '<style>p{background:url("go\\6e e")}</style>',
     script("import './\\x67one'"),
     script("import(`./gone`)"),
+    script("s = 'export a//'; import './gone'"),
+    script("s = 'import //'; import './gone'"),
+    "<script>s = 'import //'; import('./gone')</script>",
     script("import('./x.png' + 'gone')"),
     script("({ ...import('./gone') })"),
     script("export { 'a b' as a } from './gone'"),
@@ -840,6 +844,40 @@ test("checking many tokens reads their directory once", () => {
   const roots = { bundleCid: bundle.root, metadataCid: made.root, renderer: RENDERER, tokens };
   assert.deepEqual(checkLayout(reader, roots), []);
   assert.equal(reads, 1);
+});
+
+test("scanning imports passes over each stretch of code once", () => {
+  // Counts characters matched, so that a slow machine cannot change the result.
+  const matched = (code: string, use: "script" | "module"): number => {
+    let total = 0;
+    const exec = Object.getOwnPropertyDescriptor(RegExp.prototype, "exec");
+    assert.ok(exec);
+    const original = exec.value as (this: RegExp, text: string) => RegExpExecArray | null;
+    RegExp.prototype.exec = function (this: RegExp, text: string): RegExpExecArray | null {
+      const match = original.call(this, text);
+      total += match?.[0].length ?? 0;
+      return match;
+    };
+    try {
+      scanFile("a.js", code, use);
+    } finally {
+      Object.defineProperty(RegExp.prototype, "exec", exec);
+    }
+    return total;
+  };
+  for (const part of [
+    "export a//",
+    "import//",
+    "import(//",
+    "import a/*",
+    "//import\n",
+    "import{",
+  ]) {
+    for (const use of ["script", "module"] as const) {
+      const code = `x;${part.repeat(2000)}`;
+      assert.ok(matched(code, use) <= 4 * code.length, `${use} ${part}`);
+    }
+  }
 });
 
 test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }, () => {

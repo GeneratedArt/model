@@ -71,7 +71,7 @@ const MODULE_NAME = /(["'])((?:(?!\1)[^\\\n])*)\1/y;
 function moduleNames(code: string, classic: boolean): { names: string[]; complete: boolean } {
   const names: string[] = [];
   let complete = true;
-  const keyword = /(?<![\p{ID_Continue}$]|(?<!\.\.)\.)(?:import|export)(?![\p{ID_Continue}$])/gu;
+  const KEYWORD = /(?<![\p{ID_Continue}$]|(?<!\.\.)\.)(?:import|export)(?![\p{ID_Continue}$])/gu;
   let at = 0;
   const take = (pattern: RegExp): RegExpExecArray | null => {
     pattern.lastIndex = at;
@@ -79,8 +79,15 @@ function moduleNames(code: string, classic: boolean): { names: string[]; complet
     at += match?.[0].length ?? 0;
     return match;
   };
-  for (let match = keyword.exec(code); match !== null; match = keyword.exec(code)) {
-    const start = (at = keyword.lastIndex);
+  let start = 0;
+  /** Goes on after what was read. A keyword passed on the way may have been code, not a comment. */
+  const next = (): RegExpExecArray | null => {
+    if (code.slice(start, at).search(KEYWORD) >= 0) complete = false;
+    KEYWORD.lastIndex = at;
+    return KEYWORD.exec(code);
+  };
+  for (let match = next(); match !== null; match = next()) {
+    start = at = KEYWORD.lastIndex;
     /** What stands between the keyword and the current position, without comments. */
     const between = (): string =>
       code
@@ -113,7 +120,6 @@ function moduleNames(code: string, classic: boolean): { names: string[]; complet
     // A string stands here as an unreadable file name, or as a name inside the braces.
     else if (/^["']/.test(rest)) complete &&= !form && !words.includes("{");
     else if (/^(?:import|export)\b/.test(rest)) complete &&= !words.includes("{");
-    keyword.lastIndex = Math.max(keyword.lastIndex, at);
   }
   return { names, complete };
 }
