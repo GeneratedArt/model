@@ -409,6 +409,25 @@ void test("a new text is shown as a diff, and only if it is valid", async () => 
   assert.deepEqual(lineDiff("a\nb\nc", "a\nx\nc\nd"), ["-2: b", "+2: x", "+4: d"]);
 });
 
+void test("a change in another part of the file is named", async () => {
+  const propose = async (before: string, text: string, fields: object = {}) => {
+    const env = world();
+    const configRef = env.register(before, fields);
+    const { warnings } = await env.reviewer.propose(env.context, { configRef, text });
+    return warnings.filter(({ what }) => what.includes("changes too")).map(({ at }) => at);
+  };
+  assert.deepEqual(await propose(TOML, TOML.replace("fast", "faster")), []);
+  assert.deepEqual(await propose(TOML, TOML.replace(KV_PREVIEW, "9".repeat(32))), ["/env/preview"]);
+  assert.deepEqual(await propose(TOML, TOML.slice(0, TOML.indexOf("[env.preview]"))), [
+    "/env/preview",
+  ]);
+  assert.deepEqual(await propose("a a", TOML), ["/env/preview"]);
+  const own = TOML.replace('name = "ga-api-preview"', 'name = "ga-api"').replace(KV_PREVIEW, KV);
+  const preview = { section: "preview" };
+  assert.deepEqual(await propose(own, own.replace("slow", "slower"), preview), []);
+  assert.deepEqual(await propose(own, own.replace("fast", "faster"), preview), ["/"]);
+});
+
 void test("a diff shows no secret, whichever side holds it", async () => {
   const token = ["ghp", "canarycanarycanary"].join("_");
   const long = "canary0123456789canary0123456789";
@@ -549,6 +568,13 @@ void test("deletion and replacement are destructive, and the owner's zone is hig
   );
   assert.equal(dns.risk, "HIGH");
   assert.equal(dns.isBlocked, false);
+  for (const [type, after, after_unknown] of [
+    ["zone", { account: { id: ACCOUNT } }, { account: { name: true } }],
+    ["ruleset", { zone_id: ZONE }, {}],
+  ] as const) {
+    const placed = change(type, "x", ["create"], { after, after_unknown });
+    assert.deepEqual((await artifact(terraform([placed]))).problems, [], type);
+  }
   // Something is deleted before what it depends on.
   const both = await artifact(
     terraform([
@@ -569,6 +595,37 @@ void test("whatever is unknown, foreign or not supported blocks the plan", async
       /account_id is not known/,
     ],
     ["another account", [queue("a", { after: { account_id: other } })], /another account/],
+    [
+      "a zone in another account",
+      [change("zone", "a", ["create"], { after: { account: { id: other } } })],
+      /another account/,
+    ],
+    [
+      "a zone in an account that is not known yet",
+      [
+        change("zone", "a", ["create"], {
+          ...{ after: { account: {} }, after_unknown: { account: { id: true } } },
+        }),
+      ],
+      /account is not known/,
+    ],
+    [
+      "a zone without an account",
+      [change("zone", "a", ["create"], { after: { name: "example.com" } })],
+      /does not say/,
+    ],
+    ["an account", [change("account", "a", ["create"], { after: {} })], /another account/],
+    ["no account", [change("d1_database", "a", ["create"], { after: {} })], /does not say/],
+    [
+      "a database that names only a zone",
+      [change("d1_database", "a", ["create"], { after: { zone_id: ZONE } })],
+      /does not say/,
+    ],
+    [
+      "a record without a zone",
+      [change("dns_record", "a", ["create"], { after: { account_id: ACCOUNT } })],
+      /does not say/,
+    ],
     [
       "another zone",
       [change("dns_record", "a", ["create"], { after: { zone_id: other } })],
@@ -717,6 +774,16 @@ void test("a Pulumi export is read the same way", async () => {
     { op: "create", urn: urn(QUEUE, "q"), newState: state(QUEUE, "q", unknown) },
   ]);
   assert.match(pending.problems[0]?.what ?? "", /account_id is not known/);
+  const ZONE_TYPE = "cloudflare:index/zone:Zone";
+  for (const [id, what] of [
+    [unknown.accountId, /its account is not known/],
+    ["9".repeat(32), /another account/],
+  ] as const) {
+    const made = state(ZONE_TYPE, "z", { account: { id }, name: "example.com" });
+    const { problems } = await inspect([{ op: "create", urn: made.urn, newState: made }]);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]?.what ?? "", what);
+  }
   const key = "4dabf18193072939515e22adb298388d";
   const hidden = await inspect([
     {

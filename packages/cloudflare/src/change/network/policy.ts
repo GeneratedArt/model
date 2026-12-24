@@ -98,6 +98,10 @@ function isValue(type: RecordType, value: string): boolean {
 export function normal(type: RecordType, value: unknown): string {
   const text = typeof value === "string" ? value : "";
   if (type === "TXT") return text.replace(/^"([\s\S]*)"$/, "$1");
+  // One address has many spellings. A URL keeps the shortest.
+  if (type === "AAAA" && URL.canParse(`http://[${text}]`)) {
+    return new URL(`http://[${text}]`).hostname.slice(1, -1);
+  }
   return text.toLowerCase().replace(/\.$/, "");
 }
 
