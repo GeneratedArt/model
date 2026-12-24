@@ -26,7 +26,7 @@ Each problem blocks only the actions that depend on it. A finding is `missing` w
 | Stored artwork                          | required | required | required             | through the render receipt |
 | Metadata checked for this very token    | required |          |                      |                            |
 | Release trace                           |          | required |                      | required                   |
-| Contract matches approved terms         |          | required | bundle and identity  | required                   |
+| Contract matches approved terms         |          | required | required             | required                   |
 | Price, remaining supply                 |          | required |                      |                            |
 | Token hash                              |          |          | required             | required                   |
 | Index agrees with finality evidence     |          | required | required             | required                   |
@@ -34,7 +34,7 @@ Each problem blocks only the actions that depend on it. A finding is `missing` w
 | Render receipt                          |          |          | only if it disagrees | required                   |
 | One signed request by the present owner |          |          |                      | required                   |
 
-- An artifact report counts only for the bundle, metadata, token and hash named in its `subject`, and only while the ledger confirms that hash.
+- An artifact report counts only for the bundle, metadata, token and hash named in its `subject`, and only while the ledger confirms that hash and the contract names that metadata and renderer.
 - The report is `synthetic` when any of its evidence is. A denied rights review blocks every action.
 - A release trace is digested again here. One that was edited is `release_altered`.
 - Owning a token never provides a print grant. A royalty is always reported as `signal_only`.

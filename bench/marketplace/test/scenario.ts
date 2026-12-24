@@ -73,6 +73,7 @@ export const blockAt = (chain: Chain, number: number): { number: number; hash: s
 export const chain = build(plan());
 export const HASH = chain.model.hashes.get(0n) ?? "";
 
+const RENDERER = "https://render.invalid/render";
 const zip = (files: Record<string, string>): Uint8Array =>
   writeZip(Object.entries(files).map(([name, text]) => ({ name, bytes: Buffer.from(text) })));
 const bundleZip = zip({ "index.html": "<script src='art.js'></script>", "art.js": "draw()" });
@@ -80,7 +81,7 @@ const bundle = restore(approve(bundleZip, PARAMETERS), bundleZip, "clear");
 const metadataZip = zip({
   "0.json": JSON.stringify({
     name: "Synthetic #0",
-    animation_url: `https://render.invalid/?cid=${bundle.root}&hash=${HASH}`,
+    animation_url: `${RENDERER}?cid=${bundle.root}&hash=${HASH}`,
   }),
 });
 const metadata = restore(approve(metadataZip, PARAMETERS), metadataZip, "clear");
@@ -116,6 +117,7 @@ export function artifact(
       metadata: approve(metadataZip, PARAMETERS),
     },
     published,
+    renderer: RENDERER,
     tokens: over.tokens ?? [{ tokenId: "0", tokenHash: HASH }],
     providers: [
       {
@@ -160,6 +162,8 @@ export const contract: ContractRead = {
   priceWei: "1000000000000000",
   royaltyBps: "750",
   bundleCid: bundle.root,
+  metadataCid: metadata.root,
+  rendererBase: RENDERER,
 };
 
 export const request: PhysicalRequest = {

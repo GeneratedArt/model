@@ -35,6 +35,9 @@ export interface ContractRead {
   priceWei: string;
   royaltyBps: string;
   bundleCid: string;
+  /** Null while the contract's field is empty. `tokenURI` then points into the bundle. */
+  metadataCid: string | null;
+  rendererBase: string;
 }
 
 /** A local stand-in until the render receipt of #30 is available. */

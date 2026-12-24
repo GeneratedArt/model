@@ -16,6 +16,7 @@ import {
   type EditionEvidence,
   parseInstant,
   parseUint,
+  TermsError,
   type PhysicalRequest,
   type Use,
 } from "./evidence.ts";
@@ -125,7 +126,7 @@ function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): voi
 
 /** A report about token 0 says nothing about token 1, nor about token 0 with another hash. */
 function checkMetadata(
-  { artifact, release, tokenId }: EditionEvidence,
+  { artifact, release, contract, tokenId }: EditionEvidence,
   ledger: Ledger,
   out: Findings,
 ): void {
@@ -143,6 +144,13 @@ function checkMetadata(
   if (released !== null && released !== artifact.subject.metadataCid) {
     out.add("diverged", "metadata_broken", ["display"], "release", "artifact");
   }
+  if (
+    contract !== null &&
+    ((contract.metadataCid ?? contract.bundleCid) !== artifact.subject.metadataCid ||
+      contract.rendererBase !== artifact.subject.renderer)
+  ) {
+    out.add("diverged", "metadata_not_on_contract", ["display"], "contract", "artifact");
+  }
   const covered = artifact.subject.tokens.filter((t) => t.tokenId === tokenId);
   if (covered.length === 0) {
     out.add("missing", "metadata_not_checked", ["display"], "artifact");
@@ -155,7 +163,8 @@ function checkMetadata(
 
 function checkContract(input: EditionEvidence, out: Findings): void {
   const { contract, terms, index } = input;
-  const blocks: Action[] = ["mint", "physical_request"];
+  // Without the right contract, nothing says that the token to render exists.
+  const blocks: Action[] = ["mint", "render", "physical_request"];
   if (contract === null) {
     out.add("missing", "contract_absent", blocks, "contract");
     return;
@@ -173,7 +182,7 @@ function checkContract(input: EditionEvidence, out: Findings): void {
     royalty === parseUint(terms.royaltyBps, "terms.royaltyBps") &&
     contract.bundleCid === terms.bundleCid;
   if (!matches) {
-    out.add("diverged", "contract_differs", [...blocks, "render"], "contract", "terms");
+    out.add("diverged", "contract_differs", blocks, "contract", "terms");
   }
   if (price !== parseUint(terms.priceWei, "terms.priceWei")) {
     out.add("diverged", "price_differs", ["mint"], "contract", "terms");
@@ -273,6 +282,8 @@ function checkRender(
 
 function checkGrants({ grants, terms, asOf }: EditionEvidence, out: Findings): void {
   const now = parseInstant(asOf, "asOf");
+  // Absence must not read as "not revoked".
+  if (grants.some((g) => typeof g.revoked !== "boolean")) throw new TermsError("grant.revoked");
   for (const [use, action] of Object.entries(USES) as [Use, Action][]) {
     const own = grants.filter((g) => g.use === use && g.bundleCid === terms.bundleCid);
     const current = own.filter(

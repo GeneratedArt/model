@@ -125,7 +125,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract on Base Sepolia",
     { contract: { ...contract, chainId: 84532 } },
-    "dMrP",
+    "dMRP",
     "chain_differs",
   ],
   [
@@ -175,7 +175,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract read in an unknown block",
     { contract: { ...contract, blockHash: "0x00" } },
-    "dMrP",
+    "dMRP",
     "contract_not_indexed",
   ],
   [
@@ -249,9 +249,33 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "",
   ],
   [
+    "contract not read, for a token never minted",
+    { contract: null, tokenId: "999" },
+    "DMRP",
+    "contract_absent,metadata_not_checked,request_absent",
+  ],
+  [
+    "contract names other metadata",
+    { contract: { ...contract, metadataCid: "bafyother" } },
+    "Dmrp",
+    "metadata_not_on_contract",
+  ],
+  [
+    "contract has no metadata yet",
+    { contract: { ...contract, metadataCid: null } },
+    "Dmrp",
+    "metadata_not_on_contract",
+  ],
+  [
+    "contract names another renderer",
+    { contract: { ...contract, rendererBase: "https://other.example/" } },
+    "Dmrp",
+    "metadata_not_on_contract",
+  ],
+  [
     "contract not read",
     { contract: null },
-    "DMrP",
+    "DMRP",
     "contract_absent,metadata_unconfirmed,request_absent",
   ],
   [
@@ -285,7 +309,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "ZIP pinned as bundle and metadata",
     { artifact: zipBundle() },
     "DMRp",
-    "artifact_differs,artwork_broken,metadata_broken",
+    "artifact_differs,artwork_broken,metadata_broken,metadata_not_on_contract",
   ],
   [
     "event and contract read disagree",
@@ -298,7 +322,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "metadata not published",
     { artifact: artifact({ metadataCid: null }) },
     "Dmrp",
-    "metadata_broken",
+    "metadata_broken,metadata_not_on_contract",
   ],
   [
     "artifact check without this token",
@@ -453,6 +477,14 @@ test("wei stays exact and other number formats are refused", () => {
     assert.throws(() => reconcile(complete({ contract: { ...contract, priceWei } })), TermsError);
   }
   assert.throws(() => reconcile(complete({ asOf: "today" })), TermsError);
+});
+
+test("a grant that does not say whether it was revoked is refused", () => {
+  const [grant] = complete().grants;
+  assert.ok(grant);
+  const silent: Partial<typeof grant> = { ...grant };
+  delete silent.revoked;
+  assert.throws(() => reconcile(complete({ grants: [silent as typeof grant] })), TermsError);
 });
 
 test("the report carries the synthetic label of any of its evidence", () => {

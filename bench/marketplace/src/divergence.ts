@@ -44,6 +44,10 @@ export const DIVERGENCES = {
     "The artifact check did not cover this token's metadata.",
     "Run the artifact check again and include this token.",
   ],
+  metadata_not_on_contract: [
+    "The contract serves other metadata, or another renderer, than the ones that were checked.",
+    "Check the metadata CID and renderer that the contract names now.",
+  ],
   metadata_unconfirmed: [
     "The metadata was checked against a token hash that the ledger does not confirm.",
     "Resolve the token's hash from the ledger, then compare it with the artifact check.",
