@@ -345,6 +345,9 @@ describe("a change without a known result", () => {
       assert.ok(log.sign(first.eventId));
       await add(configure, { beforeDigest: start ?? null });
       const second = await add(next, { ...intent, beforeDigest: middle ?? null }, "request-2");
+      // Not signed yet. A late reading of the first step does not fall back to that step.
+      await assert.rejects(read(start ?? null), /no change fits/);
+      assert.equal(log.done(use.approvalRef), 1);
       assert.ok(log.sign(second.eventId));
       await assert.rejects(read(start ?? null), /no change fits/);
       assert.deepEqual([log.done(use.approvalRef), log.open("alpha").length], [1, 1]);
@@ -356,7 +359,11 @@ describe("a change without a known result", () => {
       // Also once it is settled. A reading that does not say where it began is taken.
       await assert.rejects(read(end ?? null), /no change fits/);
       await read(null);
-      assert.deepEqual(log.verify("alpha").problems, []);
+      // Nor does a change have to say it.
+      const third = await add(next, intent, "request-3");
+      assert.ok(log.sign(third.eventId));
+      await read(end ?? null);
+      assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
     }
   });
 

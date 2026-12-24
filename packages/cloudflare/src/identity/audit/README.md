@@ -42,4 +42,6 @@ Each project has its own chain, and each link covers the one before. `verify` fi
 
 ## An intent that was never signed
 
-A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. The way out is a `reconciliation` with `failed` for that approval, operation and target. No code sends it by itself: a person has to look first.
+A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. A `reconciliation` with `failed` for that approval, operation and target closes the change in this log, once a person has looked.
+
+**That does not free the target in the planner yet.** Its journal keeps the lock, because the planner sees the wanted state and reports `ok` again. Today the target has to be set back by hand first. The planner would have to end a step as not applied when this log says that it was never signed.
