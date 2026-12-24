@@ -23,9 +23,13 @@ A bucket without a row is `no_rows`, never zero. Zero comes from a row, or for o
 
 `inspectServiceHealth` judges each hour and the whole window, so a fresh outage is not averaged away. For a queue it compares failed deliveries and finished messages with what was written. It answers `no_problem_observed` only when every signal is complete, there were at least 20 requests or finished messages, no hour is doubtful, and, for a zone, a granted health check is active. Anything less is `unknown`. A queue that reports nothing is `unknown`.
 
+## Grants
+
+The settings of a Worker or queue dataset are about the account, so these tools also need a grant for the account as a target. Without it, the answer is `denied` and nothing is sent. Zone datasets and health checks need only the zone. A zone is its own scope, so its alias is also the `scopeAlias`.
+
 ## Permission evidence
 
-Read on 2026-12-24 against `cloudflare/api-schemas` commit `194ec6f335455631b89ae8d33a1ceb991831076b` and the Cloudflare docs. Not tried against an account, so every operation is disabled.
+Read on 2026-12-24 against `cloudflare/api-schemas` commit `194ec6f335455631b89ae8d33a1ceb991831076b` and the Cloudflare docs. Not tried against an account, so every GraphQL operation is disabled.
 
 | Operation                  | Candidate              | Evidence                                                       |
 | -------------------------- | ---------------------- | -------------------------------------------------------------- |
@@ -43,7 +47,7 @@ Read on 2026-12-24 against `cloudflare/api-schemas` commit `194ec6f335455631b89a
 - HTTP status is not a dimension of the Worker dataset, so `worker.http_5xx` is `unsupported`.
 - `granularity` and `scopeAlias` are additions to the signature in the issue.
 
-- `METRIC_ENTRIES` goes into the `extra` list of `createManifest`. The two REST reads are not in the shared selection yet, so the transport refuses them.
+- `METRIC_ENTRIES` goes into the `extra` list of `createManifest`. The two REST reads are the shared `queues.metrics.get` and `health_checks.list`, which the shared manifest has switched on.
 
 ## Recovery
 

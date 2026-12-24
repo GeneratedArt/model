@@ -26,11 +26,18 @@ export interface DetectionRule {
    * consumer that is down gives up on no messages either.
    */
   readonly activity: MetricKind | null;
+  /**
+   * Work that can wait. Only a window in which all of it was zero had nothing to do. It then
+   * counts for nothing and interrupts nothing. Empty when that does not apply.
+   */
+  readonly demand: readonly MetricKind[];
+  /** While this is above zero, the value counts as zero. */
+  readonly unless: MetricKind | null;
   /** Smallest divisor that says anything. */
   readonly minEvents: number;
   readonly open: number;
   readonly close: number;
-  /** Windows in a row. */
+  /** Windows in a row, not counting those in which there was nothing to do. */
   readonly openAfter: number;
   readonly closeAfter: number;
   /** Older than this, the newest sample says nothing about now. */
@@ -43,21 +50,34 @@ const HOUR = 3_600_000;
 const series = {
   per: null,
   activity: null,
+  demand: [],
+  unless: null,
   minEvents: 0,
   maxAgeMs: HOUR,
   contiguous: true,
 } as const;
+const queue = {
+  ...series,
+  activity: "queue.consumed",
+  demand: ["queue.written", "queue.backlog"],
+} as const;
 
 export const DEFAULT_RULES: readonly DetectionRule[] = [
   {
-    ...series,
-    ...{ id: "queue_dead_letters", kind: "queue.dead_lettered", activity: "queue.consumed" },
+    ...queue,
+    ...{ id: "queue_dead_letters", kind: "queue.dead_lettered" },
     ...{ open: 1, close: 0, openAfter: 1, closeAfter: 3 },
   },
   {
-    ...series,
-    ...{ id: "queue_delay", kind: "queue.lag", activity: "queue.consumed" },
+    ...queue,
+    ...{ id: "queue_delay", kind: "queue.lag" },
     ...{ open: 60_000, close: 15_000, openAfter: 2, closeAfter: 3 },
+  },
+  {
+    // Messages wait and none is finished.
+    ...{ ...queue, activity: null, unless: "queue.consumed" },
+    ...{ id: "queue_stalled", kind: "queue.backlog" },
+    ...{ open: 1, close: 0, openAfter: 5, closeAfter: 3 },
   },
   {
     ...series,
@@ -83,7 +103,7 @@ interface Sample {
   readonly end: string;
   /** Null when this window says nothing. */
   readonly value: number | null;
-  /** Nothing was there to do. It says nothing, and does not interrupt a recovery either. */
+  /** There was nothing to do, or no row about it. It says and interrupts nothing. */
   readonly isIdle: boolean;
   /** Everything of the window was seen. Only such a sample can close an incident. */
   readonly verified: boolean;
@@ -97,20 +117,30 @@ function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: numb
   const nothing: Sample = {
     ...{ ...base, value: null, isIdle: false, verified: false, evidence: [signal] },
   };
+  if (freshness(signal, now, rule.maxAgeMs) === "from_future") return nothing;
   // The provider sends no row for a minute in which a queue did nothing.
-  if (rule.activity !== null && signal.coverage.reason === "no_rows") {
-    return { ...nothing, isIdle: true };
-  }
-  if (signal.value === null || freshness(signal, now, rule.maxAgeMs) === "from_future") {
-    return nothing;
+  const isZero = (one: Signal | undefined) =>
+    one?.coverage.reason === "no_rows" || (one?.coverage.state === "complete" && one.value === 0);
+  const isIdle = rule.demand.length > 0 && rule.demand.every((kind) => isZero(beside(kind)));
+  if (signal.value === null) {
+    return { ...nothing, isIdle: isIdle && signal.coverage.reason === "no_rows" };
   }
   const complete = signal.coverage.state === "complete";
   const divisor = beside(rule.per);
   if (rule.per === null) {
     const active = beside(rule.activity);
     if (rule.activity !== null && signal.value < rule.open) {
-      const count = active?.coverage.state === "complete" ? active.value : null;
-      if (count === null || count <= 0) return { ...nothing, isIdle: complete && count === 0 };
+      const hasWorked = active?.coverage.state === "complete" && (active.value ?? 0) > 0;
+      if (!hasWorked) return { ...nothing, isIdle: isIdle && complete && isZero(active) };
+    }
+    const other = beside(rule.unless);
+    if (rule.unless !== null && signal.value > 0) {
+      // Something waits, and the provider has no row about work. That proves nothing, but it is
+      // what a quiet queue looks like between two messages, so it does not interrupt either.
+      if (complete && other?.coverage.reason === "no_rows") return { ...nothing, isIdle: true };
+      if (other?.value == null || other.coverage.state !== "complete") return nothing;
+      const value = other.value > 0 ? 0 : signal.value;
+      return complete ? { ...nothing, value, verified: true, evidence: [signal, other] } : nothing;
     }
     // Part of a count is a lower bound and can prove trouble. Part of an average proves nothing.
     const usable = complete || METRICS[signal.kind].combine === "sum";
@@ -217,7 +247,7 @@ function replay(
     previousEnd = sample.end;
     if (sample.value === null) {
       // A gap interrupts both counts. It neither proves trouble nor its end.
-      if (!sample.isIdle || current === null) run = [];
+      if (!sample.isIdle) run = [];
       continue;
     }
     newest = sample;

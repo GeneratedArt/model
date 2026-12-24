@@ -243,19 +243,22 @@ const logTool = (
       return reader.finish(empty, { gaps: signalGaps(signals), items: 0, measured: false });
     }
     const filters = [
-      { key: "$metadata.service", operation: "eq", type: "string", value: script },
+      // The transport adds the filter for the Worker, and `dry`, so that nothing is kept.
       ...(level === null
         ? []
-        : [{ key: "$metadata.level", operation: "eq", type: "string", value: level }]),
+        : [
+            {
+              ...{ kind: "filter", key: "$metadata.level", operation: "eq" },
+              ...{ type: "string", value: level },
+            },
+          ]),
     ];
     const answer = await reader.read(
       {
-        operationId: "signals.telemetry.query",
+        operationId: "telemetry.events.query",
         target: ref,
         params: {
           queryId: "generatedart-signals",
-          // Nothing about the query is kept at the provider.
-          dry: true,
           view: "events",
           limit,
           timeframe: { from, to: toMs(window.end) },

@@ -23,21 +23,6 @@ const security = (id: string): SignalOperation =>
   );
 
 export const LOG_OPERATIONS: readonly SignalOperation[] = [
-  signalOperation(
-    {
-      id: "signals.telemetry.query",
-      transport: "rest",
-      method: "POST",
-      path: "/accounts/{account_id}/workers/observability/telemetry/query",
-      scope: "account",
-      targetKind: "worker",
-      dataClass: "content",
-      pagination: { mode: "cursor", maxPageSize: 2000 },
-      permissionCandidates: ["Workers Observability Read"],
-    },
-    "conflict",
-    "the published schema lists read groups; the connected schema asks for Observability Write",
-  ),
   security("signals.security_events.settings"),
   security("signals.security_events.list"),
   signalOperation(
