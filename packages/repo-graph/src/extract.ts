@@ -12,7 +12,7 @@ import { extractScript } from "./extract-ts.ts";
 import { FactSink, type Fact } from "./facts.ts";
 
 /** Bump when any extractor changes. Cached facts from another version are never reused. */
-export const EXTRACTOR_VERSION = "repo-graph/1";
+export const EXTRACTOR_VERSION = "repo-graph/2";
 
 export const MAX_BYTES = 400_000;
 
@@ -66,8 +66,21 @@ export function looksSecret(source: string): boolean {
   return SECRET.test(source);
 }
 
-export function extract(path: string, source: string): Fact[] {
+/** A file that cannot be read becomes a `parse_error` fact, so it cannot stop the whole index. */
+export function extract(path: string, text: string): Fact[] {
   const sink = new FactSink();
+  try {
+    extractInto(sink, path, text.replace(/^\uFEFF/, ""));
+  } catch {
+    sink.add("parse_error", path, 1, 1, null, {
+      message: "the file could not be parsed",
+      count: 1,
+    });
+  }
+  return [...sink.facts];
+}
+
+function extractInto(sink: FactSink, path: string, source: string): void {
   const base = path.split("/").at(-1) ?? path;
   if (/^wrangler\.toml$/.test(base)) extractWranglerToml(source, sink);
   else if (/^wrangler\.jsonc?$/.test(base)) extractWranglerJson(path, source, sink);
@@ -82,5 +95,4 @@ export function extract(path: string, source: string): Fact[] {
     extractMarkup(path, source, sink);
     extractMarkdown(source, sink);
   }
-  return [...sink.facts];
 }

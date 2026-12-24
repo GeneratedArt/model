@@ -7,7 +7,7 @@ other than their author has checked, and can take each one back completely.
 import { Memory } from "@generatedart/memory";
 
 const memory = new Memory(path, { project: "website", admitters, grants });
-memory.submit({ claim, topic: "preview.job", sources, repair }, at); // pending, or quarantined
+memory.submit({ claim, topic: "preview.job", sources, repair, participants }, at); // pending, or quarantined
 memory.decide(decision, at); // an admitter who took no part in the work
 memory.publish(at); // one atomic generation
 memory.search("capture cid", { purpose: "engineering", at });
@@ -28,8 +28,9 @@ private and outside every Git work tree.
 | Sanitized | The statement has a credential, private link, email address, terminal output or more than 12 lines. It is never stored       |
 | Admitted  | The reviewer is not an admitter, took part in the work, cites unrelated evidence, skipped the rerun, or a rival claim stands |
 
-A claim that contradicts an active one on the same topic must supersede it. A lesson without a
-repair is allowed; it just has no `verified_by` link.
+A claim that contradicts an active one on the same topic must supersede it, and an older version
+cannot replace a newer one. A lesson without a repair is allowed. It is served with `rerun: false`,
+and `participants` must name whoever did the work, because no receipt does.
 
 ## Generations and removal
 
@@ -38,11 +39,14 @@ repair is allowed; it just has no `verified_by` link.
 - `rollback` serves an earlier generation again, superseded claims included.
 - Every read also checks state, revocation, expiry, current evidence and purpose. A generation can
   therefore never bring back something revoked, and grants take effect without a publish.
-- Revoking a claim or source follows evidence and `derivedFrom` links, deletes statements and
-  removes every passage, vector, answer and cache entry registered with `derive`.
-- `observeSource` quarantines claims whose source changed.
-- `restore` needs the current revocation list and refuses one older than the backup.
-- Replaying a batch changes nothing. History is a digest chain that `verify` recomputes.
+- Revoking a claim, source or receipt follows every link to it, deletes statements and removes
+  every passage, vector, answer and cache entry registered with `derive`. Revoking an approval
+  quarantines the claim.
+- `observeSource` quarantines claims whose source changed, and claims derived from those.
+- `restore` needs the current revocation list and refuses one older than the backup. A restored
+  claim is served once `observeSource` has confirmed its sources.
+- Replaying a batch changes nothing. History is a digest chain that `verify` recomputes and
+  compares with the tables. It runs on opening, and a file that fails is not served.
 
 ## For Session 3 (#10)
 
@@ -53,6 +57,9 @@ synthetic receipts have been used so far.
 
 ## Limits
 
+- `verify` finds accidents and casual edits. Somebody who can write the file can recompute the
+  digests as well.
+- `participants` is what the submitter says. Nothing can prove that a name is missing.
 - Principals are asserted, not authenticated. The caller must know who sent a decision.
 - Conflict detection works by topic. Two claims with different topics can still disagree.
 - A backup holds the statements that existed when it was made. Delete old backups after a

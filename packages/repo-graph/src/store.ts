@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { privateDatabase } from "@generatedart/research-inventory";
 import {
   ContractError,
   sealRecord,
@@ -25,6 +26,8 @@ export interface Project {
   readonly namespace: string;
   readonly repositoryId: number;
   readonly repository: string;
+  /** Copied to every citation. `public` only when anyone can read the repository. */
+  readonly classification: SourceRef["classification"];
 }
 
 export interface IndexReport {
@@ -78,7 +81,7 @@ export class GraphStore {
   readonly #db: DatabaseSync;
 
   constructor(location: string) {
-    this.#db = new DatabaseSync(location);
+    this.#db = new DatabaseSync(privateDatabase(location));
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.#db.exec(SCHEMA);
   }
@@ -104,7 +107,7 @@ export class GraphStore {
     const remember = this.#db.prepare("INSERT OR REPLACE INTO fact_cache VALUES (?, ?, ?, ?)");
     const files: FileInput[] = [];
     let extracted = 0;
-    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
     this.#db.exec("BEGIN IMMEDIATE");
     try {
@@ -268,7 +271,7 @@ export class GraphStore {
       schemaVersion: 1,
       id: `src_${identity.slice(7, 39)}`,
       project: project.namespace,
-      classification: "public",
+      classification: project.classification,
       policyVersion: record.policyVersion,
       createdAt: record.createdAt,
       provenance: {

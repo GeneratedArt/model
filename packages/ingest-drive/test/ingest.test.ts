@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { validateRecord } from "@generatedart/contracts";
 import {
+  DriveError,
   DriveIndex,
   freshSearch,
+  permits,
   split,
   sync,
   SyntheticDrive,
@@ -228,6 +230,80 @@ describe("changes", () => {
   });
 });
 
+describe("a sync that cannot finish", () => {
+  it("stops serving a folder that left even when the next page of changes fails", async () => {
+    const { index, rights, options } = setup();
+    const provider = new SyntheticDrive(1);
+    provider.put("root", null, "folder");
+    provider.put("leaving", "root", "folder");
+    provider.put("inside", "leaving", "document", { sections: text("zebra") });
+    provider.put("other", "root", "document", { sections: text("plain") });
+    await sync(index, provider, options);
+    provider.move("leaving", "elsewhere");
+    provider.edit("other", text("plainer"));
+    provider.fail("listChanges", "unavailable", 1, 3);
+    assert.equal((await sync(index, provider, options)).outcome, "interrupted");
+    assert.deepEqual(index.search("zebra", { rights, purpose: "index", at: AT }), []);
+    assert.equal(index.file("inside")?.presence, "tombstoned");
+  });
+
+  it("sets aside a file that keeps failing and carries on", async () => {
+    const { provider, index, options, find } = setup();
+    const real = provider.export.bind(provider);
+    let broken = true;
+    provider.export = (f) =>
+      broken && f.fileId === "methods" ? Promise.reject(new DriveError("unavailable")) : real(f);
+    const r = await sync(index, provider, options);
+    assert.deepEqual([r.outcome, r.reason], ["partial", "some_files_unavailable"]);
+    assert.deepEqual(find("hexagonal"), ["plan"]);
+    broken = false;
+    assert.equal((await sync(index, provider, options)).outcome, "complete");
+    assert.deepEqual(find("koch"), ["methods"]);
+  });
+
+  it("purges withdrawn text even when nothing can be reached", async () => {
+    const { provider, index, rights, options } = setup();
+    await sync(index, provider, options);
+    rights.denied.add("plan");
+    provider.fail("listChanges", "unavailable", 0, 3);
+    assert.equal((await sync(index, provider, options)).outcome, "interrupted");
+    assert.equal(index.file("plan")?.content, "withheld");
+    rights.denied.clear();
+    assert.deepEqual(index.search("hexagonal", { rights, purpose: "index", at: AT }), []);
+  });
+
+  it("believes the last of several changes to one file", async () => {
+    const { provider, index, options } = setup();
+    await sync(index, provider, options);
+    const file = await provider.getFile("plan");
+    provider.delete("plan");
+    const real = provider.listChanges.bind(provider);
+    provider.listChanges = async (token) => ({
+      ...(await real(token)),
+      items: [
+        { fileId: "plan", file },
+        { fileId: "plan", file: null },
+      ],
+    });
+    await sync(index, provider, options);
+    assert.equal(index.file("plan")?.presence, "tombstoned");
+  });
+});
+
+describe("private storage", () => {
+  it("refuses a Git work tree and opens owner-only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drive-"));
+    try {
+      new DriveIndex(join(dir, "ok.sqlite")).close();
+      assert.equal(statSync(join(dir, "ok.sqlite")).mode & 0o777, 0o600);
+      mkdirSync(join(dir, ".git"));
+      assert.throws(() => new DriveIndex(join(dir, "no.sqlite")), /Git work tree/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("lost access", () => {
   it("suspends an unreadable folder and never calls its contents deleted", async () => {
     const { provider, index, options, find } = setup();
@@ -349,6 +425,46 @@ describe("rights", () => {
     for (const r of [broken, lapsed]) {
       assert.deepEqual(index.search("quasar", { rights: r, purpose: "index", at: AT }), []);
     }
+  });
+
+  it("finds copies of a revoked file whose own text is already gone", async () => {
+    for (const before of ["withheld", "deleted"]) {
+      const { provider, rights, index, options, find } = setup();
+      provider.put("copy", "root", "document", { sections: text("Quasar dithering.") });
+      await sync(index, provider, options);
+      if (before === "deleted") provider.delete("notes");
+      else rights.denied.add("notes");
+      await sync(index, provider, options);
+      assert.deepEqual(find("quasar"), ["copy"]);
+      index.revoke("notes", "withdrawn", AT);
+      assert.deepEqual(find("quasar"), []);
+      await sync(index, provider, options);
+      assert.deepEqual(find("quasar"), []);
+    }
+  });
+
+  it("gives scores that do not depend on withheld text", async () => {
+    const score = async (withheld: string) => {
+      const { provider, rights, index, options } = setup();
+      provider.put("hidden", "root", "document", { sections: text(withheld) });
+      await sync(index, provider, options);
+      rights.denied.add("hidden");
+      return index.search("quasar", { rights, purpose: "index", at: AT })[0]?.score;
+    };
+    assert.ok(((await score("Nothing.")) ?? 0) > 0);
+    assert.equal(await score("Quasar, quasar."), await score("Nothing."));
+  });
+
+  it("compares expiry as time, whatever the precision", () => {
+    const rights: RightsPort = {
+      decide: () => ({
+        outcome: "eligible",
+        policyVersion: "test/1",
+        validUntil: "2026-06-01T10:00:00Z",
+      }),
+    };
+    assert.equal(permits(rights, "f", "index", "2026-06-01T10:00:00.900Z"), false);
+    assert.equal(permits(rights, "f", "index", "2026-06-01T09:59:59.900Z"), true);
   });
 
   it("revokes for good, including copies, and leaves no bytes behind", async () => {

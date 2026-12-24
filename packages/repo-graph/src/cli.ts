@@ -45,7 +45,11 @@ switch (positionals[0]) {
     break;
   }
   case "findings":
-    for (const f of analyse(store.graph(namespace, revision), store.files(namespace, revision))) {
+    for (const f of analyse(
+      store.graph(namespace, revision),
+      store.files(namespace, revision),
+      store.exclusions(namespace, revision),
+    )) {
       console.log(`[${f.kind}, ${f.confidence}] ${f.statement}`);
       for (const e of f.evidence) console.log(`  ${e.path}:${e.start}-${e.end}  ${e.shows}`);
       for (const u of f.unresolved) console.log(`  unresolved: ${u}`);

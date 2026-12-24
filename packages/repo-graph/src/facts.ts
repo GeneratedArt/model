@@ -111,3 +111,21 @@ export class FactSink {
     this.facts.push({ kind, name, start, end, scope, data });
   }
 }
+
+/**
+ * Line of an offset, counting `\n` alone, as Git and `sliceLines` do. TypeScript also breaks lines
+ * at a lone CR, U+2028 and U+2029.
+ */
+export function lineCounter(source: string): (offset: number) => number {
+  const starts = [0];
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) starts.push(i + 1);
+  return (offset) => {
+    let [low, high] = [0, starts.length];
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if ((starts[middle] ?? 0) <= offset) low = middle;
+      else high = middle;
+    }
+    return low + 1;
+  };
+}

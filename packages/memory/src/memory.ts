@@ -10,6 +10,7 @@ import {
   type Receipt,
   type SourceRef,
 } from "@generatedart/contracts";
+import { privateDatabase } from "@generatedart/research-inventory";
 import { repairProblems, type Repair } from "./repair.ts";
 import { statementProblems } from "./sanitize.ts";
 
@@ -30,6 +31,8 @@ export interface Submission {
   readonly topic: string;
   readonly sources: readonly SourceRef[];
   readonly repair: Repair | null;
+  /** Everyone else who did the work, such as whoever wrote the fix. None of them may approve it. */
+  readonly participants: readonly string[];
 }
 
 export interface Result {
@@ -75,6 +78,8 @@ export interface HistoryEntry {
 export interface Lesson {
   readonly claim: Claim;
   readonly topic: string;
+  /** Whether somebody other than the repairer reran the check. */
+  readonly rerun: boolean;
   readonly generation: number;
   readonly score: number;
 }
@@ -165,6 +170,12 @@ const TABLES = [
 
 const GENESIS = structuredDigest("memory-history/1", null);
 
+const TOPIC = /^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$/;
+
+/** Links that carry standing. Taking away the target takes away what points at it. */
+const RESTS_ON =
+  "'evidence', 'derived_from', 'verified_by', 'reruns', 'repairs', 'considered', 'decided_by'";
+
 type Row = Record<string, string | number | null>;
 
 /**
@@ -175,16 +186,23 @@ type Row = Record<string, string | number | null>;
 export class Memory {
   readonly #db: DatabaseSync;
   readonly #options: MemoryOptions;
+  readonly #damaged: boolean;
 
   constructor(location: string, options: MemoryOptions) {
     this.#options = options;
-    this.#db = new DatabaseSync(location);
+    this.#db = new DatabaseSync(privateDatabase(location));
     this.#db.exec("PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON;");
     this.#db.exec(SCHEMA);
     this.#db.exec("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)");
     const project = this.#meta("project");
     if (project === null) this.#setMeta("project", options.project);
     else if (project !== options.project) throw new Error("memory belongs to another project");
+    // A file that was edited from outside is not served. `verify` says what is wrong with it.
+    this.#damaged = this.verify().length > 0;
+  }
+
+  #sound(): void {
+    if (this.#damaged) throw new Error("memory failed verification");
   }
 
   close(): void {
@@ -293,6 +311,15 @@ export class Memory {
     if (claim.status !== "received") {
       throw new ContractError("semantic_violation", "a submission is always `received`", "/status");
     }
+    // The topic is stored and searched, so it gets the same check as the statement.
+    if (
+      input.topic.length > 100 ||
+      !TOPIC.test(input.topic) ||
+      statementProblems(input.topic).length > 0
+    ) {
+      throw new ContractError("semantic_violation", "topic must be a short plain name");
+    }
+    this.#sound();
     return this.#transaction(() => {
       const known = this.state(claim.digest);
       if (known !== null) return { ...known, replayed: true };
@@ -317,14 +344,20 @@ export class Memory {
             return record;
           })
         : [];
-      const people = [claim.provenance.producer, ...receipts.map((r) => r.actor.id)];
+      const people = [
+        ...new Set([
+          claim.provenance.producer,
+          ...input.participants,
+          ...receipts.map((r) => r.actor.id),
+        ]),
+      ];
       this.#run(
         "INSERT INTO claims VALUES (?, ?, ?, 'received', '[]', ?, ?, ?, NULL)",
         claim.digest,
         claim.id,
         input.topic,
         claim.provenance.producer,
-        JSON.stringify([...new Set(people)]),
+        JSON.stringify(people),
         claim.expiresAt,
       );
       this.#log({
@@ -332,7 +365,7 @@ export class Memory {
         id: claim.id,
         from: "none",
         to: "received",
-        reason: "ok",
+        reason: this.#terms(claim.digest),
         by: claim.provenance.producer,
         at,
       });
@@ -347,6 +380,15 @@ export class Memory {
       this.#move(claim.digest, "pending", [], "memory", at);
       return { state: "pending", reasons: [], replayed: false };
     });
+  }
+
+  /** Digest of what a claim was submitted with, kept in the history so `verify` can compare. */
+  #terms(digest: string): string {
+    const row = this.#get(
+      "SELECT topic, author, participants, expiresAt FROM claims WHERE digest = ?",
+      digest,
+    );
+    return structuredDigest("memory-claim/1", { ...row });
   }
 
   #quarantine(claim: Claim, reasons: string[], at: string): Result {
@@ -398,7 +440,8 @@ export class Memory {
       ) {
         out.push("observed_claim_on_synthetic_run");
       }
-      for (const r of receipts) this.#keep(r);
+      if (receipts.some((r) => this.#revoked(r.digest))) out.push("receipt_revoked");
+      else for (const r of receipts) this.#keep(r);
       const { failure, repair, rerun, others } = input.repair;
       this.#link(claim.digest, rerun.digest, "verified_by");
       this.#link(rerun.digest, repair.digest, "reruns");
@@ -415,6 +458,7 @@ export class Memory {
     if (d.project !== this.#options.project) {
       throw new ContractError("project_mismatch", "decision belongs to another project");
     }
+    this.#sound();
     return this.#transaction(() => {
       const target = d.target.digest;
       const now = (): { state: State; reasons: string[] } =>
@@ -438,6 +482,7 @@ export class Memory {
         return { state, reasons: [reason], replayed: false, applied: false };
       };
       if (!this.#options.admitters.has(d.decidedBy.id)) return refuse("not_an_admitter");
+      if (this.#revoked(d.digest)) return refuse("decision_revoked");
       if (d.createdAt > at || (d.expiresAt !== null && d.expiresAt <= at)) {
         return refuse("decision_not_current");
       }
@@ -445,7 +490,9 @@ export class Memory {
         this.#run("INSERT INTO decisions VALUES (?)", d.digest);
         this.#keep(d);
         this.#revoke(target, d.reasons.join(","), d.decidedBy.id, at);
-        return { ...now(), replayed: false, applied: true };
+        // A source, receipt or decision has no state of its own beyond this.
+        const after = this.state(target) ?? { state: "revoked" as const, reasons: [...d.reasons] };
+        return { ...after, replayed: false, applied: true };
       }
       if (d.kind !== "admission") return refuse("not_an_admission");
       const row = this.#get("SELECT * FROM claims WHERE digest = ?", target);
@@ -491,6 +538,8 @@ export class Memory {
     const digest = String(row["digest"]);
     if (row["expiresAt"] !== null && String(row["expiresAt"]) <= at) return "claim_expired";
     if (this.#staleSources(digest)) return "evidence_changed";
+    if (!this.#parents(digest).every((p) => this.#stands(p, at))) return "parent_not_in_force";
+    if (this.#overtaken(digest, String(row["id"]))) return "newer_claim_exists";
     // The reviewer must point at evidence this claim actually rests on.
     const graph = new Set(this.trace(digest).nodes.map((n) => n.digest));
     if (!d.evidence.every((e) => graph.has(e.digest) && e.digest !== digest)) {
@@ -512,11 +561,76 @@ export class Memory {
     return rival ? "conflicts_with_active_claim" : null;
   }
 
+  /** A newer version was approved, or an admitted claim already replaced this one. */
+  #overtaken(digest: string, id: string): boolean {
+    const replaced = this.#get(
+      `SELECT 1 FROM links l JOIN claims c ON c.digest = l."from"
+       WHERE l."to" = ? AND l.kind = 'supersedes' AND c.state IN ('approved', 'superseded')`,
+      digest,
+    );
+    if (replaced !== undefined) return true;
+    const versions = this.#all(
+      `SELECT c.digest, c.state FROM claims c JOIN records r ON r.digest = c.digest
+       JOIN history h ON h.subject = c.digest AND h."to" = 'received'
+       WHERE c.id = ? ORDER BY json_extract(r.body, '$.createdAt') DESC, h.seq DESC`,
+      id,
+    );
+    const newer = versions.slice(
+      0,
+      versions.findIndex((v) => v["digest"] === digest),
+    );
+    return newer.some((v) => v["state"] === "approved" || v["state"] === "superseded");
+  }
+
+  #parents(digest: string): string[] {
+    return this.#all(
+      `SELECT "to" AS d FROM links WHERE "from" = ? AND kind = 'derived_from'`,
+      digest,
+    ).map((r) => String(r["d"]));
+  }
+
+  /** Whether a claim or source still holds, together with everything it was derived from. */
+  #stands(digest: string, at: string): boolean {
+    if (this.#revoked(digest)) return false;
+    const claim = this.#get(
+      `SELECT state FROM claims WHERE digest = ? AND state IN ('approved', 'superseded')
+         AND (expiresAt IS NULL OR expiresAt > ?)
+         AND (decisionExpiresAt IS NULL OR decisionExpiresAt > ?)`,
+      digest,
+      at,
+      at,
+    );
+    if (claim === undefined) {
+      if (this.state(digest) !== null) return false;
+      const source = this.#get(
+        `SELECT s.digest FROM records r LEFT JOIN sources s ON s.id = r.id
+         WHERE r.digest = ? AND r.schema = 'SourceRef'`,
+        digest,
+      );
+      return source === undefined || source["digest"] === digest;
+    }
+    return !this.#staleSources(digest) && this.#parents(digest).every((p) => this.#stands(p, at));
+  }
+
+  /** IDs of every source beneath a claim, through the claims it was derived from. */
+  #beneath(digest: string): string[] {
+    return this.#all(
+      `WITH RECURSIVE t(d) AS (
+         SELECT ? UNION SELECT l."to" FROM links l JOIN t ON l."from" = t.d
+         WHERE l.kind IN ('evidence', 'derived_from')
+       ) SELECT r.id FROM t JOIN records r ON r.digest = t.d WHERE r.schema = 'SourceRef'`,
+      digest,
+    ).map((r) => String(r["id"]));
+  }
+
   #revoked(digest: string): boolean {
     return this.#get("SELECT 1 FROM revocations WHERE digest = ?", digest) !== undefined;
   }
 
-  /** Withdraws a claim or source, then everything built on it. */
+  /**
+   * Withdraws a record, then everything built on it. Without its approval a claim is only
+   * quarantined, because nothing was found wrong with the claim itself.
+   */
   #revoke(digest: string, reason: string, by: string, at: string): void {
     if (this.#revoked(digest)) return;
     this.#run(
@@ -527,16 +641,22 @@ export class Memory {
       at,
     );
     const dependents = this.#all(
-      `SELECT DISTINCT "from" AS d FROM links JOIN claims ON claims.digest = "from"
-       WHERE "to" = ? AND kind IN ('evidence', 'derived_from')`,
+      `SELECT DISTINCT "from" AS d, kind FROM links WHERE "to" = ? AND kind IN (${RESTS_ON})`,
       digest,
-    ).map((r) => String(r["d"]));
+    );
     const state = this.state(digest);
     if (state !== null && state.state !== "revoked") {
       this.#move(digest, "revoked", [reason], by, at);
-    } else this.#invalidate(digest);
+    } else {
+      this.#log({ subject: digest, id: "record", from: "none", to: "revoked", reason, by, at });
+      this.#invalidate(digest);
+    }
     this.#run("DELETE FROM records WHERE digest = ?", digest);
-    for (const d of dependents) this.#revoke(d, "depends_on_revoked", by, at);
+    for (const { d, kind } of dependents) {
+      const claim = String(d);
+      if (kind !== "decided_by") this.#revoke(claim, "depends_on_revoked", by, at);
+      else this.#withhold([claim], "approval_withdrawn", at);
+    }
   }
 
   revocations(): Revocation[] {
@@ -545,22 +665,44 @@ export class Memory {
     })) as unknown as Revocation[];
   }
 
+  /** Quarantines claims and every claim derived from them. */
+  #withhold(from: readonly string[], reason: string, at: string): string[] {
+    const out: string[] = [];
+    let next = [...from];
+    for (let why = reason; next.length > 0; why = "depends_on_quarantined") {
+      const hit = next.filter((d) =>
+        ["pending", "approved", "superseded"].includes(this.state(d)?.state ?? ""),
+      );
+      for (const d of hit) this.#move(d, "quarantined", [why], "memory", at);
+      out.push(...hit);
+      next = [...new Set(hit.flatMap((d) => this.#restingOn(d, "'derived_from'")))];
+    }
+    return out;
+  }
+
+  #restingOn(digest: string, kinds: string): string[] {
+    return this.#all(
+      `SELECT DISTINCT "from" AS d FROM links JOIN claims ON claims.digest = "from"
+       WHERE "to" = ? AND kind IN (${kinds}) ORDER BY d`,
+      digest,
+    ).map((r) => String(r["d"]));
+  }
+
   /** Records what a source looks like now. Null means it is gone. */
   observeSource(sourceId: string, digest: string | null, at: string): string[] {
+    this.#sound();
     return this.#transaction(() => {
       const known = this.#get("SELECT digest FROM sources WHERE id = ?", sourceId);
-      if (known?.["digest"] === digest) return [];
+      if (known !== undefined && known["digest"] === digest) return [];
       this.#run("INSERT OR REPLACE INTO sources VALUES (?, ?)", sourceId, digest);
-      const old = known?.["digest"];
-      if (typeof old !== "string") return [];
-      this.#invalidate(old);
-      const hit = this.#all(
-        `SELECT digest FROM claims WHERE state IN ('pending', 'approved', 'superseded')
-         AND digest IN (SELECT "from" FROM links WHERE "to" = ? AND kind = 'evidence')`,
-        old,
+      const old = this.#all(
+        "SELECT digest FROM records WHERE id = ? AND schema = 'SourceRef' AND digest IS NOT ?",
+        sourceId,
+        digest,
       ).map((r) => String(r["digest"]));
-      for (const d of hit) this.#move(d, "quarantined", ["evidence_changed"], "memory", at);
-      return hit;
+      for (const d of old) this.#invalidate(d);
+      const hit = old.flatMap((d) => this.#restingOn(d, "'evidence', 'derived_from'"));
+      return this.#withhold([...new Set(hit)], "evidence_changed", at);
     });
   }
 
@@ -600,6 +742,7 @@ export class Memory {
    * in between leaves the old generation serving and the unfinished one is replaced later.
    */
   publish(at: string): Generation {
+    this.#sound();
     const manifest = this.#transaction(() => {
       this.#run(
         "DELETE FROM members WHERE generation IN (SELECT number FROM generations WHERE state = 'staged')",
@@ -689,23 +832,20 @@ export class Memory {
 
   /** The single test for whether a claim may be used. Everything that reads goes through it. */
   #inForce(use: Use): Map<string, Claim> {
+    this.#sound();
     const rows = this.#all(
       `SELECT c.digest, r.body FROM members m JOIN claims c ON c.digest = m.claim
        JOIN records r ON r.digest = c.digest
        WHERE m.generation = (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'active')
-         AND c.state IN ('approved', 'superseded')
-         AND c.digest NOT IN (SELECT digest FROM revocations)
-         AND (c.expiresAt IS NULL OR c.expiresAt > ?)
-         AND (c.decisionExpiresAt IS NULL OR c.decisionExpiresAt > ?)
        ORDER BY c.digest`,
-      use.at,
-      use.at,
     );
     const out = new Map<string, Claim>();
     for (const r of rows) {
+      const digest = String(r["digest"]);
+      if (!this.#stands(digest, use.at)) continue;
+      if (!this.#beneath(digest).every((s) => this.#granted(s, use))) continue;
       const claim = JSON.parse(String(r["body"])) as Claim;
-      if (this.#staleSources(claim.digest)) continue;
-      if (claim.evidence.every((e) => this.#granted(e.sourceId, use))) out.set(claim.digest, claim);
+      out.set(digest, claim);
     }
     return out;
   }
@@ -729,7 +869,9 @@ export class Memory {
     if (terms.length === 0 || allowed.size === 0) return [];
     const generation = Number(this.#meta("active"));
     return this.#all(
-      `SELECT search.claim, -bm25(search) AS score, c.topic FROM search
+      `SELECT search.claim, -bm25(search) AS score, c.topic,
+         EXISTS (SELECT 1 FROM links WHERE "from" = c.digest AND kind = 'verified_by') AS rerun
+       FROM search
        JOIN claims c ON c.digest = search.claim
        WHERE search MATCH ? AND search.claim IN (SELECT value FROM json_each(?))
        ORDER BY score DESC, search.claim LIMIT ?`,
@@ -740,7 +882,15 @@ export class Memory {
       const claim = allowed.get(String(r["claim"]));
       return claim === undefined
         ? []
-        : [{ claim, topic: String(r["topic"]), generation, score: Number(r["score"]) }];
+        : [
+            {
+              claim,
+              topic: String(r["topic"]),
+              rerun: Number(r["rerun"]) === 1,
+              generation,
+              score: Number(r["score"]),
+            },
+          ];
     });
   }
 
@@ -855,7 +1005,11 @@ export class Memory {
     );
   }
 
-  /** Recomputes the history chain and every stored record's digest. */
+  /**
+   * Recomputes every digest and compares the tables with the history. It finds accidents and
+   * casual edits. Somebody who can write the file can also recompute the digests, so it proves
+   * nothing against them.
+   */
   verify(): string[] {
     const out: string[] = [];
     let previous = GENESIS;
@@ -873,6 +1027,59 @@ export class Memory {
         out.push(`record_changed:${String(r["digest"])}`);
       }
     }
+    out.push(...this.#mismatches());
+    return out;
+  }
+
+  #mismatches(): string[] {
+    const out: string[] = [];
+    const history = this.history();
+    const last = new Map(history.map((h) => [h.subject, h]));
+    const begun = new Map(history.flatMap((h) => (h.to === "received" ? [[h.subject, h]] : [])));
+    const claims = this.#all("SELECT digest, state, decisionExpiresAt FROM claims");
+    for (const c of claims) {
+      const digest = String(c["digest"]);
+      if (last.get(digest)?.to !== c["state"]) out.push(`state_changed:${digest}`);
+      if (begun.get(digest)?.reason !== this.#terms(digest)) out.push(`terms_changed:${digest}`);
+      if (c["state"] !== "approved" && c["state"] !== "superseded") continue;
+      const approval = this.#get(
+        `SELECT json_extract(r.body, '$.expiresAt') AS until FROM links l
+         JOIN records r ON r.digest = l."to" WHERE l."from" = ? AND l.kind = 'decided_by'`,
+        digest,
+      );
+      if (approval === undefined || approval["until"] !== c["decisionExpiresAt"]) {
+        out.push(`approval_changed:${digest}`);
+      }
+    }
+    const known = new Set(claims.map((c) => String(c["digest"])));
+    for (const d of begun.keys()) if (!known.has(d)) out.push(`claim_missing:${d}`);
+
+    const revoked = new Set(this.revocations().map((r) => r.digest));
+    const logged = new Set(history.flatMap((h) => (h.to === "revoked" ? [h.subject] : [])));
+    for (const d of new Set([...revoked, ...logged])) {
+      if (!revoked.has(d) || !logged.has(d)) out.push(`revocation_changed:${d}`);
+    }
+
+    const heads = new Set([GENESIS, ...history.map((h) => h.digest)]);
+    for (const g of this.#all("SELECT number, manifest FROM generations ORDER BY number")) {
+      const { digest, ...body } = JSON.parse(String(g["manifest"])) as Generation;
+      const members = this.#all(
+        "SELECT claim FROM members WHERE generation = ? ORDER BY claim",
+        g["number"] ?? null,
+      ).map((m) => m["claim"]);
+      const listed = body.members.map((m) => m.digest).sort();
+      if (
+        structuredDigest("memory-generation/1", body) !== digest ||
+        body.number !== g["number"] ||
+        JSON.stringify(members) !== JSON.stringify(listed) ||
+        !heads.has(body.history) ||
+        body.revocations > revoked.size
+      ) {
+        out.push(`generation_changed:${String(g["number"])}`);
+      }
+    }
+    const active = history.findLast((h) => h.id === "generation")?.to ?? null;
+    if (active !== this.#meta("active")) out.push("active_changed");
     return out;
   }
 
@@ -886,7 +1093,8 @@ export class Memory {
 
   /**
    * Rebuilds from a backup. The caller must bring the current revocation list, because the backup
-   * cannot know what was withdrawn after it was made. An older list is refused.
+   * cannot know what was withdrawn after it was made. An older list is refused. Sources may have
+   * changed too, so a claim is served only after `observeSource` confirmed each one beneath it.
    */
   static restore(
     location: string,
@@ -929,6 +1137,7 @@ export class Memory {
       for (const r of revocations) memory.#revoke(r.digest, r.reason, "restore", at);
       const g = memory.active();
       if (g !== null) memory.#activate(g, "restored", "restore", at);
+      memory.#run("UPDATE sources SET digest = NULL");
     });
     return memory;
   }

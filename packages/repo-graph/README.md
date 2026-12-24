@@ -41,5 +41,7 @@ The audited baseline is `363e142fb9f636478761e80d94e6dfe752e98159`. On 2026-12-2
 
 - Names resolve by import and declaration, not by type. A call through a variable is not followed. If two Solidity contracts define the same function name, the call stays unresolved.
 - An edge from a URL to a route matches on path only, because hosts come from configuration.
+- "Every job fails" is said only when no branch or early exit lies between the queue handler and the check. That reads syntax, so an exception thrown earlier or a call through a variable is not seen.
+- Message types are looked up in the consumer and the files it imports directly.
 - Findings marked `inference` depend on browser, GitHub or Cloudflare behaviour. Their `unresolved` list says what was not checked.
 - Nothing here shows what is deployed.

@@ -44,7 +44,12 @@ function at({ file, fact }: Located, shows: string): Locator {
   return { path: file.path, start: fact.start, end: fact.end, shows };
 }
 
-export function analyse(graph: Graph, files: readonly AnalysedFile[]): Finding[] {
+/** `excluded` are paths that exist at the revision but were not read. */
+export function analyse(
+  graph: Graph,
+  files: readonly AnalysedFile[],
+  excluded: readonly { readonly path: string }[],
+): Finding[] {
   return [
     ...queueContracts(graph, files),
     ...signals(files),
@@ -54,7 +59,7 @@ export function analyse(graph: Graph, files: readonly AnalysedFile[]): Finding[]
     ...workflows(files),
     ...environments(files),
     ...deployments(files),
-    ...missingPaths(files),
+    ...missingPaths(files, excluded),
     ...eventReplay(files),
     ...shadowedCalls(files),
   ].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -95,29 +100,49 @@ function queueContracts(graph: Graph, files: readonly AnalysedFile[]): Finding[]
       const file = path === undefined ? undefined : byPath.get(path);
       if (file === undefined) continue;
       const config = consumers.find((c) => c.file.path === edge.path && c.fact.name === queue.name);
-      const variants = file.facts.filter(
-        (f) => f.kind === "record_type" && text(f, "discriminant") !== "",
+      // Message types may be declared in a file the consumer imports.
+      const imported = graph.edges
+        .filter((e) => e.kind === "imports" && e.path === file.path && e.resolution === "resolved")
+        .flatMap((e) => byPath.get(graph.nodes.get(e.to)?.path ?? "") ?? []);
+      const variants = all([file, ...new Set(imported)], "record_type").filter(
+        (v) => text(v.fact, "discriminant") !== "",
       );
       const guards = file.facts.filter((f) => f.kind === "guard_throw");
       for (const send of sends) {
         const type = text(send.fact, "messageType");
-        const variant = variants.find((v) => text(v, "discriminant") === type);
+        const variant = variants.find((v) => text(v.fact, "discriminant") === type);
         if (variant === undefined) {
-          out.push({
+          const base = {
             id: `queue.unknown-type.${queue.name}.${type || "dynamic"}`,
             topic: "queue",
-            statement: `${send.from} sends type "${type || "(dynamic)"}" to "${queue.name}", and the consumer declares no matching message type.`,
-            kind: "fact",
-            confidence: type === "" ? "low" : "high",
             evidence: [at(send, "producer payload")],
-            unresolved: [],
-          });
+          };
+          if (type === "" || variants.length === 0) {
+            out.push({
+              ...base,
+              statement:
+                type === ""
+                  ? `${send.from} sends a type to "${queue.name}" that is computed at run time, so it was not matched with the consumer's message types.`
+                  : `${send.from} sends type "${type}" to "${queue.name}". No message types were found for the consumer, so the two were not compared.`,
+              kind: "gap",
+              confidence: "high",
+              unresolved: ["Whether producer and consumer agree on this message."],
+            });
+          } else {
+            out.push({
+              ...base,
+              statement: `${send.from} sends type "${type}" to "${queue.name}". The message types found for the consumer do not include it.`,
+              kind: "inference",
+              confidence: "medium",
+              unresolved: ["The consumer may handle this type without declaring it."],
+            });
+          }
           continue;
         }
         const sent = new Set(list(send.fact, "keys"));
         const open = send.fact.data["open"] === true;
-        const required = members(variant).filter((m) => !m.optional && !sent.has(m.name));
-        const enforced = members(variant).flatMap((m) => {
+        const required = members(variant.fact).filter((m) => !m.optional && !sent.has(m.name));
+        const enforced = members(variant.fact).flatMap((m) => {
           if (!m.optional || sent.has(m.name)) return [];
           const guard = guards.find((g) => list(g, "fields").includes(m.name));
           return guard ? [{ member: m, guard }] : [];
@@ -126,23 +151,29 @@ function queueContracts(graph: Graph, files: readonly AnalysedFile[]): Finding[]
           out.push({
             id: `queue.missing-field.${queue.name}.${type}.${miss.name}`,
             topic: "queue",
-            statement: `${send.from} omits "${miss.name}", which the consumer's ${variant.name} type requires.`,
+            statement: `${send.from} omits "${miss.name}", which the consumer's ${variant.fact.name} type requires.`,
             kind: "fact",
             confidence: "high",
             evidence: [
               at(send, "payload without the field"),
-              { path: file.path, start: miss.line, end: miss.line, shows: "required field" },
+              {
+                path: variant.file.path,
+                start: miss.line,
+                end: miss.line,
+                shows: "required field",
+              },
             ],
             unresolved: [],
           });
         }
         for (const { member, guard } of open ? [] : enforced) {
           const retries = config ? text(config.fact, "maxRetries") : "";
+          const always = guard.data["always"] === true;
           const dlq = config ? text(config.fact, "deadLetterQueue") : "";
           const evidence: Locator[] = [
             at(send, `payload fields: ${[...sent].join(", ")}`),
             {
-              path: file.path,
+              path: variant.file.path,
               start: member.line,
               end: member.line,
               shows: `"${member.name}" is typed optional`,
@@ -159,19 +190,20 @@ function queueContracts(graph: Graph, files: readonly AnalysedFile[]): Finding[]
             id: `queue.guarded-field.${queue.name}.${type}.${member.name}`,
             topic: "preview",
             statement:
-              `${send.from} never sends "${member.name}", but the consumer throws before doing any work when it is absent. ` +
-              `Every "${type}" job from this route therefore fails${retries === "" ? "" : `, is retried up to ${retries} times`}${dlq === "" ? "" : ` and then goes to "${dlq}"`}. The type marks the field optional, so type checking cannot catch it.`,
-            kind: "fact",
-            confidence: "high",
+              `${send.from} never sends "${member.name}", but the consumer throws ${always ? "before doing any work when it is absent" : "when it is absent and that check is reached"}. ` +
+              `${always ? `Every "${type}" job from this route therefore` : `A "${type}" job from this route that reaches the check`} fails${retries === "" ? "" : `, is retried up to ${retries} times`}${dlq === "" ? "" : ` and then goes to "${dlq}"`}. The type marks the field optional, so type checking cannot catch it.`,
+            kind: always ? "fact" : "inference",
+            confidence: always ? "high" : "medium",
             evidence,
             unresolved: [
+              ...(always ? [] : [`Whether "${type}" jobs always reach the check.`]),
               "No queue, dead-letter or worker log was read, so this describes the code and not an observed failure.",
             ],
           });
         }
       }
       for (const variant of variants) {
-        const type = text(variant, "discriminant");
+        const type = text(variant.fact, "discriminant");
         if (
           sends.some(
             (s) => text(s.fact, "messageType") === type || text(s.fact, "messageType") === "",
@@ -181,17 +213,10 @@ function queueContracts(graph: Graph, files: readonly AnalysedFile[]): Finding[]
         out.push({
           id: `queue.no-producer.${queue.name}.${type}`,
           topic: "preview",
-          statement: `The consumer of "${queue.name}" accepts "${type}" jobs, but nothing in this revision sends one. The ${variant.name} path is unreachable from this repository.`,
+          statement: `The consumer of "${queue.name}" accepts "${type}" jobs, but nothing in this revision sends one. The ${variant.fact.name} path is unreachable from this repository.`,
           kind: "fact",
           confidence: "high",
-          evidence: [
-            {
-              path: file.path,
-              start: variant.start,
-              end: variant.end,
-              shows: `${variant.name} shape`,
-            },
-          ],
+          evidence: [at(variant, `${variant.fact.name} shape`)],
           unresolved: ["A producer outside this repository would not be visible here."],
         });
       }
@@ -349,7 +374,7 @@ function relativeAssets(files: readonly AnalysedFile[]): Finding[] {
           {
             path: upstream.file.path,
             start: route.start,
-            end: route.end + 2,
+            end: Math.min(route.end + 2, upstream.file.source.trimEnd().split("\n").length),
             shows: "every other path is 404",
           },
           { path: page.path, start: first.start, end: last.end, shows: "relative script tags" },
@@ -458,7 +483,7 @@ function shadowedCalls(files: readonly AnalysedFile[]): Finding[] {
     .filter((f) => f.path.endsWith(".js") && !f.facts.some((x) => x.kind === "import"))
     .flatMap((file) =>
       file.facts
-        .filter((f) => f.kind === "symbol" && text(f, "symbolKind") === "const")
+        .filter((f) => f.kind === "symbol" && f.data["notCallable"] === true)
         .flatMap((declared) => {
           const call = file.facts.find((f) => f.kind === "call" && f.name === declared.name);
           if (!call) return [];
@@ -531,8 +556,11 @@ function deployments(files: readonly AnalysedFile[]): Finding[] {
 }
 
 /** Comments and docs that name a worker or workflow this revision does not contain. */
-function missingPaths(files: readonly AnalysedFile[]): Finding[] {
-  const known = new Set(files.map((f) => f.path));
+function missingPaths(
+  files: readonly AnalysedFile[],
+  excluded: readonly { readonly path: string }[],
+): Finding[] {
+  const known = new Set([...files, ...excluded].map((f) => f.path));
   const exists = (path: string): boolean =>
     known.has(path) || [...known].some((k) => k.startsWith(`${path}/`) || k.endsWith(`/${path}`));
   const mentions = new Map<string, Locator[]>();
@@ -573,6 +601,10 @@ function eventReplay(files: readonly AnalysedFile[]): Finding[] {
         /ON CONFLICT/i.test(text(f, "statement")),
     );
     if (text(write.fact, "access") !== "write" || !counter || !insert) return [];
+    const between = write.file.source.split("\n").slice(insert.end, write.fact.start - 1);
+    // A check on the way may already prevent the double count, and its meaning is not known.
+    if (between.some((l) => /\b(?:if|return|continue|break|throw|switch)\b|\?[^.]/.test(l)))
+      return [];
     return [
       {
         id: `replay.counter.${write.fact.name}.${counter[1] ?? ""}`,

@@ -40,7 +40,12 @@ export interface Statement {
   readonly basis: "implemented" | "configured" | "documented" | "analysis" | "reviewed";
   readonly confidence: "low" | "medium" | "high";
   readonly citations: readonly Citation[];
-  readonly lesson: { readonly id: string; readonly digest: string } | null;
+  readonly lesson: {
+    readonly id: string;
+    readonly digest: string;
+    /** What the reviewed claim itself is. A lesson can record that something is unknown. */
+    readonly kind: Claim["kind"];
+  } | null;
 }
 
 export interface Answer {
@@ -122,17 +127,18 @@ export class Ask {
   }
 
   #load(revision: string): Loaded {
-    const known = this.#loaded.get(revision);
-    if (known !== undefined) return known;
     const { store, project } = this.#options;
     if (store.report(project.namespace, revision) === null) {
+      this.#loaded.delete(revision);
       throw new Error("revision is not indexed");
     }
+    const known = this.#loaded.get(revision);
+    if (known !== undefined) return known;
     const files = store.files(project.namespace, revision);
     const graph = store.graph(project.namespace, revision);
     const loaded = {
       graph,
-      findings: analyse(graph, files),
+      findings: analyse(graph, files, store.exclusions(project.namespace, revision)),
       retriever: new Retriever(
         files.flatMap((f) => passages(f.path, f.source, f.facts)),
         graph,
@@ -172,9 +178,11 @@ export class Ask {
       q.budget ?? null,
       lessons.map((l) => l.digest),
     ]);
+    this.#load(q.revision);
     const cached = this.#cache.get(key);
     if (cached !== undefined) return cached;
-    const answer = this.#answer(q, lessons);
+    // The same object is handed out again, so a caller must not be able to change it.
+    const answer = freeze(this.#answer(q, lessons));
     const live = new Set(lessons.map((l) => l.digest));
     for (const [k, a] of this.#cache) {
       const used = a.statements.flatMap((s) => (s.lesson === null ? [] : [s.lesson.digest]));
@@ -185,16 +193,22 @@ export class Ask {
   }
 
   #lessons(q: Question): Claim[] {
-    const { memory } = this.#options;
-    if (memory === undefined) return [];
+    const { memory, project } = this.#options;
     const asked = terms(q.text).terms.map((t) => t.word);
+    if (memory === undefined || asked.length === 0) return [];
     return memory
       .search(q.text, { purpose: q.purpose, at: q.at, limit: 3 })
       .map((l) => l.claim)
       .filter((c) => {
         const has = new Set(words(c.statement));
-        const applies = c.subject === null || c.subject.revision === q.revision;
-        return applies && asked.filter((w) => has.has(w)).length * 2 >= asked.length;
+        const applies =
+          c.subject === null ||
+          (c.subject.revision === q.revision && c.subject.repositoryId === project.repositoryId);
+        return (
+          c.project === project.namespace &&
+          applies &&
+          asked.filter((w) => has.has(w)).length * 2 >= asked.length
+        );
       });
   }
 
@@ -246,7 +260,7 @@ export class Ask {
       basis: "reviewed",
       confidence: c.confidence,
       citations: [],
-      lesson: { id: c.id, digest: c.digest },
+      lesson: { id: c.id, digest: c.digest, kind: c.kind },
     }));
     for (const f of chosen) {
       statements.push({
@@ -275,10 +289,13 @@ export class Ask {
       statements.push(...this.#constants(q, statements));
     }
 
+    // The first statement leads the answer. If it says that something is unknown, so does the answer.
+    const lead = lessons[0]?.kind ?? chosen[0]?.kind;
+    const open = lead === "gap" || (lessons.length > 0 && lead === "conflict");
     const status =
       statements.length === 0
         ? "abstained"
-        : outside === null && !weak && chosen[0]?.kind !== "gap"
+        : outside === null && !weak && !open
           ? "answered"
           : "partial";
     const reason =
@@ -286,7 +303,7 @@ export class Ask {
       (status === "partial" && weak
         ? "The match is weak. These are the closest source lines and may not answer the question."
         : null) ??
-      (status === "partial" ? "The repository records that this is not settled." : null) ??
+      (status === "partial" ? "What is known here says that this is not settled." : null) ??
       (status === "abstained"
         ? unknown.length > 0
           ? "Nothing in this revision matches, and some words in the question never occur in it."
@@ -457,9 +474,39 @@ export class Ask {
     return [...out.values()].slice(0, 3);
   }
 
-  /** Reads every cited line again from the index and compares it with the citation. */
-  verify(answer: Answer): boolean {
-    const { store, project } = this.#options;
+  /**
+   * Recomputes the digest, reads every cited line again and compares quotes with those lines.
+   * Lessons are looked up in memory, which needs to know what they are used for.
+   */
+  verify(answer: Answer, use?: { readonly purpose: string; readonly at: string }): boolean {
+    const { store, project, memory } = this.#options;
+    const { digest, ...body } = answer;
+    if (structuredDigest("answer/1", JSON.parse(JSON.stringify(body))) !== digest) return false;
+    const used = answer.statements.filter((s) => s.kind === "lesson" || s.lesson !== null);
+    if (used.length > 0) {
+      const inForce = new Map(
+        use === undefined ? [] : memory?.lessons(use).map((c) => [c.digest, c.statement]),
+      );
+      if (!used.every((s) => s.lesson !== null && inForce.get(s.lesson.digest) === s.text)) {
+        return false;
+      }
+    }
+    const quoted = answer.statements.every((s) => {
+      if (s.kind !== "quote") return true;
+      const [c] = s.citations;
+      const lines = store.file(project.namespace, answer.revision, c?.path ?? "")?.source;
+      if (c === undefined || lines === undefined) return false;
+      const text = lines
+        .split("\n")
+        .slice(c.start - 1, c.end)
+        .join("\n");
+      const shown = s.text.replaceAll("\r", "");
+      return (
+        shown.startsWith(`${c.path}:${c.start}-${c.end}`) &&
+        shown.endsWith(` reads:\n${text.replaceAll("\r", "")}`)
+      );
+    });
+    if (!quoted) return false;
     return answer.statements
       .flatMap((s) => s.citations)
       .every((c) => {
@@ -474,6 +521,14 @@ export class Ask {
         }
       });
   }
+}
+
+function freeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(freeze);
+  }
+  return value;
 }
 
 function basis(path: string): Statement["basis"] {

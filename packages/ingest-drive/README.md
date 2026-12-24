@@ -17,17 +17,18 @@ index.search("domain warping", { rights, purpose: "index", at });
 
 ## What it guarantees
 
-| Situation                      | Result                                                                |
-| ------------------------------ | --------------------------------------------------------------------- |
-| File outside the folder        | Never requested. A shortcut to one is recorded as `rejected`          |
-| No current `index` grant       | Bytes are never downloaded; stored text is purged                     |
-| Grant withdrawn between syncs  | Gone from the next `search` and `read`                                |
-| Revoked with `index.revoke`    | Purged at once, along with identical copies, and refused from then on |
-| Moved out, trashed, deleted    | Tombstoned at the next sync: text and title go, ID and reason stay    |
-| Folder unreadable              | Suspended and not served, never recorded as deleted                   |
-| Interrupted                    | The next `sync` continues at the failed page or file                  |
-| Edited                         | Only changed passages leave or enter the index                        |
-| Instructions inside a document | Stored as text. Nothing interprets them                               |
+| Situation                      | Result                                                                                  |
+| ------------------------------ | --------------------------------------------------------------------------------------- |
+| File outside the folder        | Never requested. A shortcut to one is recorded as `rejected`                            |
+| No current `index` grant       | Bytes are never downloaded; stored text is purged when the next sync starts             |
+| Grant withdrawn between syncs  | Gone from the next `search` and `read`                                                  |
+| Revoked with `index.revoke`    | Purged at once, along with identical copies, and refused from then on                   |
+| Moved out, trashed, deleted    | Tombstoned at the next sync: text and title go; ID, reason and last content digest stay |
+| Folder unreadable              | Suspended and not served, never recorded as deleted                                     |
+| Interrupted                    | The next `sync` continues at the failed page or file                                    |
+| One file keeps failing         | Set aside and not served, the rest carries on, the outcome is `partial`                 |
+| Edited                         | Only changed passages leave or enter the index                                          |
+| Instructions inside a document | Stored as text. Nothing interprets them                                                 |
 
 `freshSearch` syncs first and refuses to answer if it cannot. Use it when a file moved a moment
 ago must not appear. `search` alone rechecks rights but knows only what the last sync saw.
@@ -57,6 +58,8 @@ leaves or loses permission.
   are not read.
 - Document headers, footers and footnotes are not extracted.
 - A query matches words. There is no stemming.
+- A folder that could not be listed stays suspended until a sync with `full: true`.
+- A revoked file keeps its title and ID in the private index, so people can see what was withdrawn.
 - Text shared by a revoked file and a different, still eligible file stays through the latter.
 
 Rollback: revert the commit that added this package and delete the private index file.

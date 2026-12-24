@@ -173,6 +173,16 @@ describe("GoogleDriveProvider", () => {
     await assert.rejects(moving.drive.export(doc), code("unavailable"));
   });
 
+  it("does not read a broken answer as an empty spreadsheet", async () => {
+    const sheet: DriveFile = { ...doc, fileId: "sheet1", kind: "spreadsheet" };
+    for (const body of [null, [], "cut off", {}]) {
+      const { drive } = provider((url) =>
+        url.pathname.endsWith("/spreadsheets/sheet1") ? { body } : workspace(url),
+      );
+      await assert.rejects(drive.export(sheet), code("unexpected_response"));
+    }
+  });
+
   it("keeps the token and response out of errors", async () => {
     const drive = new GoogleDriveProvider({
       fetch: () => Promise.reject(new Error("secret-token at https://host/private-id")),

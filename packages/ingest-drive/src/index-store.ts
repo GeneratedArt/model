@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { sealRecord, sha256, structuredDigest, type SourceRef } from "@generatedart/contracts";
-import type { Listing, ObservedFile } from "@generatedart/research-inventory";
+import { privateDatabase, type Listing, type ObservedFile } from "@generatedart/research-inventory";
 import type { DriveFile, Extract, FileKind } from "./provider.ts";
 import { permits, type RightsPort } from "./rights.ts";
 import { sectionText, split } from "./split.ts";
@@ -25,6 +25,8 @@ export interface FileRow {
   readonly reason: string;
   readonly indexedRevision: string | null;
   readonly contentDigest: string | null;
+  /** Survives a purge, so a later revocation still finds identical copies. */
+  readonly lastDigest: string | null;
 }
 
 export interface Hit {
@@ -46,7 +48,7 @@ CREATE TABLE IF NOT EXISTS files (
   fileId TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, parentId TEXT,
   modifiedAt TEXT NOT NULL, revision TEXT NOT NULL, target TEXT, generation INTEGER NOT NULL,
   presence TEXT NOT NULL, content TEXT NOT NULL, reason TEXT NOT NULL,
-  indexedRevision TEXT, contentDigest TEXT
+  indexedRevision TEXT, contentDigest TEXT, lastDigest TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS files_parent ON files(parentId);
 CREATE TABLE IF NOT EXISTS queue (
@@ -83,7 +85,7 @@ export class DriveIndex {
   readonly #db: DatabaseSync;
 
   constructor(location: string) {
-    this.#db = new DatabaseSync(location);
+    this.#db = new DatabaseSync(privateDatabase(location));
     this.#db.exec(
       "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
     );
@@ -153,7 +155,7 @@ export class DriveIndex {
   /** Records metadata. Content state survives, because a rename is not a new document. */
   observe(f: DriveFile, parentId: string | null, generation: number): void {
     this.#run(
-      `INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'present', 'none', 'observed', NULL, NULL)
+      `INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'present', 'none', 'observed', NULL, NULL, NULL)
        ON CONFLICT(fileId) DO UPDATE SET title = excluded.title, kind = excluded.kind,
          parentId = excluded.parentId, modifiedAt = excluded.modifiedAt,
          revision = excluded.revision, target = excluded.target,
@@ -261,8 +263,9 @@ export class DriveIndex {
     const removed = this.#collect();
     this.#run(
       `UPDATE files SET content = 'indexed', reason = 'eligible', indexedRevision = ?,
-       contentDigest = ? WHERE fileId = ?`,
+       contentDigest = ?, lastDigest = ? WHERE fileId = ?`,
       extract.revision,
+      digest,
       digest,
       fileId,
     );
@@ -303,7 +306,7 @@ export class DriveIndex {
    */
   revoke(fileId: string, reason: string, at: string): void {
     this.transaction(() => {
-      const digest = this.file(fileId)?.contentDigest ?? null;
+      const digest = this.file(fileId)?.lastDigest ?? null;
       this.#run(
         `INSERT INTO revocations VALUES (?, ?, ?, ?) ON CONFLICT(fileId) DO UPDATE SET
          contentDigest = coalesce(revocations.contentDigest, excluded.contentDigest)`,
@@ -343,7 +346,10 @@ export class DriveIndex {
       .map((r) => String(r["fileId"]));
   }
 
-  /** The eligible set is fixed before matching. Ineligible text never reaches the ranker. */
+  /**
+   * The eligible set is fixed before matching, and word statistics come from that set alone.
+   * SQLite's own ranking counts every stored passage, so scores would hint at withheld text.
+   */
   search(
     query: string,
     options: { rights: RightsPort; purpose: string; at: string; limit?: number },
@@ -351,31 +357,43 @@ export class DriveIndex {
     const terms = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
     const allowed = this.#allowed(options.rights, options.purpose, options.at);
     if (terms.length === 0 || allowed.length === 0) return [];
+    const ids = JSON.stringify(allowed);
     // Identical text in several files is one hit, credited to the first eligible file.
-    return this.#all(
-      `WITH m AS MATERIALIZED (
-         SELECT rowid AS id, -bm25(search) AS score FROM search WHERE search MATCH ?
-       )
-       SELECT min(l.fileId || ' ' || printf('%09d', l.ord)) AS first, l.fileId, l.ord, l.tab,
-              l.range, l.start, l."end", p.text, f.indexedRevision, m.score
-       FROM m JOIN passages p ON p.id = m.id JOIN placements l ON l.passage = p.id
+    const rows = this.#all(
+      `SELECT min(l.fileId || ' ' || printf('%09d', l.ord)) AS first, l.fileId, l.ord, l.tab,
+              l.range, l.start, l."end", p.text, f.indexedRevision
+       FROM search s JOIN passages p ON p.id = s.rowid JOIN placements l ON l.passage = p.id
        JOIN files f ON f.fileId = l.fileId
-       WHERE l.fileId IN (SELECT value FROM json_each(?))
-       GROUP BY p.id ORDER BY m.score DESC, first LIMIT ?`,
+       WHERE search MATCH ? AND l.fileId IN (SELECT value FROM json_each(?))
+       GROUP BY p.id ORDER BY first`,
       terms.map((t) => `"${t}"`).join(" OR "),
-      JSON.stringify(allowed),
-      options.limit ?? 10,
-    ).map((r) => ({
-      handle: handleOf(r),
-      fileId: String(r["fileId"]),
-      revision: String(r["indexedRevision"]),
-      tab: r["tab"] as string | null,
-      range: r["range"] as string | null,
-      start: Number(r["start"]),
-      end: Number(r["end"]),
-      text: String(r["text"]),
-      score: Number(r["score"]),
-    }));
+      ids,
+    );
+    const size = this.#all(
+      `SELECT count(*) AS n, avg(length(text)) AS mean FROM passages WHERE id IN
+         (SELECT passage FROM placements WHERE fileId IN (SELECT value FROM json_each(?)))`,
+      ids,
+    )[0];
+    const scores = bm25(
+      [...new Set(terms.map(fold))],
+      rows.map((r) => String(r["text"])),
+      Number(size?.["n"]),
+      Number(size?.["mean"]),
+    );
+    return rows
+      .map((r, i) => ({
+        handle: handleOf(r),
+        fileId: String(r["fileId"]),
+        revision: String(r["indexedRevision"]),
+        tab: r["tab"] as string | null,
+        range: r["range"] as string | null,
+        start: Number(r["start"]),
+        end: Number(r["end"]),
+        text: String(r["text"]),
+        score: scores[i] ?? 0,
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, options.limit ?? 10);
   }
 
   /** The text behind a handle, or null when it changed, moved out or lost permission. */
@@ -479,6 +497,24 @@ export class DriveIndex {
       ).map((r) => ({ ...r })),
     ]);
   }
+}
+
+const fold = (s: string): string => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** `texts` are the matches among `total` passages with `mean` characters each. */
+function bm25(terms: readonly string[], texts: string[], total: number, mean: number): number[] {
+  const counts = texts.map((text) => {
+    const words = fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+    return terms.map((t) => words.filter((w) => w === t).length);
+  });
+  const found = terms.map((_, i) => counts.filter((c) => (c[i] ?? 0) > 0).length);
+  return counts.map((c, k) => {
+    const length = 0.25 + (0.75 * (texts[k]?.length ?? 0)) / mean;
+    return c.reduce((sum, n, i) => {
+      const df = found[i] ?? 0;
+      return sum + (Math.log(1 + (total - df + 0.5) / (df + 0.5)) * n * 2.2) / (n + 1.2 * length);
+    }, 0);
+  });
 }
 
 const handleOf = (r: Record<string, unknown>): string =>

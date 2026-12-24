@@ -16,7 +16,9 @@ It is good at the cross-component faults that `repo-graph` analyses and at showi
 
 - **Permission first.** Purpose and project are checked on every call, including cached ones. A policy that throws is a refusal.
 - **One project, one revision.** An unindexed revision is an error, never a nearby one.
-- **Checkable citations.** `verify` recomputes the digest of every cited line range from the index.
+- **Checkable citations.** `verify` recomputes the digest of the answer and of every cited line range, compares quotes with those lines, and looks lessons up in memory.
+- **Lessons keep their standing.** Only lessons of the same project and repository are used. A lesson that records an unknown makes the answer `partial`.
+- **No borrowed identity.** The command line answers as `GeneratedArt/website` only for a history that contains the audited commit. Any other repository needs `--repository` and `--repository-id`.
 - **Honest status.** `answered`, `partial` (related evidence only) or `abstained` with a reason. Every answer lists its uncertainty and what is unresolved.
 - **Source text is data.** Instructions inside a document can be quoted and are never followed.
 - **Revocation reaches the cache.** The lessons in force are part of the cache key.
@@ -28,7 +30,7 @@ It is good at the cross-component faults that `repo-graph` analyses and at showi
 
 Website revision `363e142f`. "Cites" is the share of answerable questions where a citation overlaps a right location. "All" needs every right location. "Mentions" looks for literal strings a right answer would show. "Declines" is the share of unanswerable questions not marked `answered`. "Wrongly" is the share of answerable questions not marked `answered`. These are automatic checks and no person has judged the answers.
 
-**Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. A later fix to how "How is X deployed?" is read left these scores unchanged.
+**Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. Later fixes, to how "How is X deployed?" is read and after a code review, left these scores unchanged.
 
 | Variant            | Recall@5 |  MRR | Cites |  All | Mentions | Declines | Wrongly | p95 ms |
 | ------------------ | -------: | ---: | ----: | ---: | -------: | -------: | ------: | -----: |

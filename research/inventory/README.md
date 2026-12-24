@@ -48,7 +48,8 @@ attestations. `packages/ingest-drive` produces the listing.
   `stale`. Approval needs current verification and rights, and an approver who did not verify.
 - **Lists stay separate.** The two CI lists are compared, never merged.
 
-`publicSummary` returns totals only. The staged file holds titles and identifiers and must never
+`publicSummary` returns totals only. It numbers ranges and lists, because their names come from
+private documents, and replaces any status it does not know with `other`. The staged file holds titles and identifiers and must never
 be committed.
 
 ## To finish #3

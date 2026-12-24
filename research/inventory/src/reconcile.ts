@@ -443,7 +443,18 @@ function diff(
   return { added, changed, unchanged: after.length - added.length - changed.length };
 }
 
-/** Totals only: safe to publish because it carries no title, ID, link or cell. */
+const CODES = new Set([
+  ...["matched", "mismatched", "not_verified", "yes", "no", "unknown", "stale"],
+  ...["counted", "count_differs", "listing_incomplete", "complete", "series_differs"],
+  ...["access_denied", "missing", "not_attempted", "interrupted"],
+]);
+/** Input decides these strings, so only codes this package knows leave as they are. */
+const code = (value: string): string => (CODES.has(value) ? value : "other");
+
+/**
+ * Totals only: safe to publish because it carries no title, ID, link or cell. Ranges and series
+ * are numbered, because their names come from private documents.
+ */
 export function publicSummary(inventory: Inventory) {
   const tally = (values: readonly string[]): Record<string, number> => {
     const out: Record<string, number> = {};
@@ -455,23 +466,26 @@ export function publicSummary(inventory: Inventory) {
     return {
       total: some.length,
       dispositions: tally(some.map((r) => r.disposition)),
-      states: Object.fromEntries(FACETS.map((f) => [f, tally(some.map((r) => r.states[f]))])),
+      states: Object.fromEntries(FACETS.map((f) => [f, tally(some.map((r) => code(r.states[f])))])),
     };
   };
   return {
     schema: "inventory-summary/1" as const,
-    observedAt: inventory.observedAt,
+    observedAt: Number.isNaN(Date.parse(inventory.observedAt))
+      ? null
+      : new Date(inventory.observedAt).toISOString(),
     register: inventory.register,
     files: of("file"),
     rows: of("row"),
-    counts: inventory.counts.map(({ name, expected, result, reason }) => ({
-      name,
-      expected,
-      result,
-      reason,
+    counts: inventory.counts.map((c, i) => ({
+      name: c.name === "document" || c.name === "spreadsheet" ? c.name : `count ${i + 1}`,
+      // Text here would become null.
+      expected: Math.round(c.expected),
+      result: c.result,
+      reason: code(c.reason),
     })),
-    series: inventory.series.map((s) => ({
-      name: s.name,
+    series: inventory.series.map((s, i) => ({
+      name: `source ${i + 1}`,
       result: s.result,
       missing: s.missing.length,
       unexpected: s.unexpected.length,

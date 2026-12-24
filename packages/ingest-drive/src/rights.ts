@@ -21,7 +21,10 @@ export interface RightsPort {
 export function permits(rights: RightsPort, fileId: string, purpose: string, at: string): boolean {
   try {
     const d = rights.decide({ fileId, purpose, at });
-    return d.outcome === "eligible" && (d.validUntil === null || at < d.validUntil);
+    return (
+      d.outcome === "eligible" &&
+      (d.validUntil === null || Date.parse(at) < Date.parse(d.validUntil))
+    );
   } catch {
     return false;
   }

@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { FactSink, type FactValue, type Member } from "./facts.ts";
+import { FactSink, lineCounter, type FactValue, type Member } from "./facts.ts";
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "all", "options"]);
 const BINDING = /^[A-Z][A-Z0-9_]+$/;
@@ -7,6 +7,7 @@ const SQL = /^\s*(SELECT|INSERT|UPDATE|DELETE)\b/i;
 
 interface Context {
   readonly sf: ts.SourceFile;
+  readonly lineOf: (offset: number) => number;
   readonly sink: FactSink;
   /** Lines to add so that embedded scripts cite the outer file. */
   readonly lineOffset: number;
@@ -27,6 +28,7 @@ export function extractScript(
   const sf = ts.createSourceFile(path, source, ts.ScriptTarget.ES2023, true, kind);
   const ctx: Context = {
     sf,
+    lineOf: lineCounter(source),
     sink,
     lineOffset: options.lineOffset ?? 0,
     routers: options.routers ?? new Set(),
@@ -35,7 +37,7 @@ export function extractScript(
     .parseDiagnostics;
   if (errors !== undefined && errors.length > 0) {
     const first = errors[0];
-    const line = sf.getLineAndCharacterOfPosition(first?.start ?? 0).line + 1 + ctx.lineOffset;
+    const line = ctx.lineOf(first?.start ?? 0) + ctx.lineOffset;
     sink.add("parse_error", path, line, line, null, {
       message: ts.flattenDiagnosticMessageText(first?.messageText ?? "", " "),
       count: errors.length,
@@ -45,9 +47,97 @@ export function extractScript(
 }
 
 function span(node: ts.Node, ctx: Context): [number, number] {
-  const start = ctx.sf.getLineAndCharacterOfPosition(node.getStart(ctx.sf)).line + 1;
-  const end = ctx.sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+  const start = ctx.lineOf(node.getStart(ctx.sf));
+  const end = ctx.lineOf(node.getEnd());
   return [start + ctx.lineOffset, end + ctx.lineOffset];
+}
+
+/** True only when the initializer is plainly not a function, such as a number or an array item. */
+function isPlainValue(init: ts.Expression, sf: ts.SourceFile): boolean {
+  if (
+    ts.isLiteralExpression(init) ||
+    ts.isTemplateExpression(init) ||
+    ts.isArrayLiteralExpression(init) ||
+    ts.isObjectLiteralExpression(init) ||
+    ts.isPrefixUnaryExpression(init) ||
+    init.kind === ts.SyntaxKind.TrueKeyword ||
+    init.kind === ts.SyntaxKind.FalseKeyword ||
+    init.kind === ts.SyntaxKind.NullKeyword
+  ) {
+    return true;
+  }
+  if (ts.isBinaryExpression(init)) {
+    const { kind } = init.operatorToken;
+    return kind >= ts.SyntaxKind.LessThanToken && kind <= ts.SyntaxKind.CaretToken;
+  }
+  if (!ts.isElementAccessExpression(init)) return false;
+  // An item of a list of literals declared in the same script.
+  const name = init.expression.getText(sf);
+  return sf.statements.some(
+    (s) =>
+      ts.isVariableStatement(s) &&
+      (s.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+      s.declarationList.declarations.some(
+        (d) =>
+          d.name.getText(sf) === name &&
+          d.initializer !== undefined &&
+          ts.isArrayLiteralExpression(d.initializer) &&
+          d.initializer.elements.every((e) => ts.isLiteralExpression(e)),
+      ),
+  );
+}
+
+/**
+ * Whether every message reaches `node`: nothing before it branches or leaves, and the same holds
+ * for each call up to the worker's `queue` handler. Anything unclear counts as no.
+ */
+function alwaysReached(node: ts.Node, sf: ts.SourceFile, depth = 0): boolean {
+  if (depth > 5) return false;
+  let at: ts.Node = node;
+  while (!ts.isFunctionLike(at.parent)) {
+    const up = at.parent;
+    if (ts.isSourceFile(up)) return false;
+    if (ts.isBlock(up)) {
+      const before = up.statements.slice(0, up.statements.indexOf(at as ts.Statement));
+      if (before.some(mayLeave)) return false;
+    } else if (
+      (ts.isIfStatement(up) && up.expression !== at) ||
+      ts.isConditionalExpression(up) ||
+      ts.isCaseOrDefaultClause(up) ||
+      ts.isCatchClause(up) ||
+      (ts.isBinaryExpression(up) &&
+        up.right === at &&
+        /^(?:&&|\|\||\?\?)$/.test(up.operatorToken.getText(sf)))
+    ) {
+      return false;
+    }
+    at = up;
+  }
+  const owner = at.parent;
+  const named =
+    ts.isVariableDeclaration(owner.parent) || ts.isPropertyAssignment(owner.parent)
+      ? owner.parent.name
+      : owner.name;
+  const name = named?.getText(sf);
+  if (name === undefined) return false;
+  if (name === "queue") return true;
+  const calls: ts.Node[] = [];
+  const find = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && n.expression.getText(sf) === name) calls.push(n);
+    ts.forEachChild(n, find);
+  };
+  find(sf);
+  return calls.length > 0 && calls.every((c) => alwaysReached(c, sf, depth + 1));
+}
+
+function mayLeave(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return (
+    ts.isReturnStatement(node) ||
+    ts.isThrowStatement(node) ||
+    ts.isBreakOrContinueStatement(node) ||
+    (ts.forEachChild(node, mayLeave) ?? false)
+  );
 }
 
 function isExported(node: ts.Node): boolean {
@@ -76,8 +166,8 @@ function topLevel(node: ts.Statement, ctx: Context): void {
   const { sink } = ctx;
   const [start, end] = span(node, ctx);
   const exported = isExported(node);
-  const symbol = (name: string, symbolKind: string, from = start, to = end): void => {
-    sink.add("symbol", name, from, to, null, { symbolKind, exported });
+  const symbol = (name: string, symbolKind: string, notCallable = false): void => {
+    sink.add("symbol", name, start, end, null, { symbolKind, exported, notCallable });
   };
 
   if (ts.isImportDeclaration(node)) {
@@ -150,6 +240,7 @@ function topLevel(node: ts.Statement, ctx: Context): void {
       symbol(
         name,
         init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) ? "function" : "const",
+        init !== undefined && ts.isIdentifier(decl.name) && isPlainValue(init, ctx.sf),
       );
       if (init) walk(init, name, ctx);
     }
@@ -388,6 +479,7 @@ function guardFacts(node: ts.IfStatement, scope: string | null, ctx: Context): v
   ctx.sink.add("guard_throw", operand, start, end, scope, {
     fields: [...fields].filter((f) => f !== "type"),
     message: thrown.expression.getText(ctx.sf),
+    always: alwaysReached(node, ctx.sf),
   });
 }
 

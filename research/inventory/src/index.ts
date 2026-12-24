@@ -6,4 +6,4 @@ export {
   publicSummary,
   reconcile,
 } from "./reconcile.ts";
-export { insideWorkTree, privateDir, writePrivate } from "./private.ts";
+export { insideWorkTree, privateDatabase, privateDir, writePrivate } from "./private.ts";

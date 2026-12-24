@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -299,6 +300,52 @@ describe("privacy", () => {
     const text = JSON.stringify(publicSummary(reconcile(null, located(load())).inventory));
     for (const secret of ["file-", "inv_", "Lattice", "noise", "Weekly", "GA-0", "CI-"]) {
       assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), secret);
+    }
+  });
+
+  it("publishes nothing it was given as a name or a status", () => {
+    const secret = "Anna Private";
+    const input = load();
+    const odd = {
+      ...input,
+      ranges: input.ranges.map((r) => ({ ...r, name: secret, read: { state: secret } })),
+      series: {
+        ...input.series,
+        sources: input.series.sources.map(() => ({ name: secret, read: { state: secret } })),
+      },
+    } as unknown as InventoryInput;
+    const { inventory } = reconcile(null, odd);
+    assert.ok(JSON.stringify(inventory).includes(secret));
+    assert.ok(!JSON.stringify(publicSummary(inventory)).includes("Anna"));
+    const at = { ...inventory, observedAt: secret };
+    assert.equal(publicSummary(at).observedAt, null);
+  });
+
+  it("does not print private text when the input is not JSON", () => {
+    const dir = mkdtempSync(join(tmpdir(), "inventory-"));
+    try {
+      writeFileSync(join(dir, "in.json"), "Anna Private wrote this");
+      const cli = join(import.meta.dirname, "../src/cli.ts");
+      const r = spawnSync("node", [cli, join(dir, "in.json"), join(dir, "stage")], {
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 1);
+      assert.ok(!`${r.stdout}${r.stderr}`.includes("Anna"));
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("wants an absolute private directory in the environment", () => {
+    const before = process.env["GENERATEDART_HOME"];
+    try {
+      for (const home of ["", "relative/place"]) {
+        process.env["GENERATEDART_HOME"] = home;
+        assert.throws(() => privateDir(), /absolute path/);
+      }
+    } finally {
+      if (before === undefined) delete process.env["GENERATEDART_HOME"];
+      else process.env["GENERATEDART_HOME"] = before;
     }
   });
 

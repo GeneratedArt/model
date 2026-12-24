@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { LineCounter, isMap, isScalar, isSeq, parseDocument, type Node as YamlNode } from "yaml";
-import type { FactSink, Member } from "./facts.ts";
+import { lineCounter, type FactSink, type Member } from "./facts.ts";
 
 function lineAt(source: string, index: number): number {
   let line = 1;
@@ -107,7 +107,7 @@ export function extractWranglerJson(path: string, source: string, sink: FactSink
   const sf = ts.parseJsonText(path, source);
   const object = sf.statements[0]?.expression;
   if (!object || !ts.isObjectLiteralExpression(object)) return;
-  const line = (pos: number): number => sf.getLineAndCharacterOfPosition(pos).line + 1;
+  const line = lineCounter(source);
   for (const prop of object.properties) {
     if (!ts.isPropertyAssignment(prop)) continue;
     const key = prop.name.getText(sf).replace(/"/g, "");
@@ -129,8 +129,8 @@ export function extractPackageJson(path: string, source: string, sink: FactSink)
   const sf = ts.parseJsonText(path, source);
   const object = sf.statements[0]?.expression;
   if (!object || !ts.isObjectLiteralExpression(object)) return;
-  const line = (node: ts.Node): number =>
-    sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+  const lineOf = lineCounter(source);
+  const line = (node: ts.Node): number => lineOf(node.getStart(sf));
   for (const prop of object.properties) {
     if (!ts.isPropertyAssignment(prop)) continue;
     const key = prop.name.getText(sf).replace(/"/g, "");

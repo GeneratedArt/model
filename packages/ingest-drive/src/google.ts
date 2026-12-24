@@ -65,8 +65,13 @@ export class GoogleDriveProvider implements DriveProvider {
     } catch {
       throw new DriveError("unavailable");
     }
-    const body = obj(await response.json().catch(() => null));
-    if (response.ok) return body;
+    const parsed: unknown = await response.json().catch(() => null);
+    const body = obj(parsed);
+    if (response.ok) {
+      // A cut-off answer must not read as an empty one.
+      if (parsed === null || body !== parsed) throw new DriveError("unexpected_response");
+      return body;
+    }
     const reasons = arr(obj(body["error"])["errors"]).map((e) => obj(e)["reason"]);
     const limited = reasons.some((r) => typeof r === "string" && /rateLimitExceeded/i.test(r));
     if (response.status === 429 || limited) throw new DriveError("rate_limited");
@@ -176,7 +181,8 @@ export class GoogleDriveProvider implements DriveProvider {
     const meta = await this.#get("sheets.googleapis.com", path, {
       fields: "sheets.properties(title,sheetType)",
     });
-    const titles = arr(meta["sheets"])
+    if (!Array.isArray(meta["sheets"])) throw new DriveError("unexpected_response");
+    const titles = meta["sheets"]
       .map((s) => obj(obj(s)["properties"]))
       .filter((p) => p["sheetType"] === undefined || p["sheetType"] === "GRID")
       .map((p) => need(p["title"]));

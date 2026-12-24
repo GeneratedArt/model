@@ -48,9 +48,15 @@ export function resolveRevision(repo: string, ref: string): string {
 
 export function openSnapshot(repo: string, revision: string): Snapshot {
   if (!SHA.test(revision)) throw new Error("a snapshot needs a full 40-character commit SHA");
-  const committedAt = git(repo, ["show", "-s", "--format=%cI", revision]).trim();
+  // `git show` can run a signature program named in the repository's own config. This cannot.
+  const commit = git(repo, ["cat-file", "commit", revision]);
+  const seconds = /^committer .* (\d+) [+-]\d{4}$/m.exec(commit.split("\n\n")[0] ?? "")?.[1];
+  if (seconds === undefined) throw new Error("commit has no committer date");
+  const committedAt = new Date(Number(seconds) * 1000).toISOString();
   const entries: TreeEntry[] = [];
-  for (const record of git(repo, ["ls-tree", "-r", "-l", "-z", revision]).split("\0")) {
+  for (const record of git(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", revision]).split(
+    "\0",
+  )) {
     const match = /^\d+ blob ([0-9a-f]{40})\s+(\d+)\t([\s\S]+)$/.exec(record);
     // Submodules and symlink targets outside the tree are not followed.
     if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) continue;
@@ -85,7 +91,16 @@ function readBlobs(repo: string, blobs: readonly string[]): Map<string, Buffer> 
 
 export function changedPaths(repo: string, from: string, to: string): string[] {
   if (!SHA.test(from) || !SHA.test(to)) throw new Error("diff needs two full commit SHAs");
-  return git(repo, ["diff", "--name-only", "--no-renames", "-z", from, to])
+  return git(repo, [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    from,
+    to,
+  ])
     .split("\0")
     .filter(Boolean);
 }

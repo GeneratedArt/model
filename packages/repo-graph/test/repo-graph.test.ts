@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { sha256, sliceLines, validateRecord, verifyContent } from "@generatedart/contracts";
 import {
   admit,
   analyse,
+  changedPaths,
   extract,
   graphDigest,
   GraphStore,
@@ -12,6 +14,7 @@ import {
   openSnapshot,
   passages,
   resolveRevision,
+  type Finding,
   type Graph,
   type GraphEdge,
 } from "../src/index.ts";
@@ -220,13 +223,101 @@ describe("safety", () => {
   });
 });
 
+describe("odd repositories", () => {
+  const store = (files: Record<string, string>) => {
+    const { repo, sha } = fresh(files);
+    const graphs = new GraphStore(":memory:");
+    const report = graphs.index("syn", openSnapshot(repo.dir, sha));
+    return { repo, sha, graphs, report };
+  };
+
+  it("runs no program named in the repository's own config", () => {
+    const { repo } = fresh();
+    const mark = join(repo.dir, "ran");
+    const program = join(repo.dir, "program.sh");
+    writeFileSync(program, `#!/bin/sh\ntouch ${mark}\nexit 1\n`, { mode: 0o755 });
+    // A commit object with a signature, so that Git would want to check it.
+    const signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----";
+    const object = repo
+      .git("cat-file", "commit", "HEAD")
+      .replace(/^(committer .*)$/m, `$1\n${signature}`);
+    writeFileSync(join(repo.dir, "object"), `${object}\n`);
+    const sha = repo.git("hash-object", "-t", "commit", "-w", join(repo.dir, "object"));
+    repo.git("config", "log.showSignature", "true");
+    repo.git("config", "gpg.program", program);
+    repo.git("config", "diff.external", program);
+    const snapshot = openSnapshot(repo.dir, sha);
+    assert.match(snapshot.committedAt, /^2026-01-01T/);
+    changedPaths(repo.dir, sha, sha);
+    assert.ok(!existsSync(mark));
+  });
+
+  it("indexes the whole tree when pointed at a subdirectory", () => {
+    const { repo, sha } = fresh();
+    const paths = (dir: string) => openSnapshot(dir, sha).entries.map((e) => e.path);
+    assert.deepEqual(paths(join(repo.dir, "workers/api")), paths(repo.dir));
+  });
+
+  it("counts lines as Git does", () => {
+    for (const odd of ["\u2028", "\u2029", "\r"]) {
+      const { graphs, sha } = store({
+        "a.ts": `const x = "a"; // note${odd}more\nexport function target() {\n  return 1;\n}\n`,
+      });
+      const node = [...graphs.graph("syn", sha).nodes.values()].find((n) => n.name === "target");
+      assert.deepEqual([node?.start, node?.end], [2, 4]);
+    }
+  });
+
+  it("cites the first line of a file with a byte-order mark by its real bytes", () => {
+    const { repo, graphs, sha } = store({ "a.ts": "\uFEFFexport const a = 1;\n" });
+    const source = graphs.cite(
+      {
+        namespace: "syn",
+        repositoryId: 1,
+        repository: "synthetic/example",
+        classification: "private",
+      },
+      sha,
+      { path: "a.ts", start: 1, end: 1 },
+      {
+        policyVersion: "policy-0",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        producer: "repo-graph",
+        evidenceClass: "synthetic",
+      },
+    );
+    verifyContent(source, readFileSync(join(repo.dir, "a.ts")));
+    assert.equal(source.classification, "private");
+    const facts = graphs.files("syn", sha)[0]?.facts ?? [];
+    assert.ok(!facts.some((f) => f.kind === "parse_error"));
+  });
+
+  it("records a file it cannot parse and indexes the rest", () => {
+    const { graphs, sha, report } = store({
+      "contracts/deployments/1.json": "{ // not JSON\n}",
+      "a.md": "# Fine\n",
+    });
+    assert.equal(report.files, 2);
+    const file = graphs.files("syn", sha).find((f) => f.path.endsWith("1.json"));
+    assert.deepEqual(
+      file?.facts.map((f) => f.kind),
+      ["parse_error"],
+    );
+  });
+});
+
 describe("citations", () => {
   it("produces a sealed record that verifies against the exact bytes", () => {
     const crlf = "const a = 1;\r\nconst b = 2;\r\n";
     const { repo, sha } = fresh({ "a.ts": crlf });
     const store = new GraphStore(":memory:");
     store.index("syn", openSnapshot(repo.dir, sha));
-    const project = { namespace: "syn", repositoryId: 1, repository: "synthetic/example" };
+    const project = {
+      namespace: "syn",
+      repositoryId: 1,
+      repository: "synthetic/example",
+      classification: "public" as const,
+    };
     const options = {
       policyVersion: "policy-0",
       createdAt: "2026-01-01T00:00:00.000Z",
@@ -261,10 +352,13 @@ describe("citations", () => {
 
 describe("compatibility findings", () => {
   function ids(files: Record<string, string>): string[] {
+    return findings(files).map((f) => f.id);
+  }
+  function findings(files: Record<string, string>): Finding[] {
     const { repo, sha } = fresh(files);
     const store = new GraphStore(":memory:");
     store.index("syn", openSnapshot(repo.dir, sha));
-    return analyse(store.graph("syn", sha), store.files("syn", sha)).map((f) => f.id);
+    return analyse(store.graph("syn", sha), store.files("syn", sha), store.exclusions("syn", sha));
   }
 
   it("finds an optional field that the consumer throws without", () => {
@@ -321,5 +415,89 @@ second: \${{ github.sha }}"
       ids({ "sketch.js": "const ink = 1;\nfunction draw() {\n  stroke(ink);\n}\n" }),
       [],
     );
+  });
+
+  const consumer = PLATFORM["workers/shot/src/index.ts"]!;
+  const shot = (from: string, to: string): Finding[] =>
+    findings({ ...PLATFORM, "workers/shot/src/index.ts": consumer.replace(from, to) });
+  const guarded = (all: Finding[]) => all.find((f) => f.id.startsWith("queue.guarded-field"));
+
+  it("says every job fails only when nothing can bypass the check", () => {
+    assert.equal(guarded(findings(PLATFORM))?.kind, "fact");
+    const call = "await capture(m.body)";
+    const bypassed = [
+      shot(call, `{ if (m.body.type === "mint") ${call}; }`),
+      shot(call, `{ if (!m.body.slug) continue; ${call}; }`),
+      shot(call, `m.body.type === "mint" && (${call})`),
+      shot(
+        "  const cid = job.cid;",
+        '  if (job.type === "preview") return "";\n  const cid = job.cid;',
+      ),
+      shot(call, "console.log(m)"),
+    ];
+    for (const found of bypassed) {
+      const f = guarded(found);
+      assert.deepEqual([f?.kind, f?.confidence], ["inference", "medium"]);
+      assert.ok(!f?.statement.includes("Every"));
+    }
+  });
+
+  it("follows message types into imported files and never guesses about the rest", () => {
+    const [, types = "", rest = ""] = /^([\s\S]*?MintJob;\n)([\s\S]*)$/.exec(consumer) ?? [];
+    const files = {
+      ...PLATFORM,
+      "workers/shot/src/types.ts": types.replace("type Job", "export type Job"),
+      "workers/shot/src/index.ts": `import type { Job } from "./types";\n${rest}`,
+    };
+    const f = guarded(findings(files));
+    assert.ok(f?.evidence.some((e) => e.path === "workers/shot/src/types.ts"));
+
+    const untyped = shot(types, "type Job = any;\n");
+    const dynamic = findings({
+      ...PLATFORM,
+      "workers/api/src/pieces.ts": PLATFORM["workers/api/src/pieces.ts"]!.replace(
+        'type: "preview"',
+        "type: kind",
+      ),
+    });
+    for (const found of [untyped, dynamic]) {
+      const unknown = found.filter((x) => x.id.startsWith("queue.unknown-type"));
+      assert.deepEqual(
+        unknown.map((x) => x.kind),
+        ["gap"],
+      );
+    }
+  });
+
+  it("does not call an excluded file missing", () => {
+    const found = ids({
+      "docs/a.md": "See .github/workflows/release.yml, workers/rusty and workers/gone here.\n",
+      ".github/workflows/release.yml": `name: r\non: push\n# AKIA${"A".repeat(16)}\njobs: {}\n`,
+      "workers/rusty/main.rs": "fn main(){}\n",
+    });
+    assert.deepEqual(found, ["docs.missing-path.workers/gone"]);
+  });
+
+  it("reports a replayed counter only when nothing stands between insert and increment", () => {
+    const indexer = (check: string) => ({
+      "i.ts": `export async function onLog(db: any) {
+  const r = await db.prepare("INSERT INTO holders VALUES (?) ON CONFLICT DO NOTHING").run();
+${check}  await db.prepare("UPDATE pieces SET minted = minted + 1 WHERE id = ?").run();
+}
+`,
+    });
+    assert.deepEqual(ids(indexer("")), ["replay.counter.pieces.minted"]);
+    assert.deepEqual(ids(indexer("  if (r.meta.changes === 0) return;\n")), []);
+  });
+
+  it("flags a hidden function only when the constant is plainly not one", () => {
+    const script = (init: string) =>
+      ids({ "a.js": `const list = ["a"];\nconst go = ${init};\ngo();\n` });
+    for (const init of ["1", "'x'", "[1]", "{}", "2 * 3", "list[0]"]) {
+      assert.equal(script(init).length, 1, init);
+    }
+    for (const init of ["debounce(f)", "f.bind(null)", "lib.go", "handlers[0]", "a || b"]) {
+      assert.deepEqual(script(init), [], init);
+    }
   });
 });

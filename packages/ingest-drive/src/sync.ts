@@ -41,7 +41,7 @@ export interface BatchReceipt {
   readonly mode: "full" | "incremental";
   readonly startedAt: string;
   readonly finishedAt: string;
-  /** `partial` means some folders could not be read. `interrupted` means run it again. */
+  /** `partial` means some folders or files could not be read. `interrupted` means run it again. */
   readonly outcome: "complete" | "partial" | "interrupted";
   readonly reason: string | null;
   readonly resumed: boolean;
@@ -106,6 +106,8 @@ class Sync {
     passagesRemoved: 0,
   };
   readonly readback = { checked: 0, failed: 0 };
+  /** Files whose download kept failing. They are not served and are tried again next time. */
+  unavailable = 0;
 
   constructor(index: DriveIndex, provider: DriveProvider, options: SyncOptions) {
     this.index = index;
@@ -122,6 +124,7 @@ class Sync {
     const full = resumed || options.full === true || index.meta("cursor") === null;
     let mode: BatchReceipt["mode"] = full ? "full" : "incremental";
     let reason: string | null = null;
+    this.purgeWithdrawn();
     try {
       if (full) await this.fullWalk(resumed);
       try {
@@ -139,6 +142,12 @@ class Sync {
       reason = error.message;
     }
     const cursor = index.meta("cursor");
+    const gap =
+      index.meta("complete") !== "yes"
+        ? "some_folders_unreadable"
+        : this.unavailable > 0
+          ? "some_files_unavailable"
+          : null;
     return {
       schema: "drive-batch/1",
       provider: this.provider.name,
@@ -146,9 +155,8 @@ class Sync {
       mode,
       startedAt,
       finishedAt: options.now(),
-      outcome:
-        reason !== null ? "interrupted" : index.meta("complete") === "yes" ? "complete" : "partial",
-      reason: reason ?? (index.meta("complete") === "yes" ? null : "some_folders_unreadable"),
+      outcome: reason !== null ? "interrupted" : gap === null ? "complete" : "partial",
+      reason: reason ?? gap,
       resumed,
       counts: this.counts,
       readback: this.readback,
@@ -157,6 +165,21 @@ class Sync {
       stateBefore,
       stateAfter: index.stateDigest(),
     };
+  }
+
+  /** Stored text without a current grant goes first, whatever happens to the network later. */
+  purgeWithdrawn(): void {
+    const { index, options } = this;
+    index.transaction(() => {
+      for (const f of index.files()) {
+        if (f.content !== "indexed") continue;
+        if (index.isRevoked(f.fileId, f.contentDigest)) {
+          index.setContent(f.fileId, "revoked", "revoked", f.revision);
+        } else if (!permits(options.rights, f.fileId, "index", options.now())) {
+          index.setContent(f.fileId, "withheld", "not_eligible_for_index", f.revision);
+        }
+      }
+    });
   }
 
   /** Retries what may pass by itself. Everything else goes to the caller. */
@@ -275,13 +298,15 @@ class Sync {
         }
         throw error;
       }
+      // Only the latest state of a file counts when a page names it more than once.
+      const items = [...new Map(page.items.map((i) => [i.fileId, i])).values()];
       const placed: { file: DriveFile; chain: DriveFile[] | null }[] = [];
-      for (const { file } of page.items) {
+      for (const { file } of items) {
         if (file !== null && !file.trashed && file.fileId !== index.meta("root")) {
           placed.push({ file, chain: await this.chain(file) });
         }
       }
-      const { items, next, cursor } = page;
+      const { next, cursor } = page;
       index.transaction(() => {
         for (const { fileId, file } of items) {
           if (file === null || file.trashed) this.tombstone(fileId, "removed_or_access_lost");
@@ -292,6 +317,8 @@ class Sync {
             for (const f of [...chain, file]) this.admit(f, f.parentId ?? "", false);
           }
         }
+        // A later page may fail, so the contents of a folder that left go with it.
+        for (const id of index.unreachable()) this.tombstone(id, "left_approved_tree");
         index.setMeta("cursor", next ?? cursor);
       });
       token = next;
@@ -392,9 +419,13 @@ class Sync {
         this.provider.export({ ...f, trashed: false, shortcutTarget: null }),
       );
     } catch (error) {
-      if (!(error instanceof DriveError)) throw error;
+      // One file that keeps failing must not hold up the rest. A rate limit concerns them all.
+      const stuck = error instanceof Interrupted && error.message === "unavailable";
+      if (stuck) this.unavailable += 1;
+      else if (!(error instanceof DriveError)) throw error;
+      const code = error instanceof DriveError ? error.code : "unavailable";
       index.transaction(() => {
-        index.setContent(f.fileId, "unreadable", error.code);
+        index.setContent(f.fileId, "unreadable", code);
       });
       this.counts.unreadable += 1;
       return;
