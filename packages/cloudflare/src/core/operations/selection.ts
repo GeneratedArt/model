@@ -1,3 +1,4 @@
+import type { Confinement } from "./manifest.ts";
 import type { DATA_CLASSES, OperationDescriptor, ResourceKind, Risk } from "../contracts/index.ts";
 
 /**
@@ -20,14 +21,18 @@ export interface Selection {
   readonly maxPageSize: number | null;
   /** Top-level fields a caller may set in the body. */
   readonly bodyFields: readonly string[];
-  /** The only body that is ever sent. The caller sets nothing. */
+  /** Fields of the body that are always sent like this. Without `bodyFields` they are all of it. */
   readonly fixedBody: Readonly<Record<string, unknown>> | null;
   /** The reviewer confirmed that no permission is needed. The schema must not name one. */
   readonly anyToken: boolean;
+  /** Keeps a query over a whole account to the target. */
+  readonly confine: Confinement | null;
+  /** Why a reviewer turned it off. Null if nothing speaks against it. */
+  readonly disabled: string | null;
 }
 
 type Options = Partial<
-  Pick<Selection, "dataClass" | "query" | "maxPageSize" | "bodyFields" | "fixedBody" | "anyToken">
+  Omit<Selection, "id" | "version" | "method" | "path" | "risk" | "targetKind" | "list">
 >;
 
 const ACCOUNT = "/accounts/{account_id}";
@@ -54,10 +59,12 @@ function define(
     bodyFields = [],
     fixedBody = null,
     anyToken = false,
+    confine = null,
+    disabled = null,
   }: Options = {},
 ): Selection {
   const what = { id, version: 1, method, path, risk, targetKind, dataClass, list };
-  return { ...what, query, maxPageSize, bodyFields, fixedBody, anyToken };
+  return { ...what, query, maxPageSize, bodyFields, fixedBody, anyToken, confine, disabled };
 }
 
 const list = (id: string, path: string, options?: Options, method: "GET" | "POST" = "GET") =>
@@ -84,6 +91,9 @@ const change = (
 
 const configuration = { dataClass: "configuration" } as const;
 const content = { dataClass: "content" } as const;
+
+/** Off until somebody asked the provider which one is right. */
+const UNCLEAR = { disabled: "the provider's sources name different permissions" } as const;
 
 /** Names, columns and indexes only. It can read no row and takes no input. */
 const D1_SCHEMA_SQL =
@@ -129,13 +139,12 @@ export const SELECTIONS: readonly Selection[] = [
     "workers.builds.list",
     `${ACCOUNT}/builds/workers/{external_script_id}/builds`,
     "worker_build",
+    UNCLEAR,
   ),
-  listOf(
-    "workers.builds.logs.list",
-    `${ACCOUNT}/builds/builds/{build_uuid}/logs`,
-    "worker_build",
-    content,
-  ),
+  listOf("workers.builds.logs.list", `${ACCOUNT}/builds/builds/{build_uuid}/logs`, "worker_build", {
+    ...content,
+    ...UNCLEAR,
+  }),
   list("pages.projects.list", `${ACCOUNT}/pages/projects`),
   listOf(
     "pages.deployments.list",
@@ -199,8 +208,33 @@ export const SELECTIONS: readonly Selection[] = [
   define(
     "READ",
     false,
-    ["telemetry.events.query", "POST", `${ACCOUNT}/workers/observability/telemetry/query`, null],
-    { ...content, bodyFields: ["queryId", "timeframe", "parameters", "view", "limit"] },
+    [
+      "telemetry.events.query",
+      "POST",
+      `${ACCOUNT}/workers/observability/telemetry/query`,
+      "worker",
+    ],
+    {
+      ...{ ...content, ...UNCLEAR },
+      bodyFields: [
+        ...["queryId", "timeframe", "parameters", "view", "limit"],
+        ...["offset", "offsetDirection"],
+      ],
+      // Otherwise the provider stores the results, and a read would leave something behind.
+      fixedBody: { dry: true },
+      // The provider asks for exactly these two filters to keep tenants apart.
+      confine: {
+        parameters: [
+          ...["calculations", "filterCombination", "filters", "groupBys", "havings"],
+          ...["limit", "needle", "orderBy"],
+        ],
+        equals: { dataset: "cloudflare-workers" },
+        targetKey: "$metadata.service",
+        targetId: "script_name",
+        // Traces and agents also show what other Workers did.
+        views: ["events", "calculations", "invocations"],
+      },
+    },
   ),
   get("billing.usage.get", `${ACCOUNT}/billing/usage`, null, {
     query: ["metrics", "since", "until", "time_delta", "limit"],
