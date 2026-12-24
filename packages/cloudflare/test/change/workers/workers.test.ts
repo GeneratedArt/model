@@ -595,6 +595,14 @@ void test("only the 100 newest versions get traffic, also on the way back", asyn
   assert.equal((await w.run(await w.plan("worker.rollback", w.target, back))).status, "succeeded");
   // An upload would push version 1 out, and then nothing leads back to it.
   await assert.rejects(w.deploy(100), code("conflict", /100 newest/));
+  // The version to return to is recent, but the one that has traffic is not.
+  const far = world();
+  far.uploadMore(100);
+  const recent = { knownVersionAlias: "elsewhere" };
+  await assert.rejects(
+    far.plan("worker.rollback", far.target, recent),
+    code("conflict", /100 newest/),
+  );
   const other = world();
   other.uploadMore(98);
   assert.equal((await other.run(await other.deploy(100))).status, "succeeded");
