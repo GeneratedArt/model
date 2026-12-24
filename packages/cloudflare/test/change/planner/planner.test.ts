@@ -826,6 +826,82 @@ void test("a stopped plan is free again once somebody else brought everything ba
   assert.equal(v.cloud.changes.length, changes + 1);
 });
 
+void test("nobody can start to undo a plan while somebody looks whether it is gone", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(stored)).status, "recovery_required");
+  const attempt = await w.recover(stored.ref);
+  const approval = w.approve(attempt);
+  let meanwhile: Promise<unknown> = Promise.resolve();
+  w.cloud.faults.push({
+    ...{ on: "GET /accounts", kind: "run" },
+    run: () => {
+      meanwhile = assert.rejects(w.executor.execute(w.context(), approval), code("conflict"));
+    },
+  });
+  // It is still in place, so the plan keeps waiting and keeps its queues.
+  assert.equal((await w.reconcile(stored.ref)).status, "recovery_required");
+  await meanwhile;
+  const other = await w.plan("queue.one", queueRef, { delay: 7 });
+  await assert.rejects(w.run(other), code("conflict"));
+  assert.equal(
+    (await w.clock.drive(w.executor.execute(w.context(), approval))).status,
+    "succeeded",
+  );
+  assert.deepEqual(w.now(), [0, 0]);
+});
+
+void test("an old plan to undo something does not undo what came later", async () => {
+  const w = world();
+  const stored = await w.plan("queue.one", queueRef, { delay: 5 });
+  await w.run(stored);
+  const old = await w.recover(stored.ref);
+  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
+  assert.equal(
+    (await w.run(await w.plan("queue.one", queueRef, { delay: 5 }))).status,
+    "succeeded",
+  );
+  const changes = w.cloud.changes.length;
+  await assert.rejects(w.run(old), code("conflict"));
+  assert.equal(w.cloud.changes.length, changes);
+  assert.deepEqual(w.now(), [5, 0]);
+  // The refusal keeps no lock.
+  assert.equal(
+    (await w.run(await w.plan("queue.one", queueRef, { delay: 8 }))).status,
+    "succeeded",
+  );
+});
+
+void test("what no observer sees is checked again before the approval and each step", async () => {
+  const asked: unknown[] = [];
+  let left = Infinity;
+  const kind: ChangeKind = {
+    ...{ ...pair, kind: "queue.proven" },
+    recheck: async ({ target, spec: { delay }, state, reader }) => {
+      const now = await reader.observe("settings", target);
+      asked.push([target.alias, delay, state?.["delay"], now?.["delay"]]);
+      if ((left -= 1) < 0) throw new ConnectorError("conflict", "the proof is gone");
+    },
+  };
+  const w = world({}, [kind]);
+  const stored = await w.plan("queue.proven", queueRef, { delay: 5 });
+  assert.equal(asked.length, 0);
+  left = 1;
+  await assert.rejects(w.run(stored), code("conflict"));
+  assert.deepEqual(w.cloud.changes, []);
+  // The approval was not used, so the plan can still run. It stops before the second step.
+  left = 3;
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "recovery_required");
+  assert.match(receipt.reason ?? "", /the proof is gone/);
+  assert.deepEqual(w.now(), [5, 0]);
+  const before = asked.length;
+  assert.deepEqual(asked.at(-1), ["render", 5, 0, 5]);
+  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
+  assert.equal(asked.length, before);
+});
+
 void test("clearing a plan also clears stopped attempts to undo it", async () => {
   const ill = { problem: null as string | null };
   const w = world({}, [checkedPair(ill)]);

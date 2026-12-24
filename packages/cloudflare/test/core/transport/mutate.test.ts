@@ -54,6 +54,34 @@ void test("a change is recorded before it is sent, and sent once", async () => {
   assert.equal(clock.pending, 0);
 });
 
+void test("what the caller does to its objects after the call changes nothing", async () => {
+  const settings: Record<string, unknown> = { delivery_delay: 5 };
+  const files: MutationCall["files"] = [];
+  const call = { ...change(), files, body: { settings } };
+  const { http, clock, client, audit } = setup();
+  const append = audit.append.bind(audit);
+  audit.append = (event) => {
+    settings["delivery_delay"] = 9;
+    call.approval = approval("queues.delete", queueRef);
+    return append(event);
+  };
+  http.answers.push(ok({}));
+  assert.equal((await clock.drive(client.mutate(fixtureContext(), call))).status, "ok");
+  assert.equal(http.requests[0]?.body, '{"settings":{"delivery_delay":5}}');
+
+  // A hidden method would decide what JSON says. It is not data, so it stays behind.
+  const sly = Object.defineProperty({ delivery_delay: 5 }, "toJSON", {
+    value: () => ({ delivery_delay: 98 }),
+  });
+  http.answers.push(ok({}));
+  await clock.drive(client.mutate(fixtureContext(), change({ body: { settings: sly } })));
+  assert.equal(http.requests[1]?.body, '{"settings":{"delivery_delay":5}}');
+  const open = { settings: { toJSON: () => 98 } };
+  const refusedCall = await clock.drive(client.mutate(fixtureContext(), change({ body: open })));
+  assert.equal(code(refusedCall), "invalid_request");
+  assert.equal(http.requests.length, 2);
+});
+
 void test("only a clear refusal proves that nothing changed", async () => {
   const cases: [string, Answer, ErrorCode][] = [
     ["not sent", "unsent", "network_failure"],
