@@ -44,8 +44,21 @@ for (const [name, sha] of Object.entries(pins.tools))
   pinned(name, path.join(values.tools, name), sha);
 for (const [name, sha] of Object.entries(pins.sources))
   pinned(name, path.join(values.product, name), sha);
-if (!fs.existsSync(path.join(values.tools, "forge-std/src/Test.sol")))
-  blocked.push("forge-std is missing");
+/** One digest over every path and file below a directory. */
+const treeDigest = (root) => {
+  const files = fs
+    .readdirSync(root, { recursive: true })
+    .filter((f) => fs.statSync(path.join(root, f)).isFile())
+    .sort();
+  const lines = files.map((f) => `${digest(path.join(root, f))}  ${f}\n`);
+  return createHash("sha256").update(lines.join("")).digest("hex");
+};
+// Only this directory is copied into the project.
+const forgeStd = path.join(values.tools, "forge-std/src");
+if (!fs.existsSync(forgeStd)) blocked.push("forge-std is missing");
+else if (treeDigest(forgeStd) !== pins.forgeStdSrc) {
+  blocked.push("forge-std does not match its pin");
+}
 if (
   Object.values(os.networkInterfaces())
     .flat()
@@ -98,9 +111,7 @@ async function suite(mutant) {
       recursive: true,
     });
     fs.cpSync(testDirectory, path.join(work, "test"), { recursive: true });
-    fs.cpSync(path.join(values.tools, "forge-std"), path.join(work, "lib/forge-std"), {
-      recursive: true,
-    });
+    fs.cpSync(forgeStd, path.join(work, "lib/forge-std/src"), { recursive: true });
     fs.copyFileSync(path.join(here, "foundry.toml"), path.join(work, "foundry.toml"));
     fs.writeFileSync(path.join(work, "remappings.txt"), "forge-std/=lib/forge-std/src/\n");
     fs.writeFileSync(path.join(work, "vectors.json"), JSON.stringify(buildVectors()));

@@ -9,6 +9,7 @@
   "pins": {
     "revision": "363e142fb9f636478761e80d94e6dfe752e98159",
     "forgeStd": "v1.9.6 (3b20d60d14b343ee4f908cb8079495c07f5e8981)",
+    "forgeStdSrc": "7931e5846a47d8a07c22a30c1388a50709cd05a9cf8358003954301c8dccbbaa",
     "tools": {
       "forge": "3effcf1a1f954afbfa0e47367af02f73b3a6b7fb135ed128e1765f50c18e4290",
       "solc-0.8.24": "fb03a29a517452b9f12bcf459ef37d0a543765bb3bbc911e70a87d6a37c30d5f"

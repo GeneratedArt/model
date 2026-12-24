@@ -16,7 +16,7 @@ Owned by [#31](https://github.com/GeneratedArt/model/issues/31). Checks `GenArtF
 node --test bench/contracts/test/*.test.ts
 ```
 
-The Foundry runs need `forge` 1.0.0, `solc-0.8.24` and `forge-std` v1.9.6 in one directory and a `git archive` of the pinned website. Hashes are in [`foundry/pins.json`](foundry/pins.json). A missing or changed input, or a network interface that is up, exits 2 with `blocked`.
+The Foundry runs need `forge` 1.0.0, `solc-0.8.24` and `forge-std` v1.9.6 in one directory and a `git archive` of the pinned website. Hashes of the tools, the product's Solidity files and every file in `forge-std/src` are in [`foundry/pins.json`](foundry/pins.json). A missing or changed one of these, or a network interface that is up, exits 2 with `blocked`.
 
 ```bash
 unshare -rn node bench/contracts/foundry/run.mjs --product <website> --tools <tools>
