@@ -18,6 +18,7 @@ import {
 import {
   approve,
   type Blocks,
+  type ExpectedToken,
   importDirectory,
   importFile,
   PROFILES,
@@ -97,20 +98,25 @@ export const zipBundle = (): NonNullable<EditionEvidence["artifact"]> =>
   artifact({ bundleCid: zipped.root, metadataCid: zipped.root, blocks: [zipped.blocks] });
 
 export function artifact(
-  over: { bundleCid?: string; metadataCid?: string | null; blocks?: Blocks[] } = {},
+  over: {
+    bundleCid?: string;
+    metadataCid?: string | null;
+    blocks?: Blocks[];
+    tokens?: ExpectedToken[];
+  } = {},
 ): NonNullable<EditionEvidence["artifact"]> {
   const blocks = over.blocks ?? [bundle.blocks, metadata.blocks];
   const published = {
     bundleCid: over.bundleCid ?? bundle.root,
     metadataCid: over.metadataCid === undefined ? metadata.root : over.metadataCid,
   };
-  const report = reportRelease({
+  return reportRelease({
     approved: {
       bundle: approve(bundleZip, PARAMETERS),
       metadata: approve(metadataZip, PARAMETERS),
     },
     published,
-    tokens: [{ tokenId: "0", tokenHash: HASH }],
+    tokens: over.tokens ?? [{ tokenId: "0", tokenHash: HASH }],
     providers: [
       {
         provider: "one",
@@ -121,7 +127,6 @@ export function artifact(
       },
     ],
   });
-  return { published, report };
 }
 
 /** The complete release fixture of #28, carrying this scenario's CIDs. */

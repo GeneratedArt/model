@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { type ReleaseTrace, traceDigest } from "@generatedart/github-release";
 import { build, ops } from "../../indexer/test/chain.ts";
 import {
   ACTIONS,
@@ -111,7 +112,7 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "finality evidence from another fork",
     { index: { state: index(chain), finality: [finalAt(reorganised, 103)], reads: [] } },
-    "dmrP",
+    "dMRP",
     "finality_conflict",
   ],
   ["no index", { index: null }, "dMRP", "index_absent"],
@@ -147,7 +148,78 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "dMRP",
     "contract_not_indexed,request_absent,token_absent",
   ],
+  [
+    "contract names another artist",
+    { contract: { ...contract, artist: B } },
+    "dMRP",
+    "contract_differs,contract_not_indexed",
+  ],
+  [
+    "contract asks another royalty",
+    { contract: { ...contract, royaltyBps: "751" } },
+    "dMRP",
+    "contract_differs",
+  ],
+  [
+    "contract allows another size",
+    { contract: { ...contract, editionSize: "11" } },
+    "dMRP",
+    "contract_differs",
+  ],
+  [
+    "contract of another project",
+    { contract: { ...contract, slug: "other" } },
+    "dMRP",
+    "contract_differs,contract_not_indexed",
+  ],
+  [
+    "contract read in an unknown block",
+    { contract: { ...contract, blockHash: "0x00" } },
+    "dMrP",
+    "contract_not_indexed",
+  ],
+  [
+    "verified release of another repository",
+    { release: resealed({ repository: "SyntheticOrg/art-other" }) },
+    "dMrP",
+    "release_differs",
+  ],
+  [
+    "check against another approval",
+    {
+      artifact: {
+        ...artifact(),
+        integrity: { status: "mismatch", findings: ["bundle_cid_differs"] },
+      },
+    },
+    "DMRp",
+    "artifact_differs",
+  ],
+  [
+    "check of another bundle",
+    { artifact: { ...artifact(), subject: { ...artifact().subject, bundleCid: "bafyother" } } },
+    "DMRp",
+    "artifact_differs",
+  ],
+  [
+    "render of another bundle",
+    { render: { ...complete().render!, bundleCid: "bafyother" } },
+    "dmRP",
+    "render_differs",
+  ],
   ["contract not read", { contract: null }, "dMrP", "contract_absent,request_absent"],
+  [
+    "verified release of another bundle",
+    { release: resealed({ bundleCid: otherBundle().subject.bundleCid }) },
+    "dMrP",
+    "release_differs",
+  ],
+  [
+    "release edited afterwards",
+    { release: { ...release(), tag: "v1.0.1" }, terms: { ...terms, tag: "v1.0.1" } },
+    "dMrP",
+    "release_altered",
+  ],
   ["changed release", { terms: { ...terms, tag: "v1.1.0" } }, "dMrP", "release_differs"],
   [
     "release without validation",
@@ -177,6 +249,23 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "Dmrp",
     "metadata_broken",
   ],
+  [
+    "artifact check without this token",
+    { artifact: artifact({ tokens: [] }) },
+    "Dmrp",
+    "metadata_not_checked",
+  ],
+  [
+    "artifact check of this token with another hash",
+    {
+      artifact: {
+        ...artifact(),
+        subject: { ...artifact().subject, tokens: [{ tokenId: "0", tokenHash: "0x00" }] },
+      },
+    },
+    "Dmrp",
+    "metadata_broken",
+  ],
   ["token hash unresolved", { index: unhashed() }, "dmRP", "cache_differs,token_hash_unresolved"],
   ["no render receipt", { render: null }, "dmrP", "render_absent"],
   [
@@ -185,7 +274,13 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "dmRP",
     "render_differs",
   ],
-  ["unknown token", { tokenId: "7" }, "dmRP", "request_absent,token_absent"],
+  [
+    "failed render",
+    { render: { ...complete().render!, outcome: "fail" } },
+    "dmRP",
+    "render_differs",
+  ],
+  ["unknown token", { tokenId: "7" }, "DmRP", "metadata_not_checked,request_absent,token_absent"],
   [
     "print rights expired",
     grants("print", { until: "2026-05-31T23:59:59.999Z" }),
@@ -207,6 +302,11 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
 
 function sized(editionSize: string): Partial<EditionEvidence> {
   return { contract: { ...contract, editionSize }, terms: { ...terms, editionSize } };
+}
+/** A consistent trace that differs in a field, as if it had been made for another release. */
+function resealed(over: Partial<ReleaseTrace>): ReleaseTrace {
+  const trace = { ...release(), ...over };
+  return { ...trace, digest: traceDigest(trace) };
 }
 function staleCache(): NonNullable<EditionEvidence["cache"]> {
   const cache = structuredClone(complete().cache);
@@ -267,12 +367,22 @@ test("the next edition can be minted before any token exists to render or print"
   assert.equal(report.ledger.supply, 0);
 });
 
+test("the next edition is not offered on a history that finality evidence contradicts", () => {
+  const next = { tokenId: null, requests: [], render: null };
+  assert.equal(reconcile(complete(next)).actions.mint.status, "eligible");
+  const contradicted = { state: index(chain), finality: [finalAt(reorganised, 103)], reads: [] };
+  assert.deepEqual(reconcile(complete({ ...next, index: contradicted })).actions.mint.blockers, [
+    "finality_conflict",
+  ]);
+});
+
 test("ownership never stands in for a print grant or a royalty payment", () => {
   const report = reconcile(complete(grants("print", null)));
   assert.equal(report.ledger.owner, request.requester);
   assert.deepEqual(report.actions.physical_request.blockers, ["grant_absent"]);
   assert.equal(report.royalty, "signal_only");
   assert.equal(royaltySignal("1000000000000000001", "750"), "75000000000000000");
+  assert.throws(() => royaltySignal(((1n << 256n) - 1n).toString(), "750"), RangeError);
 });
 
 test("a grant for another bundle does not count", () => {

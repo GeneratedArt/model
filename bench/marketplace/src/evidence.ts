@@ -5,7 +5,7 @@ import type {
   IndexState,
 } from "@generatedart/bench-indexer";
 import type { ReleaseTrace } from "@generatedart/github-release";
-import type { PublishedRelease, ReleaseReport } from "@generatedart/ipfs-provenance";
+import type { ReleaseReport } from "@generatedart/ipfs-provenance";
 
 /**
  * The approved terms of one project. A local stand-in until ArtworkManifest v1 (#21) is available.
@@ -75,7 +75,8 @@ export interface EditionEvidence {
   /** Null for a project whose next edition is being considered. */
   tokenId: string | null;
   release: ReleaseTrace | null;
-  artifact: { published: PublishedRelease; report: ReleaseReport } | null;
+  /** Its `subject` names the CIDs and tokens it covers. It counts for nothing else. */
+  artifact: ReleaseReport | null;
   contract: ContractRead | null;
   index: { state: IndexState; finality: FinalityEvidence[]; reads: HashRead[] } | null;
   /** The D1 cache. It is compared and never used to decide. */

@@ -24,15 +24,18 @@ Each problem blocks only the actions that depend on it. A finding is `missing` w
 | --------------------------------------- | -------- | -------- | -------------------- | -------------------------- |
 | Grant for that use                      | required | required | required             | required (`print`)         |
 | Stored artwork                          | required | required | required             | through the render receipt |
-| Token metadata                          | required |          |                      |                            |
+| Metadata checked for this very token    | required |          |                      |                            |
 | Release trace                           |          | required |                      | required                   |
 | Contract matches approved terms         |          | required | bundle and identity  | required                   |
 | Price, remaining supply                 |          | required |                      |                            |
 | Token hash                              |          |          | required             | required                   |
+| Index agrees with finality evidence     |          | required | required             | required                   |
 | Final mint and owner                    |          |          |                      | required                   |
 | Render receipt                          |          |          | only if it disagrees | required                   |
 | One signed request by the present owner |          |          |                      | required                   |
 
+- An artifact report counts only for the bundle, metadata, token and hash named in its `subject`.
+- A release trace is digested again here. One that was edited is `release_altered`.
 - Owning a token never provides a print grant. A royalty is always reported as `signal_only`.
 - A transfer after a request blocks the request, even if the token has since come back.
 - A repeated notification is one request. Two different requests for one token need a person.

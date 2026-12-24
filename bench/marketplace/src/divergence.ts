@@ -8,6 +8,10 @@ export const DIVERGENCES = {
     "The release evidence is incomplete or shows a failed step.",
     "Open the release trace, then supply or correct the steps it lists.",
   ],
+  release_altered: [
+    "The release evidence does not match its own digest.",
+    "Trace the release again from the stored evidence.",
+  ],
   release_differs: [
     "The release evidence is for another repository, tag or bundle than the approved terms.",
     "Approve the new release as a new version, or restore the approved one.",
@@ -31,6 +35,10 @@ export const DIVERGENCES = {
   metadata_broken: [
     "The token's metadata is absent or does not match this token and release.",
     "Publish corrected metadata before the contract's metadata is finalised.",
+  ],
+  metadata_not_checked: [
+    "The artifact check did not cover this token's metadata.",
+    "Run the artifact check again and include this token.",
   ],
   contract_absent: [
     "The project's contract has not been read.",

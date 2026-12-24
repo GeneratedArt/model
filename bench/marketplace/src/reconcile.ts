@@ -1,5 +1,6 @@
 import { royaltyAmount } from "@generatedart/bench-contracts";
 import {
+  finalityHeights,
   IndexError,
   reportDrift,
   resolveTokenHash,
@@ -9,6 +10,7 @@ import {
   tokenReceipt,
 } from "@generatedart/bench-indexer";
 import { canonicalize, structuredDigest } from "@generatedart/contracts";
+import { traceDigest } from "@generatedart/github-release";
 import { type DivergenceCode, DIVERGENCES } from "./divergence.ts";
 import {
   type EditionEvidence,
@@ -81,6 +83,9 @@ function checkRelease({ release, terms }: EditionEvidence, out: Findings): void 
     out.add("missing", "release_absent", blocks, "release");
     return;
   }
+  if (traceDigest(release) !== release.digest) {
+    out.add("diverged", "release_altered", blocks, "release");
+  }
   if (release.verdict !== "verified") {
     const state = release.verdict === "blocked" ? "diverged" : "missing";
     out.add(state, "release_not_verified", blocks, "release");
@@ -92,30 +97,48 @@ function checkRelease({ release, terms }: EditionEvidence, out: Findings): void 
   if (!matches) out.add("diverged", "release_differs", blocks, "release", "terms");
 }
 
-function checkArtifact({ artifact, terms, tokenId }: EditionEvidence, out: Findings): void {
+const isMetadata = (code: string): boolean => code.startsWith("metadata_");
+
+function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): void {
   const blocks: Action[] = ["display", "mint", "render"];
   if (artifact === null) {
     out.add("missing", "artifact_absent", blocks, "artifact");
     return;
   }
-  const { published, report } = artifact;
   const wrongBundle =
-    published.bundleCid !== terms.bundleCid ||
-    report.integrity.findings.includes("bundle_cid_differs");
+    artifact.subject.bundleCid !== terms.bundleCid ||
+    artifact.integrity.findings.includes("bundle_cid_differs");
   if (wrongBundle) out.add("diverged", "artifact_differs", blocks, "artifact", "terms");
-  if (report.integrity.findings.includes("bytes_not_retrieved")) {
-    const state = report.availability.status === "unknown" ? "missing" : "diverged";
+  if (artifact.integrity.findings.includes("bytes_not_retrieved")) {
+    const state = artifact.availability.status === "unknown" ? "missing" : "diverged";
     out.add(state, "artwork_unavailable", blocks, "artifact");
   }
-  const metadata = (code: string): boolean => code.startsWith("metadata_");
-  if (report.layout.findings.some((f) => !metadata(f.code))) {
+  if (artifact.layout.findings.some((f) => !isMetadata(f.code))) {
     out.add("diverged", "artwork_broken", blocks, "artifact");
   }
-  const codes = [...report.layout.findings, ...report.integrity.findings.map((code) => ({ code }))];
-  const broken = codes.map((f) => f.code).filter(metadata);
-  if (tokenId !== null && broken.length > 0) {
+}
+
+/** A report about token 0 says nothing about token 1, nor about token 0 with another hash. */
+function checkMetadata(
+  { artifact, tokenId }: EditionEvidence,
+  ledger: Ledger,
+  out: Findings,
+): void {
+  if (artifact === null || tokenId === null) return;
+  const codes = [...artifact.layout.findings.map((f) => f.code), ...artifact.integrity.findings];
+  const broken = codes.filter(isMetadata);
+  if (broken.length > 0) {
     const absent = broken.every((code) => code === "metadata_absent");
     out.add(absent ? "missing" : "diverged", "metadata_broken", ["display"], "artifact");
+  }
+  const covered = artifact.subject.tokens.filter((t) => t.tokenId === tokenId);
+  if (covered.length === 0) {
+    out.add("missing", "metadata_not_checked", ["display"], "artifact");
+  } else if (
+    ledger.tokenHash !== null &&
+    covered.some((t) => t.tokenHash !== null && t.tokenHash !== ledger.tokenHash)
+  ) {
+    out.add("diverged", "metadata_broken", ["display"], "artifact", "index");
   }
 }
 
@@ -171,9 +194,17 @@ function checkLedger(input: EditionEvidence, out: Findings): Ledger {
     out.add("diverged", "chain_differs", blocks, "index", "terms");
     return ledger;
   }
+  const { state } = index;
+  try {
+    finalityHeights(state, index.finality);
+  } catch (error) {
+    if (!(error instanceof IndexError)) throw error;
+    // The indexed history is not the final one, so its supply, hashes and owners prove nothing.
+    out.add("diverged", "finality_conflict", blocks, "index");
+    return ledger;
+  }
   if (contract === null) return ledger;
   const address = contract.address.toLowerCase();
-  const { state } = index;
 
   ledger.supply = supplyOf(state, address);
   const size = parseUint(contract.editionSize, "contract.editionSize");
@@ -195,13 +226,7 @@ function checkLedger(input: EditionEvidence, out: Findings): Ledger {
     const code = conflict ? "token_hash_conflict" : "token_hash_unresolved";
     out.add(conflict ? "diverged" : "missing", code, ["render", "physical_request"], "index");
   }
-  try {
-    ledger.receipt = tokenReceipt(state, index.finality, address, tokenId);
-  } catch (error) {
-    if (!(error instanceof IndexError)) throw error;
-    out.add("diverged", "finality_conflict", ["physical_request"], "index");
-    return ledger;
-  }
+  ledger.receipt = tokenReceipt(state, index.finality, address, tokenId);
   if (ledger.receipt?.ownership !== "finalized" || ledger.receipt.mint !== "finalized") {
     out.add("missing", "index_unconfirmed", ["physical_request"], "index");
   }
@@ -306,7 +331,7 @@ export function reconcile(input: EditionEvidence): EditionReport {
   const { index, artifact } = input;
   const evidence: EditionReport["evidence"] = {
     terms: digestOf(input.terms),
-    release: input.release?.digest ?? null,
+    release: input.release === null ? null : traceDigest(input.release),
     artifact: digestOf(artifact),
     contract: digestOf(input.contract),
     index: digestOf(
@@ -328,6 +353,7 @@ export function reconcile(input: EditionEvidence): EditionReport {
   checkArtifact(input, out);
   checkContract(input, out);
   const ledger = checkLedger(input, out);
+  checkMetadata(input, ledger, out);
   checkRender(input, ledger, out);
   checkGrants(input, out);
   checkRequest(input, ledger, out);
