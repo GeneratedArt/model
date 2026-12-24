@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { rasterDigest } from "@generatedart/artwork-manifest";
+import {
+  adapterClass,
+  BrowserLab,
+  buildBoxFont,
+  decodePng,
+  encodePng,
+  pixelAt,
+} from "../src/index.ts";
+import type { LabPage, OpenOptions } from "../src/index.ts";
+
+const enc = new TextEncoder();
+const files = (html: string, more: Record<string, Uint8Array> = {}) =>
+  new Map<string, Uint8Array>([["index.html", enc.encode(html)], ...Object.entries(more)]);
+
+describe("png", () => {
+  const rgba = Uint8Array.from({ length: 5 * 3 * 4 }, (_, i) => (i * 37) & 255);
+  it("re-encoding changes the file and not the raster digest", () => {
+    const small = encodePng({ width: 5, height: 3, rgba }, 9);
+    const stored = encodePng({ width: 5, height: 3, rgba }, 0);
+    assert.notDeepEqual(small, stored);
+    for (const file of [small, stored]) {
+      const r = decodePng(file);
+      assert.equal(rasterDigest(r.width, r.height, r.rgba), rasterDigest(5, 3, rgba));
+    }
+  });
+  it("refuses damaged or unsupported files", () => {
+    const good = encodePng({ width: 5, height: 3, rgba });
+    assert.throws(() => decodePng(good.slice(1)), /not a PNG/);
+    assert.throws(() => decodePng(good.slice(0, 50)), /truncated/);
+    const deep = good.slice();
+    deep[24] = 16;
+    assert.throws(() => decodePng(deep), /unsupported/);
+  });
+});
+
+describe("adapter names", () => {
+  it("never promote an unknown adapter to hardware", () => {
+    assert.equal(
+      adapterClass("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader driver)"),
+      "software",
+    );
+    assert.equal(adapterClass("ANGLE (Apple, Apple M3, OpenGL 4.1)"), "hardware");
+    assert.equal(adapterClass("Generic Renderer"), "unknown");
+    assert.equal(adapterClass(null), "unknown");
+  });
+});
+
+describe("browser", async () => {
+  const lab = await BrowserLab.launch();
+  if (!(lab instanceof BrowserLab)) {
+    it("runs in Chromium", (t) => {
+      t.skip(`blocked: ${lab.reason}`);
+    });
+    return;
+  }
+  const using = async (
+    options: Partial<OpenOptions> & Pick<OpenOptions, "files">,
+    run: (p: LabPage) => Promise<void>,
+  ) => {
+    const page = await lab.open({ width: 40, height: 30, ...options });
+    try {
+      await run(page);
+    } finally {
+      await page.close();
+    }
+  };
+  before(() => {
+    assert.match(lab.version, /^\d+\./);
+  });
+  after(() => lab.close());
+
+  it("decodes screenshots to exact colors, sizes and pixel ratios", async () => {
+    const html =
+      "<style>body{margin:0;background:#102030}div{width:10px;height:10px;background:#ff8000}</style><div></div>";
+    for (const devicePixelRatio of [1, 2]) {
+      await using({ files: files(html), devicePixelRatio }, async (p) => {
+        const shot = await p.capture();
+        assert.deepEqual([shot.width, shot.height], [40 * devicePixelRatio, 30 * devicePixelRatio]);
+        const edge = 10 * devicePixelRatio;
+        assert.deepEqual(pixelAt(shot, edge - 1, edge - 1), [255, 128, 0, 255]);
+        assert.deepEqual(pixelAt(shot, edge, edge), [16, 32, 48, 255]);
+      });
+    }
+  });
+
+  it("serves only the bundle and records everything else", async () => {
+    const html = `<img src="gone.png"><script src="https://example.com/x.js"></script><script>fetch("https://example.org/a").catch(() => {})</script>`;
+    await using({ files: files(html) }, async (p) => {
+      assert.deepEqual((await p.externalInputs()).sort(), [
+        "network:gone.png",
+        "network:https://example.com",
+        "network:https://example.org",
+      ]);
+    });
+  });
+
+  it("reports unseeded randomness and the wall clock without replacing randomness", async () => {
+    await using(
+      {
+        files: files(
+          "<script>window.r = [Math.random(), Math.random()]; window.d = new Date().toISOString(); window.e = new Date(5).getTime()</script>",
+        ),
+      },
+      async (p) => {
+        assert.deepEqual(await p.externalInputs(), ["math.random", "wall-clock"]);
+        assert.equal(await p.page.evaluate("d"), "2026-01-01T00:00:00.000Z");
+        assert.equal(await p.page.evaluate("e"), 5);
+        const first = await p.page.evaluate<number[]>("r");
+        await using(
+          { files: files("<script>window.r = [Math.random(), Math.random()]</script>") },
+          async (q) => {
+            assert.notDeepEqual(await q.page.evaluate("r"), first);
+          },
+        );
+      },
+    );
+    await using({ files: files("<p>quiet</p>") }, async (p) => {
+      assert.deepEqual(await p.externalInputs(), []);
+    });
+  });
+
+  it("steps frames and timers in a fixed order", async () => {
+    const script = `window.log = [];
+      const tick = (t) => { log.push("f" + Math.round(t)); requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+      setInterval(() => log.push("i" + performance.now()), 10);
+      setTimeout((x) => log.push(x + performance.now()), 25, "t");
+      cancelAnimationFrame(requestAnimationFrame(() => log.push("never")));`;
+    await using({ files: files(`<script>${script}</script>`), framesPerSecond: 50 }, async (p) => {
+      assert.deepEqual(await p.page.evaluate("log"), []);
+      await p.toFrame(2);
+      assert.deepEqual(await p.page.evaluate("log"), [
+        "i10",
+        "i20",
+        "f20",
+        "t25",
+        "i30",
+        "i40",
+        "f40",
+      ]);
+      assert.equal(p.frame, 2);
+      await assert.rejects(() => p.toFrame(1), RangeError);
+    });
+  });
+
+  it("leaves time alone when the caller asks for the real clock", async () => {
+    await using(
+      {
+        files: files(
+          "<script>window.n = 0; const f = () => { n++; requestAnimationFrame(f); }; f()</script>",
+        ),
+        clock: "real",
+      },
+      async (p) => {
+        await assert.rejects(() => p.toFrame(1), /controlled clock/);
+        assert.ok(
+          (await p.page.evaluate<number>(
+            "new Promise((r) => { const w = () => (n > 2 ? r(n) : requestAnimationFrame(w)); w(); })",
+          )) > 2,
+        );
+      },
+    );
+  });
+
+  it("draws the synthetic font with exact edges", async () => {
+    const font = buildBoxFont("Synthetic Box", [
+      { character: "A", advance: 1000, box: [100, 0, 600, 700] },
+    ]);
+    const html = `<style>@font-face{font-family:Box;src:url(box.ttf)}body{margin:0;background:#fff;color:#000;font:20px/20px Box}</style>A`;
+    await using({ files: files(html, { "box.ttf": font }) }, async (p) => {
+      assert.deepEqual(await p.page.evaluate("[...document.fonts].map((f) => f.status)"), [
+        "loaded",
+      ]);
+      const shot = await p.capture();
+      // 20 px em: box from x 2 to 12, and from the baseline at y 16 up to y 2.
+      const dark = (x: number, y: number) => pixelAt(shot, x, y)[0] < 128;
+      assert.deepEqual(
+        [dark(1, 8), dark(2, 8), dark(11, 8), dark(12, 8)],
+        [false, true, true, false],
+      );
+      assert.deepEqual(
+        [dark(6, 1), dark(6, 2), dark(6, 15), dark(6, 16)],
+        [false, true, true, false],
+      );
+    });
+  });
+
+  it("holds pointer events back until input is opened", async () => {
+    const html =
+      "<script>seen=0;for(const t of ['mousemove','pointermove'])addEventListener(t,()=>seen++,true)</script>";
+    await using({ files: files(html) }, async (p) => {
+      await p.page.mouse.move(5, 5);
+      assert.equal(await p.page.evaluate("seen"), 0);
+      assert.ok((await p.openInput()) > 0);
+      await p.page.mouse.move(9, 9);
+      assert.equal(await p.page.evaluate("seen"), 2);
+    });
+  });
+
+  it("reports page errors", async () => {
+    await using({ files: files("<script>throw new Error('deliberate')</script>") }, async (p) => {
+      assert.deepEqual(p.errors, ["deliberate"]);
+    });
+  });
+});

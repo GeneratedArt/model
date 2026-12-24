@@ -72,7 +72,7 @@ describe("variation", () => {
 describe("runner", () => {
   it("reports missing functions, crashes and memory exhaustion without passing", async () => {
     const run = (name: string, task = "seeded-prng") =>
-      evaluate(task, { kind: "module", url: fixture(name) }, { timeoutMs: 15_000 });
+      evaluate(task, { kind: "module", url: fixture(name) }, { timeoutMs: 15_000, memoryMb: 96 });
     const [missing, absent, throws, greedy] = await Promise.all([
       run("fixed-composition.ts"),
       run("no-such-file.ts"),
@@ -83,7 +83,8 @@ describe("runner", () => {
     assert.equal(absent.outcome, "error");
     assert.equal(throws.outcome, "fail");
     assert.ok(failures(throws).some((f) => f.startsWith("does-not-throw")));
-    assert.ok(["error", "timeout"].includes(greedy.outcome), greedy.outcome);
+    assert.equal(greedy.outcome, "error");
+    assert.match(failures(greedy).join(), /memory/);
   });
   it("withholds counterexamples for private seeds", async () => {
     const seeds = Array.from({ length: 32 }, (_, i) => 900_000 + i * 17);

@@ -1,0 +1,35 @@
+{
+  "repository": "GeneratedArt/website",
+  "revision": "363e142fb9f636478761e80d94e6dfe752e98159",
+  "browser": "chromium 159.0.8154.112",
+  "p5": "1.11.13",
+  "starter": {
+    "asShipped": [
+      {
+        "errors": ["stroke is not a function"],
+        "distinctColors": 1,
+        "rasterDigest": "sha256:7c3fb2b3f0406b939ac39fe616f4fbb3ba2968a8b28fe100820fa9809deb5aa7",
+        "signals": []
+      },
+      {
+        "errors": ["stroke is not a function"],
+        "distinctColors": 1,
+        "rasterDigest": "sha256:7c3fb2b3f0406b939ac39fe616f4fbb3ba2968a8b28fe100820fa9809deb5aa7",
+        "signals": []
+      }
+    ],
+    "runsAgree": true,
+    "afterRenamingStroke": {
+      "errors": [],
+      "distinctColors": 1601,
+      "rasterDigest": "sha256:4e42f3c94ce86331cb6a9a11fb26e7384f5aa249249e6c89ca5254bc06a7a79c",
+      "signals": ["event ga:preview-ready"]
+    }
+  },
+  "renderer": {
+    "page": 200,
+    "baseUriNone": true,
+    "relativeAsset": 404,
+    "previewPlaceholderHash": 400
+  }
+}

@@ -11,6 +11,8 @@ export interface EvaluateOptions {
   /** `fixed` states that sameness across seeds is deliberate, so it is reported but not judged. */
   intent?: "varies" | "fixed";
   timeoutMs?: number;
+  /** Heap limit of the candidate's thread. */
+  memoryMb?: number;
   /** Set for private seeds: counterexamples are withheld because they can name a seed. */
   withholdDetails?: boolean;
 }
@@ -71,7 +73,7 @@ export async function evaluate(
   const timeoutMs = options.timeoutMs ?? 20_000;
   const worker = new Worker(new URL("./worker.ts", import.meta.url), {
     workerData: { task, candidate, seeds, intent: options.intent ?? "varies" },
-    resourceLimits: { maxOldGenerationSizeMb: 512 },
+    resourceLimits: { maxOldGenerationSizeMb: options.memoryMb ?? 512 },
     env: {},
   });
   let timer: NodeJS.Timeout | undefined;

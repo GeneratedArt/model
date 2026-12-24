@@ -1,0 +1,17 @@
+# Browser lab
+
+Shared by [#24](https://github.com/GeneratedArt/model/issues/24), [#25](https://github.com/GeneratedArt/model/issues/25) and [#26](https://github.com/GeneratedArt/model/issues/26). Runs one **synthetic or approved** page in Chromium and reports what it did.
+
+- Files come from memory. Every other request is refused and listed in `externalInputs()`.
+- The clock is `controlled` by default: `performance.now`, `Date`, animation frames and timers advance only when `toFrame` is called. `clock: "real"` leaves them alone. The choice is the caller's and belongs in the report.
+- `Math.random` is counted and never replaced. Hiding unseeded randomness would change the work.
+- Calls that a declared library makes while its file first loads are counted apart, in `libraryStartup()`. p5 1.11.13 makes two, for internal ids. A library that saved such a value and drew with it later would escape this check, so repeats in fresh pages are still needed.
+- Frame 0 is the page after it has loaded and settled. Frame n is the state after n controlled frames.
+- Pointer events are held back until `openInput()`. Chromium sent an unrequested move at (0, 0) during page load in about half of 200 runs, which would make interactive works differ between runs. CSS `:hover` is not covered.
+- Screenshots are decoded, so results compare pixels and not PNG bytes.
+- Adapter names are classed as `software`, `hardware` or `unknown`. Only recognised names count.
+- `buildBoxFont` makes a font out of rectangles, so font checks need no third-party file.
+
+`BrowserLab.launch()` returns `{ outcome: "blocked", reason }` when Playwright or Chromium is missing. Playwright is not a dependency: the lab uses a copy already on the machine (tested with 1.63.0 and Chromium 159).
+
+This is not the admission sandbox. Chromium's own sandbox stays on and there is no network, but unknown artwork belongs in [#23](https://github.com/GeneratedArt/model/issues/23)'s isolated runner. Only Chromium has been tested. Firefox and WebKit are not installed here.
