@@ -262,6 +262,13 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       );
       check("suite", outcomeOf(suiteHead, green(suiteHead)));
 
+      // These checks compare with the base. Without its results nothing is known to be gone or new.
+      const baseHasTests = listFiles(baseDir).some((f) => isTest(f) && TEST_FILE.test(f));
+      const compared = (head: RunResult, ok: boolean): CheckOutcome => {
+        const base = baseHasTests ? outcomeOf(suiteBase, true) : "pass";
+        const own = outcomeOf(head, ok);
+        return own === "pass" ? base : own;
+      };
       // Counted by name, because two tests can share one.
       const atHead = countTests(suiteHead);
       const atBase = countTests(suiteBase);
@@ -272,7 +279,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       body.suite.newlySkipped = [...atHead]
         .filter(([id, head]) => head.skipped > (atBase.get(id) ?? none).skipped)
         .map(([id]) => id);
-      check("no-new-skips", outcomeOf(suiteHead, body.suite.newlySkipped.length === 0));
+      check("no-new-skips", compared(suiteHead, body.suite.newlySkipped.length === 0));
 
       const allowed = new Set(task.expectationChangesAllowed);
       const ranAtHead = ["completed", "incomplete"].includes(suiteHead.status);
@@ -284,7 +291,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         // A run cut short cannot excuse what is already known to be gone.
         body.integrity.length > 0 || (ranAtHead && body.suite.removedTests.length > 0)
           ? "fail"
-          : outcomeOf(suiteHead, true),
+          : compared(suiteHead, true),
       );
       if (touchesTests) {
         const mixed = overlayTests(trees.copy(headDir), baseDir, isTest, files, allowed);
@@ -301,7 +308,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       body.regressionTests = added.map(([id]) => ({ id, failsWithoutFix: failing.has(id) }));
       check(
         "regression-test",
-        outcomeOf(
+        compared(
           withoutFix,
           body.regressionTests.some((t) => t.failsWithoutFix),
         ),

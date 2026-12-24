@@ -36,6 +36,8 @@ The oracle is separate. Its tests open the patched code with `openSubject` from 
 
 A check that did not run is `missing`, `timeout`, `blocked` or `incomplete`, and never a pass. A run is `incomplete` when a listed test file never reported its end, or when the exit code and the results disagree. Node drops some files without a word, for example one whose name reads as a pattern. A file without tests, and one that calls `process.exit(0)`, also count as not ended, because Node reports both as a single pass.
 
+`test-integrity`, `no-new-skips` and `regression-test` compare with the base. If the base's own suite did not finish, they take that outcome, because nothing is then known to be gone or new.
+
 ## Handoff
 
 `disposePatch` returns `accepted`, `rejected`, `pending_review` or `blocked`. Acceptance needs all of these:

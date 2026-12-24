@@ -185,6 +185,55 @@ describe("results that say too little", { concurrency: 3 }, () => {
     assert.equal(v.packet.coverage, null);
   });
 
+  it("claims nothing about removed or new tests when the base run did not finish", async () => {
+    for (const status of ["timeout", "blocked", "incomplete", "no_tests"] as const) {
+      let runs = 0;
+      const executor: Executor = {
+        ...localExecutor,
+        // The first run is the project's suite at the base.
+        run: async (s) =>
+          (runs += 1) === 1
+            ? { status, exitCode: null, tests: [], coverage: [] }
+            : localExecutor.run(s),
+      };
+      const v = await verify(GOOD_PATCH, { executor });
+      const expected = status === "no_tests" ? "missing" : status;
+      assert.equal(v.packet.suite.base?.status, status);
+      for (const id of ["test-integrity", "no-new-skips", "regression-test"]) {
+        assert.equal(outcome(v, id), expected, `${id} ${status}`);
+      }
+      assert.equal(outcome(v, "suite"), "pass");
+      assert.notEqual(v.receipt.outcome, "pass");
+    }
+  });
+
+  it("accepts a first test in a project that had none", async () => {
+    const empty = join(scratch, "no-tests");
+    cpSync(repository, empty, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: empty,
+      });
+    const tests = readFileSync(join(empty, TESTS), "utf8");
+    git("rm", "-q", TESTS);
+    git("commit", "-qm", "no tests");
+    const revision = git("rev-parse", "HEAD").toString().trim();
+    execFileSync("git", ["apply", `--include=${SOURCE}`, "-"], { cwd: empty, input: GOOD_PATCH });
+    mkdirSync(join(empty, "test"), { recursive: true });
+    const added = '\ntest("fixed", () => {\n  assert.equal(pickIndex(0.999, 5), 4);\n});\n';
+    writeFileSync(join(empty, TESTS), tests + added);
+    git("add", "--all");
+    const patch = git("diff", "--cached", "--binary", "HEAD");
+    git("reset", "-q", "--hard");
+    const v = await verify(patch, {
+      repository: empty,
+      subject: { repositoryId: 1, repository: "synthetic/pick-index", revision },
+    });
+    for (const id of ["test-integrity", "no-new-skips", "regression-test"]) {
+      assert.equal(outcome(v, id), "pass", id);
+    }
+  });
+
   it("sees a skipped test that shares its name with one that runs", async () => {
     const patch = patchWith((dir) => {
       const name = 'test("the first position is reachable", ';
