@@ -10,6 +10,8 @@ Shared by [#24](https://github.com/GeneratedArt/model/issues/24), [#25](https://
 - Pointer events are held back until `openInput()`. Chromium sent an unrequested move at (0, 0) during page load in about half of 200 runs, which would make interactive works differ between runs. CSS `:hover` is not covered.
 - Screenshots are decoded, so results compare pixels and not PNG bytes.
 - Adapter names are classed as `software`, `hardware` or `unknown`. Only recognised names count.
+- `GL_CENSUS_SCRIPT` counts live WebGL2 objects by watching create and delete calls.
+- `probeWebGpu` checks that a WebGPU clear is visible. With some browser options WebGPU runs and the canvas stays empty, with no error.
 - `buildBoxFont` makes a font out of rectangles, so font checks need no third-party file.
 
 `BrowserLab.launch()` returns `{ outcome: "blocked", reason }` when Playwright or Chromium is missing. Playwright is not a dependency: the lab uses a copy already on the machine (tested with 1.63.0 and Chromium 159).

@@ -3,11 +3,12 @@ import type {
   Environment,
   ReplayObservation,
 } from "@generatedart/artwork-manifest";
-import { bundleDigest, compareRasters, recipeDigest } from "@generatedart/artwork-manifest";
+import { compareRasters } from "@generatedart/artwork-manifest";
 import type { BrowserLab, LabPage, Raster } from "@generatedart/bench-browser";
+import { recipeAsRun } from "@generatedart/bench-browser";
 import { structuredDigest } from "@generatedart/contracts";
 import { runtimeScript } from "./runtime.ts";
-import { describeFiles, traceDigest } from "./works.ts";
+import { traceDigest } from "./works.ts";
 import type { TraceEvent } from "./works.ts";
 
 export interface ReplayRequest {
@@ -41,7 +42,7 @@ export interface Replay {
   /** Frames where every pixel has one color. Legal, but repeats of it prove little. */
   uniformFrames: number[];
   facts: PageFacts;
-  libraryStartup: { mathRandom: number; wallClock: number };
+  libraryStartup: { mathRandom: number; wallClock: number; ids: number };
   rasters: Map<number, Raster>;
   observation: ReplayObservation;
   logs: { errors: string[]; missing: string[] };
@@ -62,17 +63,6 @@ const FACTS = `(() => {
     fonts: [...document.fonts].map((f) => ({ family: f.family.replace(/^"|"$/g, ""), status: f.status })),
   };
 })()`;
-
-/** The recipe that was really run, built from the bytes served and not from the claim. */
-function recipeAsRun({ manifest, files }: ReplayRequest): string {
-  const served = describeFiles(files);
-  const [first, ...rest] = served;
-  if (!first) throw new RangeError("a work needs files");
-  const run = structuredClone(manifest);
-  run.bundle.files = [first, ...rest];
-  run.bundle.digest = bundleDigest(served);
-  return recipeDigest(run);
-}
 
 async function send(page: LabPage, event: TraceEvent): Promise<void> {
   const { mouse, keyboard } = page.page;
@@ -201,7 +191,7 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
       libraryStartup: await page.libraryStartup(),
       rasters,
       observation: {
-        recipeDigest: recipeAsRun(request),
+        recipeDigest: recipeAsRun(m, request.files),
         environment,
         externalInputs,
         frames,

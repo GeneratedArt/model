@@ -7,10 +7,10 @@ import type {
   RandomStream,
   Reproducibility,
 } from "@generatedart/artwork-manifest";
-import { bundleDigest, GA_FIRST8, gaFirst8 } from "@generatedart/artwork-manifest";
-import { buildBoxFont, pixelAt } from "@generatedart/bench-browser";
+import { GA_FIRST8, gaFirst8 } from "@generatedart/artwork-manifest";
+import { buildBoxFont, pixelAt, syntheticManifest } from "@generatedart/bench-browser";
 import type { Raster } from "@generatedart/bench-browser";
-import { sha256, structuredDigest } from "@generatedart/contracts";
+import { structuredDigest } from "@generatedart/contracts";
 import { RUNTIME } from "./runtime.ts";
 
 /** One input, sent once the work has reached `frame` and before the next frame. */
@@ -215,121 +215,34 @@ export function workFiles(work: Work): Map<string, Uint8Array> {
   ]);
 }
 
-const KINDS = {
-  html: ["document", "text/html"],
-  js: ["code", "text/javascript"],
-  ttf: ["font", "font/ttf"],
-} as const;
-
-export function describeFiles(files: ReadonlyMap<string, Uint8Array>) {
-  return [...files]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([path, bytes]) => {
-      const kind = KINDS[path.split(".").at(-1) as keyof typeof KINDS];
-      return {
-        path,
-        digest: sha256(bytes),
-        byteLength: bytes.byteLength,
-        mediaType: kind[1],
-        role: path.startsWith("vendor/") ? ("library" as const) : kind[0],
-      };
-    });
-}
-
 /** A draft manifest without checkpoints. Recording a replay fills those in. */
 export function draftManifest(work: Work, hash = HASH): ArtworkManifest {
-  const files = describeFiles(workFiles(work));
-  const seeded = work.streams.some((s) => s.seeding !== "unseeded");
-  const [first, ...rest] = files;
-  if (!first) throw new Error("a work needs files");
-  return {
-    schema: "ArtworkManifest",
-    schemaVersion: 1,
-    id: `art_bench-p5-${work.name}`,
-    status: "draft",
-    artwork: {
-      artistId: "artist-synthetic",
-      projectId: `bench-p5-${work.name}`,
-      title: `Synthetic work: ${work.name}`,
-    },
-    source: {
-      repository: "GeneratedArt/model",
-      repositoryId: null,
-      commit: null,
-      tag: null,
-      tree: null,
-    },
-    bundle: {
-      digest: bundleDigest(files),
-      entrypoint: "index.html",
-      files: [first, ...rest],
-      archiveDigest: null,
-    },
+  const manifest = syntheticManifest({
+    name: `bench-p5-${work.name}`,
+    title: `Synthetic work: ${work.name}`,
+    createdBy: "bench-p5",
+    files: workFiles(work),
     dependencies: work.p5
       ? [{ name: "p5", version: work.p5, files: ["vendor/p5.min.js"], license: "LGPL-2.1" }]
       : [],
-    externalInputs: structuredClone(work.externalInputs),
-    seed: seeded
-      ? {
-          source: "sample",
-          input: hash,
-          mapping: GA_FIRST8,
-          seed32: gaFirst8(hash),
-          streams: structuredClone(work.streams),
-        }
-      : {
-          source: "none",
-          input: null,
-          mapping: null,
-          seed32: null,
-          streams: structuredClone(work.streams),
-        },
-    parameters: [],
-    runtime: {
-      renderer: { ...RUNTIME },
-      requires: { graphicsApi: work.api, extensions: [], shaderPrecision: null },
-      pinnedEnvironment: null,
-    },
-    frame: {
-      width: work.width,
-      height: work.height,
-      devicePixelRatio: work.devicePixelRatio,
-      outputColorSpace: "srgb",
-      alpha: "opaque",
-      clock: {
-        mode: work.clock,
-        framesPerSecond: work.clock === "fixed-step" ? 60 : null,
-        captureFrames: [...work.frames],
-      },
-    },
-    reproducibility: structuredClone(work.promise),
-    intentApproval: {
-      status: "pending",
-      approvedBy: null,
-      approvedAt: null,
-      intentDigest: null,
-      evidenceDigest: null,
-    },
-    outputs: [],
-    ipfs: { bundleCid: null, metadataCid: null, layout: null },
-    token: null,
-    mint: null,
-    rights: {
-      subject: null,
-      graphDigest: null,
-      policyVersion: null,
-      license: null,
-      attribution: null,
-      aiDisclosure: null,
-      uses: [],
-    },
-    provenance: {
-      createdBy: "bench-p5",
-      createdAt: "2026-12-24T00:00:00.000Z",
-      evidenceClass: "synthetic",
-      parents: [],
-    },
-    verification: [],
-    privateProofs: [],
-  };
+    renderer: { ...RUNTIME },
+    graphicsApi: work.api,
+    width: work.width,
+    height: work.height,
+    devicePixelRatio: work.devicePixelRatio,
+    clock: work.clock,
+    captureFrames: work.frames,
+    promise: work.promise,
+  });
+  manifest.externalInputs = structuredClone(work.externalInputs);
+  manifest.seed.streams = structuredClone(work.streams);
+  if (work.streams.some((s) => s.seeding !== "unseeded")) {
+    Object.assign(manifest.seed, {
+      source: "sample",
+      input: hash,
+      mapping: GA_FIRST8,
+      seed32: gaFirst8(hash),
+    });
+  }
+  return manifest;
 }

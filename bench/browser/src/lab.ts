@@ -66,6 +66,11 @@ export interface OpenOptions {
   framesPerSecond?: number;
   /** Paths of library files, whose own start-up calls are counted apart from the work's. */
   libraries?: string[];
+  /**
+   * Functions inside those files that turn randomness into object ids and nothing else,
+   * such as Three.js `generateUUID`. The file must keep its function names.
+   */
+  idFunctions?: string[];
   /** Inserted at the start of <head>, where the product's renderer puts its runtime. */
   headScript?: string;
 }
@@ -147,8 +152,8 @@ export class LabPage {
     ];
   }
 
-  /** Calls libraries made while their files were loading. Reported, not held against the work. */
-  libraryStartup(): Promise<{ mathRandom: number; wallClock: number }> {
+  /** Calls libraries made while loading, or only to name objects. Reported, not held against the work. */
+  libraryStartup(): Promise<{ mathRandom: number; wallClock: number; ids: number }> {
     return this.page.evaluate("__lab.libraryStartup");
   }
 
@@ -252,6 +257,7 @@ export class BrowserLab {
         clock: options.clock ?? "controlled",
         framesPerSecond: options.framesPerSecond ?? 60,
         libraries: options.libraries ?? [],
+        idFunctions: options.idFunctions ?? [],
       });
       await page.goto(`${ORIGIN}${entry}${options.query ?? ""}`, {
         waitUntil: "load",

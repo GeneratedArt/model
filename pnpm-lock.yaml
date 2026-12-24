@@ -82,6 +82,22 @@ importers:
         specifier: npm:p5@2.4.0
         version: p5@2.4.0
 
+  bench/three:
+    dependencies:
+      '@generatedart/artwork-manifest':
+        specifier: workspace:*
+        version: link:../../packages/artwork-manifest
+      '@generatedart/bench-browser':
+        specifier: workspace:*
+        version: link:../browser
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+    devDependencies:
+      three:
+        specifier: 0.188.0
+        version: 0.188.0
+
   evaluation/protocol:
     dependencies:
       '@generatedart/contracts':
@@ -691,6 +707,9 @@ packages:
     resolution: {integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==}
     engines: {node: '>=0.10.0'}
 
+  three@0.188.0:
+    resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
+
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
@@ -1246,6 +1265,8 @@ snapshots:
 
   source-map@0.6.1:
     optional: true
+
+  three@0.188.0: {}
 
   tinyglobby@0.2.17:
     dependencies:

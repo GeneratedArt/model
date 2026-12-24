@@ -10,13 +10,22 @@ export function installLab(options: {
   clock: "controlled" | "real";
   framesPerSecond: number;
   libraries: string[];
+  idFunctions: string[];
 }): void {
   const page = globalThis as unknown as Record<string, unknown> & {
     setTimeout: (run: () => void, ms: number) => number;
     performance: { now: () => number };
   };
   const used = { mathRandom: 0, wallClock: 0 };
-  const libraryStartup = { mathRandom: 0, wallClock: 0 };
+  const libraryStartup = { mathRandom: 0, wallClock: 0, ids: 0 };
+  /** True only when a library file's named id function called Math.random directly. */
+  const callerMakesIds = () => {
+    if (options.idFunctions.length === 0) return false;
+    // Frames: this function, count, Math.random, then the caller.
+    const caller = new Error().stack?.split("\n")[4] ?? "";
+    const [, name, path] = /at (\S+) \(https?:\/\/[^/]+\/(.+?):\d+:\d+\)/.exec(caller) ?? [];
+    return options.idFunctions.includes(name ?? "") && options.libraries.includes(path ?? "");
+  };
   /**
    * `currentScript` is set only while a classic script file is first being run. A library
    * calling Math.random then is making its own ids. Later calls are made for the work.
@@ -30,6 +39,10 @@ export function installLab(options: {
       source !== undefined &&
       source !== "" &&
       options.libraries.includes(decodeURIComponent(new URL(source).pathname.slice(1)));
+    if (!starting && input === "mathRandom" && callerMakesIds()) {
+      libraryStartup.ids++;
+      return;
+    }
     (starting ? libraryStartup : used)[input]++;
   };
   const realTimeout = page.setTimeout.bind(globalThis);

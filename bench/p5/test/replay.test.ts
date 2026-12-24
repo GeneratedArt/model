@@ -356,6 +356,6 @@ describe("replay", { concurrency: 3 }, async () => {
     assert.deepEqual(seen.observation.externalInputs, ["math.random"]);
     assert.ok(judged("still", seen).reasons.includes("undeclared_external_input"));
     // p5's own two start-up calls are listed apart and do not count against a work.
-    assert.deepEqual(seen.libraryStartup, { mathRandom: 2, wallClock: 0 });
+    assert.deepEqual(seen.libraryStartup, { mathRandom: 2, wallClock: 0, ids: 0 });
   });
 });

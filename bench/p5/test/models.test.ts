@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { bundleDigest, validateManifest } from "@generatedart/artwork-manifest";
+import { describeFiles } from "@generatedart/bench-browser";
 import {
-  describeFiles,
   p5Random,
   recordedManifest,
   runtimeScript,
