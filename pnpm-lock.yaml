@@ -48,6 +48,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  bench/indexer:
+    dependencies:
+      '@generatedart/bench-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   bench/inference:
     dependencies:
       '@generatedart/contracts':
