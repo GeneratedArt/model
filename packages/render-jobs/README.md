@@ -12,7 +12,7 @@ The issue suggests `adapters/render-jobs`. `adapters/` is not a workspace group,
 
 A report has two separate fields. `delivery` says what happened to the queue message. `capture` says what is known about the image. Only `assessCapture()` can return `verified`. It has no input for the acknowledgement.
 
-A verified capture needs all of these: a versioned job, a page with status 200, a readiness signal rather than a timer, the job's token hash and bundle digest, an image of the requested size, the same bytes and metadata read back from the store, and for a mint the edition pointer read back.
+A verified capture needs all of these: a versioned job, a page with status 200, a readiness signal rather than a timer, the job's token hash and bundle digest, a complete PNG of the requested size, the same bytes and metadata read back from the store, and for a mint the edition pointer read back.
 
 | Fault                         | Result                                                         |
 | ----------------------------- | -------------------------------------------------------------- |

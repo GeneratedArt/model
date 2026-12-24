@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  statSync,
   rmdirSync,
   writeFileSync,
 } from "node:fs";
@@ -64,7 +65,13 @@ export interface BrowserRun {
   /** The artwork ran in its own frame process and the top page stayed put. */
   separateProcess: boolean;
   topNavigated: boolean;
-  processes: { total: number; unprivileged: boolean; ownNetwork: boolean; filtered: boolean };
+  processes: {
+    total: number;
+    unprivileged: boolean;
+    ownNetwork: boolean;
+    filtered: boolean;
+    hostFilesHidden: boolean;
+  };
   survivors: number;
   clean: boolean;
   wallMs: number;
@@ -99,10 +106,11 @@ export function missingRequirement(): string | null {
 /** Joins the cgroups first, so every later process inherits the limits. */
 const JOIN = `for c in memory pids cpu; do echo $$ > ${CGROUP}/$c/$1/cgroup.procs; done
 shift; exec "$@"`;
+const HIDDEN = ["/home", "/root", "/run", "/var/tmp", "/mnt"];
 /** Hides writable and user directories, then drops every privilege. */
 const ENTER = `mount -t tmpfs -o size=128m,mode=1777,nosuid,nodev tmpfs /tmp
 mount -t tmpfs -o size=256m,mode=1777,nosuid,nodev,noexec tmpfs /dev/shm
-for d in /home /root /run /var/tmp /mnt; do mount -t tmpfs -o size=64k,mode=755,nosuid,nodev,noexec tmpfs $d; done
+for d in ${HIDDEN.join(" ")}; do mount -t tmpfs -o size=64k,mode=755,nosuid,nodev,noexec tmpfs $d; done
 cd /
 exec setpriv --reuid 65534 --regid 65534 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs "$@"`;
 
@@ -188,6 +196,8 @@ function inspect(pids: number[]): BrowserRun["processes"] {
   let total = 0;
   let unprivileged = true;
   let ownNetwork = true;
+  let hostFilesHidden = true;
+  let main = 0;
   let renderers = 0;
   let filteredRenderers = 0;
   for (const pid of pids) {
@@ -198,6 +208,14 @@ function inspect(pids: number[]): BrowserRun["processes"] {
       const status = readFileSync(`/proc/${pid}/status`, "utf8");
       total++;
       if (!/^Uid:\t65534\t65534\t65534\t65534$/m.test(status)) unprivileged = false;
+      if (!/^NoNewPrivs:\t1$/m.test(status)) unprivileged = false;
+      if (!command.some((c) => c.startsWith("--type="))) {
+        main++;
+        // Children get a user namespace of their own, so this holds for the first process only.
+        if (!/^CapBnd:\t0+$/m.test(status)) unprivileged = false;
+        if (HIDDEN.some((dir) => statSync(`/proc/${pid}/root${dir}`).dev === statSync(dir).dev))
+          hostFilesHidden = false;
+      }
       if (readlinkSync(`/proc/${pid}/ns/net`) === hostNetwork) ownNetwork = false;
       if (command.includes("--type=renderer")) {
         renderers++;
@@ -209,7 +227,8 @@ function inspect(pids: number[]): BrowserRun["processes"] {
   }
   return {
     total,
-    unprivileged: total > 0 && unprivileged,
+    unprivileged: main > 0 && unprivileged,
+    hostFilesHidden: main > 0 && hostFilesHidden,
     ownNetwork: total > 0 && ownNetwork,
     filtered: renderers > 0 && filteredRenderers === renderers,
   };
@@ -254,7 +273,13 @@ export async function runBrowser(
     events: { refusedRequests: 0, popups: 0, downloads: 0, workers: 0 },
     separateProcess: false,
     topNavigated: false,
-    processes: { total: 0, unprivileged: false, ownNetwork: false, filtered: false },
+    processes: {
+      total: 0,
+      unprivileged: false,
+      ownNetwork: false,
+      filtered: false,
+      hostFilesHidden: false,
+    },
     survivors: 0,
     clean: false,
     wallMs: 0,

@@ -28,6 +28,8 @@ export interface Matrix {
   note: string;
   roles: Role[];
   blobs: Record<string, string>;
+  /** `app.use` calls in order. Without them no session or rate limit applies. */
+  middleware: string[];
   routes: Route[];
 }
 

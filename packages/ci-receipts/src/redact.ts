@@ -4,24 +4,30 @@ import { Reject } from "./reject.ts";
  * Removes credential-shaped and personal text. This is a backstop and not a
  * detector of every secret: an unknown format passes. The stronger control is
  * that raw logs are never stored, only parsed fields.
+ *
+ * Input is hostile, so no rule may scan the same text again from every start.
+ * Repeats in front of a fixed word are bounded or begin at a fixed place.
  */
 const RULES: readonly [string, RegExp][] = [
   ["pem", /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g],
   ["github-token", /(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})/g],
-  ["jwt", /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g],
+  [
+    "jwt",
+    /(?<![A-Za-z0-9_-])(?=([A-Za-z0-9_-]*?eyJ))\1[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
+  ],
   ["cloud-key", /(?:AKIA|ASIA)[A-Z0-9]{16,}/g],
   ["provider-key", /\b(?:sk|rk|pk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g],
   ["provider-key", /(?<![A-Za-z0-9])(?:sk|rk|pk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}/g],
   ["registry-token", /npm_[A-Za-z0-9]{20,}/g],
   ["chat-token", /xox[abeoprs]-[A-Za-z0-9-]{10,}/g],
   ["authorization", /\bauthorization["']?\s*[:=]\s*["']?(?:[a-z]+\s+)?[^\s"',;}]{4,}/gi],
-  ["url-credential", /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi],
+  ["url-credential", /([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:]+:[^\s/@]+@/gi],
   ["authorization", /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi],
   [
     "assignment",
-    /\b[A-Za-z0-9_-]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|jwt|mnemonic)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?[^\s"',;}]{4,}/gi,
+    /(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|jwt|mnemonic)[A-Za-z0-9_-]{0,100}["']?\s*[:=]\s*["']?[^\s"',;}]{4,}/gi,
   ],
-  ["email", /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g],
+  ["email", /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g],
   ["session", /(?<![A-Za-z0-9])s_[0-9A-HJKMNP-TV-Z]{26}_[0-9a-f]{32}/g],
 ];
 

@@ -25,6 +25,7 @@ export function assertionId(framework: string, path: readonly string[]): string 
 }
 
 const MAX_ASSERTIONS = 20_000;
+const MAX_NAME = 8_192;
 
 class Collector {
   readonly assertions: Assertion[] = [];
@@ -37,7 +38,10 @@ class Collector {
   }
   add(path: readonly string[], outcome: Outcome): void {
     // The id covers redacted text only, so it cannot be used to test guesses.
-    const clean = path.map((p) => this.#redact.text(p, 300));
+    const clean = path.map((p) => {
+      if (p.length > MAX_NAME) throw new Reject("PARSE", "name too long");
+      return this.#redact.text(p, 300);
+    });
     const id = assertionId(this.#framework, clean);
     if (this.#ids.has(id)) throw new Reject("DUPLICATE_ASSERTION");
     if (this.assertions.length >= MAX_ASSERTIONS) throw new Reject("PARSE", "too many assertions");
@@ -105,8 +109,12 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
     level.seen++;
     if (result[2] !== undefined && Number(result[2]) !== level.seen)
       throw new Reject("PARSE", "TAP numbering");
-    const [, name = "", directive] =
-      /^(.*?)(?:(?:^|\s+)#\s*(SKIP|TODO).*)?$/i.exec(result[3] ?? "") ?? [];
+    // Node writes a `#` in a test name as `\#`. A bare one before the word is a
+    // directive, also without a space, so that no spelling of a skip is a pass.
+    const text = result[3] ?? "";
+    const mark = /(?<!\\)#\s*(SKIP|TODO)/i.exec(text);
+    const directive = mark?.[1];
+    const name = (mark ? text.slice(0, mark.index) : text).trimEnd();
     if (name === "") throw new Reject("PARSE", "TAP result without a name");
     let outcome: Outcome = result[1] ? "fail" : "pass";
     if (directive?.toUpperCase() === "SKIP") outcome = "skip";

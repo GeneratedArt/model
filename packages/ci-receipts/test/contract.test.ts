@@ -59,6 +59,9 @@ test("a green conclusion without proof never becomes a pass", async () => {
   assert.equal(outcome(ids, null), "missing");
   assert.equal(outcome([], rows), "incomplete", "no inventory");
   assert.equal(outcome([...ids, want.patchDigest], rows), "incomplete", "one check is absent");
+  const red = { ...p, run: { ...p.run, conclusion: "failure" } };
+  const disputed = toReceipt(want, red, ids, rows, facts);
+  assert.deepEqual([disputed.outcome, disputed.reasonCode], ["incomplete", "conclusion_disagrees"]);
   const skipped = await run("TAP version 13\nok 1 - adds # SKIP\nok 2 - subtracts\n1..2\n");
   assert.equal(outcome(ids, skipped.rows), "incomplete");
   const soft = { ...want, advisory: true };

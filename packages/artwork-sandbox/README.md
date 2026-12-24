@@ -49,7 +49,7 @@ The script scan is a heuristic. It finds honest mistakes, and determined code ca
 
 - Everything observed here is synthetic. It says nothing about how a real artwork behaves.
 - A container shares the host kernel. A VM backend, its GPU isolation and its review are still to do.
-- The positive control does not cover popups, geolocation, camera, WebGL, WebGPU, parent access or service workers. In direct mode there is no top page to navigate away from, so `topNavigation` always reports `denied` there. Those are denied for other reasons too, so they are weaker evidence.
+- The positive control does not cover popups, geolocation, camera, WebGL, WebGPU, parent access or service workers. Those are denied for other reasons too, so they are weaker evidence. Checks that need a parent page run in the embedded mode only.
 - Frame count is not limited. CPU share and wall time bound the work instead.
 - The harness needs Linux, root to build the namespaces, cgroup v1 controllers and Chromium. Cgroup v2 reports as blocked.
 - The Chromium build comes from the host. Its version is recorded and not pinned.

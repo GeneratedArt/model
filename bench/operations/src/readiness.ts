@@ -65,7 +65,11 @@ export function assess(
   if (seen.size !== statuses.length) gaps.push("a dependency is listed twice");
   for (const name of required) if (!seen.has(name)) statuses.push({ name, status: "unknown" });
   for (const s of statuses) if (s.status !== "ready") gaps.push(`${s.name}: ${s.status}`);
-  const contradiction = healthContradiction(health);
+  const contradiction =
+    healthContradiction(health) ??
+    (health && !(health.httpStatus !== null && health.httpStatus >= 200 && health.httpStatus < 300)
+      ? "health: no success answer"
+      : null);
   if (contradiction) gaps.push(contradiction);
   if (required.length === 0) gaps.push("no required dependency is named");
 

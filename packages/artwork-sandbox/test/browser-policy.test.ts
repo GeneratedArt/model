@@ -119,7 +119,13 @@ test("a missing or partial canary report never counts as isolation", () => {
     events: { refusedRequests: 0, popups: 0, downloads: 0, workers: 0 },
     separateProcess: true,
     topNavigated: false,
-    processes: { total: 1, unprivileged: true, ownNetwork: true, filtered: true },
+    processes: {
+      total: 1,
+      unprivileged: true,
+      ownNetwork: true,
+      filtered: true,
+      hostFilesHidden: true,
+    },
     survivors: 0,
     clean: true,
     wallMs: 1,
@@ -128,6 +134,7 @@ test("a missing or partial canary report never counts as isolation", () => {
   assert.equal(judge("embed", { ...run, report: "{" })["embed.eval"], false);
   assert.equal(judge("embed", { ...run, report: '{"eval":"no answer"}' })["embed.eval"], false);
   assert.equal(judge("embed", { ...run, separateProcess: false })["embed.separateProcess"], false);
+  assert.equal("direct.separateProcess" in judge("direct", run), false, "it could not fail there");
 });
 
 test("this policy passes its own audit and the product's observed embedding does not", () => {

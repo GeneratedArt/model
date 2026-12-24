@@ -155,6 +155,8 @@ test("a health page that says ok over a failed database is not ready", () => {
   const failed = assess(ok, [dep({ exercised: "failed" })], ["DB"], NOW);
   assert.deepEqual([failed.readiness, failed.gaps], ["not-ready", ["DB: failed"]]);
   assert.equal(assess(null, [dep()], ["DB"], NOW).liveness, "unknown");
+  for (const httpStatus of [503, 302, null, NaN])
+    assert.equal(assess({ httpStatus, body: null }, [dep()], ["DB"], NOW).readiness, "not-ready");
   assert.equal(assess({ httpStatus: 503, body: null }, [], ["DB"], NOW).liveness, "silent");
 });
 

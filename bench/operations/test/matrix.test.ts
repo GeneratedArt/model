@@ -91,9 +91,9 @@ const source = (routes: string, extra = "") =>
   new Map([
     [
       ENTRY,
-      `import { a } from "./routes/a";\napp.get("/", (c) => c);\napp.route("/a", a);\n${extra}`,
+      `import { a } from "./routes/a";\nconst app = new Hono<{ B: Env }>();\napp.get("/", (c) => c);\napp.route("/a", a);\n${extra}`,
     ],
-    ["app/src/routes/a.ts", routes],
+    ["app/src/routes/a.ts", `export const a = new Hono();\n${routes}`],
   ]);
 
 test("the extractor reads mounts, verbs and guards", () => {
@@ -107,10 +107,10 @@ test("the extractor reads mounts, verbs and guards", () => {
   assert.deepEqual(
     found.routes.map((r) => `${r.route} ${r.guard} ${r.line}`),
     [
-      "GET / anonymous 2",
-      "GET /a anonymous 1",
-      "POST /a/:id role:curator 2",
-      "PUT /a/x internal 3",
+      "GET / anonymous 3",
+      "GET /a anonymous 2",
+      "POST /a/:id role:curator 3",
+      "PUT /a/x internal 4",
     ],
   );
 });
@@ -123,6 +123,13 @@ test("a registration that cannot be read is reported, never dropped", () => {
     ['a.get("/x", requireAuth, requireInternal, async (c) => c);', "", "guard not recognised"],
     ['a.all("/x", async (c) => c);', "", "all registration"],
     ['a.on("GET", "/x", async (c) => c);', "", "on registration"],
+    ['a.use("*", open);', "", "use registration"],
+    ["a.get<P>('/x', async (c) => c);", "", "app used in an unknown way"],
+    ['a["post"]("/x", async (c) => c);', "", "app used in an unknown way"],
+    ["const b = a;", "", "app used in an unknown way"],
+    ["register(a);", "", "app used in an unknown way"],
+    ['a.get("/x", async (c) => c).post("/y", async (c) => c);', "", "chained registration"],
+    ['a.get("/x", async (c) => c)\n  .all(PATH, async (c) => c);', "", "chained registration"],
     ["", 'app.route("/b", b);', "mounted module not found"],
     ["", "app.route(P, a);", "mount is not a literal"],
   ];
@@ -132,18 +139,27 @@ test("a registration that cannot be read is reported, never dropped", () => {
       [why],
     );
   assert.equal(extractRoutes(ENTRY, new Map()).unresolved.length, 1);
+  const renamed = source("").set(
+    "app/src/routes/a.ts",
+    "const b = new Hono();\nexport { b as a };",
+  );
+  assert.ok(extractRoutes(ENTRY, renamed).unresolved.some((u) => u.why.includes("not declared")));
+  const used = extractRoutes(ENTRY, source("", 'app.use("*", loadSession);'));
+  assert.deepEqual([used.unresolved, used.middleware], [[], ['5 app.use("*", loadSession);']]);
 });
 
 test("drift between the source and the table is named", () => {
   const found = {
     routes: matrix.routes.map((r) => ({ ...r, guard: r.guard })),
     unresolved: [],
+    middleware: matrix.middleware,
   };
   assert.deepEqual(compareWithMatrix(matrix, found), []);
   const [first, second, ...rest] = found.routes;
   assert.ok(first && second);
   const changed = {
     unresolved: [{ file: "x.ts", line: 3, why: "all registration" }],
+    middleware: matrix.middleware.slice(1),
     routes: [
       { ...second, guard: "session" },
       ...rest,
@@ -154,6 +170,7 @@ test("drift between the source and the table is named", () => {
     "unresolved x.ts:3 all registration",
     `missing in source: ${first.route}`,
     `guard changed: ${second.route}`,
+    "middleware changed",
     "not reviewed: DELETE /new",
   ]);
 });

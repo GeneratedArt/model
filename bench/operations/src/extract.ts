@@ -10,8 +10,11 @@ export interface Extraction {
   routes: ExtractedRoute[];
   /** Registrations that this reader cannot turn into a route. They are never dropped. */
   unresolved: { file: string; line: number; why: string }[];
+  /** `app.use` calls of the entry file in order: line and first line of text. */
+  middleware: string[];
 }
 
+const SETUP = "notFound|onError";
 const VERBS = "get|post|put|patch|delete|options|head";
 
 /**
@@ -19,7 +22,7 @@ const VERBS = "get|post|put|patch|delete|options|head";
  * file with the mounts, and `files` maps every path to its text.
  */
 export function extractRoutes(entry: string, files: ReadonlyMap<string, string>): Extraction {
-  const out: Extraction = { routes: [], unresolved: [] };
+  const out: Extraction = { routes: [], unresolved: [], middleware: [] };
   const root = files.get(entry);
   if (root === undefined) {
     out.unresolved.push({ file: entry, line: 0, why: "entry file missing" });
@@ -27,9 +30,33 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
   }
   const read = (file: string, text: string, app: string, prefix: string) => {
     const call = new RegExp(
-      `\\b${app}\\s*\\.\\s*(${VERBS}|all|on|route|mount|basePath)\\s*\\(`,
+      `\\b${app}\\s*\\.\\s*(${VERBS}|all|on|use|route|mount|basePath)\\s*\\(`,
       "g",
     );
+    const lineOf = (index: number) => text.slice(0, index).split("\n").length;
+    const lines = text.split("\n");
+    // Every other appearance of the app could register something under another
+    // spelling: an alias, `app["get"]`, a type argument or a call that gets it.
+    const known = new RegExp(
+      `^${app}(?:\\s*\\.\\s*(?:${VERBS}|all|on|use|route|mount|basePath|${SETUP})\\s*\\(|;$| = new Hono(?:<[^()]*>)?\\(\\);$)`,
+      "m",
+    );
+    let declared = false;
+    for (const m of text.matchAll(new RegExp(`(?<![\\w$./-])${app}(?![\\w$-])`, "g"))) {
+      const before = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index);
+      const use = known.exec(text.slice(m.index, m.index + 300));
+      const isExport = use?.[0].endsWith(";") === true && !use[0].includes("=");
+      if (use?.[0].includes("=") && /^(?:export )?const $/.test(before)) declared = true;
+      else if (!use || (isExport && before !== "export default "))
+        out.unresolved.push({ file, line: lineOf(m.index), why: "app used in an unknown way" });
+    }
+    if (!declared) out.unresolved.push({ file, line: 0, why: "app is not declared here" });
+    const chain = new RegExp(
+      `\\)\\s*\\.\\s*(?:${VERBS}|all|on|use|route|mount)\\s*(?:<[^()]*>)?\\(\\s*(?:["'\`][/*]|\\w+\\s*,)`,
+      "g",
+    );
+    for (const m of text.matchAll(chain))
+      out.unresolved.push({ file, line: lineOf(m.index), why: "chained registration" });
     for (const m of text.matchAll(call)) {
       const line = text.slice(0, m.index).split("\n").length;
       const rest = text.slice(m.index + m[0].length);
@@ -39,6 +66,10 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
       if (verb === "route" && app === "app") {
         const target = /^\s*"([^"]*)"\s*,\s*(\w+)\s*\)/.exec(rest);
         if (!target) flag("mount is not a literal");
+        continue;
+      }
+      if (verb === "use" && app === "app") {
+        out.middleware.push(`${line} ${(lines[line - 1] ?? "").trim()}`);
         continue;
       }
       if (!new RegExp(`^(?:${VERBS})$`).test(verb)) flag(`${verb} registration`);
@@ -102,6 +133,8 @@ export function compareWithMatrix(matrix: Matrix, found: Extraction): string[] {
     else if (r.file !== row.file || r.line !== row.line) problems.push(`moved: ${row.route}`);
     inSource.delete(row.route);
   }
+  if (JSON.stringify(found.middleware) !== JSON.stringify(matrix.middleware))
+    problems.push("middleware changed");
   for (const route of inSource.keys()) problems.push(`not reviewed: ${route}`);
   return problems;
 }

@@ -26,7 +26,7 @@ export interface ReceiptFacts {
  * and is null when there is no usable evidence.
  *
  * The receipt never copies the provider's conclusion. A green job whose results
- * are missing gives `missing`.
+ * are missing gives `missing`, and a red job is never a pass.
  */
 export function toReceipt(
   want: Expectation,
@@ -50,7 +50,9 @@ export function toReceipt(
       : want.advisory
         ? ["advisory", "advisory_job"]
         : verdict === "verified-pass"
-          ? ["pass", null]
+          ? provider.run.conclusion === "success"
+            ? ["pass", null]
+            : ["incomplete", "conclusion_disagrees"]
           : verdict === "fail"
             ? ["fail", "check_failed"]
             : ["incomplete", "inventory_not_proven"];

@@ -153,6 +153,14 @@ test("a failed browser, page or renderer never stores anything", async () => {
     [{ image: null }, "unverified", "IMAGE_MISSING"],
     [{ image: png(256, 512) }, "unverified", "IMAGE_DIMENSIONS"],
     [{ image: Buffer.from("not a png") }, "unverified", "IMAGE_DIMENSIONS"],
+    [{ image: png().subarray(0, 33) }, "unverified", "IMAGE_DIMENSIONS"],
+    [{ image: png().subarray(0, -1) }, "unverified", "IMAGE_DIMENSIONS"],
+    [{ image: Buffer.concat([png(), Buffer.alloc(1)]) }, "unverified", "IMAGE_DIMENSIONS"],
+    [
+      { image: Buffer.concat([png().subarray(0, 33), png().subarray(-12)]) },
+      "unverified",
+      "IMAGE_DIMENSIONS",
+    ],
   ];
   for (const [over, status, reason] of cases) {
     const w = world(() => rendered(over));

@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import { sha256 } from "@generatedart/security-policy";
 import {
   processDelivery,
@@ -31,14 +32,28 @@ export const mintJob: RenderJob = {
 };
 export const EDITION = `1:0x${"1".repeat(40)}:7`;
 
-/** Only the header matters here. */
+/** A complete one-colour greyscale image. */
 export function png(width = 512, height = 512, salt = 0): Buffer {
-  const b = Buffer.alloc(40, salt);
-  b.write("\x89PNG\r\n\x1a\n", 0, "latin1");
-  b.write("IHDR", 12, "latin1");
-  b.writeUInt32BE(width, 16);
-  b.writeUInt32BE(height, 20);
-  return b;
+  const chunk = (type: string, body: Buffer) => {
+    const out = Buffer.alloc(12 + body.length);
+    out.writeUInt32BE(body.length, 0);
+    out.write(type, 4, "latin1");
+    body.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + body.length)), 8 + body.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.writeUInt8(8, 8);
+  const row = Buffer.alloc(1 + width, salt);
+  row.writeUInt8(0, 0);
+  return Buffer.concat([
+    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(Array<Buffer>(height).fill(row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 export const rendered = (over: Partial<RenderEvidence> = {}): RenderEvidence => ({
   outcome: "rendered",

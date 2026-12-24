@@ -19,6 +19,12 @@
     "workers/api/src/routes/projects.ts": "1e5b19fbef2eca1cceeaabd2b31e1e1fe4f7b763",
     "workers/api/wrangler.toml": "bedf4cad514f7be2f49d420200c60dc4c984e334"
   },
+  "middleware": [
+    "23 app.use(\"*\", logger());",
+    "24 app.use(",
+    "44 app.use(\"*\", loadSession);",
+    "45 app.use(\"*\", rateLimit);"
+  ],
   "routes": [
     {
       "route": "GET /",

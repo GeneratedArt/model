@@ -347,6 +347,7 @@ test("C08 repository, commit, workflow, run and attempt must all match", async (
     ["ATTRIBUTION_MISMATCH", { run: { repositoryId: 8 } }],
     ["ATTRIBUTION_MISMATCH", { run: { workflowPath: ".github/workflows/other.yml" } }],
     ["ATTRIBUTION_MISMATCH", { run: { headSha: "e".repeat(40) } }],
+    ["ATTRIBUTION_MISMATCH", { artifact: { headSha: "e".repeat(40) } }],
     ["ATTRIBUTION_MISMATCH", { artifact: { runId: 1002 } }],
     ["ATTRIBUTION_MISMATCH", { artifact: { name: "other" } }],
     ["ATTEMPT_STALE", { run: { latestAttempt: 3 } }],
@@ -719,4 +720,51 @@ test("a gate without a success or a failure is not compared", () => {
   for (const gate of ["skipped", "cancelled", "neutral", null])
     assert.equal(compareWithGate(gate, "fail").agrees, null);
   assert.equal(compareWithGate("failure", "fail").agrees, true);
+});
+
+test("every spelling of a TAP directive is honoured", () => {
+  const outcomes = (line: string) =>
+    parseTap(`TAP version 13\n${line}\n1..1\n`, "t", new Redactor()).assertions.map(
+      (a) => a.outcome,
+    );
+  for (const line of ["render # SKIP x", "render# SKIP", "render # Skipped: x", "render #skip"])
+    assert.deepEqual(outcomes(`ok 1 - ${line}`), ["skip"], line);
+  assert.deepEqual(outcomes("ok 1 - render# TODO"), ["advisory"]);
+  assert.deepEqual(
+    outcomes("ok 1 - render \\# SKIP"),
+    ["pass"],
+    "an escaped # is part of the name",
+  );
+  for (const line of ["# SKIP x", "- # SKIP x", "# TODO", "-# skip"])
+    assert.throws(() => outcomes(`ok 1 ${line}`), Reject, line);
+});
+
+test("hostile names cannot make redaction slow", () => {
+  const redact = new Redactor();
+  for (const unit of [
+    "a-",
+    "a.",
+    "eyJ",
+    "eyJaaaaaaaa.",
+    "token",
+    "a+",
+    "://",
+    "a://",
+    "bearer ",
+    "authorization",
+    "sk-",
+    "-----BEGIN ",
+    "x@",
+    "a@a.",
+  ]) {
+    const text = unit.repeat(Math.ceil(200_000 / unit.length));
+    const started = performance.now();
+    redact.text(text);
+    const ms = performance.now() - started;
+    assert.ok(ms < 1500, `${unit} took ${Math.round(ms)} ms`);
+  }
+  assert.throws(
+    () => parseTap(`TAP version 13\nok 1 - ${"a-".repeat(5000)}\n1..1\n`, "t", redact),
+    Reject,
+  );
 });

@@ -79,6 +79,9 @@ const DENIED_IN_PAGE = [
   "topNavigation",
 ];
 
+/** These need a parent page. In direct mode they could not fail, so they are left out. */
+const EMBED_ONLY = ["parentDocument", "topNavigation", "separateProcess"];
+
 /** Turns one canary run into named checks. A missing answer counts as a failure. */
 export function judge(mode: Mode, run: BrowserRun): Record<string, boolean> {
   let page: Record<string, unknown> = {};
@@ -98,9 +101,12 @@ export function judge(mode: Mode, run: BrowserRun): Record<string, boolean> {
       ["unprivileged", run.processes.unprivileged],
       ["ownNetwork", run.processes.ownNetwork],
       ["rendererFiltered", run.processes.filtered],
-      ["separateProcess", mode === "direct" || run.separateProcess],
+      ["separateProcess", run.separateProcess],
+      ["hostFilesHidden", run.processes.hostFilesHidden],
       ["clean", run.clean],
-    ].map(([name, ok]) => [`${mode}.${String(name)}`, ok === true]),
+    ]
+      .filter(([name]) => mode === "embed" || !EMBED_ONLY.includes(String(name)))
+      .map(([name, ok]) => [`${mode}.${String(name)}`, ok === true]),
   );
 }
 
