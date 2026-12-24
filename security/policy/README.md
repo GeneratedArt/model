@@ -45,9 +45,10 @@ The host supplies the facts. A question is refused when its principal, role, pro
 - A review or promotion also needs `evidenceResolved: true`. The host has to look up what the decision links to.
 - The orchestrator asks about one promotion several times. A signed approval is therefore bound to its first decision
   record, and is refused for any other.
-- A lease is refused if its scope is not open. A protected file needs an approval of its exact content, which the question
-  does not carry, so such a change cannot go through the orchestrator yet.
-- Opening or closing a gate, and adopting commits, each need a signed approval. While halted, a gate can do neither.
+- A lease is refused if its scope is not open. A protected file needs an approval of its exact content, which does
+  not exist yet at that point, so such a change cannot go through the orchestrator yet.
+- A lease is asked about again at each renewal, so a halt also ends running work.
+- Opening a gate and adopting commits each need a signed approval. The orchestrator closes a gate without asking.
 - Hosted inference is refused for everyone. A tool may be proposed only by a principal that may use it.
 
 ## Permission matrix

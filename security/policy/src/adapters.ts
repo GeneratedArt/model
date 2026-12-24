@@ -142,11 +142,15 @@ export function authorizeActions(
         context,
       );
     }
-    if (query.action === "task.lease" && kind === "task")
+    if (query.action === "task.lease" && kind === "task") {
+      // The question names an epoch when a lease is renewed.
+      if (query.leaseEpoch !== null && context.lease?.epoch !== query.leaseEpoch)
+        return refuse("lease_stale");
       return ask(options, "task.lease", resource, context);
+    }
     if (query.action !== "repo.write" || kind !== "path") return refuse("unknown_action");
-    // A file outside the open paths needs an approval of its exact content, and
-    // the question carries no digest. Such a change cannot go this way.
+    // A file outside the open paths needs an approval of its exact content, which
+    // does not exist yet when the lease is asked for. Such a change cannot go this way.
     if (!isOpenScope(loaded.policy, name)) return refuse("protected_path");
     if (query.leaseEpoch !== null) {
       if (context.lease?.epoch !== query.leaseEpoch) return refuse("lease_stale");
