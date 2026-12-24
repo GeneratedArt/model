@@ -256,6 +256,21 @@ describe("scope", () => {
     assert.deepEqual(scope(violation).domains, []);
   });
 
+  it("does not approve after revocation, expiry or with a clock that went back", () => {
+    const target = runAt(passed, 0).entry.digest;
+    const revoked = passed.revoke({ target, decidedBy: "owner-1", reason: "withdrawn" }, day(2));
+    assert.throws(() => revoked.approve(approval(revoked), day(3)), /revoked evidence/);
+    const late = { ...approval(passed), expiresAt: day(2).toISOString() };
+    assert.throws(() => passed.approve(late, day(2)), /already expired/);
+    assert.throws(() => passed.approve(approval(passed), day(0)), /time goes back/);
+  });
+
+  it("falls when the owner's decision itself is revoked", () => {
+    const target = sha256("owner decision");
+    const ledger = approved.revoke({ target, decidedBy: "owner-1", reason: "withdrawn" }, day(4));
+    assert.equal(scope(ledger).reason, "approval_revoked");
+  });
+
   it("is not touched by a synthetic failure", () => {
     const rehearsal = inputFor(
       syntheticCohort("L3", undefined, "s"),
@@ -380,6 +395,36 @@ describe("L5 improvement", () => {
     assert.equal(report.disposition, "failed");
   });
 
+  it("refuses selected, reordered, mismatched and weak rounds", () => {
+    const four = assess(rounds([72, 76, 80, 84]));
+    assert.ok(four.reasons.includes("cohorts_were_selected"));
+    const sameDay = assess(
+      rounds([72, 80, 92], (r, i) => {
+        if (i === 2) r.cohort = { ...r.cohort, frozenAt: "2026-02-20T00:00:00.000Z" };
+      }),
+    );
+    assert.ok(sameDay.reasons.includes("cohorts_not_successive"));
+    const swapped = assess(
+      rounds([72, 80, 92], (r, i) => {
+        if (i === 1) r.run = { ...r.run, cohortDigest: sha256("other") };
+      }),
+    );
+    assert.ok(swapped.reasons.includes("run_is_for_another_cohort"));
+    const weak = assess(rounds([60, 72, 84]));
+    assert.equal(weak.disposition, "not_met");
+    assert.ok(weak.reasons.includes("round_below_level"));
+  });
+
+  it("sees correctness fall while accepted results rise", () => {
+    const report = assess(
+      rounds([72, 80, 92], ({ run }, i) => {
+        run.oracleCorrect = 100 - i;
+      }),
+    );
+    assert.ok(report.reasons.includes("correctness_regressed"));
+    assert.equal(report.disposition, "failed");
+  });
+
   it("needs rollback to have been exercised", () => {
     const report = assess(
       rounds([72, 80, 92], (r, i) => {
@@ -459,6 +504,11 @@ describe("harness", () => {
     const second = await runCohort({ ...base, directory: dir, execute });
     assert.equal(calls, 99);
     assert.deepEqual(second, first);
+    const [a, b] = [join(dir, "4.result.json"), join(dir, "5.result.json")];
+    const [savedA, savedB] = [readFileSync(a), readFileSync(b)];
+    writeFileSync(a, savedB);
+    await assert.rejects(runCohort({ ...base, directory: dir, execute }), /another run/);
+    writeFileSync(a, savedA);
     const changed = { id: "candidate-1", configDigest: sha256("other") };
     await assert.rejects(
       runCohort({ ...base, candidate: changed, directory: dir, execute }),

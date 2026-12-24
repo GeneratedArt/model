@@ -75,13 +75,17 @@ export const TaskSetKind = documentKind<TaskSet>("artist-tools-tasks/v1", taskSe
   unique(value.tasks, (t) => t.answerCommitment, "/tasks");
 });
 
-export function loadTasks(): TaskSet {
-  const path = new URL("../tasks/tasks.v1.json", import.meta.url);
-  const set = TaskSetKind.parse(JSON.parse(readFileSync(path, "utf8")));
+export function parseTasks(value: unknown): TaskSet {
+  const set = TaskSetKind.parse(value);
   if (set.preregistrationDigest !== preregistrationDigest) {
     throw new Error("the study plan changed after the tasks were frozen");
   }
   return set;
+}
+
+export function loadTasks(): TaskSet {
+  const path = new URL("../tasks/tasks.v1.json", import.meta.url);
+  return parseTasks(JSON.parse(readFileSync(path, "utf8")));
 }
 
 export const answer = obj({

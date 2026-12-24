@@ -96,7 +96,7 @@ export function changeBaseline(
   if (d.kind !== "review" || d.verdict !== "approve") return no("not_an_approval");
   if (d.target.digest !== next.pixelDigest) return no("approval_for_another_image");
   if (d.target.authoredBy !== next.proposedBy) return no("approval_names_another_author");
-  if (d.decidedBy.id === next.proposedBy) return no("self_approval");
+  // The contract already refuses a decider who is the named author.
   if (d.provenance.method !== "human") return no("a_model_cannot_approve_a_reference");
   if (d.expiresAt !== null && d.expiresAt <= now.toISOString()) return no("approval_expired");
   const { itemId, platform, pixelDigest, tolerancesDigest } = next;

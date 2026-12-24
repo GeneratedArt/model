@@ -16,10 +16,12 @@ import {
   KINDS,
   loadTasks,
   outcome,
+  parseTasks,
   participantView,
   renderTrusted,
   type Row,
   type Submission,
+  TaskSetKind,
   type Task,
 } from "../src/index.ts";
 
@@ -77,6 +79,12 @@ describe("task set", () => {
       assert.equal(frames?.length, t.framesMs.length, t.id);
       assert.equal(t.language === "text", t.framesMs.length === 0, t.id);
     }
+  });
+  it("refuses a set frozen under another study plan", () => {
+    const { digest, ...draft } = loadTasks();
+    const other = TaskSetKind.seal({ ...draft, preregistrationDigest: sha256("other plan") });
+    assert.notEqual(other.digest, digest);
+    assert.throws(() => parseTasks(other), /plan changed/);
   });
   it("gives each arm only its own material, and no hint", () => {
     const [t] = tasks;
@@ -193,6 +201,17 @@ describe("acceptance", () => {
     const { grade: good } = row();
     assert.equal(outcome(row({ grade: { ...good, unsupported: 1 } })), "rejected");
     assert.equal(outcome(row({ grade: { ...good, protectedChanged: [3] } })), "rejected");
+    for (const [fix, expected] of [
+      ["differs", "rejected"],
+      ["missing", "rejected"],
+      ["not_rendered", "pending"],
+      ["needs_people", "accepted"],
+    ] as const) {
+      assert.equal(outcome(row({ grade: { ...good, fix } })), expected, fix);
+    }
+    assert.equal(outcome(row({ grade: { ...good, verdictCorrect: false } })), "rejected");
+    assert.equal(outcome(row({ grade: { ...good, status: "timeout" } })), "rejected");
+    assert.equal(outcome(row({ grade: { ...good, status: "not_run" } })), "pending");
     assert.equal(outcome(row({ activeMs: 900_001 })), "rejected");
     assert.equal(outcome(row({ activeMs: null })), "pending");
   });
@@ -301,6 +320,8 @@ describe("external concepts", () => {
     assert.equal(state(decide({ decidedBy: verifier })).reason, "not_approved_by_owner");
     const other = { digest: sha256("other"), authoredBy: "writer-1" };
     assert.equal(state(decide({ target: other })).reason, "decision_is_for_another_proposal");
+    const hidden = { digest: proposal.digest, authoredBy: "owner-1" };
+    assert.equal(conceptState("curation", hidden, decide(), now).reason, "self_approval");
     assert.equal(state(decide({ expiresAt: null })).reason, "no_current_end_date");
   });
 });

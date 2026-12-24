@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { deflateSync } from "node:zlib";
+import { crc32, deflateSync } from "node:zlib";
 import { type RecordOf, sealRecord, sha256 } from "@generatedart/contracts";
 import {
   alarms,
@@ -42,7 +42,87 @@ const defect = (name: string) => {
 };
 const isCode = (code: string) => (e: unknown) => e instanceof PngError && e.code === code;
 
+/** Written apart from the encoder under test. Applies one row filter to raw samples. */
+function rawPng(
+  type: number,
+  [width, height]: [number, number],
+  bpp: number,
+  samples: number[],
+  filter: number,
+  extra: [string, number[]][] = [],
+): Buffer {
+  const chunk = (name: string, body: Buffer) => {
+    const typed = Buffer.concat([Buffer.from(name), body]);
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    size.writeUInt32BE(body.length);
+    sum.writeUInt32BE(crc32(typed));
+    return Buffer.concat([size, typed, sum]);
+  };
+  const stride = width * bpp;
+  const at = (y: number, x: number) => (y < 0 || x < 0 ? 0 : (samples[y * stride + x] ?? 0));
+  const rows: number[] = [];
+  for (let y = 0; y < height; y++) {
+    rows.push(filter);
+    for (let x = 0; x < stride; x++) {
+      const [a, b, c] = [at(y, x - bpp), at(y - 1, x), at(y - 1, x - bpp)];
+      const nearest = [a, b, c].reduce((best, v) =>
+        Math.abs(a + b - c - v) < Math.abs(a + b - c - best) ? v : best,
+      );
+      const guess = [0, a, b, Math.floor((a + b) / 2), nearest][filter] ?? 0;
+      rows.push((at(y, x) - guess + 256) % 256);
+    }
+  }
+  const header = Buffer.from([0, 0, 0, width, 0, 0, 0, height, 8, type, 0, 0, 0]);
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    ...extra.map(([name, body]) => chunk(name, Buffer.from(body))),
+    chunk("IDAT", deflateSync(Buffer.from(rows))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 describe("decoding", () => {
+  it("undoes every row filter", () => {
+    const samples = Array.from({ length: 7 * 5 * 4 }, (_, i) => (i * i * 31 + i * 7) % 256);
+    for (const filter of [0, 1, 2, 3, 4]) {
+      const { data } = decodePng(rawPng(6, [7, 5], 4, samples, filter));
+      assert.deepEqual([...data], samples, `filter ${filter}`);
+    }
+    assert.throws(() => decodePng(rawPng(6, [7, 5], 4, samples, 5)), isCode("damaged"));
+  });
+
+  it("reads grey, colour, palette and their transparency", () => {
+    const read = (...args: Parameters<typeof rawPng>) => [...decodePng(rawPng(...args)).data];
+    const two: [number, number] = [2, 1];
+    assert.deepEqual(read(0, two, 1, [9, 200], 0), [9, 9, 9, 255, 200, 200, 200, 255]);
+    assert.deepEqual(read(0, two, 1, [9, 200], 0, [["tRNS", [0, 9]]])[3], 0);
+    assert.deepEqual(read(4, two, 2, [9, 50, 200, 60], 0), [9, 9, 9, 50, 200, 200, 200, 60]);
+    const rgb = [1, 2, 3, 1, 2, 4];
+    assert.deepEqual(read(2, two, 3, rgb, 0, [["tRNS", [0, 1, 0, 2, 0, 3]]]), [
+      ...[1, 2, 3, 0],
+      ...[1, 2, 4, 255],
+    ]);
+    const palette: [string, number[]][] = [
+      ["PLTE", [10, 20, 30, 40, 50, 60]],
+      ["tRNS", [77]],
+    ];
+    assert.deepEqual(read(3, two, 1, [1, 0], 0, palette), [40, 50, 60, 255, 10, 20, 30, 77]);
+    assert.throws(() => read(3, two, 1, [2, 0], 0, palette), isCode("damaged"));
+    assert.throws(() => read(3, two, 1, [0, 0], 0), isCode("damaged"));
+  });
+
+  it("refuses oversized images and unknown critical chunks before reading pixels", () => {
+    const huge = rawPng(6, [1, 1], 4, [0, 0, 0, 0], 0);
+    huge.writeUInt32BE(100_000, 16);
+    huge.writeUInt32BE(100_000, 20);
+    huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29);
+    assert.throws(() => decodePng(huge), isCode("too_large"));
+    const chunks: [string, Uint8Array][] = [["ABCD", new Uint8Array()]];
+    assert.throws(() => decode(image, { chunks }), isCode("unsupported"));
+    assert.doesNotThrow(() => decode(image, { chunks: [["abCd", new Uint8Array()]] }));
+  });
+
   it("round-trips pixels", () => {
     assert.deepEqual(reference.data, image.data);
     assert.equal(reference.profile, "untagged");
@@ -152,6 +232,21 @@ describe("defects", () => {
     assert.equal(defect("lost-alpha").pixels?.status, "fail");
   });
 
+  it("measures the worst colour as well as the 95th percentile", () => {
+    const paint = (n: number, by: number) => {
+      const data = Uint8Array.from(image.data);
+      for (let i = 0; i < n; i++) data[i * 4] = (data[i * 4] ?? 0) + by;
+      return compareImages(reference, decode({ ...image, data }), SAME_PLATFORM);
+    };
+    const few = paint(4, 60);
+    assert.equal(few.pixels?.status, "pass");
+    assert.equal(few.color.p95, 0);
+    assert.equal(few.color.status, "fail");
+    const tenth = paint(1639, 2);
+    assert.ok(tenth.color.p95 !== null && tenth.color.p95 > 0);
+    assert.ok(tenth.color.max !== null && tenth.color.p95 <= tenth.color.max);
+  });
+
   it("does not resize to compare", () => {
     const result = compareImages(reference, decode(syntheticImage(3, 64, 64)), SAME_PLATFORM);
     assert.equal(result.geometry.status, "fail");
@@ -253,6 +348,7 @@ describe("human judgement", () => {
     const veto = assess(review("a"), review("b"), review("c", { capacity: "artist", veto: true }));
     assert.equal(veto.status, "vetoed");
     assert.equal(veto.reviews.length, 3);
+    assert.equal(assess(review("a"), review("b", { veto: true })).status, "disagreed");
     assert.equal(assess(review("a", { minutes: null }), review("b")).minutes, null);
     assert.throws(() => assess(review("a"), review("a")));
   });
@@ -341,6 +437,10 @@ describe("baselines", () => {
       [
         decide({ target: { digest: sha256("other"), authoredBy: "writer-1" } }),
         "approval_for_another_image",
+      ],
+      [
+        decide({ target: { digest: reference.pixelDigest, authoredBy: "writer-2" } }),
+        "approval_names_another_author",
       ],
       [decide({ expiresAt: "2026-01-02T00:00:00.000Z" }), "approval_expired"],
     ] as [Decision | null, string][]) {
