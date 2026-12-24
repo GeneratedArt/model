@@ -34,7 +34,12 @@ export const S3_OPERATIONS: readonly ManifestEntry[] = [
       required: ["prefix"],
       properties: { prefix: text },
     },
-    paging: { parameter: "continuation-token", sizeParameter: "max-keys", nextAt: null },
+    paging: {
+      parameter: "continuation-token",
+      sizeParameter: "max-keys",
+      minPageSize: 1,
+      nextAt: null,
+    },
     ...rest,
   },
   {
