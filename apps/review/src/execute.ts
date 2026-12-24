@@ -9,10 +9,13 @@ export interface TestOutcome {
 }
 
 export interface RunResult {
-  status: "completed" | "timeout" | "no_tests" | "blocked";
+  /** `incomplete`: some listed files never reported an end, so the other results prove little. */
+  status: "completed" | "timeout" | "no_tests" | "blocked" | "incomplete";
   exitCode: number | null;
   tests: TestOutcome[];
   coverage: { file: string; covered: number[]; uncovered: number[] }[];
+  /** Test files that ran to their end, as `parseReport` found them. */
+  files?: string[];
 }
 
 export interface RunSpec {
@@ -49,7 +52,7 @@ interface Line {
   uncovered: number[];
 }
 
-export function parseReport(text: string): Pick<RunResult, "tests" | "coverage"> {
+export function parseReport(text: string): Pick<RunResult, "tests" | "coverage" | "files"> {
   const lines = text
     .split("\n")
     .filter(Boolean)
@@ -61,7 +64,23 @@ export function parseReport(text: string): Pick<RunResult, "tests" | "coverage">
     coverage: lines
       .filter((l) => l.kind === "coverage")
       .map(({ file, covered, uncovered }) => ({ file, covered, uncovered })),
+    files: lines.filter((l) => l.kind === "file").map((l) => l.file),
   };
+}
+
+/**
+ * Downgrades a run that did not cover every listed file. `node --test` silently drops a file that
+ * is absent, lies under a top-level `node_modules` or has a name that reads as a pattern. When the code under
+ * test kills it, it ends with code 1 and no failure.
+ */
+export function requireComplete(spec: RunSpec, result: RunResult): RunResult {
+  if (result.status !== "completed") return result;
+  const ended = new Set(result.files);
+  const failed = result.tests.some((t) => t.outcome === "fail");
+  const consistent = result.exitCode === (failed ? 1 : 0);
+  return consistent && spec.files.every((f) => ended.has(f))
+    ? result
+    : { ...result, status: "incomplete" };
 }
 
 /**

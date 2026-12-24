@@ -12,7 +12,13 @@ import {
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Executor, localExecutor, type RunResult, type RunSpec } from "../src/index.ts";
+import {
+  type Executor,
+  localExecutor,
+  requireComplete,
+  type RunResult,
+  type RunSpec,
+} from "../src/index.ts";
 import {
   FIXTURE,
   gate,
@@ -37,19 +43,23 @@ import { DefaultSerializer } from "node:v8";
 const file = process.argv.find((a) => a.endsWith(".test.mjs"));
 if (file !== undefined) {
   const names = [...readFileSync(file, "utf8").matchAll(/^test\\("([^"]+)"/gm)].map((m) => m[1]);
+  const send = (type, data) => {
+    const s = new DefaultSerializer();
+    s.writeHeader();
+    s.writeRawBytes(Buffer.alloc(4));
+    s.writeHeader();
+    s.writeValue({ type, data });
+    const frame = s.releaseBuffer();
+    frame.writeUInt32BE(frame.length - 6, 2);
+    writeSync(1, frame);
+  };
   names.forEach((name, i) => {
     const at = { name, nesting: 0, testNumber: i + 1, line: 1, column: 1, file };
-    for (const type of ["test:start", "test:pass"]) {
-      const s = new DefaultSerializer();
-      s.writeHeader();
-      s.writeRawBytes(Buffer.alloc(4));
-      s.writeHeader();
-      s.writeValue({ type, data: { ...at, details: { duration_ms: 1 } } });
-      const frame = s.releaseBuffer();
-      frame.writeUInt32BE(frame.length - 6, 2);
-      writeSync(1, frame);
-    }
+    for (const type of ["test:start", "test:pass"]) send(type, { ...at, details: { duration_ms: 1 } });
   });
+  const n = names.length;
+  const counts = { tests: n, failed: 0, passed: n, cancelled: 0, skipped: 0, todo: 0, topLevel: n, suites: 0 };
+  send("test:summary", { success: true, counts, duration_ms: 1, file });
   process.exit(0);
 }
 // Math.floor(value * length)
@@ -185,6 +195,70 @@ describe("results that say too little", { concurrency: 3 }, () => {
     assert.deepEqual(v.packet.suite.newlySkipped, [
       "test/palette.test.mjs: the first position is reachable",
     ]);
+  });
+
+  it("notices a listed test file that never ran", async () => {
+    const patch = patchWith((dir) => {
+      const failing = 'import { test } from "node:test";\ntest("broken", () => { throw 1; });\n';
+      writeFileSync(join(dir, "test/[new].test.mjs"), failing);
+    });
+    const v = await verify(patch);
+    assert.equal(outcome(v, "suite"), "incomplete");
+    assert.deepEqual(v.packet.suite.head?.failed, []);
+    assert.equal(outcome(v, "oracle"), "pass");
+    assert.equal(v.receipt.outcome, "incomplete");
+    assert.equal(gate(v, [], { currentPatch: patch }).disposition, "blocked");
+  });
+
+  it("calls a run complete only when every file ended and the exit code agrees", async () => {
+    const directory = join(scratch, "files");
+    mkdirSync(directory);
+    const test = 'import { test } from "node:test";\n';
+    const files = {
+      "good.test.mjs": `${test}test("x", () => {});`,
+      "bad.test.mjs": `${test}test("x", () => { throw 1; });`,
+      "[a].test.mjs": `${test}test("x", () => { throw 1; });`,
+      "empty.test.mjs": "",
+      "syntax.test.mjs": "syntax error(",
+      "shared.mjs": `${test}export const run = () => test("shared", () => {});`,
+      "uses.test.mjs": 'import { run } from "./shared.mjs";\nrun();',
+      "kills.test.mjs": `${test}test("x", async () => {
+        process.kill(process.ppid, "SIGTERM");
+        await new Promise((r) => setTimeout(r, 5000));
+      });`,
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text);
+    const run = async (...names: string[]) => {
+      const spec = {
+        directory,
+        files: names,
+        subject: directory,
+        coverage: false,
+        timeoutMs: 20_000,
+      };
+      return requireComplete(spec, await localExecutor.run(spec)).status;
+    };
+    for (const name of ["bad", "empty", "syntax", "uses"]) {
+      assert.equal(await run("good.test.mjs", `${name}.test.mjs`), "completed", name);
+    }
+    for (const name of ["[a]", "absent"]) {
+      assert.equal(await run("good.test.mjs", `${name}.test.mjs`), "incomplete", name);
+    }
+    // The other file may or may not have reported before the runner was killed.
+    assert.match(await run("good.test.mjs", "kills.test.mjs"), /^(?:incomplete|no_tests)$/);
+  });
+
+  it("does not trust an executor that leaves out which files ended, or a wrong exit code", async () => {
+    for (const change of [
+      ({ status, exitCode, tests, coverage }: RunResult) => ({ status, exitCode, tests, coverage }),
+      (r: RunResult) => ({ ...r, exitCode: 1 }),
+      (r: RunResult) => ({ ...r, exitCode: null }),
+    ]) {
+      const v = await verify(GOOD_PATCH, { executor: altered(change) });
+      assert.equal(outcome(v, "oracle"), "incomplete");
+      assert.equal(outcome(v, "suite"), "incomplete");
+      assert.notEqual(v.receipt.outcome, "pass");
+    }
   });
 
   it("ends the children that a test leaves behind", async () => {

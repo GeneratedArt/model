@@ -1,6 +1,6 @@
 import { relative } from "node:path";
 
-/** Loaded by `node --test`. Writes one JSON line per finished test, and one for coverage. */
+/** Loaded by `node --test`. Writes one JSON line per finished test and test file, and for coverage. */
 interface Event {
   type: string;
   data: {
@@ -24,8 +24,12 @@ export default async function* reporter(source: AsyncIterable<Event>): AsyncGene
     if (type === "test:start") {
       stack.length = nesting;
       stack[nesting] = name;
+    } else if (type === "test:summary" && data.file !== undefined) {
+      yield `${JSON.stringify({ kind: "file", file: relative(cwd, data.file) })}\n`;
     } else if (type === "test:pass" || type === "test:fail") {
       const file = data.file === undefined ? "" : relative(cwd, data.file);
+      // A file without tests, or one that crashed, is reported as a test named after itself.
+      if (nesting === 0 && name === file) yield `${JSON.stringify({ kind: "file", file })}\n`;
       const path = [...stack.slice(0, nesting), name].join(" > ");
       const outcome =
         data.skip !== undefined && data.skip !== false

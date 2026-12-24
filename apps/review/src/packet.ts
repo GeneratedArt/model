@@ -49,7 +49,7 @@ export const oracleSpec = obj({
 
 const finding = obj({ rule: code, path, line: nullable(int(1)) });
 const run = obj({
-  status: oneOf("completed", "timeout", "no_tests", "blocked"),
+  status: oneOf("completed", "timeout", "no_tests", "blocked", "incomplete"),
   exitCode: nullable(int(-1000, 1000)),
   passed: count,
   failed: list(testId),

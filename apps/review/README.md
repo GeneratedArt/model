@@ -34,7 +34,7 @@ The oracle is separate. Its tests open the patched code with `openSubject` from 
 | `suite-sensitivity`     | Advisory. The project's suite notices the seeded defects too                                    |
 | `security-scan`         | Advisory. A pattern scan that points a reviewer at risky lines. It is **not** a security review |
 
-A check that did not run is `missing`, `timeout` or `blocked`, and never a pass.
+A check that did not run is `missing`, `timeout`, `blocked` or `incomplete`, and never a pass. A run is `incomplete` when a listed test file never reported its end, or when the exit code and the results disagree. Node drops some files without a word, for example one whose name reads as a pattern.
 
 ## Handoff
 

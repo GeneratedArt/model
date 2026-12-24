@@ -9,7 +9,13 @@ import {
   structuredDigest,
   type Subject,
 } from "@generatedart/contracts";
-import { type Executor, localExecutor, type RunResult } from "./execute.ts";
+import {
+  type Executor,
+  localExecutor,
+  requireComplete,
+  type RunResult,
+  type RunSpec,
+} from "./execute.ts";
 import { inspectTests, scanSecurity } from "./inspect.ts";
 import {
   oracleSpec,
@@ -87,15 +93,13 @@ const summarize = (r: RunResult): RunSummary => ({
 const green = (r: RunResult) =>
   r.status === "completed" && r.exitCode === 0 && r.tests.every((t) => t.outcome !== "fail");
 const outcomeOf = (r: RunResult, ok: boolean): CheckOutcome =>
-  r.status === "timeout"
-    ? "timeout"
-    : r.status === "blocked"
-      ? "blocked"
-      : r.status === "no_tests"
-        ? "missing"
-        : ok
-          ? "pass"
-          : "fail";
+  r.status === "timeout" || r.status === "blocked" || r.status === "incomplete"
+    ? r.status
+    : r.status === "no_tests"
+      ? "missing"
+      : ok
+        ? "pass"
+        : "fail";
 
 /**
  * Runs every check itself and records what happened. Nothing the writer reports is read, but the
@@ -118,6 +122,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
     if (executor.run === localExecutor.run && executor.isolation !== "none") {
       throw new ContractError("semantic_violation", "the local executor is not isolated");
     }
+    const run = async (spec: RunSpec) => requireComplete(spec, await executor.run(spec));
     const timeoutMs = input.timeoutMs ?? 60_000;
     const baseTree = trees.treeOf(input.subject.revision);
     const headTree = trees.apply(baseTree, input.patch);
@@ -201,7 +206,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       const baseDir = trees.extract(baseTree);
       const headDir = trees.extract(head);
       const suite = (directory: string, coverage = false) =>
-        executor.run({
+        run({
           directory,
           files: listFiles(directory).filter((f) => isTest(f) && TEST_FILE.test(f)),
           subject: directory,
@@ -213,7 +218,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         for (const file of KIT) {
           cpSync(new URL(`oracle-kit/${file}`, import.meta.url), join(directory, file));
         }
-        return executor.run({
+        return run({
           directory,
           files: listFiles(directory).filter((f) => TEST_FILE.test(f)),
           subject: subjectDirectory,
