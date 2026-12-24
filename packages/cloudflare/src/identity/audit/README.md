@@ -17,7 +17,7 @@ A receipt has only codes, aliases, digests, numbers and times. No field takes te
 1. `intent` is stored before anything is sent. If that fails, nothing is sent. A target has at most one open change.
 2. The broker signs one request for one intent, and the signature gets a link in the chain.
 3. `result` settles it, unless its status is `unknown` or `partial`. It must come from the same principal and request. A result that sent nothing cannot settle a change that was signed before, and nothing is `ok` that was never signed.
-4. `reconciliation` says what a reading of the provider showed. It names the approval and is about the open change of its target, or else about the last step that was signed. While an unsigned intent for the target is open, `ok` is refused, and any other result settles that intent first. It settles what stayed open, and it may confirm or correct an answer. `unknown` or `partial` opens the change again.
+4. `reconciliation` says what a reading of the provider showed. It names the approval and is about the open change of its target, or else about the last step that was signed. While an unsigned intent for the target is open, `ok` is refused, and any other result settles that intent first. If the change and the reading both say which state they started from, the two must agree. It settles what stayed open, and it may confirm or correct an answer. `unknown` or `partial` opens the change again.
 
 Only a step that ended as `ok` counts as done. A step that failed after it was signed needs a new approval.
 
@@ -36,7 +36,10 @@ Each project has its own chain, and each link covers the one before. `verify` fi
 ## Limits
 
 - **Whoever can call `append` is believed.** That is the transport and the planner, inside the host's process. A false report can mislead a person, or let the plan go on after a step that failed. A reading is taken from any principal, because a change may outlive the grant of the one who made it. It cannot get a second signature for a step.
-
 - Nothing deletes receipts by age. How long to keep them is a decision for the owner, and `withdraw` works on one receipt.
 - Cloudflare's own audit log is not read.
 - Export is `page`. There is no file export.
+
+## An intent that was never signed
+
+A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. The way out is a `reconciliation` with `failed` for that approval, operation and target. No code sends it by itself: a person has to look first.

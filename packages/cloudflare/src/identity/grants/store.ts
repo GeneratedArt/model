@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { openPrivateDatabase } from "@generatedart/evidence-store";
 
 /** Goes up with every change to the tables. A file of another format is refused as a whole. */
-const FORMAT = 2;
+const FORMAT = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS manifests (
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS changes (
   id TEXT PRIMARY KEY REFERENCES events(id), project TEXT NOT NULL, requestId TEXT NOT NULL,
   principalId TEXT NOT NULL, approvalRef TEXT NOT NULL, operationId TEXT NOT NULL, target TEXT NOT NULL,
-  signedAt TEXT, outcome TEXT
+  beforeDigest TEXT, signedAt TEXT, outcome TEXT
 ) STRICT;
 -- While nobody knows how a change ended, nothing else may be started on the same target.
 CREATE UNIQUE INDEX IF NOT EXISTS open_change ON changes (project, target) WHERE outcome IS NULL;

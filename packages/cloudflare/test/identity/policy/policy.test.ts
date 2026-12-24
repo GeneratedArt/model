@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { sha256 } from "@generatedart/contracts";
 import type {
+  ActivityEvent,
   ApprovalUse,
   Context,
   MutationCall,
@@ -323,6 +324,39 @@ describe("a change without a known result", () => {
         const context = world.context({ requestId: "request-4" });
         assert.equal((await world.run(context, withApproval(world))).sent, true);
       }
+    }
+  });
+
+  it("takes no late reading of another step on the same target", async () => {
+    const [start, middle, end] = ["1", "2", "3"].map((c) => `sha256:${c.repeat(64)}` as const);
+    for (const status of ["ok", "failed"] as const) {
+      const world = await ready();
+      const { log } = world.identity;
+      const next = { ...configure, body: '{"mode":"slow"}' };
+      const use = world.approve([configure, next, next]);
+      const add = (wish: Wish, over: Partial<ActivityEvent>, requestId = "request-1") =>
+        log.append(world.event(world.context({ requestId }), { ...wish, use }, over));
+      const intent = { kind: "intent", status: "pending", finishedAt: null } as const;
+      const read = (beforeDigest: ActivityEvent["beforeDigest"]) => {
+        const errorCode = status === "ok" ? null : "conflict";
+        return add(next, { kind: "reconciliation", status, errorCode, beforeDigest });
+      };
+      const first = await add(configure, { ...intent, beforeDigest: start ?? null });
+      assert.ok(log.sign(first.eventId));
+      await add(configure, { beforeDigest: start ?? null });
+      const second = await add(next, { ...intent, beforeDigest: middle ?? null }, "request-2");
+      assert.ok(log.sign(second.eventId));
+      await assert.rejects(read(start ?? null), /no change fits/);
+      assert.deepEqual([log.done(use.approvalRef), log.open("alpha").length], [1, 1]);
+      await read(middle ?? null);
+      assert.deepEqual(
+        [log.done(use.approvalRef), log.open("alpha")],
+        [status === "ok" ? 2 : 1, []],
+      );
+      // Also once it is settled. A reading that does not say where it began is taken.
+      await assert.rejects(read(end ?? null), /no change fits/);
+      await read(null);
+      assert.deepEqual(log.verify("alpha").problems, []);
     }
   });
 
