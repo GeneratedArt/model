@@ -90,8 +90,10 @@ function judge(
       if (before === null || (empty && after === null && !lost)) continue;
     }
     const item = { field, baseline: before, current: after };
-    if (lost || (before === null) !== (after === null)) open.push(item);
-    else if (canonicalize(before) !== canonicalize(after)) differ.push(item);
+    // What was read and differs is different, even where some of it is hidden.
+    const known = before !== null && after !== null;
+    if (known && canonicalize(before) !== canonicalize(after)) differ.push(item);
+    else if (lost || (before === null) !== (after === null)) open.push(item);
   }
   if (differ.length > 0) return ["mismatch", null, differ];
   return open.length > 0 ? ["unknown", "not_compared", open] : ["match", null, []];

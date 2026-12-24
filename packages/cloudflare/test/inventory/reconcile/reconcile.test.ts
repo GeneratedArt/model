@@ -87,7 +87,7 @@ describe("intended and observed", () => {
       ["release_unknown"],
     );
     const queue = await ask(w, w.tools.getResourceDetails, { resourceAlias: "pin-jobs" });
-    assert.equal(queue.data?.nodes[0]?.attributes["consumers"], 0);
+    assert.deepEqual(queue.data?.nodes[0]?.attributes["consumers"], []);
     assert.equal(queue.data.nodes[1]?.origin, "source");
   });
 
@@ -581,6 +581,204 @@ describe("snapshots", () => {
       found?.fields.filter((f) => f.field === "consumers"),
       [{ field: "consumers", baseline: null, current: null }],
     );
+  });
+
+  /** Reads the world twice, compares, and returns what it says about one subject. */
+  const twice = async (w: World, subject: string, before: () => void, after: () => void) => {
+    before();
+    const first = await w.inventory.refresh(w.host, context());
+    after();
+    w.host.clock.advance(1000);
+    const o = await compare(await refreshed(w), first);
+    const found = o.data?.differences.find((d) => d.subject === subject);
+    const fields = found?.fields.map((f) => f.field) ?? [];
+    return found === undefined ? "match" : `${found.verdict} ${fields.join()}`.trim();
+  };
+
+  it("sees a change in everything that an adapter reports", async () => {
+    const queue = "main/queue/render-jobs";
+    const other = (change: object) => ({ ...consumer, ...change });
+    const pull = (max_retries: number) => ({ type: "http_pull", settings: { max_retries } });
+    const queues: [string, object[], object[], string][] = [
+      [
+        "a dead letter queue",
+        [other({ dead_letter_queue: "" })],
+        [other({})],
+        "mismatch consumers",
+      ],
+      [
+        "one that is not granted",
+        [other({ dead_letter_queue: "" })],
+        [other({ dead_letter_queue: "not-ours" })],
+        "mismatch consumers",
+      ],
+      ["a pull consumer", [pull(3)], [pull(9)], "mismatch consumers"],
+      [
+        "strangers",
+        [other({ script_name: "someone-elses-1" })],
+        [other({ script_name: "someone-elses-2" })],
+        "unknown consumers",
+      ],
+      ["order alone", [other({}), pull(3)], [pull(3), other({})], "unknown consumers"],
+    ];
+    for (const [about, before, after, expected] of queues) {
+      const w = world();
+      const got = await twice(
+        w,
+        queue,
+        () => setQueue(w.host, 0, before),
+        () => setQueue(w.host, 0, after),
+      );
+      assert.equal(got, expected, about);
+    }
+    const w = world();
+    const set = (extra: object[]) => {
+      const bindings = [...(settings["demo-api"]?.bindings ?? []), ...extra];
+      setSettings(w.host, "demo-api", { bindings });
+    };
+    const events = { type: "analytics_engine", name: "EVENTS" };
+    const got = await twice(
+      w,
+      "main/worker/api",
+      () => set([]),
+      () => set([events]),
+    );
+    assert.equal(got, "mismatch otherBindings");
+    const stranger = (script: string) =>
+      setQueue(w.host, 1, [], [{ type: "worker", script: `someone-elses-${script}` }]);
+    assert.equal(
+      await twice(
+        w,
+        "main/queue/render-dlq",
+        () => stranger("a"),
+        () => stranger("b"),
+      ),
+      "unknown producers",
+    );
+  });
+
+  it("sees that a custom domain was turned off", async () => {
+    const w = world();
+    const set = (enabled: boolean) => {
+      const domain = { hostname: "api.example.test", service: "demo-api", zone_id: ZONE, enabled };
+      w.host.client.answers.set(`${A}/workers/domains`, single([domain]));
+    };
+    await twice(
+      w,
+      "",
+      () => set(true),
+      () => set(false),
+    );
+    const first = await w.inventory.refresh(w.host, context());
+    set(true);
+    const o = await compare(await refreshed(w), first);
+    const [found, ...more] = o.data?.differences.filter((d) => d.verdict === "mismatch") ?? [];
+    assert.equal(more.length, 0);
+    assert.deepEqual(found?.fields, [{ field: "enabled", baseline: false, current: true }]);
+  });
+
+  it("sees a changed Access policy, and says that it cannot see for whom", async () => {
+    const app = row("access_app", "admin", "33333333-aaaa-4aaa-8aaa-000000000003");
+    const start = () => {
+      const w = world(source(), [...baseRows(), app]);
+      w.host.client.answers.set(`${A}/access/apps`, single([{ id: app.id, type: "self_hosted" }]));
+      return w;
+    };
+    const set = (w: World, decision: string, include: object, more: Page[] = []) => {
+      const policy = { decision, include: [include] };
+      const path = `${A}/access/apps/${app.id}/policies`;
+      w.host.client.answers.set(path, [...single([policy]), ...more]);
+    };
+    const mail = (name: string) => ({ email: { email: `${name}@example.test` } });
+    const subject = "main/access_app/admin";
+    const w = start();
+    assert.equal(
+      await twice(
+        w,
+        subject,
+        () => set(w, "allow", mail("a")),
+        () => set(w, "bypass", { everyone: {} }),
+      ),
+      "mismatch policies",
+    );
+    assert.equal(
+      await twice(
+        w,
+        subject,
+        () => set(w, "allow", mail("a")),
+        () => set(w, "allow", mail("b")),
+      ),
+      "unknown conditions",
+    );
+    const cut: Page[] = [{ error: "forbidden" }];
+    const partial = await twice(
+      w,
+      subject,
+      () => set(w, "allow", mail("a"), cut),
+      () => set(w, "allow", mail("a"), cut),
+    );
+    assert.equal(partial, "unknown inspect_access_policies,conditions");
+  });
+
+  it("does not take a record for equal when nothing says when it changed", async () => {
+    const id = "44444444aaaa4aaa8aaa000000000004";
+    const record = row("dns_record", "www", id, { scope: "site-zone" });
+    const w = world(source(), [...baseRows(), record]);
+    const set = (content: string, modified_on?: string) => () => {
+      const item = { id, name: "www.example.test", type: "A", content, modified_on };
+      w.host.client.answers.set(`/zones/${ZONE}/dns_records`, single([item]));
+    };
+    const subject = "site-zone/dns_record/www";
+    const [then, now] = ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"];
+    const ask = (...[a, b]: (() => void)[]) => twice(w, subject, a ?? set(""), b ?? set(""));
+    assert.equal(await ask(set("192.0.2.1"), set("192.0.2.2")), "unknown content");
+    assert.equal(await ask(set("192.0.2.1", then), set("192.0.2.2", now)), "mismatch modifiedAt");
+    assert.equal(await ask(set("192.0.2.1", then), set("192.0.2.1", then)), "match");
+  });
+
+  it("asks for the settings that a queue always has", async () => {
+    const w = world();
+    const id = QUEUES[1] ?? "";
+    const bare = () =>
+      w.host.client.answers.set(`${A}/queues/${id}`, single({ queue_id: id, producers: [] }));
+    const got = await twice(w, "main/queue/render-dlq", bare, bare);
+    assert.equal(got, "unknown deliveryPaused,retentionSeconds");
+  });
+
+  it("does not take part of the senders for all of them", async () => {
+    const w = world();
+    const id = QUEUES[1] ?? "";
+    setQueue(w.host, 1, []);
+    const [page] = single({
+      ...{ queue_id: id, producers: [{ type: "worker", script: "demo-api" }] },
+      ...{ producers_total_count: 5, consumers_total_count: 0 },
+      settings: { delivery_paused: false, message_retention_period: 60 },
+    });
+    assert.ok(page !== undefined);
+    const some = () => w.host.client.answers.set(`${A}/queues/${id}`, [page]);
+    assert.equal(await twice(w, "main/queue/render-dlq", some, some), "unknown producers");
+  });
+
+  it("does not take a Gateway rule with conditions for equal", async () => {
+    const id = "55555555-aaaa-4aaa-8aaa-000000000005";
+    const w = world(source(), [...baseRows(), row("gateway_rule", "block", id)]);
+    const set = (traffic: string) => () => {
+      const item = { id, action: "block", enabled: true, traffic };
+      w.host.client.answers.set(`${A}/gateway/rules`, single([item]));
+    };
+    const subject = "main/gateway_rule/block";
+    assert.equal(await twice(w, subject, set("a"), set("b")), "unknown conditions");
+    assert.equal(await twice(w, subject, set(""), set("")), "match");
+  });
+
+  it("takes a variable named unknown for a name", async () => {
+    const w = world();
+    const set = () => {
+      const variable = { type: "plain_text", name: "unknown", text: "x" };
+      const bindings = [...(settings["demo-api"]?.bindings ?? []), variable];
+      setSettings(w.host, "demo-api", { bindings });
+    };
+    assert.equal(await twice(w, "main/worker/api", set, set), "match");
   });
 
   it("says that the repository was not read whole", async () => {
