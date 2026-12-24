@@ -256,6 +256,18 @@ describe("scope", () => {
     assert.deepEqual(scope(violation).domains, []);
   });
 
+  it("is not touched by a synthetic failure", () => {
+    const rehearsal = inputFor(
+      syntheticCohort("L3", undefined, "s"),
+      100,
+      (d) => {
+        d.violations = ["security_violation"];
+      },
+      [cohort],
+    );
+    assert.equal(scope(approved.recordRun(rehearsal, context, day(5))).level, "L3");
+  });
+
   it("falls when any evidence under it is revoked", () => {
     const { run, entry } = runAt(approved, 0);
     for (const target of [

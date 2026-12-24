@@ -186,7 +186,10 @@ export class Ledger {
       else if (approval.expiresAt <= now.toISOString()) reason = "approval_expired";
       else {
         // `failed` ranks below `invalid`, so look at the facts and not the disposition.
-        const since = runs.filter((r) => r.entry.sequence > found.entry.sequence);
+        // Synthetic runs exercise the ledger and say nothing about the specialist.
+        const since = runs.filter(
+          (r) => r.entry.sequence > found.entry.sequence && r.run.evidenceClass === "observed",
+        );
         if (
           since.some((r) => r.run.violations.length > 0 || r.run.criticalRegressions.length > 0)
         ) {
