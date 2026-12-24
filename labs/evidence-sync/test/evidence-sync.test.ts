@@ -359,6 +359,18 @@ describe("a writer with other records", () => {
     );
   });
 
+  it("activates a claim only on a review or an admission", () => {
+    const kinds = ["review", "admission", "policy", "promotion"] as const;
+    const approving = kinds.filter((kind) => {
+      const one = claim("kind");
+      return active([origin, one, decide(one, "approve", { kind })]).includes("clm_kind");
+    });
+    assert.deepEqual(approving, ["review", "admission"]);
+    const one = claim("kind");
+    const later = { kind: "policy", createdAt: "2026-05-01T00:00:00.000Z" } as const;
+    assert.deepEqual(active([origin, one, decide(one), decide(one, "reject", later)]), []);
+  });
+
   it("cannot drop or reorder records even if it trusts the last checkpoint", () => {
     const full = [...records, revocation];
     const old = claim("two", { statement: "Old." });

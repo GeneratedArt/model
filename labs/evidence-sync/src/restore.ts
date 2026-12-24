@@ -138,7 +138,8 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
 /**
  * Current claims that are approved, unexpired and not revoked at one instant, and whose
  * sources are present and unchanged. A revoked digest stays revoked, so the order in which
- * decisions are restored does not matter. Principals are compared by name, not authenticated.
+ * decisions are restored does not matter. Only a review or an admission approves, while any
+ * kind of decision can reject. Principals are compared by name, not authenticated.
  */
 export function activeClaims(records: readonly EvidenceRecord[], now: string): Claim[] {
   const current = new Map<string, EvidenceRecord>();
@@ -150,7 +151,11 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
     const { digest } = record.target;
     const key = `${record.project}/${digest}`;
     if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(digest);
-    if (record.verdict === "approve" && record.createdAt > now) continue;
+    if (record.verdict === "approve") {
+      // Promoting a patch or opening a gate is no judgement of a claim.
+      if (record.kind !== "review" && record.kind !== "admission") continue;
+      if (record.createdAt > now) continue;
+    }
     const before = verdicts.get(key);
     const wins =
       before === undefined ||
