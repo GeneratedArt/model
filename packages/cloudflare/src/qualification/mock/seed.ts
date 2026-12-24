@@ -131,8 +131,13 @@ export const CREDENTIALS: readonly Credential[] = [
   credential("alpha-read", "alpha", ["alpha-main"], READ_ALL, { generation: 2 }),
   credential("alpha-user", "alpha", ["alpha-main"], READ_ALL, { kind: "user" }),
   credential("alpha-dev", "alpha", ["alpha-main"], DEVELOP),
-  // Can change zone settings as well, which development credentials cannot.
-  credential("alpha-owner", "alpha", ["alpha-main"], [...DEVELOP, "zone_settings:write"]),
+  // Can change what protects a zone as well, which development credentials cannot.
+  credential(
+    "alpha-owner",
+    "alpha",
+    ["alpha-main"],
+    [...DEVELOP, ...["access:write", "api_shield:write", "waf:write", "zone_settings:write"]],
+  ),
   credential("alpha-narrow", "alpha", [], ["workers_scripts:read"]),
   credential("alpha-expired", "alpha", ["alpha-main"], READ_ALL, { status: "expired" }),
   credential("alpha-disabled", "alpha", ["alpha-main"], READ_ALL, { status: "disabled" }),

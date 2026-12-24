@@ -67,6 +67,10 @@
       "risk": "READ",
       "sdkPaging": null
     },
+    "GET /accounts/{}/builds/builds/{}": {
+      "risk": "READ",
+      "sdkPaging": null
+    },
     "GET /accounts/{}/builds/builds/{}/logs": {
       "risk": "READ",
       "sdkPaging": null
@@ -251,6 +255,10 @@
       "risk": "READ",
       "sdkPaging": "page"
     },
+    "GET /zones/{}/healthchecks/{}": {
+      "risk": "READ",
+      "sdkPaging": "none"
+    },
     "GET /zones/{}/rulesets": {
       "risk": "READ",
       "sdkPaging": "none"
@@ -286,6 +294,10 @@
     "PATCH /zones/{}/settings/{}": {
       "risk": "HIGH",
       "sdkPaging": "none"
+    },
+    "POST /accounts/{}/billable/usage": {
+      "risk": "READ",
+      "sdkPaging": null
     },
     "POST /accounts/{}/d1/database": {
       "risk": "DEV_WRITE",
@@ -328,6 +340,10 @@
       "sdkPaging": "none"
     },
     "POST /zones/{}/dns_records": {
+      "risk": "HIGH",
+      "sdkPaging": "none"
+    },
+    "POST /zones/{}/rulesets/{}/rules": {
       "risk": "HIGH",
       "sdkPaging": "none"
     },

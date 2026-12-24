@@ -139,6 +139,38 @@ const security: readonly Route[] = [
       });
     },
   ),
+  write(
+    "rulesets.zone.rules.create",
+    "POST",
+    `${Z}/rulesets/{ruleset}/rules`,
+    "waf:write",
+    {
+      ...{ expression: string, action: string, "description?": string },
+      ...{ "enabled?": boolean, "ref?": string, "action_parameters?": object, "position?": object },
+    },
+    (call) => {
+      const zone = call.zone?.id ?? "";
+      const id = param(call, "ruleset");
+      const old = latest(call, "ruleset", zone, id);
+      if (old === undefined) throw new ApiError(404, ...GONE);
+      const rules = Array.isArray(old["rules"]) ? old["rules"] : [];
+      const { position, ...rule } = call.body;
+      // The mock does not know where a rule would go, so it does not pretend to.
+      if (position !== undefined) throw new ApiError(400, 990_603, "No position in this mock.");
+      const taken = rules.some((one) => isObject(one) && one["ref"] === rule["ref"]);
+      if (rule["ref"] !== undefined && taken)
+        throw new ApiError(400, 990_604, "The rule reference is in use.");
+      return change(() => {
+        const version = String(Number(old["version"]) + 1);
+        const made = call.newId("hex");
+        const added = { enabled: true, ref: made, ...rule, id: made, version: "1" };
+        const next = { ...old, version, last_updated: instant(call), rules: [...rules, added] };
+        call.store.put(at(call, "ruleset", zone, id), next);
+        // The provider answers with the whole ruleset, not with the rule alone.
+        return next;
+      });
+    },
+  ),
   read(
     "rulesets.account.list",
     `${A}/rulesets`,
@@ -181,6 +213,9 @@ const security: readonly Route[] = [
     "health_checks:read",
     (call) => items(call, "health_check"),
     pages(25, 1000, null, 5),
+  ),
+  read("health_checks.get", `${Z}/healthchecks/{check}`, "health_checks:read", (call) =>
+    one(call, "health_check", "check"),
   ),
   read("tokens.permission_groups.list", `${A}/tokens/permission_groups`, "api_tokens:read", (c) =>
     items(c, "permission_group"),
@@ -315,6 +350,13 @@ const compute: readonly Route[] = [
     },
     pages(20, 200),
   ),
+  read("workers.builds.get", `${A}/builds/builds/{build}`, "builds:read", (call) => {
+    const build = need(call, "item", "worker_build", param(call, "build"), ...GONE).document;
+    const from = build["build_trigger_metadata"];
+    // One build shows more than the list: text that anybody with a commit can write.
+    const commit = { ...(isObject(from) ? from : {}), commit_message: HOSTILE_TEXT };
+    return value({ ...build, build_trigger_metadata: commit });
+  }),
   read(
     "workers.builds.logs.list",
     `${A}/builds/builds/{build}/logs`,
@@ -378,7 +420,47 @@ const compute: readonly Route[] = [
     (call) => items(call, "subscription"),
     pages(20, 50),
   ),
+  {
+    // Only the filter is in the body, so this POST changes nothing.
+    ...read("billing.usage.query", `${A}/billable/usage`, "billing:read", usage),
+    method: "POST",
+    body: {
+      "Metric?": (json) => json === "usage" || json === "cost",
+      ...{ "Granularity?": string, "TimePeriod?": object, "GroupBy?": array, "FilterBy?": object },
+    },
+  },
 ];
+
+const DAY = 86_400_000;
+/** One record for each day and metric. A price is there only if somebody asked for the cost. */
+function usage(call: Call) {
+  const period = call.body["TimePeriod"];
+  const time = (name: string) =>
+    Date.parse((isObject(period) ? text(period, name) : null) ?? "") || null;
+  const [from, to] = [time("From"), time("To")];
+  if (period !== undefined && (from === null || to === null || from > to))
+    throw new ApiError(400, 990_605, "The period is not valid.");
+  if (from !== null && to !== null && to - from > 31 * DAY)
+    throw new ApiError(400, 990_606, "The period is longer than 31 days.");
+  const start = from ?? Date.parse("2026-01-01T00:00:00.000Z");
+  const days = Math.max(1, Math.ceil(((to ?? start + DAY) - start) / DAY));
+  const metrics = [
+    { id: "workers_requests", unit: "requests", quantity: 120_000, cost: 0.03 },
+    // Usage inside the free allowance costs nothing and is still listed.
+    { id: "r2_storage", unit: "GB-month", quantity: 4, cost: 0 },
+  ];
+  const isCost = call.body["Metric"] === "cost";
+  const records = Array.from({ length: days }, (_, day) =>
+    metrics.map(({ id, unit, quantity, cost }) => ({
+      ...{ ChargeCategory: "Usage", ChargeFrequency: "Usage-Based", ChargeDescription: id },
+      ChargePeriodStart: new Date(start + day * DAY).toISOString(),
+      ChargePeriodEnd: new Date(start + (day + 1) * DAY).toISOString(),
+      ...{ ConsumedQuantity: quantity, ConsumedUnit: unit, x_BillableMetricId: id },
+      ...(isCost ? { BilledCost: cost, BillingCurrency: "USD" } : {}),
+    })),
+  );
+  return value(records.flat());
+}
 
 /** One SELECT over the schema table. Anything else would be raw SQL, which is never allowed. */
 function isSchemaQuery(sql: string): boolean {
