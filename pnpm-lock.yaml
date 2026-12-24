@@ -42,6 +42,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  bench/contracts:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   bench/inference:
     dependencies:
       '@generatedart/contracts':
@@ -109,6 +115,12 @@ importers:
         version: link:../contracts
 
   packages/ingest-drive:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/ipfs-provenance:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
