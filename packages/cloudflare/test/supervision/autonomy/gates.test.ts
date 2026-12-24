@@ -73,6 +73,9 @@ test("what was not measured is unknown, whatever the card says about it", () => 
   });
   const some = card(phase, (d) => Object.assign(metricsOf(d)[1]!, { numerator: 0, missing: 1 }));
   assert.deepEqual(evaluateGate(phase, some, facts).reasons, ["incomplete_false_positives"]);
+  // The missing case could still decide it.
+  const close = card(phase, (d) => Object.assign(metricsOf(d)[0]!, { numerator: 94, missing: 1 }));
+  assert.equal(evaluateGate(phase, close, facts).state, "unknown");
   const claimed = card(phase, (d) =>
     Object.assign(metricsOf(d)[0]!, { numerator: 10, threshold: 0.1, met: true }),
   );

@@ -256,6 +256,66 @@ test("an emergency stop does not wait, holds without a log and cannot be undone 
   assert.ok(restart);
 });
 
+test("a stop wins at every moment in between", async () => {
+  const make = async (moment: "approvalOf" | "allows" | "append") => {
+    const clock = new VirtualClock();
+    const world = new SyntheticWorld(clock);
+    const ports = world.ports();
+    const hook = { on: false };
+    const halt =
+      <A extends unknown[], R>(run: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        const answer = await run(...args);
+        if (hook.on) {
+          hook.on = false;
+          void controller.stop(observer);
+        }
+        return answer;
+      };
+    const controller: ShadowController = new ShadowController(
+      {
+        ...ports,
+        ...(moment === "append" ? { log: { append: halt(ports.log.append) } } : {}),
+        ...(moment === "allows" ? { allows: halt(ports.allows) } : {}),
+        ...(moment === "approvalOf" ? { approvalOf: halt(ports.approvalOf) } : {}),
+      },
+      syntheticAllowlist(),
+    );
+    const restore = () => controller.restore(owner, controller.status(owner).stopRef ?? "");
+    return { controller, world, hook, restore };
+  };
+  const start = await make("approvalOf");
+  start.hook.on = true;
+  await assert.rejects(start.restore(), refusal("conflict", /again/));
+  assert.equal(start.controller.status(owner).stopped, "emergency");
+
+  const look = await make("allows");
+  await look.restore();
+  look.hook.on = true;
+  assert.deepEqual((await look.controller.look()).proposals, []);
+  assert.ok(!look.world.events.some((e) => e.happened.kind === "proposed"));
+
+  const act = await make("append");
+  await act.restore();
+  const [proposal] = (await act.controller.look()).proposals;
+  act.hook.on = true;
+  assert.equal(await act.controller.rehearse(proposal!.id), "emergency");
+  assert.deepEqual([act.world.ran.length, act.world.leases.size], [0, 0]);
+  assert.deepEqual(act.controller.status(owner).uncertain, []);
+});
+
+test("it does not start after a change of policy, nor look with an expired rule", async () => {
+  const { controller, world, restart } = await start();
+  await controller.stop(observer);
+  world.revisions = { ...world.revisions, policyDigest: sha256("new") };
+  await assert.rejects(restart(), refusal("conflict", /changed/));
+  const expiresAt = "2026-01-01T00:01:00.000Z";
+  const list = syntheticAllowlist([syntheticRule({ expiresAt })]);
+  const short = await start((w) => (w.value = 1), list);
+  short.clock.advance(MINUTE);
+  assert.equal((await short.controller.look()).stopped, "stale_approval");
+});
+
 test("a stop during a look throws its proposals away", async () => {
   const { controller, world } = await start();
   const fine = world.ports().signals;

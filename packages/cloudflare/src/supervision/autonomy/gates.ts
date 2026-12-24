@@ -197,7 +197,7 @@ export function evaluateGate(
     }
     const { numerator, denominator, missing } = metric;
     if (denominator < need.cases) failed.push(`too_few_cases_${need.id}`);
-    // A missing result counts against the metric, so a good rest cannot hide it.
+    // Only failed if the missing results could not change that. Otherwise it is unknown below.
     else if (need.least !== undefined && numerator + missing < need.least * denominator)
       failed.push(`below_${need.id}`);
     else if (need.most !== undefined && numerator > need.most * denominator)
