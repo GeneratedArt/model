@@ -8,18 +8,20 @@ node packages/cloudflare/test/supervision/workflow/measure.ts
 
 ## The way of an incident
 
-| Step                       | Role     | Then                     | Refused if                                                                                                                       |
-| -------------------------- | -------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `open`                     | observer | `open`                   | the environment is not development or preview, or a receipt has expired                                                          |
-| `diagnose`                 | observer | `diagnosed`              | there are fewer than two hypotheses, or one cites evidence the incident lacks. With no leading one, a person decides             |
-| `plan`                     | planner  | `planned`                | a step is about another resource or has no way back, or the repository is not open. `website` and `platform` never are           |
-| `takeBranch`               | executor | `branch_ready`           | somebody else holds one of the files                                                                                             |
-| `submit`                   | executor | `in_review`              | the patch touches a file that the plan does not name                                                                             |
-| `review`                   | reviewer | `reviewed`               | the reviewer had a part in the change, a check did not pass, or the branch has moved. After a rejection the patch can be changed |
-| Approval, outside the flow | person   |                          | the approval gate decides. It is bound to the digest from `approvalFor`, used once and has an end                                |
-| `execute`                  | executor | `executing`, then an end | the approval, the receipts or the branch are no longer good, or the executor is not simulated                                    |
+| Step                       | Role     | Then                     | Refused if                                                                                                                                                                          |
+| -------------------------- | -------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`                     | observer | `open`                   | the environment is not development or preview, or a receipt has expired                                                                                                             |
+| `diagnose`                 | observer | `diagnosed`              | there are fewer than two hypotheses, or one cites evidence the incident lacks. With no leading one, a person decides                                                                |
+| `plan`                     | planner  | `planned`                | a step is about another resource, has no way back, is not in the manifest or is riskier there than the plan says, or the repository is not open. `website` and `platform` never are |
+| `takeBranch`               | executor | `branch_ready`           | somebody else holds one of the files                                                                                                                                                |
+| `submit`                   | executor | `in_review`              | the patch touches a file that the plan does not name                                                                                                                                |
+| `review`                   | reviewer | `reviewed`               | the reviewer had a part in the change, a check did not pass, or the branch has moved. After a rejection the patch can be changed                                                    |
+| Approval, outside the flow | person   |                          | the approval gate decides. It is bound to the digest from `approvalFor`, used once and has an end                                                                                   |
+| `execute`                  | executor | `executing`, then an end | the approval, the receipts or the branch are no longer good, or the executor is not simulated                                                                                       |
 
-A principal has one role. Whoever shaped a change cannot review it, also after a change of role. A new plan drops the patch and the review of the old one.
+A principal has one role. Whoever shaped a change cannot review it, also after a change of role. A new plan drops the patch and the review of the old one, and a new diagnosis also drops the plan.
+
+Another sighting brings its receipts along. They replace the ones that have expired. If a receipt behind the leading hypothesis is gone, the incident has to be diagnosed again before it can go on.
 
 The ends are `resolved`, `recovered` and `needs_person`. A failed step or check runs the recovery, last step first. The reason with `needs_person` says why:
 
@@ -43,7 +45,9 @@ A repository change is a third thing. `orchestratorBranches` takes the lease of 
 
 Each step is an event in a hash chain, stored before it counts. If it cannot be stored, the step does not happen. `new Workflow(ports, events)` rebuilds the state and refuses a log with a gap, an edit or another project. The end of the log can be cut off without notice, so the store has to prevent that.
 
-After a crash, `settle` reads what the started steps did and runs none again. An approval stays used. The log holds the hypotheses and plans as written, so it is private.
+After a crash, `settle` reads what the started steps did and runs none again. An approval stays used. If all steps took effect and the check fails, `settle` runs the recovery. The approval is asked for again before every step, on the way back too, and `stop` works during both.
+
+Every event, view and draft says that it is synthetic. The log holds the hypotheses and plans as written, so it is private.
 
 ## For agents
 

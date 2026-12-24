@@ -79,6 +79,9 @@ export interface Review {
   readonly checks: readonly Check[];
 }
 
+/** Receipts that one incident can hold. */
+export const MAX_EVIDENCE = 50;
+
 const name = { type: "string", maxLength: 60, pattern: "^[a-z][a-z0-9_.-]{0,59}$" };
 const step = object({ operationId: name, target: RESOURCE_REF_SCHEMA });
 const filled = (items: object, minItems: number, maxItems: number) => ({
@@ -92,7 +95,7 @@ export const checkIncident = compileSchema<IncidentInput>(
     kind: name,
     severity: oneOf("low", "medium", "high", "critical"),
     resource: RESOURCE_REF_SCHEMA,
-    evidence: filled(object({ digest, observedAt: instant, expiresAt: instant }), 1, 50),
+    evidence: filled(object({ digest, observedAt: instant, expiresAt: instant }), 1, MAX_EVIDENCE),
     existingIssue: orNull({ ...count, minimum: 1 }),
   }),
 );

@@ -2,7 +2,6 @@ import type { Sha256 } from "@generatedart/contracts";
 import {
   type ApprovalBinding,
   type ApprovalGate,
-  type ApprovalUse,
   type Clock,
   ConnectorError,
   type Context,
@@ -11,6 +10,8 @@ import {
   parseResourceRef,
   refKey,
   requireContext,
+  type Risk,
+  RISKS,
 } from "../../core/contracts/index.ts";
 import { draftDigestOf, draftIssue, type IssueDraft } from "./draft.ts";
 import {
@@ -31,7 +32,9 @@ import {
   checkPlan,
   checkReview,
   type Diagnosis,
+  type Evidence,
   type IncidentInput,
+  MAX_EVIDENCE,
   type Patch,
   planDigestOf,
   type PlanInput,
@@ -107,6 +110,8 @@ export interface WorkflowPorts {
   readonly executor: SimulatedExecutor;
   /** Null, the usual case, means that drafts stay drafts. */
   readonly issues: IssuePort | null;
+  /** The risk of an operation in the manifest. Null if it is not there or not on. */
+  readonly riskOf: (operationId: string) => Risk | null;
   readonly policyRevision: () => string;
   readonly grantRevision: () => string;
 }
@@ -116,7 +121,7 @@ export type State =
 
 interface Item {
   readonly id: string;
-  readonly incident: IncidentInput;
+  incident: IncidentInput;
   readonly follows: string | null;
   state: State;
   reason: string | null;
@@ -135,25 +140,37 @@ interface Item {
   changeDigest: Sha256 | null;
   reviewedBy: string | null;
   attemptRef: string | null;
+  approval: { readonly approvalRef: string; readonly expiresAt: string } | null;
   /** Steps that were started, with their results. */
   readonly ran: { part: "steps" | "recovery"; index: number; result: StepResult | null }[];
 }
 
-export type ItemView = Readonly<
-  Pick<
-    Item,
-    | "id"
-    | "state"
-    | "reason"
-    | "sightings"
-    | "existingIssue"
-    | "follows"
-    | "planDigest"
-    | "changeDigest"
-    | "attemptRef"
-  >
->;
+export type ItemView = Readonly<{
+  /** The only executor is a simulated one, so no state here says anything about a provider. */
+  evidenceClass: "synthetic";
+}> &
+  Readonly<
+    Pick<
+      Item,
+      | "id"
+      | "state"
+      | "reason"
+      | "sightings"
+      | "existingIssue"
+      | "follows"
+      | "planDigest"
+      | "changeDigest"
+      | "attemptRef"
+    >
+  >;
 
+const BEFORE_EXECUTION: readonly State[] = [
+  "diagnosed",
+  "planned",
+  "branch_ready",
+  "in_review",
+  "reviewed",
+];
 const ENDED: readonly State[] = ["resolved", "recovered", "needs_person"];
 const refuse = (code: ErrorCode, reason: string) => new ConnectorError(code, reason);
 const short = (digest: Sha256) => digest.slice(7, 31);
@@ -200,8 +217,11 @@ export class Workflow {
       const same = [...this.#items.values()].filter((i) => i.incident.fingerprint === fingerprint);
       const running = same.find(({ state }) => !ENDED.includes(state));
       if (running) {
+        if (refKey(running.incident.resource) !== refKey(resource))
+          throw refuse("conflict", "the same fingerprint is about another resource");
         const { existingIssue } = incident;
-        return this.#record(context, running.id, { kind: "seen_again", existingIssue });
+        const evidence = this.#join(running.incident.evidence, incident.evidence);
+        return this.#record(context, running.id, { kind: "seen_again", existingIssue, evidence });
       }
       const before = same.at(-1);
       const kept = { ...incident, existingIssue: before?.existingIssue ?? incident.existingIssue };
@@ -212,9 +232,10 @@ export class Workflow {
     });
   }
 
+  /** Stores a diagnosis. A new one, for example after new evidence, drops the plan and the rest. */
   diagnose(context: Context, id: string, input: Diagnosis): Promise<ItemView> {
     return this.#one(async () => {
-      const item = this.#at(id, "open");
+      const item = this.#at(id, "open", ...BEFORE_EXECUTION);
       await this.#may(context, "incident.diagnose", id);
       const diagnosis = checkDiagnosis(input);
       this.#fresh(item.incident.evidence);
@@ -235,10 +256,10 @@ export class Workflow {
   /** Stores a plan. A new one replaces an earlier one, and its patch and review with it. */
   plan(context: Context, id: string, input: PlanInput): Promise<ItemView> {
     return this.#one(async () => {
-      const item = this.#at(id, "diagnosed", "planned", "branch_ready", "in_review", "reviewed");
+      const item = this.#at(id, ...BEFORE_EXECUTION);
       await this.#may(context, "plan.write", id);
       const plan = checkPlan(input);
-      this.#fresh(item.incident.evidence);
+      this.#current(item);
       const repository = plan.repository.toLowerCase();
       if (READ_ONLY.includes(repository) || !this.#ports.repositories.has(plan.repository))
         throw refuse("policy_denied", "the repository is not open to changes");
@@ -252,6 +273,13 @@ export class Workflow {
         // A plan stays with the resource that has the trouble. Anything else is a new incident.
         if (refKey(target) !== allowed)
           throw refuse("policy_denied", "a step is about another resource");
+      }
+      // The planner may call a change riskier than the manifest does, and never less risky.
+      for (const { operationId } of [...plan.steps, ...plan.recovery]) {
+        const risk = this.#ports.riskOf(operationId);
+        if (risk === null) throw refuse("operation_disabled", "a step is not in the manifest");
+        if (RISKS.indexOf(risk) > RISKS.indexOf(plan.risk))
+          throw refuse("policy_denied", "the plan understates its risk");
       }
       const planDigest = planDigestOf(id, item.incident.resource.environment, plan);
       return this.#record(context, id, { kind: "planned", plan, planDigest });
@@ -327,7 +355,7 @@ export class Workflow {
         throw refuse("plan_mismatch", "the review is about another change");
       if (review.verdict === "approve") {
         await this.#unchanged(context, item);
-        this.#fresh(item.incident.evidence);
+        this.#current(item);
         const status = new Map(review.checks.map((c) => [c.name, c.status]));
         const required = item.plan?.requiredChecks ?? [];
         // A check that was skipped, is unknown or is not listed has not passed.
@@ -366,7 +394,7 @@ export class Workflow {
         throw refuse("operation_disabled", "only a simulated executor is allowed");
       if (context.principalId === item.reviewedBy)
         throw refuse("policy_denied", "a reviewer cannot carry the change out");
-      this.#fresh(item.incident.evidence);
+      this.#current(item);
       await this.#unchanged(context, item);
       const binding = this.#binding(item, approval.expiresAt);
       const { approvalRef } = approval;
@@ -381,7 +409,9 @@ export class Workflow {
       const attemptRef = `att_${short(binding.planDigest)}`;
       this.#stops.set(id, stop);
       try {
-        await this.#record(context, id, { kind: "execution_started", attemptRef, approvalRef });
+        const { expiresAt } = approval;
+        const started = { attemptRef, approvalRef, expiresAt };
+        await this.#record(context, id, { kind: "execution_started", ...started });
       } catch (error) {
         this.#stops.delete(id);
         throw error;
@@ -391,9 +421,7 @@ export class Workflow {
       return item;
     });
     try {
-      const { approvalRef, expiresAt } = approval;
-      const use = { approvalRef, binding: this.#binding(item, expiresAt) };
-      return await this.#carryOut(context, item, use, stop.signal);
+      return await this.#carryOut(context, item, stop.signal);
     } finally {
       this.#stops.delete(id);
       signal?.removeEventListener("abort", cancel);
@@ -410,24 +438,26 @@ export class Workflow {
 
   /**
    * After a restart in the middle of a simulation. Reads what each started step did and never
-   * runs one again. Unless all of them took effect, a person has to go on.
+   * runs one again. Unless all of them took effect, a person has to go on. If the check after
+   * them fails, the recovery runs, as long as nobody stops it and the approval still holds.
    */
   async settle(context: Context, id: string): Promise<ItemView> {
+    const stop = new AbortController();
     const item = await this.#one(async () => {
       const found = this.#at(id, "executing");
       await this.#may(context, "change.execute", id);
       if (this.#stops.has(id)) throw refuse("conflict", "the simulation is still running");
-      this.#stops.set(id, new AbortController());
+      this.#stops.set(id, stop);
       return found;
     });
     try {
-      return await this.#readBack(context, item);
+      return await this.#readBack(context, item, stop.signal);
     } finally {
       this.#stops.delete(id);
     }
   }
 
-  async #readBack(context: Context, item: Item): Promise<ItemView> {
+  async #readBack(context: Context, item: Item, signal: AbortSignal): Promise<ItemView> {
     const { id, plan, attemptRef, ran } = item;
     for (const { part, index, result: known } of [...ran]) {
       if (known === "done" || known === "failed") continue;
@@ -442,18 +472,28 @@ export class Workflow {
     );
     if (!complete || ran.some((r) => r.part === "recovery"))
       return this.#stopFor(context, id, "interrupted");
-    return this.#verify(context, item, "steps");
+    if (signal.aborted) return this.#stopFor(context, id, "stopped");
+    return this.#verify(context, item, "steps", signal);
   }
 
-  async #carryOut(context: Context, item: Item, use: ApprovalUse, signal: AbortSignal) {
+  /** Whether the approval that this run used is still in force. */
+  async #inForce(context: Context, item: Item): Promise<boolean> {
+    if (!item.approval) return false;
+    const { approvalRef, expiresAt } = item.approval;
+    const use = { approvalRef, binding: this.#binding(item, expiresAt) };
+    const still = await this.#ports.approvals.confirm(context, use).catch(() => null);
+    return (still?.allowed as unknown) === true;
+  }
+
+  async #carryOut(context: Context, item: Item, signal: AbortSignal) {
     const { id } = item;
     const steps = item.plan?.steps ?? [];
+    const stopped = () => signal.aborted;
     for (const [index, step] of steps.entries()) {
-      if (signal.aborted) return this.#stopFor(context, id, "stopped");
-      const still = await this.#ports.approvals.confirm(context, use).catch(() => null);
-      // Whoever withdrew the approval may not want the way back either, so nothing else runs.
-      if ((still?.allowed as unknown) !== true)
+      if (stopped()) return this.#stopFor(context, id, "stopped");
+      if (!(await this.#inForce(context, item)))
         return this.#stopFor(context, id, "approval_withdrawn");
+      if (stopped()) return this.#stopFor(context, id, "stopped");
       const result = await this.#step(context, item, "steps", index, step, signal);
       if (result === "unknown") return this.#stopFor(context, id, "step_result_unknown");
       if (result === "failed") return this.#recover(context, item, index - 1, signal);
@@ -487,10 +527,14 @@ export class Workflow {
 
   /** Undoes the steps up to `last`, the latest first. */
   async #recover(context: Context, item: Item, last: number, signal: AbortSignal) {
-    // A stop is a stop. Whether to go back is then for a person to say.
     const stopped = () => signal.aborted;
+    // A stop is a stop. Whether to go back is then for a person to say.
     if (stopped()) return this.#stopFor(context, item.id, "stopped");
     for (let index = last; index >= 0; index--) {
+      // Whoever withdrew the approval may not want the way back either, so nothing else runs.
+      if (!(await this.#inForce(context, item)))
+        return this.#stopFor(context, item.id, "approval_withdrawn");
+      if (stopped()) return this.#stopFor(context, item.id, "stopped");
       const step = item.plan?.recovery[index];
       if (!step) return this.#stopFor(context, item.id, "recovery_failed");
       const result = await this.#step(context, item, "recovery", index, step, signal);
@@ -504,7 +548,7 @@ export class Workflow {
     context: Context,
     item: Item,
     after: "steps" | "recovery",
-    signal = new AbortController().signal,
+    signal: AbortSignal,
   ): Promise<ItemView> {
     const { id, plan } = item;
     const names = plan?.postchecks ?? [];
@@ -577,6 +621,25 @@ export class Workflow {
     }
   }
 
+  /** The evidence is valid and still has what the diagnosis was built on. */
+  #current({ incident, diagnosis }: Item): void {
+    this.#fresh(incident.evidence);
+    const known = new Set(incident.evidence.map((e) => e.digest));
+    const leading = diagnosis?.hypotheses.find((h) => h.id === diagnosis.leading);
+    if (!leading?.supports.every((one) => known.has(one)))
+      throw refuse("stale_state", "the evidence behind the diagnosis is gone. Diagnose again");
+  }
+
+  /** What still holds of the old receipts, and the new ones. Of too many, the latest stay. */
+  #join(old: readonly Evidence[], added: readonly Evidence[]): Evidence[] {
+    const now = this.#ports.clock.now();
+    const all = new Map(old.filter((e) => now < Date.parse(e.expiresAt)).map((e) => [e.digest, e]));
+    for (const one of added) all.set(one.digest, one);
+    return [...all.values()]
+      .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))
+      .slice(0, MAX_EVIDENCE);
+  }
+
   #own(context: Context): void {
     requireContext(context);
     if (context.projectKey !== this.#ports.projectKey)
@@ -624,6 +687,7 @@ export class Workflow {
       principalId: context.principalId,
       happened,
       previous: this.#last,
+      evidenceClass: "synthetic",
     });
     try {
       await this.#ports.log.append(structuredClone(event));
@@ -643,7 +707,7 @@ export class Workflow {
         ...{ sightings: 1, existingIssue: h.incident.existingIssue, issueRequested: false },
         ...{ makers: new Set([principalId]), diagnosis: null, plan: null, planDigest: null },
         ...{ plannedBy: null, leaseRef: null, patch: null, changeDigest: null },
-        ...{ reviewedBy: null, attemptRef: null, ran: [] },
+        ...{ reviewedBy: null, attemptRef: null, approval: null, ran: [] },
       });
       return;
     }
@@ -651,6 +715,7 @@ export class Workflow {
     switch (h.kind) {
       case "seen_again":
         item.sightings += 1;
+        item.incident = { ...item.incident, evidence: h.evidence };
         item.existingIssue ??= h.existingIssue;
         break;
       case "issue_requested":
@@ -660,7 +725,10 @@ export class Workflow {
         item.existingIssue = h.issue;
         break;
       case "diagnosed":
-        Object.assign(item, { state: "diagnosed", diagnosis: h.diagnosis });
+        Object.assign(item, {
+          ...{ state: "diagnosed", diagnosis: h.diagnosis, plan: null, planDigest: null },
+          ...{ plannedBy: null, leaseRef: null, patch: null, changeDigest: null, reviewedBy: null },
+        });
         item.makers.add(principalId);
         break;
       case "planned":
@@ -684,7 +752,10 @@ export class Workflow {
         item.reviewedBy = principalId;
         break;
       case "execution_started":
-        Object.assign(item, { state: "executing", attemptRef: h.attemptRef });
+        Object.assign(item, {
+          ...{ state: "executing", attemptRef: h.attemptRef },
+          approval: { approvalRef: h.approvalRef, expiresAt: h.expiresAt },
+        });
         break;
       case "step_started":
         item.ran.push({ part: h.part, index: h.index, result: null });
@@ -706,7 +777,7 @@ export class Workflow {
     const { id, state, reason, sightings, existingIssue, follows } = item;
     const { planDigest, changeDigest, attemptRef } = item;
     return {
-      ...{ id, state, reason, sightings, existingIssue, follows },
+      ...{ evidenceClass: "synthetic", id, state, reason, sightings, existingIssue, follows },
       ...{ planDigest, changeDigest, attemptRef },
     };
   }
