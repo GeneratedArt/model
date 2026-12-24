@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  admit,
   DOCUMENTED_POLICY,
   type Evidence,
   EvidenceError,
@@ -269,6 +270,55 @@ test("a tag, release or publish out of order fails", () => {
   ]);
 });
 
+test("the last label and the last retrieval decide", () => {
+  const rejected = snapshot("x", LATE, {
+    kind: "application",
+    artist: "artist-a",
+    label: "rejected",
+  });
+  assert.deepEqual(problems([...complete, rejected]), [
+    "onboarding:missing:application_not_approved",
+  ]);
+  assert.deepEqual(problems([...complete, { ...rejected, at: at("00:30") }]), []);
+  const cid = find("release").bundleCid ?? "";
+  const attempt = (retrieval: "failed" | "acknowledged", time: string): Evidence =>
+    snapshot("y", time, { kind: "pin", cid, retrieval });
+  assert.deepEqual(problems([...complete, attempt("failed", LATE)]), [
+    "pin:failed:retrieval_failed",
+  ]);
+  assert.deepEqual(problems([...complete, attempt("failed", at("13:30"))]), []);
+  assert.deepEqual(problems([...complete, attempt("acknowledged", LATE)]), []);
+});
+
+test("nothing admitted is not called observed, and an outsider's approval counts for nobody", () => {
+  assert.equal(traceRelease(query, []).evidenceClass, "none");
+  const outsider = change("review", { reviewer: "passer-by" });
+  assert.equal(
+    traceRelease({ ...query, policy: IMPLEMENTED_POLICY }, outsider).steps.review.state,
+    "missing",
+  );
+});
+
+test("two channels sharing an ID and time give one answer in any order", () => {
+  const hook = (over: object): Evidence => ({
+    ...snapshot("s-06", at("06:00"), { ...find("check"), ...over }),
+    channel: "webhook",
+    signature: "valid",
+  });
+  const poll = snapshot("s-06", at("06:00"), { ...find("check"), name: "other" });
+  const set = [...complete, hook({ name: "extra" }), poll];
+  assert.equal(traceRelease(query, set).digest, traceRelease(query, set.toReversed()).digest);
+  const kinds = admit(query.repository, set)
+    .accepted.map((e) => e.channel)
+    .join();
+  assert.equal(
+    admit(query.repository, set.toReversed())
+      .accepted.map((e) => e.channel)
+      .join(),
+    kinds,
+  );
+});
+
 test("a review of another pull request does not count", () => {
   assert.deepEqual(problems(change("review", { number: 8 })), [
     "review:missing:approvals_insufficient",
@@ -366,6 +416,14 @@ test("release notes need a real bundle CID that metadata does not reuse", () => 
   assert.deepEqual(problems(change("release", { metadataCid: bundleCid })), [
     "release:failed:metadata_reuses_bundle",
   ]);
+  assert.ok(
+    problems(change("release", { metadataCid: "not-a-cid" }))[0]?.startsWith(
+      "release:failed:metadata_cid_invalid",
+    ),
+  );
+  const swapped = snapshot("m", at("13:30"), { ...find("release"), metadataCid: OTHER_CID });
+  assert.ok(problems([...complete, swapped])[0]?.startsWith("release:failed:metadata_cid_changed"));
+  assert.deepEqual(problems(change("release", { metadataCid: null })), []);
   const edited = snapshot("e", at("13:30"), { ...find("release"), bundleCid: OTHER_CID });
   assert.ok(problems([...complete, edited])[0]?.startsWith("release:failed:release_cid_changed"));
   assert.deepEqual(problems(change("publish", { bundleCid: OTHER_CID })), [

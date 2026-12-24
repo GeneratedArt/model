@@ -29,7 +29,10 @@ export function admit(
   const accepted: Evidence[] = [];
   const logical = new Set<string>();
   const ordered = [...byId.values()].sort(([a], [b]) =>
-    a && b ? compare(a.at, b.at) || compare(a.id, b.id) : 0,
+    // Two channels can use one ID, so the content breaks the last tie.
+    a && b
+      ? compare(a.at, b.at) || compare(a.id, b.id) || compare(canonicalize(a), canonicalize(b))
+      : 0,
   );
   for (const copies of ordered) {
     const [first] = copies;

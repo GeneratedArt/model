@@ -52,8 +52,8 @@ export interface ReleaseTrace {
   /** From the release notes. Null when absent or when the release step failed. */
   bundleCid: string | null;
   metadataCid: string | null;
-  /** `synthetic` when any admitted evidence is synthetic. */
-  evidenceClass: "observed" | "synthetic";
+  /** `synthetic` when any admitted evidence is, and `none` when nothing was admitted. */
+  evidenceClass: "observed" | "synthetic" | "none";
   policy: string;
   verdict: "verified" | "incomplete" | "blocked";
   steps: Record<StepName, Step>;
@@ -128,7 +128,9 @@ function latestAll<T extends { at: string }>(items: T[]): T[] {
 
 function onboarding(view: View, query: ReleaseQuery): Step {
   const seen = view.all("application", (a) => same(a.artist, query.artist));
-  return seen.some((s) => s.value.label === "approved")
+  // The last label decides, so an approval that was followed by any other label does not count.
+  const now = latestAll(seen);
+  return now.length > 0 && now.every((s) => s.value.label === "approved")
     ? step("satisfied", seen)
     : step("missing", seen, seen.length > 0 ? "application_not_approved" : "application_absent");
 }
@@ -323,7 +325,14 @@ function releaseStep(view: View, tag: string, { mergedAt }: Source): Step {
   const bundles = new Set(seen.flatMap((s) => s.value.bundleCid ?? []));
   if (bundles.size > 1) failed.push("release_cid_changed");
   if (mergedAt !== null && seen.some((s) => s.at < mergedAt)) failed.push("released_before_merge");
+  // Metadata may be published after the mint, so its absence is no fault. Changing it is.
+  if (new Set(seen.flatMap((s) => s.value.metadataCid ?? [])).size > 1) {
+    failed.push("metadata_cid_changed");
+  }
   for (const { value } of seen) {
+    if (value.metadataCid !== null && !validCid(value.metadataCid)) {
+      failed.push("metadata_cid_invalid");
+    }
     if (value.bundleCid === null) missing.push("bundle_cid_absent");
     else if (!validCid(value.bundleCid)) failed.push("bundle_cid_invalid");
     if (value.metadataCid !== null && value.metadataCid === value.bundleCid) {
@@ -348,10 +357,13 @@ function pin(view: View, tag: string): Step {
   const failed: string[] = [];
   const missing: string[] = [];
   for (const cid of cids) {
-    const own = new Set(seen.filter((s) => s.value.cid === cid).map((s) => s.value.retrieval));
-    if (own.has("verified")) continue;
-    if (own.has("failed")) failed.push("retrieval_failed");
-    else missing.push(own.size > 0 ? "only_acknowledged" : "pin_absent");
+    const own = seen.filter((s) => s.value.cid === cid);
+    // The last attempt decides. An acknowledgement is not an attempt.
+    const attempts = latestAll(own.filter((s) => s.value.retrieval !== "acknowledged"));
+    if (attempts.some((s) => s.value.retrieval === "failed")) failed.push("retrieval_failed");
+    else if (attempts.length === 0) {
+      missing.push(own.length > 0 ? "only_acknowledged" : "pin_absent");
+    }
   }
   return settle(seen, failed, missing);
 }
@@ -439,7 +451,9 @@ export function traceRelease(query: ReleaseQuery, evidence: readonly Evidence[])
     metadataCid: release?.metadataCid ?? null,
     evidenceClass: admission.accepted.some((e) => e.evidenceClass === "synthetic")
       ? "synthetic"
-      : "observed",
+      : admission.accepted.length > 0
+        ? "observed"
+        : "none",
     policy: query.policy.name,
     verdict: states.includes("failed")
       ? "blocked"

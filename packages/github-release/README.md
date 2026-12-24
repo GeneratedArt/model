@@ -14,7 +14,7 @@ Each step is `satisfied`, `failed` (evidence shows it is wrong) or `missing` (no
 
 ## Binding
 
-The tag's commit must be the merge commit of a pull request. The merge commit's tree must equal the tree of the reviewed head. Reviews and the `validate-bundle` run must be on that same head. The release's CIDs must be the ones retrieved and published.
+The tag's commit must be the merge commit of a pull request. The merge commit's tree must equal the tree of the reviewed head. Reviews and the `validate-bundle` run must be on that same head. The release's CIDs must be valid, unchanged, and the ones retrieved and published. A release without a metadata CID can still be verified, because metadata may follow the mint. `metadataCid` is then `null`.
 
 ## Order
 
@@ -24,7 +24,8 @@ The tag's commit must be the merge commit of a pull request. The merge commit's 
 - Code owners and protection need a reading from before the merge. A later reading alone is `missing`.
 - A tag or release dated before the merge fails, and so does a publish dated before its release.
 - An objection, a dismissal or a failed rerun still counts after the merge.
-- Trees and retrievals have no order, because a commit SHA or a CID fixes their content.
+- Trees have no order, because a commit SHA fixes its content. The last retrieval of a CID decides whether it is available.
+- The last label on the application decides.
 
 Every job of the `validate-bundle` workflow has to pass, and one of them has to be the validating job. Branch protection has to require that job by name.
 
