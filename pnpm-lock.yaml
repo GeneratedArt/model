@@ -62,6 +62,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@generatedart/gateway':
+        specifier: workspace:*
+        version: link:../../packages/gateway
+      '@generatedart/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
 
   bench/marketplace:
     dependencies:
@@ -104,6 +110,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../../packages/evidence-store
 
   packages/artwork-manifest:
     dependencies:
@@ -140,6 +149,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
 
   packages/github-release:
     dependencies:
@@ -173,6 +185,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
 
   packages/repo-graph:
     dependencies:
@@ -191,6 +206,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      '@generatedart/gateway':
+        specifier: workspace:*
+        version: link:../gateway
 
   research/inventory:
     dependencies:

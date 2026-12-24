@@ -40,6 +40,7 @@ export default tseslint.config(
         "error",
         { considerDefaultExhaustiveForUnions: true },
       ],
+      "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }],
       // Async interfaces are contracts. Fakes legitimately implement them without awaiting.
       "@typescript-eslint/require-await": "off",
     },
@@ -50,6 +51,8 @@ export default tseslint.config(
       // node:test returns promises the runner already tracks.
       "@typescript-eslint/no-floating-promises": "off",
       "@typescript-eslint/no-non-null-assertion": "off",
+      "@typescript-eslint/no-confusing-void-expression": "off",
+      "@typescript-eslint/unbound-method": "off",
     },
   },
 );
