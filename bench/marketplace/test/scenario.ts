@@ -200,6 +200,7 @@ export function complete(over: Partial<EditionEvidence> = {}): EditionEvidence {
       priceWei: contract.priceWei,
       royaltyBps: contract.royaltyBps,
       bundleCid: bundle.root,
+      rendererBase: RENDERER,
     },
     tokenId: "0",
     release: release(),

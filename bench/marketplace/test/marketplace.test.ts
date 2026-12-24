@@ -19,6 +19,7 @@ import {
   artifact,
   B,
   blockAt,
+  BUNDLE,
   chain,
   complete,
   contract,
@@ -269,8 +270,46 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract names another renderer",
     { contract: { ...contract, rendererBase: "https://other.example/" } },
+    "DMRP",
+    "contract_differs,metadata_not_on_contract",
+  ],
+  [
+    "contract without metadata, checked in the bundle",
+    {
+      contract: { ...contract, metadataCid: null },
+      artifact: { ...artifact(), subject: { ...artifact().subject, metadataCid: BUNDLE } },
+    },
     "Dmrp",
-    "metadata_not_on_contract",
+    "metadata_broken",
+  ],
+  [
+    "the same with an empty string",
+    {
+      contract: { ...contract, metadataCid: "" },
+      artifact: { ...artifact(), subject: { ...artifact().subject, metadataCid: BUNDLE } },
+    },
+    "Dmrp",
+    "metadata_broken",
+  ],
+  [
+    "contract read before the last indexed block",
+    { contract: { ...contract, blockHash: blockAt(chain, 104).hash } },
+    "DMrp",
+    "contract_stale",
+  ],
+  [
+    "artwork that the scan cannot read",
+    {
+      artifact: {
+        ...artifact(),
+        layout: {
+          status: "unknown",
+          findings: [{ code: "scan_incomplete", path: "art.js", cause: null }],
+        },
+      },
+    },
+    "DMRp",
+    "artwork_unread",
   ],
   [
     "contract not read",

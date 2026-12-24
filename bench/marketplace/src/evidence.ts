@@ -22,6 +22,7 @@ export interface ApprovedTerms {
   priceWei: string;
   royaltyBps: string;
   bundleCid: string;
+  rendererBase: string;
 }
 
 /** The project's public getters, read at one block. */
@@ -35,7 +36,7 @@ export interface ContractRead {
   priceWei: string;
   royaltyBps: string;
   bundleCid: string;
-  /** Null while the contract's field is empty. `tokenURI` then points into the bundle. */
+  /** Null or "" while the contract's field is empty. `tokenURI` then points into the bundle. */
   metadataCid: string | null;
   rendererBase: string;
 }

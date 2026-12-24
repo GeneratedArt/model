@@ -52,6 +52,14 @@ export const DIVERGENCES = {
     "The metadata was checked against a token hash that the ledger does not confirm.",
     "Resolve the token's hash from the ledger, then compare it with the artifact check.",
   ],
+  artwork_unread: [
+    "The artwork holds code or markup that the dependency scan cannot read, so a missing file may be hidden.",
+    "Load the artwork offline and check every request, or write the named file more simply.",
+  ],
+  contract_stale: [
+    "The contract was read before the last indexed block. Its price, metadata or renderer may differ now.",
+    "Read the contract's public fields again at the last indexed block.",
+  ],
   contract_absent: [
     "The project's contract has not been read.",
     "Read the contract's public fields at a known block.",

@@ -119,8 +119,12 @@ function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): voi
     const state = artifact.availability.status === "unknown" ? "missing" : "diverged";
     out.add(state, "artwork_unavailable", blocks, "artifact");
   }
-  if (artifact.layout.findings.some((f) => !isMetadata(f.code))) {
+  const codes = artifact.layout.findings.map((f) => f.code).filter((code) => !isMetadata(code));
+  if (codes.some((code) => code !== "scan_incomplete")) {
     out.add("diverged", "artwork_broken", blocks, "artifact");
+  }
+  if (codes.includes("scan_incomplete")) {
+    out.add("missing", "artwork_unread", blocks, "artifact");
   }
 }
 
@@ -144,10 +148,12 @@ function checkMetadata(
   if (released !== null && released !== artifact.subject.metadataCid) {
     out.add("diverged", "metadata_broken", ["display"], "release", "artifact");
   }
+  // The contract's `tokenURI` points into the bundle while its metadata field is empty.
+  const stored = contract?.metadataCid ?? "";
+  const served = stored === "" ? contract?.bundleCid : stored;
   if (
     contract !== null &&
-    ((contract.metadataCid ?? contract.bundleCid) !== artifact.subject.metadataCid ||
-      contract.rendererBase !== artifact.subject.renderer)
+    (served !== artifact.subject.metadataCid || contract.rendererBase !== artifact.subject.renderer)
   ) {
     out.add("diverged", "metadata_not_on_contract", ["display"], "contract", "artifact");
   }
@@ -184,6 +190,9 @@ function checkContract(input: EditionEvidence, out: Findings): void {
   if (!matches) {
     out.add("diverged", "contract_differs", blocks, "contract", "terms");
   }
+  if (contract.rendererBase !== terms.rendererBase) {
+    out.add("diverged", "contract_differs", ["display", ...blocks], "contract", "terms");
+  }
   if (price !== parseUint(terms.priceWei, "terms.priceWei")) {
     out.add("diverged", "price_differs", ["mint"], "contract", "terms");
   }
@@ -194,6 +203,9 @@ function checkContract(input: EditionEvidence, out: Findings): void {
     same(project.artist, contract.artist) &&
     index.state.blocks.some((b) => b.hash === contract.blockHash && b.number >= project.block);
   if (!known) out.add("diverged", "contract_not_indexed", blocks, "contract", "index");
+  else if (index.state.blocks.at(-1)?.hash !== contract.blockHash) {
+    out.add("missing", "contract_stale", ["display", "mint"], "contract", "index");
+  }
 }
 
 interface Ledger {
