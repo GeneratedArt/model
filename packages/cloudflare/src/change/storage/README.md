@@ -7,14 +7,14 @@ const planner = new ChangePlanner({ kinds: storageKinds(registered), ... });
 const report = await dryRunMigration({ database, files, applied, restoreTest }, { reader, store, now });
 ```
 
-| Change                                                | Undo                                                 | Raised risk                                 |
-| ----------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------- |
-| `d1.create`, `r2.create`, `kv.create`, `queue.create` | None. The new, empty resource stays                  |                                             |
-| `queue.configure`                                     | Old settings. Expired messages are lost              | `HIGH` if retention gets shorter            |
-| `queue.consumer`                                      | Old settings. A new consumer is not removed          | `HIGH` without a dead letter queue          |
-| `r2.public_access`                                    | Closing is reversible. What was public may be copied | Always `HIGH`                               |
-| `r2.lifecycle`                                        | Old rules. Deleted objects are lost                  | `HIGH`, `DESTRUCTIVE` if a new rule deletes |
-| `d1.configure`                                        | Reversible                                           |                                             |
+| Change                                                | Undo                                                 | Raised risk                                                         |
+| ----------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------- |
+| `d1.create`, `r2.create`, `kv.create`, `queue.create` | None. The new, empty resource stays                  |                                                                     |
+| `queue.configure`                                     | Old settings. Expired messages are lost              | `HIGH` if retention gets shorter, also on the way back              |
+| `queue.consumer`                                      | Old settings. A new consumer is not removed          | `HIGH` without a dead letter queue                                  |
+| `r2.public_access`                                    | Closing is reversible. What was public may be copied | Always `HIGH`                                                       |
+| `r2.lifecycle`                                        | Old rules. Deleted objects are lost                  | `HIGH`, `DESTRUCTIVE` if a new rule deletes, or one that comes back |
+| `d1.configure`                                        | Reversible                                           |                                                                     |
 
 ## Creating
 
@@ -38,7 +38,7 @@ The provider's schema names no permission for reading or changing lifecycle rule
 
 - Files are named by the digest of the reviewed bytes. A changed or reordered applied migration is a conflict.
 - Only `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` and `DROP` run. Statements that change rows are counted. Everything else, such as `ATTACH`, `PRAGMA`, triggers and `CREATE TABLE ... AS`, makes the migration ineligible.
-- Removing or rewriting something needs a test restore of the same database in the last 7 days. The proof is the caller's statement and is not checked here.
+- Removing or rewriting something, which includes `INSERT ... DO UPDATE` and every `ALTER TABLE` but `ADD`, needs a test restore of the same database in the last 7 days. The proof is the caller's statement and is not checked here.
 - `isEligible` means that an owner can be asked. It is not an approval.
 
 The provider reports columns, types and primary keys only. Defaults, constraints, foreign keys and the columns of present indexes are unknown, so a statement can still fail there.

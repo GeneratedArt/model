@@ -79,17 +79,23 @@ function classify(statement: string): Kind {
   const words = statement
     .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " x ")
     .toUpperCase()
-    .replace(/\s+/g, " ");
-  if (/^CREATE TABLE /.test(words))
-    return /\b(AS|SELECT)\b(?! ?\()/.test(words) ? "refused" : "schema";
+    .replace(/\s+/g, " ")
+    .replace(/ ?\. ?/g, ".")
+    .trim();
+  if (/^CREATE TABLE /.test(words)) {
+    // A table that replaces rows on a conflict would do so later, in a plain INSERT.
+    const isOdd = /\b(AS|SELECT)\b(?! ?\()|\bON CONFLICT REPLACE\b/.test(words);
+    return isOdd ? "refused" : "schema";
+  }
   if (/^CREATE (UNIQUE )?INDEX /.test(words)) return "schema";
   if (/^DROP TABLE /.test(words)) return "destructive_schema";
   if (/^DROP INDEX /.test(words)) return "schema";
   if (/^ALTER TABLE /.test(words)) {
-    return /^ALTER TABLE \S+ (DROP|RENAME) /.test(words) ? "destructive_schema" : "schema";
+    return /^ALTER TABLE \S+ ADD /.test(words) ? "schema" : "destructive_schema";
   }
   if (/^(INSERT OR REPLACE|REPLACE|UPDATE|DELETE) /.test(words)) return "destructive_data";
-  return /^INSERT /.test(words) ? "data" : "refused";
+  if (/^INSERT /.test(words)) return /\bDO UPDATE\b/.test(words) ? "destructive_data" : "data";
+  return "refused";
 }
 
 const quoted = (name: unknown) => `"${String(name).replaceAll('"', '""')}"`;
