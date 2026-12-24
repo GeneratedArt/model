@@ -43,6 +43,7 @@ function world() {
       { id: "site", modified_on: "2025-12-01T00:00:00Z" },
     ],
     bindings: [] as object[],
+    settings: {} as object,
     pages: [] as object[],
     zones: [{ id: ZONE_ID }],
     routes: [] as object[],
@@ -69,7 +70,10 @@ function world() {
   };
   const cloud = new FixtureCloud({
     [`GET ${A}/workers/scripts`]: () => state.scripts,
-    [`GET ${A}/workers/scripts/*/settings`]: () => ({ bindings: state.bindings }),
+    [`GET ${A}/workers/scripts/*/settings`]: () => ({
+      bindings: state.bindings,
+      ...state.settings,
+    }),
     [`GET ${A}/workers/scripts/*/schedules`]: () => ({ schedules: state.schedules }),
     [`GET ${A}/workers/scripts/*/secrets`]: () => state.secrets,
     [`DELETE ${A}/workers/scripts/*`]: ({ match }) => {
@@ -257,6 +261,11 @@ void test("whatever may still use it stops the deletion", async () => {
     ["an R2 binding", "r2.delete", bucket, (s) => (s.bindings = [{ bucket_name: "ga-media" }])],
     ["a queue binding", "queue.delete", queue, (s) => (s.bindings = [{ queue_name: "ga-jobs" }])],
     ["a service binding", "worker.delete", worker, (s) => (s.bindings = [{ service: "old-api" }])],
+    [
+      "a Worker that sends its logs there",
+      ...(["worker.delete", worker] as const),
+      (s) => (s.settings = { tail_consumers: [{ service: "old-api" }] }),
+    ],
     [
       "a Worker outside the grant",
       ...(["d1.delete", database] as const),
