@@ -985,7 +985,7 @@ function consumerOf(call: Call, id: string): JsonObject {
   return {
     consumer_id: id,
     type: "worker",
-    script: call.body["script_name"] ?? "",
+    script_name: call.body["script_name"] ?? "",
     dead_letter_queue: call.body["dead_letter_queue"] ?? null,
     settings: call.body["settings"] ?? {},
     created_on: instant(call),

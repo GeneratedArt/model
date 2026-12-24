@@ -265,7 +265,7 @@ function workers(owner: Account, put: Put): void {
       const id = uuid(owner.alias, `version/${name}/${String(number)}`);
       const bindings: JsonObject[] = [
         { type: "kv_namespace", name: "SESSIONS", namespace_id: hex(owner.alias, "kv/0") },
-        { type: "d1", name: "DB", id: uuid(owner.alias, "d1/0") },
+        { type: "d1", name: "DB", database_id: uuid(owner.alias, "d1/0") },
         { type: "plain_text", name: "MODE", text: `${SECRET_MARK}-${owner.alias}-plain` },
         { type: "secret_text", name: "SIGNING_KEY" },
       ];
@@ -397,7 +397,7 @@ function delivery(owner: Account, small: boolean, put: Put): void {
     put("queue_consumer", id, consumer, {
       consumer_id: consumer,
       type: "worker",
-      script: "gallery-index",
+      script_name: "gallery-index",
       dead_letter_queue: "mint-events-dlq",
       settings: { batch_size: 10, max_retries: 3, max_wait_time_ms: 5000 },
       created_on: instant(710),
@@ -430,7 +430,10 @@ function delivery(owner: Account, small: boolean, put: Put): void {
       latest_stage: { name: "deploy", status: index === 9 ? "failure" : "success" },
       deployment_trigger: {
         type: "github:push",
-        metadata: { branch: index % 4 === 0 ? "main" : "draft", commit_hash: hex(owner.alias, id) },
+        metadata: {
+          branch: index % 4 === 0 ? "main" : "draft",
+          commit_hash: sha256(id).slice(7, 47),
+        },
       },
     });
   }
