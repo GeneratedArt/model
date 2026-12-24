@@ -1,3 +1,4 @@
+import { canonicalize } from "@generatedart/contracts";
 import {
   ConnectorError,
   type Context,
@@ -61,6 +62,8 @@ export interface Observation {
    * are read zone by zone: `<Worker>#routes <zone>`.
    */
   readonly complete: ReadonlySet<string>;
+  /** What was not read about something that was, as `<key>#<field>` or `<key>#<tool>`. */
+  readonly unread: ReadonlySet<string>;
   /** Parts that no adapter could read. */
   readonly missing: readonly string[];
 }
@@ -117,6 +120,7 @@ class Collector {
   readonly #issues: Issue[] = [];
   readonly missing: string[] = [];
   readonly complete = new Set<string>();
+  readonly unread = new Set<string>();
 
   constructor(host: InventoryHost, context: Context, revision: string) {
     this.#host = host;
@@ -151,15 +155,20 @@ class Collector {
     const key = keyOf(ref);
     const known = this.#nodes.get(key);
     const settled = known?.state === "observed" ? known : null;
+    // A tool that does not know a value takes nothing away from one that did.
+    const joined: Record<string, Attribute> = { ...attributes, ...settled?.attributes };
+    for (const [field, value] of Object.entries(attributes)) {
+      const other = joined[field] ?? null;
+      if (value === null || this.unread.has(`${key}#${field}`)) continue;
+      const agree = other === null || canonicalize(other) === canonicalize(value);
+      joined[field] = agree ? value : null;
+      // Two tools contradict each other, so neither is believed.
+      if (!agree) this.unread.add(`${key}#${field}`);
+    }
     this.#nodes.set(key, {
       ...{ key, kind: ref.kind, ref, parent: null, origin: "provider", state: "observed" },
       reason: null,
-      // A tool that does not know a value takes nothing away from one that did.
-      attributes: {
-        ...attributes,
-        ...settled?.attributes,
-        ...Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== null)),
-      },
+      attributes: joined,
       evidence: [...(settled?.evidence ?? []), from],
       // The oldest answer decides how fresh the node is.
       observedAt: settled?.observedAt != null && settled.observedAt < at ? settled.observedAt : at,
@@ -168,6 +177,8 @@ class Collector {
 
   #unread(ref: ResourceRef, reason: string, evidence: Evidence): void {
     const key = keyOf(ref);
+    // Another tool may know the resource. Then this one's part of it is what is not known.
+    if (evidence.origin === "provider") this.unread.add(`${key}#${evidence.tool}`);
     if (this.#nodes.has(key)) return;
     this.#nodes.set(key, {
       ...{ key, kind: ref.kind, ref, parent: null, origin: "provider", reason, attributes: {} },
@@ -228,11 +239,14 @@ class Collector {
       const attributes = attributesOf(data);
       if (lost("binding", "workers.settings.get")) {
         // Half a list would look like a different one.
-        attributes["variables"] = null;
-        attributes["compatibilityFlags"] = null;
+        for (const field of ["variables", "compatibilityFlags"]) {
+          attributes[field] = null;
+          this.unread.add(`${key}#${field}`);
+        }
       } else {
         this.complete.add(`${key}#bindings`);
       }
+      if (data.crons === null) this.unread.add(`${key}#crons`);
       this.#observe(ref, attributes, evidence, observedAt);
       for (const binding of data.bindings) this.#binding(key, binding, evidence, observedAt);
       const places = [
@@ -257,6 +271,8 @@ class Collector {
         if (!lost(part)) this.complete.add(`${key}#routes ${keyOf(zone)}`);
       }
       if (!lost("domains", "domain")) this.complete.add(`${key}#domains`);
+    } else {
+      this.unread.add(`${key}#${getWorkerConfiguration.name}`);
     }
     const input = { workerAlias: ref.alias, limit: 1 };
     const served = await this.#ask(inspectWorkerDeployment, input, ref.alias);
@@ -269,6 +285,8 @@ class Collector {
       // The provider names versions. Nothing it returned says which commit they come from.
       const issue = { subjects: [key], evidence: [served.evidence] };
       this.#issues.push({ code: "release_unknown", ...issue });
+    } else if (served.outcome.status !== "ok") {
+      this.unread.add(`${key}#${inspectWorkerDeployment.name}`);
     }
   }
 
@@ -316,6 +334,7 @@ class Collector {
       ...(data.consumers === null ? {} : { consumers: data.consumers.length }),
     };
     this.#observe(ref, attributes, evidence, provenance.observedAt);
+    if (data.consumers === null) this.unread.add(`${key}#consumers`);
     if (data.consumers === null) return;
     const cut = /^(consumers|queues\.consumers\.list|queues\.get): /;
     if (!provenance.coverage.missing.some((m) => cut.test(m))) {
@@ -383,7 +402,7 @@ export async function collect(host: InventoryHost, context: Context): Promise<Ob
   if (revisionNow() !== grantRevision) {
     throw new ConnectorError("stale_state", "the grant changed while the inventory was read");
   }
-  const { parts, complete, missing } = collector;
+  const { parts, complete, unread, missing } = collector;
   const { projectKey, principalId } = context;
-  return { projectKey, principalId, grantRevision, takenAt, parts, complete, missing };
+  return { projectKey, principalId, grantRevision, takenAt, parts, complete, unread, missing };
 }

@@ -33,6 +33,8 @@ export interface Side {
   edges: readonly Edge[];
   /** Whether a relation of a node was read to its end. Routes are read zone by zone. */
   complete: (key: string, facet: Facet | `routes ${string}`) => boolean;
+  /** Fields of a node that this side could not read, or tools that gave no answer about it. */
+  unread: (key: string) => readonly string[];
   /** Links this side has to something the caller may not see. */
   hidden: ReadonlySet<string>;
   /** Whether this side would list everything of a kind. */
@@ -53,7 +55,7 @@ const UNOBSERVABLE = ["static_assets", "application", "job", "worker_route"];
 export const sideOf = (
   graph: Graph,
   origin: Origin,
-  rest: Pick<Side, "complete" | "exhaustive" | "hidden">,
+  rest: Pick<Side, "complete" | "exhaustive" | "hidden" | "unread">,
 ): Side => ({
   nodes: new Map(graph.nodes.filter((n) => n.origin === origin).map((n) => [n.key, n])),
   edges: graph.edges.filter((e) => e.origin === origin),
@@ -65,22 +67,30 @@ const settled = (x: { state: string }): boolean =>
 
 type Attributes = Record<string, Attribute>;
 /**
- * Two settled sides, field by field. Only what both report can differ. What the baseline sets and
- * the current side does not report was not compared, so the two do not match either.
+ * Two settled sides, field by field. Only what both report can differ. What one side reports and
+ * the other does not was not compared, so the two do not match either. A repository is different:
+ * what it leaves out, it does not ask for.
  */
 function judge(
-  baseline: Attributes,
-  current: Attributes,
+  baseline: Pick<Node, "attributes" | "origin">,
+  current: Pick<Node, "attributes">,
+  unread: readonly string[] = [],
 ): [Verdict, string | null, Difference["fields"]] {
   const differ: Difference["fields"] = [];
   const open: Difference["fields"] = [];
-  for (const [field, before] of Object.entries(baseline)) {
-    // An empty list sets nothing, unless the other side says that it could not read its own.
-    const empty = Array.isArray(before) && before.length === 0;
-    if (before === null || (empty && !Object.hasOwn(current, field))) continue;
-    const after = current[field] ?? null;
+  const old: Attributes = baseline.attributes;
+  const now: Attributes = current.attributes;
+  for (const field of new Set([...Object.keys(old), ...Object.keys(now), ...unread])) {
+    const before = old[field] ?? null;
+    const after = now[field] ?? null;
+    const lost = unread.includes(field);
+    if (baseline.origin === "source") {
+      const empty = Array.isArray(before) && before.length === 0;
+      // The repository sets nothing here. An empty list still differs from what could not be read.
+      if (before === null || (empty && after === null && !lost)) continue;
+    }
     const item = { field, baseline: before, current: after };
-    if (after === null) open.push(item);
+    if (lost || (before === null) !== (after === null)) open.push(item);
     else if (canonicalize(before) !== canonicalize(after)) differ.push(item);
   }
   if (differ.length > 0) return ["mismatch", null, differ];
@@ -112,7 +122,8 @@ function nodeVerdict(
       : say("unknown", "baseline_incomplete");
   }
   if (current === undefined) return say("unknown", node.ref === null ? "not_granted" : "not_read");
-  return say(...judge(baseline.attributes, current.attributes));
+  const unread = [...sides.baseline.unread(key), ...sides.current.unread(key)];
+  return say(...judge(baseline, current, unread));
 }
 
 /**
@@ -154,7 +165,7 @@ function edgeVerdict(
       return other && known ? say("mismatch", "another_target") : say("unknown", current.reason);
     }
     if (!settled(current)) return say("unknown", current.reason);
-    return say(...judge(baseline.attributes, current.attributes));
+    return say(...judge(baseline, current));
   }
   if (baseline !== undefined) {
     const read = wasRead(baseline, sides.baseline, sides.current);

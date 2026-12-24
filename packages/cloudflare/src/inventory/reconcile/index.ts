@@ -127,6 +127,7 @@ export class Inventory {
       graph: this.#graph([observation.parts], observation.takenAt).digest,
       missing: observation.missing,
       complete: [...observation.complete].sort(),
+      unread: [...observation.unread].sort(),
     });
   }
 
@@ -154,6 +155,10 @@ export class Inventory {
       sideOf(g, "provider", {
         complete: (key, facet) => o?.complete.has(`${key}#${facet}`) ?? false,
         exhaustive: () => o !== null && o.missing.length === 0,
+        unread: (key) =>
+          [...(o?.unread ?? [])]
+            .filter((part) => part.startsWith(`${key}#`))
+            .map((part) => part.slice(key.length + 1)),
         hidden: new Set(),
       });
     /** What was absent a while ago says no more about now than what was present. */
@@ -178,6 +183,7 @@ export class Inventory {
       const seen = new Set(sourceLinks(shown));
       const baseline = sideOf(shown, "source", {
         complete: (key) => whole && settled.has(key),
+        unread: () => [],
         exhaustive: (kind) => whole && DECLARED.includes(kind),
         hidden: new Set(sourceLinks(graph).filter((id) => !seen.has(id))),
       });

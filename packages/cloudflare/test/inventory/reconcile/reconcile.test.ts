@@ -100,6 +100,10 @@ describe("intended and observed", () => {
 
   it("finds changed settings, targets and limits", async () => {
     const w = world();
+    const listed = Object.keys(settings).map((id) => ({
+      ...{ id, compatibility_date: id === "demo-api" ? "2024-01-01" : undefined },
+    }));
+    w.host.client.answers.set(`${A}/workers/scripts`, single(listed));
     setSettings(w.host, "demo-api", {
       compatibility_date: "2024-01-01",
       bindings: (settings["demo-api"]?.bindings ?? []).map((b) =>
@@ -445,6 +449,91 @@ describe("snapshots", () => {
     );
     const same = await compare(w, second);
     assert.deepEqual([same.data?.counts.missing, same.data?.counts.mismatch], [0, 0]);
+  });
+
+  it("gives no match with a baseline that was not read whole", async () => {
+    const api = "main/worker/api";
+    const path = `${A}/workers/scripts/demo-api`;
+    const bindings = settings["demo-api"]?.bindings ?? [];
+    const cases: [string[], string, Page][] = [
+      [
+        ["compatibilityFlags", "variables"],
+        `${path}/settings`,
+        { result: { ...settings["demo-api"], bindings: [...bindings, { type: "json", name: 7 }] } },
+      ],
+      [["crons"], `${path}/schedules`, { error: "forbidden" }],
+      [["inspect_worker_deployment"], `${path}/deployments`, { error: "forbidden" }],
+      [["get_worker_configuration"], `${path}/settings`, { error: "forbidden" }],
+      [["list_workers"], `${A}/workers/scripts`, { error: "forbidden" }],
+    ];
+    for (const [fields, broken, page] of cases) {
+      const w = world();
+      const good = w.host.client.answers.get(broken);
+      assert.ok(good !== undefined, broken);
+      w.host.client.answers.set(broken, [page]);
+      const first = await w.inventory.refresh(w.host, context());
+      const unread = async () => {
+        const o = await compare(w, first);
+        const found = o.data?.differences.find((d) => d.subject === api);
+        assert.deepEqual([found?.verdict, found?.reason], ["unknown", "not_compared"], broken);
+        const names = found?.fields.map((f) => f.field) ?? [];
+        for (const field of fields) assert.ok(names.includes(field), `${field} in ${names.join()}`);
+      };
+      // Not read twice is not the same twice.
+      w.host.clock.advance(1000);
+      await refreshed(w);
+      await unread();
+      w.host.client.answers.set(broken, good);
+      await refreshed(w);
+      await unread();
+      const whole = await w.inventory.refresh(w.host, context());
+      assert.equal(verdictOf(await compare(w, whole), api), undefined);
+    }
+  });
+
+  it("does not match a queue whose consumers were never read", async () => {
+    const w = world();
+    const path = `${A}/queues/${QUEUES[1] ?? ""}/consumers`;
+    w.host.client.answers.set(path, [{ error: "forbidden" }]);
+    const first = await w.inventory.refresh(w.host, context());
+    w.host.clock.advance(1000);
+    await refreshed(w);
+    assert.deepEqual(verdictOf(await compare(w, first), "main/queue/render-dlq"), [
+      "unknown",
+      "not_compared",
+    ]);
+  });
+
+  it("believes neither of two tools that contradict each other", async () => {
+    const w = world();
+    const other = [{ id: "demo-api", compatibility_date: "2020-01-01" }];
+    w.host.client.answers.set(`${A}/workers/scripts`, single(other));
+    const o = await compare(await refreshed(w));
+    const found = o.data?.differences.find((d) => d.subject === "main/worker/api");
+    assert.deepEqual(
+      [found?.reason, found?.fields],
+      ["not_compared", [{ field: "compatibilityDate", baseline: "2025-04-01", current: null }]],
+    );
+    const first = await w.inventory.refresh(w.host, context());
+    w.host.clock.advance(1000);
+    await refreshed(w);
+    assert.deepEqual(verdictOf(await compare(w, first), "main/worker/api"), [
+      "unknown",
+      "not_compared",
+    ]);
+  });
+
+  it("does not match a Worker that had no deployment before", async () => {
+    const w = world();
+    const path = `${A}/workers/scripts/demo-api/deployments`;
+    const served = w.host.client.answers.get(path);
+    assert.ok(served !== undefined);
+    w.host.client.answers.set(path, single({ deployments: [] }));
+    const first = await w.inventory.refresh(w.host, context());
+    w.host.client.answers.set(path, served);
+    const o = await compare(await refreshed(w), first);
+    const found = o.data?.differences.find((d) => d.subject === "main/worker/api");
+    assert.deepEqual(found?.fields.map((f) => f.field).sort(), ["traffic", "versions"]);
   });
 
   it("keeps the refresh that began last, whichever ends last", async () => {
