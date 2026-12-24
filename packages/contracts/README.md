@@ -33,6 +33,7 @@ import { parseJsonl, resolveEvidence, sealRecord, validateRecord } from "@genera
 - Only a `gap` claim may lack evidence. A `conflict` needs two sources.
 - A writer task needs a file scope and always needs review. A task cannot depend on itself. Graph-wide cycles are the orchestrator's job.
 - A receipt cannot `pass` when a required check did anything but pass. Any other outcome needs a reason code.
+- `patchDigest` and the target of a decision on a patch are the digest that `@generatedart/orchestrator` computes on submission, over the base revision and the binary diff. Pass it along. Do not compute another one.
 - An approval needs evidence and a `verifier` or `owner` who is not the author.
 
 `resolveEvidence` checks a claim against its sources: present, intact, unchanged, same project, no more restricted than the claim, and no synthetic source under an `observed` claim.
