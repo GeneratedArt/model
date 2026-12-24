@@ -104,7 +104,10 @@ function classify(statement: string): Kind {
 
 const quoted = (name: unknown) => `"${String(name).replaceAll('"', '""')}"`;
 
-/** An empty copy of the tables and indexes the provider reports. */
+/**
+ * A copy of the tables and indexes the provider reports, with one row of nothing in each table.
+ * Some statements fail only if there are rows.
+ */
 function copySchema(database: DatabaseSync, objects: readonly Row[]): void {
   const tables = new Map<string, Row[]>();
   for (const one of objects) {
@@ -123,6 +126,7 @@ function copySchema(database: DatabaseSync, objects: readonly Row[]): void {
       .map((column) => quoted(column["column_name"]));
     if (keys.length > 0) parts.push(`PRIMARY KEY (${keys.join(", ")})`);
     database.exec(`CREATE TABLE ${quoted(name)} (${parts.join(", ")})`);
+    database.exec(`INSERT INTO ${quoted(name)} DEFAULT VALUES`);
   }
   for (const { kind, object, parent } of objects) {
     if (kind !== "index") continue;
@@ -259,7 +263,10 @@ export async function dryRunMigration(
     problems.push("it removes or rewrites something, and no recent test restore is known");
   }
   const dataStatements = kinds.filter((kind) => kind.endsWith("data")).length;
-  if (dataStatements > 0) notes.push("statements that change rows were not run");
+  if (dataStatements > 0) {
+    notes.push("statements that change rows were not run");
+    notes.push("an INSERT also replaces rows if its table was made with ON CONFLICT REPLACE");
+  }
   const report: Omit<MigrationReport, "digest"> = {
     ...{ schema: "D1MigrationDryRun", version: 1, database: target, pending },
     schemaDigest: structuredDigest("d1-schema/v1", { objects }),
