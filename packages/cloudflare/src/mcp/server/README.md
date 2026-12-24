@@ -37,7 +37,7 @@ The eleven tools of #85, #86, #87 and #91 are connected in the same way. The reg
 - `systemOf` says which Workers, queues and CI receipts belong to a system. Without it an incident report is refused.
 - A zone is its own scope, so the tools for a zone take its alias as `scopeAlias` too.
 - `ownsAccount` says whether an account is the project's alone. Without it every account counts as shared.
-- Reports live in the memory of one process.
+- Reports live in the memory of one process. Each caller opens only its own, and only until its grant changes.
 
 ## In an application
 
