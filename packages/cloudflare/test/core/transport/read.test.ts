@@ -770,6 +770,29 @@ void test("a telemetry query cannot leave its Worker and stores nothing", async 
   );
 });
 
+void test("a long build log is read once and not again for each hundred lines", async () => {
+  const { http, read, directory } = withUnclear();
+  const build = fixtureRef({ kind: "worker_build", alias: "api" });
+  directory.add("atlas", build, "build_uuid", "build-1");
+  const lines = Array.from({ length: 6000 }, (_, i) => [i, `line ${i}`]);
+  http.answers.push(
+    ok({ lines: lines.slice(0, 5000), cursor: "c1", truncated: false }),
+    ok({ lines: lines.slice(5000), truncated: false }),
+  );
+  const log = await read("workers.builds.logs.list", build, { limit: 10_000 });
+  assert.equal(log.status, "ok");
+  assert.deepEqual(log.data, lines);
+  assert.equal(log.nextCursor, null);
+  assert.equal(http.requests.length, 2);
+  for (const [id, target, limit] of [
+    ["workers.builds.logs.list", build, 10_001],
+    ["queues.list", accountRef, 101],
+  ] as const) {
+    assert.equal(code(await read(id, target, { limit })), "invalid_request");
+  }
+  assert.equal(http.requests.length, 2);
+});
+
 void test("a build log that the provider cut is not complete", async () => {
   const { http, read, directory } = withUnclear();
   const build = fixtureRef({ kind: "worker_build", alias: "api" });

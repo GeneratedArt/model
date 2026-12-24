@@ -19,6 +19,8 @@ export interface Selection {
   readonly query: readonly string[];
   /** The largest page, if the schema does not say and a reviewer knows. Null otherwise. */
   readonly maxPageSize: number | null;
+  /** Items one call may return, for a list whose pages the provider sizes. Null for the usual. */
+  readonly maxItems: number | null;
   /** Top-level fields a caller may set in the body. */
   readonly bodyFields: readonly string[];
   /** Fields of the body that are always sent like this. Without `bodyFields` they are all of it. */
@@ -56,6 +58,7 @@ function define(
     dataClass = "metadata",
     query = [],
     maxPageSize = null,
+    maxItems = null,
     bodyFields = [],
     fixedBody = null,
     anyToken = false,
@@ -64,7 +67,8 @@ function define(
   }: Options = {},
 ): Selection {
   const what = { id, version: 1, method, path, risk, targetKind, dataClass, list };
-  return { ...what, query, maxPageSize, bodyFields, fixedBody, anyToken, confine, disabled };
+  const limits = { maxPageSize, maxItems };
+  return { ...what, query, ...limits, bodyFields, fixedBody, anyToken, confine, disabled };
 }
 
 const list = (id: string, path: string, options?: Options, method: "GET" | "POST" = "GET") =>
@@ -146,7 +150,9 @@ export const SELECTIONS: readonly Selection[] = [
     ...content,
     ...UNCLEAR,
   }),
+  // An item is one line. In small steps, each call would load the same page of the log again.
   listOf("workers.builds.logs.list", `${ACCOUNT}/builds/builds/{build_uuid}/logs`, "worker_build", {
+    maxItems: 10_000,
     ...content,
     ...UNCLEAR,
   }),

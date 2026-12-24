@@ -154,8 +154,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       if (!isList && (call.limit !== undefined || call.cursor !== undefined)) {
         throw new ConnectorError("invalid_request", "this operation returns one thing");
       }
-      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
-        throw new ConnectorError("invalid_request", `the limit is 1 to ${MAX_PAGE}`);
+      const most = entry.maxItems ?? MAX_PAGE;
+      if (!Number.isInteger(limit) || limit < 1 || limit > most) {
+        throw new ConnectorError("invalid_request", `the limit is 1 to ${most}`);
       }
       const input = this.#splitParams(entry, call.params ?? {});
       const isFiltered = Object.keys(call.params ?? {}).length > 0;
