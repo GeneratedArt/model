@@ -47,28 +47,50 @@ interface Code {
 }
 
 /**
+ * Finds the end of the string or template that starts at `start`. A pattern would need stack space
+ * for every character, and an artwork can hold megabytes of image data in one string.
+ */
+function readString(text: string, start: number): { end: number; closed: boolean } {
+  const quote = text[start];
+  for (let at = start + 1; at < text.length; at += 1) {
+    const character = text[at];
+    if (character === quote) return { end: at + 1, closed: true };
+    if (character === "\\") at += 1;
+    else {
+      const newLine = character === "\n" || character === "\r";
+      const code = character === "$" && text[at + 1] === "{";
+      if (quote === "`" ? code : newLine) return { end: at, closed: false };
+    }
+  }
+  return { end: text.length, closed: false };
+}
+
+/**
  * Reads comments and strings exactly, up to the first place where that needs a full parser: a slash
  * that may divide or begin a regular expression, a template with code in it, or a string that does
  * not end. Nothing after that place is dropped, and nothing found there is certain.
  */
 function readCode(source: string): Code {
-  const token =
-    /"(?:[^"\\\n\r]|\\[^])*"|'(?:[^'\\\n\r]|\\[^])*'|`(?:[^`\\$]|\\[^]|\$(?!\{))*`|\/\/.*|\/\*[^]*?\*\/|["'`/]|<!--|-->/g;
+  const token = /\/\/.*|\/\*[^]*?\*\/|["'`/]|<!--|-->/g;
   const inString = new Uint8Array(source.length);
   let text = "";
   let at = 0;
-  let end = source.length;
-  for (const match of source.matchAll(token)) {
+  // A first line that begins with `#!` is a comment, whatever it holds.
+  let end = source.startsWith("#!") ? 0 : source.length;
+  for (let match = token.exec(source); match !== null && end > 0; match = token.exec(source)) {
     const [found] = match;
-    const comment = found.startsWith("//") || found.startsWith("/*");
-    if (!comment && (found.length === 1 || /^(?:<!|--)/.test(found))) {
+    if (found.startsWith("//") || found.startsWith("/*")) {
+      text += source.slice(at, match.index) + found.replace(/[^\n\r\u2028\u2029]/g, " ");
+      at = token.lastIndex;
+      continue;
+    }
+    const string = /["'`]/.test(found) ? readString(source, match.index) : null;
+    if (string?.closed !== true) {
       end = match.index;
       break;
     }
-    if (comment) {
-      text += source.slice(at, match.index) + found.replace(/[^\n\r\u2028\u2029]/g, " ");
-      at = match.index + found.length;
-    } else inString.fill(1, match.index, match.index + found.length);
+    inString.fill(1, match.index, string.end);
+    token.lastIndex = string.end;
   }
   return {
     text: text + source.slice(at),
@@ -77,10 +99,10 @@ function readCode(source: string): Code {
   };
 }
 
-/** Space, comments and the names in an import list. A string or another keyword ends it. */
-const CLAUSE =
-  /(?:\s|\/\*[^]{0,2000}?\*\/|\/\/.*|[*{},]|(?!(?:import|export|from)\b)[\p{ID_Continue}$]+)*/uy;
-const MODULE_NAME = /(["'])((?:(?!\1)[^\\\n])*)\1/y;
+/** A piece of what may stand in an import list. A string or another keyword ends the list. */
+const CLAUSE_PART =
+  /\s+|\/\*[^]{0,2000}?\*\/|\/\/.*|[*{},]+|(?!(?:import|export|from)\b)[\p{ID_Continue}$]+/uy;
+const MODULE_NAME = /"([^"\\\n]*)"|'([^'\\\n]*)'/y;
 
 /** A name or path, and whether it is known to stand in code. */
 interface Found {
@@ -107,6 +129,9 @@ function moduleNames(
     at += match?.[0].length ?? 0;
     return match;
   };
+  const skipClause = (): void => {
+    while (take(CLAUSE_PART) !== null);
+  };
   let start = 0;
   /** Goes on after what was read. A keyword passed on the way may have been code, not a comment. */
   const next = (): RegExpExecArray | null => {
@@ -123,25 +148,26 @@ function moduleNames(
         .slice(start, at)
         .replace(/\/\*[^]*?\*\/|\/\/.*/g, " ")
         .trim();
-    take(CLAUSE);
+    skipClause();
     const dynamic = match[0] === "import" && code[at] === "(" && between() === "";
     if (dynamic) {
       at += 1;
       // No expression starts like this, so it is text such as a regular expression.
       if (/^\s*[?:*.)]/.test(code.slice(at, at + 100))) continue;
-      take(CLAUSE);
+      skipClause();
     } else {
       if (classic) continue;
       while (code.startsWith("from", at)) {
         at += 4;
-        take(CLAUSE);
+        skipClause();
       }
     }
     const words = between();
     // `export` names a file only as `export *` or `export { … }`, followed by `from`.
     if (match[0] === "export" && words !== "" && !/^[*{]/.test(words)) continue;
     const form = dynamic || /\bfrom\b/.test(words) || (match[0] === "import" && words === "");
-    const name = form ? take(MODULE_NAME)?.[2] : undefined;
+    const found = form ? take(MODULE_NAME) : null;
+    const name = found?.[1] ?? found?.[2];
     const rest = code.slice(at, at + 100);
     // `import("./a" + b)` names no file that can be read here.
     if (name !== undefined && (!dynamic || /^\s*[,)]/.test(rest))) {
@@ -211,12 +237,23 @@ function scanScript(from: string, code: string, classic: boolean): Scan {
   };
 }
 
-/** Comments in CSS. Strings and addresses are matched too, because they can hold the same characters. */
-const CSS_TOKEN =
-  /"(?:[^"\\\n]|\\[^])*"?|'(?:[^'\\\n]|\\[^])*'?|\burl\(\s*(?!["'\s])[^)]*\)?|\\[^]|\/\*(?:[^]*?\*\/|[^]*$)/gi;
+/** Drops comments. Strings and addresses are passed over, because they can hold the same characters. */
+function withoutCssComments(source: string): string {
+  const token = /["']|\burl\(\s*(?!["'\s])[^)]*\)?|\\[^]|\/\*(?:[^]*?\*\/|[^]*$)/gi;
+  let text = "";
+  let at = 0;
+  for (let match = token.exec(source); match !== null; match = token.exec(source)) {
+    if (/^["']/.test(match[0])) token.lastIndex = readString(source, match.index).end;
+    else if (match[0].startsWith("/*")) {
+      text += `${source.slice(at, match.index)} `;
+      at = token.lastIndex;
+    }
+  }
+  return text + source.slice(at);
+}
 
 function scanStyle(from: string, source: string): Scan {
-  const css = source.replace(CSS_TOKEN, (token) => (token.startsWith("/*") ? " " : token));
+  const css = withoutCssComments(source);
   // Escapes can spell `url`, so they are resolved before counting and never while reading.
   const plain = css.replace(
     /\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi,
@@ -267,6 +304,10 @@ function scanInline(from: string, { type, body }: { type: string; body: string }
   return { references: [], complete: type !== "speculationrules", importMap: false };
 }
 
+/** Relations of a link for which a browser loads nothing. */
+const NOT_LOADED =
+  /^\s*(?:(?:alternate|author|canonical|dns-prefetch|help|license|me|next|preconnect|prev|search)(?:\s+|$))+$/i;
+
 function useOf(name: string, attributes: Map<string, string>): Use {
   if (name === "script") {
     return /^\s*module\s*$/i.test(attributes.get("type") ?? "") ? "module" : "script";
@@ -284,7 +325,8 @@ function scanPage(from: string, html: string): Scan {
     const attributes = new Map(
       [...raw].map(([key, value]) => [key, value.replace(/&amp;/g, "&")] as const),
     );
-    const references = [...(LOADING.has(name) ? REFERENCE_ATTRIBUTES : []), "background"]
+    const loads = LOADING.has(name) && !(name === "link" && NOT_LOADED.test(raw.get("rel") ?? ""));
+    const references = [...(loads ? REFERENCE_ATTRIBUTES : []), "background"]
       .flatMap((key) => attributes.get(key) ?? [])
       .map((to) => ({ from, to: to.trim(), use: useOf(name, attributes), certain: true }));
     const complete =

@@ -50,7 +50,7 @@ const cause = (error: unknown): string => {
 
 /** Classifies one reference relative to the file that makes it. */
 function target(from: string, reference: string): { path: string } | { code: LayoutCode } | null {
-  if (reference === "" || /^(?:data:|blob:|#)/i.test(reference)) return null;
+  if (reference === "" || /^(?:data:|blob:|about:|#)/i.test(reference)) return null;
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(reference)) return { code: "dependency_external" };
   // A leading slash resolves against the gateway host, not the bundle.
   if (reference.startsWith("/")) return { code: "dependency_not_portable" };

@@ -765,6 +765,8 @@ test("what the scan cannot read is never called clean", () => {
     script("new URL('./', import.meta.url); const importance = $import"),
     '<style>p{content:"\\201C"}</style>',
     "<style>/* url(gone) */p{color:red}</style>",
+    '<link rel="canonical" href="https://x.invalid/"><link rel="dns-prefetch preconnect" href="//x.invalid">',
+    '<iframe src="about:blank"></iframe>',
     "<script>r({'../internals/export':50},e('./import')) // to import from 'x'</script>",
     "<script>g = /^import(?:\\s)/; h = /import(.*)/</script>",
     "<script>typeof importScripts; new Worker(blob); a.importScripts || b</script>",
@@ -870,6 +872,7 @@ test("what may be text is reported as unread, not as a missing file", () => {
     "scan_incomplete",
   ]);
   assert.deepEqual(codes("a = b / c; import x from 'three'"), ["scan_incomplete"]);
+  assert.notDeepEqual(codes("#!/*\nimport './gone' /**/"), []);
   assert.deepEqual(codes("import './gone'; a = b / c"), ["dependency_unresolved"]);
   assert.deepEqual(codes("import x from 'three'; a = b / c"), ["dependency_not_portable"]);
   assert.deepEqual(codes("new SharedWorker('gone')", ""), ["dependency_unresolved"]);
@@ -882,38 +885,35 @@ test("what may be text is reported as unread, not as a missing file", () => {
   assert.deepEqual(codes(`a = b / c; import ${long} './a.js'`), ["scan_incomplete"]);
 });
 
-test("scanning imports passes over each stretch of code once", () => {
-  // Counts characters matched, so that a slow machine cannot change the result.
-  const matched = (code: string, use: "script" | "module"): number => {
-    let total = 0;
-    const exec = Object.getOwnPropertyDescriptor(RegExp.prototype, "exec");
-    assert.ok(exec);
-    const original = exec.value as (this: RegExp, text: string) => RegExpExecArray | null;
-    RegExp.prototype.exec = function (this: RegExp, text: string): RegExpExecArray | null {
-      const match = original.call(this, text);
-      total += match?.[0].length ?? 0;
-      return match;
-    };
-    try {
-      scanFile("a.js", code, use);
-    } finally {
-      Object.defineProperty(RegExp.prototype, "exec", exec);
-    }
-    return total;
-  };
-  for (const part of [
-    "export a//",
-    "import//",
-    "import(//",
-    "import a/*",
-    "//import\n",
-    "import{",
-  ]) {
-    for (const use of ["script", "module"] as const) {
-      const code = `x;${part.repeat(2000)}`;
-      assert.ok(matched(code, use) <= 4 * code.length, `${use} ${part}`);
+test("a file with a very long string is read", () => {
+  const size = 9 * 2 ** 20;
+  const plain = "A".repeat(size);
+  const escapes = "\\n".repeat(size / 2);
+  for (const quote of ['"', "'", "`"]) {
+    for (const body of [plain, escapes]) {
+      const code = `const image = ${quote}${body}${quote}; import "./b.js";`;
+      const { references, complete } = scanFile("a.js", code, "module");
+      assert.deepEqual([references.map((r) => r.to), complete], [["./b.js"], true]);
     }
   }
+  for (const body of [plain, "\\a".repeat(size / 2)]) {
+    const css = `a{content:"${body}"} /* url(old) */ b{background:url(b.png)}`;
+    assert.deepEqual(
+      scanFile("a.css", css, "style").references.map((r) => r.to),
+      ["b.png"],
+    );
+  }
+  // None of these may use stack space for each part either.
+  for (const code of [
+    `import "${plain}"`,
+    `import ${" ".repeat(size)}"./b.js"`,
+    `import {${"a,".repeat(size / 2)}} from "./b.js"`,
+    `/*${plain}*/ import "./b.js"`,
+  ]) {
+    assert.equal(scanFile("a.js", code, "module").references.length, 1);
+  }
+  const url = `a{background:url("data:image/png;base64,${plain}")}`;
+  assert.doesNotThrow(() => scanFile("a.css", url, "style"));
 });
 
 test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }, () => {
@@ -1048,4 +1048,42 @@ test("dependencies must resolve inside the bundle", () => {
   const nested = { "js/a.js": 'new Worker("w.js")', "w.js": "" };
   assert.deepEqual(check("<script src='js/a.js'></script>", nested), []);
   assert.deepEqual(check("<img alt='src=gone' data-src=gone src=ok>", { ok: "" }), []);
+});
+
+// Last, because replacing `exec` makes every later pattern slower.
+test("scanning imports passes over each stretch of code once", () => {
+  // Counts characters matched, so that a slow machine cannot change the result.
+  const matched = (code: string, use: "script" | "module"): number => {
+    let total = 0;
+    const exec = Object.getOwnPropertyDescriptor(RegExp.prototype, "exec");
+    assert.ok(exec);
+    const original = exec.value as (this: RegExp, text: string) => RegExpExecArray | null;
+    RegExp.prototype.exec = function (this: RegExp, text: string): RegExpExecArray | null {
+      const match = original.call(this, text);
+      total += match?.[0].length ?? 0;
+      return match;
+    };
+    try {
+      scanFile("a.js", code, use);
+    } finally {
+      Object.defineProperty(RegExp.prototype, "exec", exec);
+    }
+    return total;
+  };
+  for (const part of [
+    "export a//",
+    "import//",
+    "import(//",
+    "import a/*",
+    "//import\n",
+    "import{",
+  ]) {
+    for (const use of ["script", "module"] as const) {
+      // After a slash that may divide, comments are no longer dropped beforehand.
+      for (const before of ["x;", "x=1/2;"]) {
+        const code = before + part.repeat(2000);
+        assert.ok(matched(code, use) <= 4 * code.length, `${use} ${before}${part}`);
+      }
+    }
+  }
 });
