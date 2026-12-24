@@ -73,14 +73,26 @@ function checkTimestamps(value: unknown, path: string): void {
   }
 }
 
-function checkSource({ origin, content, classification }: SourceRef): void {
+// Names that point at whatever is newest. Evidence must name one fixed revision.
+const MOVING_REVISION = /^(latest|head|current|newest|published)$/i;
+
+function checkSource({ origin, content, classification, provenance }: SourceRef): void {
   if (origin.kind === "document") {
+    if (MOVING_REVISION.test(origin.revision)) {
+      fail("/origin/revision", "revision does not name fixed content");
+    }
+    if (origin.provider === "synthetic" && provenance.evidenceClass !== "synthetic") {
+      fail("/provenance/evidenceClass", "a synthetic source is labelled as observed");
+    }
     const { startOffset: start, endOffset: end } = origin.locator;
     if ((start === null) !== (end === null)) {
       fail("/origin/locator", "offsets must both be set or both be null");
     }
     if (start !== null && end !== null && end <= start) {
       fail("/origin/locator/endOffset", "range is empty or reversed");
+    }
+    if (start !== null && end !== null && end - start !== content.byteLength) {
+      fail("/content/byteLength", "content is not the located range");
     }
     if (origin.provider === "drive" && classification === "public") {
       fail("/classification", "Drive sources are never public");
