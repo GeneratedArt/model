@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { ContractError, sha256, structuredDigest } from "@generatedart/contracts";
+import { ContractError, type Sha256, sha256, structuredDigest } from "@generatedart/contracts";
 
 export interface ChangedFile {
   path: string;
@@ -192,6 +192,13 @@ export function listFiles(directory: string): string[] {
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
     .sort();
 }
+
+/**
+ * Names one patch on one base, exactly as the orchestrator does when work is submitted. The contract
+ * allows no other digest, or an approval given there would not be found here.
+ */
+export const patchDigest = (baseRevision: string, patch: Uint8Array): Sha256 =>
+  structuredDigest("patch/v1", { baseRevision, diff: sha256(patch) });
 
 /** One digest for a directory: every path with the digest of its bytes. */
 export function directoryDigest(directory: string): string {

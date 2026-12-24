@@ -44,6 +44,10 @@ importers:
       '@generatedart/evaluation-protocol':
         specifier: workspace:*
         version: link:../../evaluation/protocol
+    devDependencies:
+      '@generatedart/orchestrator':
+        specifier: workspace:*
+        version: link:../../packages/orchestrator
 
   bench/inference:
     dependencies:

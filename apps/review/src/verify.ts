@@ -33,6 +33,7 @@ import {
   listFiles,
   replaceInFile,
   Trees,
+  patchDigest,
 } from "./trees.ts";
 
 export interface VerifyInput {
@@ -140,7 +141,12 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       author: input.author,
       verifiedBy: input.verifier,
       environment: { isolation: executor.isolation, runtime: executor.runtime },
-      patch: { digest: sha256(input.patch), baseTree, headTree, files: [] },
+      patch: {
+        digest: patchDigest(input.subject.revision, input.patch),
+        baseTree,
+        headTree,
+        files: [],
+      },
       oracle: {
         id: oracle.id,
         digest: directoryDigest(input.oracleDirectory),
@@ -167,7 +173,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       })),
       security: { findings: [], scanIsNotAReview: true },
       rollback: {
-        instructions: `Reverse the patch with digest ${sha256(input.patch)} using "git apply --reverse", then confirm the tree is ${baseTree}.`,
+        instructions: `Reverse the patch with digest ${patchDigest(input.subject.revision, input.patch)} using "git apply --reverse", then confirm the tree is ${baseTree}.`,
         verified: false,
       },
     };

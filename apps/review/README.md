@@ -53,7 +53,7 @@ A check that did not run is `missing`, `timeout`, `blocked` or `incomplete`, and
 
 ## With the orchestrator and runner
 
-- **#16** binds a decision to a patch digest. This package adds the receipt link, so an approval also names its evidence.
+- **#16** binds a decision to a patch digest. This package uses the same digest, over the base revision and the diff, and a test compares the two. It adds the receipt link, so an approval also names its evidence. Hand over the diff bytes exactly as submitted.
 - **#17** can implement `Executor`. A `blocked` run stays blocked here. It must start Node with `--disable-sigusr1`, as `localExecutor` does. The isolation label is the executor's own word, so the caller must know which executor it passes.
 - The included `localExecutor` is an ordinary process and **not a sandbox**. Use it only for synthetic tasks from this repository. Observed evidence produced without isolation is refused with `isolation_required`.
 

@@ -6,11 +6,13 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { ContractError, type RecordOf, sealRecord, sha256 } from "@generatedart/contracts";
+import { Workspace } from "@generatedart/orchestrator";
 import {
   compareReceipts,
   type Executor,
   localExecutor,
   Packet,
+  patchDigest,
   renderPacket,
   toItemResult,
 } from "../src/index.ts";
@@ -33,6 +35,21 @@ import {
 } from "./helpers.ts";
 
 describe("a sound repair", () => {
+  it("names the patch as the orchestrator does, so one approval fits both", async () => {
+    const work = new Workspace(join(repository, ".git"), join(scratch, "orchestrated"));
+    const path = await work.create("lease-1", revision);
+    execFileSync("git", ["apply", "-"], { cwd: path, input: GOOD_PATCH });
+    const change = await work.collect("lease-1", revision);
+    const v = await verify(change.diff);
+    assert.equal(v.packet.patch.digest, change.digest);
+    assert.equal(v.receipt.patchDigest, change.digest);
+    const decision = decide(v, { target: { digest: change.digest, authoredBy: "writer-1" } });
+    const accepted = gate(v, [decision], { currentPatch: change.diff });
+    assert.equal(accepted.disposition, "accepted");
+    // The same bytes on another base are another patch.
+    assert.notEqual(patchDigest("0".repeat(40), change.diff), change.digest);
+  });
+
   it("passes every check and still waits for a reviewer", () => {
     assert.equal(good.receipt.outcome, "pass");
     assert.deepEqual(

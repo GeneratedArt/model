@@ -1,13 +1,8 @@
-import {
-  canonicalize,
-  type RecordOf,
-  type Sha256,
-  sha256,
-  validateRecord,
-} from "@generatedart/contracts";
+import { canonicalize, type RecordOf, type Sha256, validateRecord } from "@generatedart/contracts";
 import type { ItemResult } from "@generatedart/evaluation-protocol";
 import { Result } from "@generatedart/evaluation-protocol";
 import { Packet, type PatchPacket } from "./packet.ts";
+import { patchDigest } from "./trees.ts";
 import { assertPacketMatchesReceipt, REQUIRED_CHECKS } from "./verify.ts";
 
 type Decision = RecordOf<"Decision">;
@@ -48,7 +43,8 @@ export function disposePatch(input: GateInput): GateResult {
   assertPacketMatchesReceipt(packet, receipt);
   const blocked: string[] = [];
 
-  if (sha256(input.currentPatch) !== packet.patch.digest) blocked.push("patch_changed");
+  if (patchDigest(packet.subject.revision, input.currentPatch) !== packet.patch.digest)
+    blocked.push("patch_changed");
   if (input.currentBase !== packet.subject.revision) blocked.push("base_moved");
   if (packet.evidenceClass === "observed" && packet.environment.isolation === "none") {
     blocked.push("isolation_required");

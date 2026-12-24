@@ -9,5 +9,8 @@
   "dependencies": {
     "@generatedart/contracts": "workspace:*",
     "@generatedart/evaluation-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@generatedart/orchestrator": "workspace:*"
   }
 }
