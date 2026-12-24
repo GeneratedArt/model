@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  approvalFor,
+  compileSchema,
+  ConnectorError,
+  createContext,
+  CursorSealer,
+  ERROR_CODES,
+  ERROR_STATUS,
+  fail,
+  isAlias,
+  outcomeSchema,
+  parseDescriptor,
+  parseOutcome,
+  parseResourceRef,
+  partial,
+  refKey,
+  requireContext,
+  RISKS,
+  succeed,
+  type ErrorCode,
+  type OperationDescriptor,
+  type Outcome,
+} from "@generatedart/cloudflare";
+import {
+  fixtureContext,
+  fixtureProvenance,
+  fixtureRef,
+} from "@generatedart/cloudflare/core/fixtures";
+
+const refuses = (code: ErrorCode, run: () => unknown, reason?: RegExp) => {
+  assert.throws(run, (error: unknown) => {
+    assert.ok(error instanceof ConnectorError, String(error));
+    assert.equal(error.code, code);
+    if (reason !== undefined) assert.match(error.reason, reason);
+    return true;
+  });
+};
+
+const list: OperationDescriptor = {
+  id: "queues.list",
+  version: 1,
+  transport: "rest",
+  method: "GET",
+  path: "/accounts/{account_id}/queues",
+  scope: "account",
+  targetKind: null,
+  risk: "READ",
+  dataClass: "metadata",
+  pagination: { mode: "page", maxPageSize: 100 },
+  permissionCandidates: ["Queues Read"],
+  entitlement: null,
+  sourceRevision: "a".repeat(40),
+  disabledReason: null,
+};
+
+void test("a context comes only from the host", () => {
+  const context = fixtureContext();
+  assert.equal(requireContext(context), context);
+  assert.ok(Object.isFrozen(context));
+  refuses("policy_denied", () => requireContext({ ...context }));
+  refuses("policy_denied", () => requireContext(JSON.parse(JSON.stringify(context))));
+  refuses("policy_denied", () => requireContext(null));
+});
+
+void test("a context with a wrong, missing or extra field is refused", () => {
+  const good = { ...fixtureContext() };
+  for (const change of [
+    { projectKey: "Atlas" },
+    { projectKey: "../atlas" },
+    { principalId: "" },
+    { environment: "staging" },
+    { requestId: "short" },
+    { deadline: "2026-02-30T00:00:00.000Z" },
+    { deadline: "tomorrow" },
+    { role: "owner" },
+    { projectKey: undefined },
+  ]) {
+    refuses("invalid_request", () => createContext({ ...good, ...change } as never));
+  }
+});
+
+void test("two projects use the same types without sharing anything", () => {
+  const projects = ["atlas", "borealis"].map((projectKey) => fixtureContext({ projectKey }));
+  const ref = parseResourceRef(fixtureRef());
+  const sealer = new CursorSealer();
+  const [a, b] = projects.map((context) => ({
+    context,
+    operationId: list.id,
+    query: { target: refKey(ref) },
+    revision: "grant-1",
+  }));
+  assert.ok(a && b);
+  const cursor = sealer.seal(a, "page-2", 0);
+  assert.equal(sealer.open(a, cursor, 1), "page-2");
+  refuses("cursor_invalid", () => sealer.open(b, cursor, 1));
+});
+
+void test("a reference round-trips and refuses anything else", () => {
+  const ref = fixtureRef();
+  assert.deepEqual(parseResourceRef(JSON.parse(JSON.stringify(ref))), ref);
+  for (const change of [
+    { alias: "API" },
+    { alias: "a/b" },
+    { alias: "a%2fb" },
+    { alias: "" },
+    { alias: "a".repeat(64) },
+    { alias: "a".repeat(32) },
+    { scopeAlias: "f47ac10b-58cc-4372-a567-0e02b2c3d479" },
+    { kind: "bucket" },
+    { environment: "Production" },
+    { providerId: "x" },
+  ]) {
+    refuses("invalid_request", () => parseResourceRef({ ...ref, ...change }));
+  }
+  refuses("invalid_request", () => parseResourceRef([ref]));
+  assert.ok(isAlias("render-queue_2"));
+});
+
+void test("the same alias in another scope, environment or kind is another resource", () => {
+  const keys = [
+    fixtureRef(),
+    fixtureRef({ scopeAlias: "other" }),
+    fixtureRef({ environment: "production" }),
+    fixtureRef({ kind: "queue" }),
+  ].map(refKey);
+  assert.equal(new Set(keys).size, 4);
+});
+
+void test("a descriptor round-trips and its fields must agree", () => {
+  assert.deepEqual(parseDescriptor(JSON.parse(JSON.stringify(list))), list);
+  const local = {
+    ...{ ...list, transport: "local", method: null, path: null, sourceRevision: null },
+    ...{ scope: "none", permissionCandidates: [], risk: "PLAN" },
+  };
+  assert.deepEqual(parseDescriptor(local), local);
+  for (const [change, reason] of [
+    [{ method: "PUT" }, /changes something/],
+    [{ method: "DELETE", risk: "HIGH" }, /deletion is destructive/],
+    [{ dataClass: "secret", risk: "DEV_WRITE" }, /secrets/],
+    [{ permissionCandidates: [] }, /stays disabled/],
+    [{ sourceRevision: null }, /sourceRevision/],
+    [{ sourceRevision: "main" }, /./],
+    [{ method: null }, /method/],
+    [{ path: null }, /path/],
+    [{ id: "Queues List" }, /pattern/],
+    [{ version: 0 }, /minimum/],
+    [{ risk: "ADMIN" }, /enum/],
+    [{ url: "https://example.test" }, /additionalProperties/],
+    [{ pagination: { mode: "page", maxPageSize: 100, all: true } }, /additionalProperties/],
+  ] as const) {
+    refuses("invalid_request", () => parseDescriptor({ ...list, ...change }), reason);
+  }
+  refuses("invalid_request", () => parseDescriptor({ ...local, risk: "HIGH" }), /changes nothing/);
+  // A read that the provider wants as POST is allowed when it is declared as one.
+  assert.equal(parseDescriptor({ ...list, method: "POST" }).risk, "READ");
+});
+
+void test("only reading and planning need no approval", () => {
+  assert.deepEqual(RISKS.map(approvalFor), ["none", "none", "operator", "owner", "owner"]);
+});
+
+const data = {
+  type: "object",
+  additionalProperties: false,
+  required: ["n"],
+  properties: { n: { type: "integer" } },
+};
+const check = compileSchema<Outcome<{ n: number }>>(outcomeSchema(data), "malformed_response");
+const parse = (value: unknown) => parseOutcome(JSON.parse(JSON.stringify(value)), check);
+
+void test("every status round-trips", () => {
+  const provenance = fixtureProvenance(list);
+  const missing = { complete: false, items: 1, pages: 1, missing: ["page limit"] };
+  const outcomes = [
+    succeed({ n: 1 }, provenance, "next"),
+    partial({ n: 1 }, { ...provenance, coverage: missing }, "stopped at the page limit"),
+    ...ERROR_CODES.filter((code) => code !== "incomplete").map((code) =>
+      fail(new ConnectorError(code, "rule"), provenance),
+    ),
+  ];
+  for (const outcome of outcomes) assert.deepEqual(parse(outcome), outcome);
+  assert.deepEqual(new Set(outcomes.map(({ status }) => status)).size, 6);
+});
+
+void test("an outcome cannot hide what is missing", () => {
+  const provenance = fixtureProvenance(list);
+  const coverage = { complete: false, items: null, pages: null, missing: ["x"] };
+  assert.throws(() => succeed({ n: 1 }, { ...provenance, coverage }), /partial, not ok/);
+  assert.throws(() => partial({ n: 1 }, provenance, "rule"), /says what is missing/);
+  const ok = succeed({ n: 1 }, provenance);
+  const denied = fail(new ConnectorError("forbidden", "rule"), provenance);
+  for (const broken of [
+    { ...ok, contractVersion: 2 },
+    { ...ok, data: { n: 1, token: "x" } },
+    { ...ok, extra: 1 },
+    { ...ok, provenance: { ...provenance, coverage } },
+    { ...ok, provenance: { ...provenance, observedAt: "now" } },
+    { ...ok, provenance: { ...provenance, evidenceClass: "live" } },
+    { ...ok, provenance: { ...provenance, coverage: { ...coverage, missing: [] } } },
+    { ...denied, status: "failed" },
+    { ...denied, data: { n: 0 } },
+    { ...denied, nextCursor: "x" },
+  ]) {
+    refuses("malformed_response", () => parse(broken));
+  }
+});
+
+void test("an unexpected error is reported without its text", () => {
+  const outcome = fail(new Error("token abc at https://example.test"), fixtureProvenance(list));
+  assert.equal(outcome.error?.code, "internal_error");
+  assert.ok(!JSON.stringify(outcome).includes("abc"));
+});
+
+void test("an uncertain change is unknown and must be read back first", () => {
+  assert.equal(ERROR_STATUS.mutation_uncertain, "unknown");
+  assert.deepEqual(
+    ERROR_CODES.filter((code) => (ERROR_STATUS[code] as string) === "unknown"),
+    ["mutation_uncertain"],
+  );
+  const outcome = fail(new ConnectorError("mutation_uncertain", "rule"), fixtureProvenance(list));
+  assert.equal(outcome.error?.retry, "after_reading");
+});
+
+void test("a schema with an open object does not compile", () => {
+  const open = { type: "object", properties: { a: { type: "string" } } };
+  for (const schema of [
+    open,
+    { type: "array", items: open },
+    { oneOf: [{ type: "null" }, open] },
+    { type: "object", additionalProperties: false, properties: { a: open } },
+    { type: "object", additionalProperties: open },
+  ]) {
+    assert.throws(() => compileSchema(schema), /open at/);
+  }
+});
+
+void test("errors do not repeat input", () => {
+  const checkMap = compileSchema({
+    type: "object",
+    additionalProperties: { type: "integer" },
+  });
+  const inspect = (value: unknown) => {
+    try {
+      checkMap(value);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    return assert.fail("accepted");
+  };
+  assert.ok(!inspect({ "secret-name!": "secret-value" }).includes("secret"));
+  assert.match(inspect({ huge: "x".repeat(1_100_000) }), /too large/);
+  assert.match(inspect({ a: Number.NaN }), /not plain JSON/);
+  assert.match(inspect({ a: new Date(0) }), /not plain JSON/);
+});
+
+void test("a cursor opens only for the same request, while it is fresh and intact", () => {
+  const sealer = new CursorSealer({ lifetimeMs: 1000 });
+  const context = fixtureContext();
+  const binding = { context, operationId: "queues.list", query: { limit: 10 }, revision: "g1" };
+  const cursor = sealer.seal(binding, "provider-token-0123", 0);
+  assert.ok(!Buffer.from(cursor, "base64url").includes("provider-token"));
+  // A later request of the same caller continues the list.
+  const later = { ...binding, context: fixtureContext({ requestId: "req_fixture_02" }) };
+  assert.equal(sealer.open(later, cursor, 999), "provider-token-0123");
+  refuses("cursor_invalid", () => sealer.open(binding, cursor, 1000), /expired/);
+  for (const other of [
+    { ...binding, context: fixtureContext({ principalId: "agent:other" }) },
+    { ...binding, context: fixtureContext({ environment: "production" }) },
+    { ...binding, operationId: "queues.get" },
+    { ...binding, query: { limit: 11 } },
+    { ...binding, revision: "g2" },
+  ]) {
+    refuses("cursor_invalid", () => sealer.open(other, cursor, 1));
+  }
+  const flipped = (cursor.startsWith("A") ? "B" : "A") + cursor.slice(1);
+  for (const broken of ["", "x", flipped, cursor.slice(0, -4), `${cursor}=`, "A".repeat(9000)]) {
+    refuses("cursor_invalid", () => sealer.open(binding, broken, 1));
+  }
+  refuses("cursor_invalid", () => new CursorSealer().open(binding, cursor, 1));
+});
