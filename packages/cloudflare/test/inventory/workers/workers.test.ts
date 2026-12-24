@@ -100,6 +100,10 @@ const make = (operations = enabled): TestHost => {
     }),
   );
   set(
+    `${SCRIPT}/schedules`,
+    single({ schedules: [{ cron: "*/5 * * * *", created_on: CANARY }, { cron: "0 0 * * *" }] }),
+  );
+  set(
     `/zones/${ZONE}/workers/routes`,
     single([
       { id: CANARY, pattern: "api.example.test/*", script: "demo-api" },
@@ -292,6 +296,20 @@ describe("Workers, versions, builds and Pages", () => {
     ]) {
       assert.ok(!text.includes(hidden), hidden);
     }
+  });
+
+  it("lists cron triggers, and tells none from not read", async () => {
+    const h = make();
+    const crons = async () => (await check(getWorkerConfiguration, h, worker)).data?.crons;
+    assert.deepEqual(await crons(), ["*/5 * * * *", "0 0 * * *"]);
+    h.client.answers.set(`${SCRIPT}/schedules`, single({ schedules: [] }));
+    assert.deepEqual(await crons(), []);
+    h.client.answers.set(`${SCRIPT}/schedules`, [{ result: { schedules: [] }, cut: true }]);
+    assert.equal(await crons(), null);
+    h.client.answers.set(`${SCRIPT}/schedules`, [{ error: "forbidden" }]);
+    const o = await check(getWorkerConfiguration, h, worker);
+    assert.equal(o.data?.crons, null);
+    assert.ok(o.provenance.coverage.missing.includes("schedules: forbidden"));
   });
 
   it("tells a route that is missing from routes that could not be read", async () => {
