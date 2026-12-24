@@ -67,3 +67,7 @@ export const impact = (
 
 /** Nothing to do. The planner tells the caller so. */
 export const NOTHING: PlanDraft = { steps: [], impact: impact([]), recoveryLimits: [] };
+
+const person = (name: string) => name.normalize("NFKC").trim().toLowerCase();
+/** Two spellings of one name are one person. */
+export const isSamePerson = (a: string, b: string): boolean => person(a) === person(b);
