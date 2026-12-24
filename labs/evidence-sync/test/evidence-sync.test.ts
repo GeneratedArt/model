@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -633,6 +634,20 @@ describe("restoring", () => {
       /Git work tree/,
     );
     assert.equal(existsSync(inside), false);
+  });
+
+  it("writes nothing into a directory that others can open", () => {
+    const { remote } = setup();
+    sync(source(), remote);
+    const open = fresh();
+    mkdirSync(open);
+    chmodSync(open, 0o755);
+    assert.throws(() => restore(remoteBackup(remote), open, options()), /open to other users/);
+    assert.throws(
+      () => copyToFolder(source(), open, authenticator, { trusted: null }, NOW),
+      /open to other users/,
+    );
+    assert.deepEqual(readdirSync(open), []);
   });
 
   it("COUNTEREXAMPLE: an authentic but old backup revives a revoked claim", () => {
