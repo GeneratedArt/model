@@ -146,10 +146,15 @@ const NAMED: Partial<Record<ResourceKind, Named>> = {
   pages_project: { store: "pages_project", name: "name", id: "name", slots: ["project_name"] },
   dns_record: { store: "dns_record", name: "name", id: "id", slots: ["dns_record_id"] },
   zone_setting: { store: "zone_setting", name: "id", id: "id", slots: ["setting_id"] },
+  ruleset: { store: "ruleset", name: "name", id: "id", slots: ["ruleset_id"] },
+  // Builds knows a Worker by its tag.
+  worker_build: { store: "worker", name: "id", id: "tag", slots: ["external_script_id"] },
+  durable_object_namespace: inItems("durable_object", "name", "id", "namespace_id"),
   access_app: inItems("access_app", "name", "id", "app_id"),
   vectorize_index: inItems("vectorize_index", "name", "name", "index_name"),
-  workflow: inItems("workflow", "name", "id", "workflow_id"),
+  workflow: inItems("workflow", "name", "name", "workflow_name"),
   ai_gateway: inItems("ai_gateway", "id", "id", "gateway_id"),
+  container: inItems("container", "name", "id", "application_id"),
   health_check: inItems("health_check", "name", "id", "healthcheck_id"),
   api_token: inItems("api_token", "name", "id", "token_id"),
 };
@@ -226,5 +231,44 @@ export class MockDirectory implements AliasDirectory {
     const found = this.#find(named, scope.parent, (entry) => entry[named.id] === providerId);
     const alias = asAlias(text(found, named.name) ?? "");
     return isAlias(alias) ? { kind, alias, scopeAlias, environment } : null;
+  }
+
+  /** Every alias of a kind. An account's alias as scope also gives its zones. */
+  granted(context: Context, kind: ResourceKind, scopeAlias: string | null): ResourceRef[] {
+    const { environment } = context;
+    const own = this.#account.alias;
+    const zones = this.#zones.map(({ alias }) => alias);
+    if (kind === "account" || kind === "zone") {
+      if (scopeAlias !== null && scopeAlias !== own) return [];
+      const aliases = kind === "account" ? [own] : zones;
+      return aliases.map((alias) => ({ kind, alias, scopeAlias: alias, environment }));
+    }
+    const named = NAMED[kind];
+    if (named === undefined) return [];
+    return [own, ...zones]
+      .filter((alias) => scopeAlias === null || alias === scopeAlias)
+      .flatMap((alias) =>
+        this.#mock.store
+          .listLatest(named.store, own, named.parent ?? this.#scope(alias)?.parent ?? "")
+          // Parents tell a zone's things from an account's, except in collections.
+          .filter(() => named.parent === undefined || alias === own)
+          .map(({ document }) => ({
+            ...{ kind, alias: asAlias(text(document, named.name) ?? ""), scopeAlias: alias },
+            environment,
+          })),
+      );
+  }
+
+  /** For answers that give a name and no ID. */
+  aliasOfName(
+    context: Context,
+    kind: ResourceKind,
+    scopeAlias: string,
+    name: string,
+  ): ResourceRef | null {
+    const found = this.granted(context, kind, scopeAlias).filter(
+      ({ alias }) => alias === asAlias(name),
+    );
+    return found.length === 1 ? (found[0] ?? null) : null;
   }
 }

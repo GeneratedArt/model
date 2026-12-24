@@ -388,6 +388,7 @@ function delivery(owner: Account, small: boolean, put: Put): void {
       queue_name: name,
       created_on: instant(700 + index),
       modified_on: instant(700 + index),
+      producers: [{ type: "worker", script: "gallery-api" }],
       producers_total_count: 1,
       consumers_total_count: index === 0 ? 1 : 0,
       settings: { delivery_delay: 0, delivery_paused: false, message_retention_period: 345_600 },

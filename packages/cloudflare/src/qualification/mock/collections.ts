@@ -150,7 +150,7 @@ export const COLLECTIONS: readonly Collection[] = [
     created_on: owner.time(990 + index),
     build_trigger_metadata: {
       branch: index % 4 === 0 ? "main" : "draft",
-      commit_hash: owner.hex(`commit/${String(index)}`),
+      commit_hash: owner.hex(`commit/${String(index)}`).padEnd(40, "0"),
     },
   })),
   define("account_ruleset", "id", [2, 1], (owner, index) => ({
