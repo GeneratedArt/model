@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compileSchema } from "@generatedart/cloudflare";
-import { windowOf, type Signal } from "@generatedart/cloudflare/signals/contracts";
+import { compileSchema, ConnectorError } from "@generatedart/cloudflare";
+import { signalGaps, windowOf, type Signal } from "@generatedart/cloudflare/signals/contracts";
 import {
   buildReport,
   CANDIDATES,
@@ -9,6 +9,7 @@ import {
   DEFAULT_CORRELATION,
   detect,
   draftIssue,
+  History,
   inspectIncident,
   noteFromModel,
   PACKET_OUTCOME_SCHEMA,
@@ -17,7 +18,7 @@ import {
   type IncidentPacket,
 } from "@generatedart/cloudflare/signals/incidents";
 import { context, MIN, NOW, receipt, run } from "../contracts/provider.ts";
-import { SCENARIOS, stage, TIMEOUT, WINDOW, type Scenario } from "./scenarios.ts";
+import { SCENARIOS, stage, TIMEOUT, WINDOW, type Minute, type Scenario } from "./scenarios.ts";
 
 const query = { scopeAlias: "main", window: WINDOW };
 const checkPackets = compileSchema(PACKETS_OUTCOME_SCHEMA, "malformed_response");
@@ -213,7 +214,7 @@ const rule: DetectionRule = {
   ...{ open: 5, close: 2, openAfter: 2, closeAfter: 2, maxAgeMs: 60 * MIN, contiguous: true },
 };
 const seen = (signals: Signal[], one: Partial<DetectionRule> = {}, now = NOW) =>
-  detect(signals, now, [{ ...rule, ...one }]).map(({ incident: i }) => [
+  detect("main", signals, now, [{ ...rule, ...one }]).map(({ incident: i }) => [
     ...[i.firstSeen.slice(14, 16), i.lastSeen.slice(14, 16), i.status],
   ]);
 
@@ -272,14 +273,14 @@ void test("a rate needs enough events", () => {
 
 void test("repeated alerts, other orders and other scopes do not change an incident", () => {
   const signals = run([5, 6, 0, 0]);
-  const once = detect(signals, NOW, [rule]);
-  assert.deepEqual(detect([...signals, ...signals].reverse(), NOW, [rule]), once);
+  const once = detect("main", signals, NOW, [rule]);
+  assert.deepEqual(detect("main", [...signals, ...signals].reverse(), NOW, [rule]), once);
   const more = [...signals, ...run([7, 7], { scopeAlias: "other" })];
-  const both = detect(more, NOW, [rule]);
+  const both = detect("main", more, NOW, [rule]);
   assert.equal(both.length, 2);
   assert.ok(both.some((d) => d.incident.fingerprint === once[0]?.incident.fingerprint));
   // A longer history of the same incident keeps its name.
-  const longer = detect(run([5, 6, 7, 8, 0, 0]), NOW, [rule]);
+  const longer = detect("main", run([5, 6, 7, 8, 0, 0]), NOW, [rule]);
   assert.equal(longer[0]?.incident.fingerprint, once[0]?.incident.fingerprint);
 });
 
@@ -291,7 +292,7 @@ void test("a rule that could flap or never close is refused", () => {
 
 void test("a report refuses evidence of another project", () => {
   const signals = run([5, 6]);
-  const all = detect(signals, NOW, [rule]);
+  const all = detect("main", signals, NOW, [rule]);
   const [detected] = all;
   assert.ok(detected);
   const input = {
@@ -299,7 +300,7 @@ void test("a report refuses evidence of another project", () => {
     all,
     signals,
     changes: [],
-    unread: [],
+    gaps: [],
     correlation: DEFAULT_CORRELATION,
   };
   assert.ok(buildReport(input));
@@ -340,10 +341,10 @@ void test("no candidate explanation can be certain and each says how to check it
 /** Best explanation when these signals surround the incident of minutes 3 and 4. */
 function explain(id: string, context_: Signal[]) {
   const signals = [...run([0, 0, 0, 5, 6, 0]), ...context_];
-  const all = detect(signals, NOW, [{ ...rule, id: "queue_delay" }]);
+  const all = detect("main", signals, NOW, [{ ...rule, id: "queue_delay" }]);
   const [detected] = all;
   assert.ok(detected);
-  const input = { detected, all, signals, changes: [], unread: [] };
+  const input = { detected, all, signals, changes: [], gaps: signalGaps(signals) };
   const { incident } = buildReport({ ...input, correlation: DEFAULT_CORRELATION });
   const found = incident.hypotheses.find((h) => h.id === id);
   assert.ok(found);
@@ -376,10 +377,10 @@ void test("a rise is measured against the time before the incident", () => {
 
 void test("a report is synthetic as soon as one piece of its evidence is", () => {
   const evidenceClass = "observed" as const;
-  const real = detect(run([5, 6], { evidenceClass }), NOW, [rule])[0]?.incident;
+  const real = detect("main", run([5, 6], { evidenceClass }), NOW, [rule])[0]?.incident;
   assert.equal(real?.evidenceClass, "observed");
   const mixed = [...run([5], { evidenceClass }), ...run([5, 6]).slice(1)];
-  assert.equal(detect(mixed, NOW, [rule])[0]?.incident.evidenceClass, "synthetic");
+  assert.equal(detect("main", mixed, NOW, [rule])[0]?.incident.evidenceClass, "synthetic");
 });
 
 void test("of several incidents only the newest can be stale", () => {
@@ -495,8 +496,9 @@ void test("a timeout long after an incident does not explain it", async () => {
 });
 
 /** Asks for several windows of one scenario, one after the other, with one memory. */
-async function follow(scenario: Scenario, ...windows: (readonly [from: number, to: number])[]) {
-  const p = stage(scenario);
+type Ask = readonly [from: number, to: number];
+const follow = (scenario: Scenario, ...windows: Ask[]) => followOn(stage(scenario), ...windows);
+async function followOn(p: ReturnType<typeof stage>, ...windows: Ask[]) {
   const start = Date.parse(WINDOW.start);
   const seenBy = [];
   for (const [from, to] of windows) {
@@ -557,4 +559,223 @@ void test("a system without parts is not a quiet one", async () => {
   const outcome = await createIncidentReport(p, context(), query);
   assert.equal(outcome.status, "partial");
   assert.deepEqual(outcome.provenance.coverage.missing, ["system: nothing is listed"]);
+});
+
+// Found in the second review: what is known decides, and not the order of the questions
+
+const essence = (list: ReturnType<typeof incidentsOf>) =>
+  list.map((i) => ({
+    ...{ ref: i.fingerprint, status: i.status, from: i.firstSeen, to: i.lastSeen },
+    ...{ revivedFrom: i.revivedFrom, best: i.hypotheses.map((h) => [h.id, h.confidence]) },
+  }));
+
+void test("the order and size of the windows do not change what is found", async () => {
+  const minute = (n: number) =>
+    (n >= 20 && n < 30) || n >= 90
+      ? { deadLettered: 1, failed: 3, logs: [TIMEOUT] }
+      : { logs: ["stored"] };
+  const scenario = { ...SCENARIOS.revived, minute };
+  const [once] = await follow(scenario, [0, 120]);
+  assert.equal(once?.length, 2);
+  assert.equal(once[1]?.revivedFrom, once[0]?.fingerprint);
+  const plans: Ask[][] = [
+    [
+      [0, 60],
+      [0, 25],
+      [60, 120],
+    ],
+    [
+      [60, 120],
+      [25, 60],
+      [0, 25],
+    ],
+    [
+      [90, 120],
+      [22, 40],
+      [0, 30],
+      [30, 95],
+    ],
+  ];
+  for (const plan of plans) {
+    const all = (await follow(scenario, ...plan, [0, 120])).at(-1);
+    assert.deepEqual(all && essence(all), essence(once), JSON.stringify(plan));
+  }
+});
+
+void test("a question about the past does not reopen what has ended", async () => {
+  const minute = (n: number) => ((n >= 20 && n < 30) || n >= 90 ? { deadLettered: 1 } : {});
+  const scenario = { ...SCENARIOS.revived, minute };
+  const [first, middle, last] = await follow(scenario, [0, 60], [0, 25], [90, 110]);
+  assert.deepEqual(middle && essence(middle), first && essence(first));
+  assert.equal(last?.length, 1);
+  assert.equal(last[0]?.revivedFrom, first?.[0]?.fingerprint);
+  assert.notEqual(last[0]?.fingerprint, first?.[0]?.fingerprint);
+});
+
+void test("a quiet window later does not weaken what the onset showed", async () => {
+  const minute = (n: number) =>
+    n >= 10 && n < 29 ? { deadLettered: 1, failed: 3, logs: [TIMEOUT] } : { logs: ["stored"] };
+  const [first, second] = await follow({ ...SCENARIOS.revived, minute }, [0, 30], [30, 60]);
+  const best = (list = first) => list?.[0]?.hypotheses[0];
+  assert.deepEqual([best()?.id, best()?.confidence], ["capture_exceeds_time_limit", "high"]);
+  assert.deepEqual([best(second)?.id, best(second)?.confidence], [best()?.id, "high"]);
+  // It ended, but the newest sample is over an hour old.
+  assert.deepEqual(
+    [second?.[0]?.lastSeen, second?.[0]?.status],
+    [first?.[0]?.lastSeen, "unverified"],
+  );
+});
+
+void test("what an earlier reading lacked stays missing until it is read", async () => {
+  const minute = (n: number) => (n >= 10 && n < 100 ? { deadLettered: 1 } : { logs: ["stored"] });
+  const p = stage({ ...SCENARIOS.revived, minute });
+  const telemetry = "signals.telemetry.query";
+  const works = p.client.handlers[telemetry];
+  assert.ok(works);
+  p.client.handlers[telemetry] = () => {
+    throw new ConnectorError("forbidden", "test");
+  };
+  await followOn(p, [0, 30]);
+  p.client.handlers[telemetry] = works;
+  const ask = async (from: number, to: number) => {
+    const start = Date.parse(WINDOW.start);
+    const window = windowOf(start + from * MIN, start + to * MIN);
+    const outcome = await createIncidentReport(p, context(), { scopeAlias: "main", window });
+    return outcome.provenance.coverage.missing;
+  };
+  const later = await ask(40, 60);
+  assert.ok(later.includes("logs render: forbidden"));
+  // Nobody asked about the ten minutes between.
+  assert.ok(later.includes("history: not_read"));
+  const all = await ask(0, 60);
+  assert.ok(!all.includes("logs render: forbidden") && !all.includes("history: not_read"));
+});
+
+void test("a quiet queue recovers, and a stopped consumer does not", async () => {
+  const status = async (idle: Minute) => {
+    const minute = (n: number) => {
+      if (n === 5 || n === 110) return { deadLettered: 1 };
+      return n % 2 === 0 ? {} : idle;
+    };
+    const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+    return incidentsOf(packets)
+      .filter((i) => i.condition === "queue_dead_letters")
+      .map((i) => [i.firstSeen.slice(11, 16), i.lastSeen.slice(11, 16), i.status]);
+  };
+  const two = [
+    ["09:55", "09:56", "recovered"],
+    ["11:40", "11:41", "recovered"],
+  ];
+  assert.deepEqual(await status({ written: 0, consumed: 0 }), two);
+  // The provider sends no row at all for such a minute.
+  assert.deepEqual(await status({ silent: true }), two);
+  const minute = (n: number) => (n === 5 ? { deadLettered: 1 } : n > 5 ? { silent: true } : {});
+  const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+  assert.equal(find(packets, "queue_dead_letters").report.incident.status, "unverified");
+});
+
+void test("other holes still interrupt a recovery", () => {
+  const consumed = { kind: "queue.consumed" } as const;
+  const none = (reason: "no_rows" | "denied") => ({ coverage: { state: "none", reason } }) as const;
+  const states = (reason: "no_rows" | "denied") => {
+    const dead = run([5, 5, 0, null, 0]);
+    const work = run([3, 3, 3, null, 3], consumed);
+    const signals = [...dead, ...work].map((s) =>
+      s.value === null ? { ...s, ...none(reason) } : s,
+    );
+    return seen(signals, { activity: "queue.consumed" })[0]?.[2];
+  };
+  assert.deepEqual([states("no_rows"), states("denied")], ["recovered", "open"]);
+});
+
+void test("the same alias in two scopes is two resources", async () => {
+  const p = stage({ ...SCENARIOS.revived, minute: (n) => (n >= 30 ? { deadLettered: 1 } : {}) });
+  const incidents = p.incidents;
+  const mine = (await followOn(p, [0, 60]))[0]?.[0];
+  assert.ok(mine);
+  const signals = run([5, 5]);
+  const [main, side] = ["main", "side"].map((scope) => detect(scope, signals, NOW, [rule])[0]);
+  assert.ok(main && side);
+  assert.notEqual(main.incident.fingerprint, side.incident.fingerprint);
+  // A quiet queue of the other scope neither ends nor replaces it.
+  incidents.history(context(), "side").add({
+    ...{ window: WINDOW, changes: [], unread: [] },
+    signals: run([0, 0, 0], { scopeAlias: "previews" }),
+  });
+  const again = (await followOn(p, [50, 70]))[0]?.[0];
+  assert.equal(again?.fingerprint, mine.fingerprint);
+  assert.notEqual(again.status, "recovered");
+});
+
+void test("a reference still works after an earlier start was found", async () => {
+  const p = stage({
+    ...SCENARIOS.revived,
+    minute: (n) => (n >= 20 && n < 80 ? { deadLettered: 1 } : {}),
+  });
+  const [late, early] = await followOn(p, [40, 60], [0, 60]);
+  const [old, now] = [late?.[0]?.fingerprint, early?.[0]?.fingerprint];
+  assert.ok(old && now);
+  assert.notEqual(old, now);
+  await followOn(p, [60, 120]);
+  for (const incidentRef of [old, now]) {
+    const { data } = await inspectIncident(p, context(), { incidentRef });
+    assert.equal(data?.report.incident.fingerprint, now);
+    assert.equal(data.report.incident.status, "recovered");
+  }
+});
+
+void test("old readings are forgotten, except those of an incident that goes on", async () => {
+  const history = new History();
+  const aliases = new Set(["previews"]);
+  const signals = run([0, 0, 0, 5, 5, 5], { scopeAlias: "previews" });
+  const [first, last] = [signals[0], signals.at(-1)];
+  assert.ok(first && last);
+  const window = { start: first.windowStart, end: last.windowEnd };
+  history.add({ window, signals, changes: [], unread: [] });
+  const later = windowOf(Date.parse(window.end) + 20 * 60 * MIN, NOW + 48 * 60 * MIN);
+  const all = detect("main", history.signals(aliases), NOW, [rule]);
+  history.trim(later, all);
+  assert.equal(history.signals(aliases).length, 3);
+  history.trim(later, []);
+  assert.equal(history.signals(aliases).length, 0);
+});
+
+void test("a later reading replaces an earlier one unless it saw less", () => {
+  const aliases = new Set(["previews"]);
+  const signalOf = (value: number | null, minute: number, more: Partial<Signal> = {}) => {
+    const [signal] = run([value], { scopeAlias: "previews" });
+    assert.ok(signal);
+    return {
+      ...signal,
+      observedAt: new Date(NOW - 60 * MIN + minute * MIN).toISOString(),
+      ...more,
+    };
+  };
+  const valuesAfter = (...signals: Signal[]) => {
+    const history = new History();
+    for (const signal of signals) {
+      const window = { start: signal.windowStart, end: signal.windowEnd };
+      history.add({ window, signals: [signal], changes: [], unread: [] });
+    }
+    return history.signals(aliases).map((s) => s.value);
+  };
+  const cut = { coverage: { state: "partial", reason: "truncated" } } as const;
+  assert.deepEqual(valuesAfter(signalOf(5, 1), signalOf(6, 2)), [6]);
+  assert.deepEqual(valuesAfter(signalOf(5, 1), signalOf(2, 2, cut)), [5]);
+  assert.deepEqual(valuesAfter(signalOf(5, 1), signalOf(null, 2)), [5]);
+  assert.deepEqual(valuesAfter(signalOf(2, 1, cut), signalOf(5, 2)), [5]);
+  // Log pages without lines cover an hour. Lines that arrive later replace that hole.
+  const history = new History();
+  const hour = signalOf(null, 1);
+  const wide = {
+    ...hour,
+    windowEnd: new Date(Date.parse(hour.windowStart) + 60 * MIN).toISOString(),
+  };
+  const window = { start: wide.windowStart, end: wide.windowEnd };
+  history.add({ window, signals: [wide], changes: [], unread: [] });
+  history.add({ window, signals: [signalOf(5, 2)], changes: [], unread: [] });
+  assert.deepEqual(
+    history.signals(aliases).map((s) => s.value),
+    [5],
+  );
 });

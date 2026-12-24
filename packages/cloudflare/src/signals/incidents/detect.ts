@@ -7,7 +7,6 @@ import {
   parseIncident,
   reconcile,
   signalDigest,
-  signalKey,
   toMs,
   type Incident,
   type MetricKind,
@@ -84,6 +83,8 @@ interface Sample {
   readonly end: string;
   /** Null when this window says nothing. */
   readonly value: number | null;
+  /** Nothing was there to do. It says nothing, and does not interrupt a recovery either. */
+  readonly isIdle: boolean;
   /** Everything of the window was seen. Only such a sample can close an incident. */
   readonly verified: boolean;
   readonly evidence: readonly Signal[];
@@ -93,7 +94,13 @@ type Beside = (kind: MetricKind | null) => Signal | undefined;
 
 function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: number): Sample {
   const base = { start: signal.windowStart, end: signal.windowEnd };
-  const nothing: Sample = { ...base, value: null, verified: false, evidence: [signal] };
+  const nothing: Sample = {
+    ...{ ...base, value: null, isIdle: false, verified: false, evidence: [signal] },
+  };
+  // The provider sends no row for a minute in which a queue did nothing.
+  if (rule.activity !== null && signal.coverage.reason === "no_rows") {
+    return { ...nothing, isIdle: true };
+  }
   if (signal.value === null || freshness(signal, now, rule.maxAgeMs) === "from_future") {
     return nothing;
   }
@@ -101,15 +108,13 @@ function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: numb
   const divisor = beside(rule.per);
   if (rule.per === null) {
     const active = beside(rule.activity);
-    const worked =
-      rule.activity === null ||
-      (active !== undefined && active.coverage.state === "complete" && (active.value ?? 0) > 0);
-    if (signal.value < rule.open && !worked) return nothing;
+    if (rule.activity !== null && signal.value < rule.open) {
+      const count = active?.coverage.state === "complete" ? active.value : null;
+      if (count === null || count <= 0) return { ...nothing, isIdle: complete && count === 0 };
+    }
     // Part of a count is a lower bound and can prove trouble. Part of an average proves nothing.
     const usable = complete || METRICS[signal.kind].combine === "sum";
-    return usable
-      ? { ...base, value: signal.value, verified: complete, evidence: [signal] }
-      : nothing;
+    return usable ? { ...nothing, value: signal.value, verified: complete } : nothing;
   }
   if (
     !complete ||
@@ -121,7 +126,7 @@ function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: numb
     return nothing;
   }
   return {
-    ...base,
+    ...nothing,
     value: signal.value / divisor.value,
     verified: true,
     evidence: [signal, divisor],
@@ -140,24 +145,20 @@ export interface Detected {
 
 interface Open {
   readonly onset: Window;
-  /** The report of an earlier call that this one continues. */
-  readonly known: Incident | null;
   lastSeen: string;
   closed: boolean;
-  /** By signal key, so that reading a window again replaces what it said before. */
-  readonly evidence: Map<string, Signal>;
+  readonly evidence: Signal[];
 }
 
 /**
  * Replays the samples in order. It keeps no state, so the same input gives the same incidents,
- * and an alert that is delivered twice is one incident. `known` holds incidents of earlier calls.
- * One that goes on keeps its fingerprint, also when the window no longer shows how it began.
+ * and an alert that is delivered twice is one incident. All signals belong to one scope.
  */
 export function detect(
+  systemAlias: string,
   input: readonly Signal[],
   now: number,
   rules: readonly DetectionRule[] = DEFAULT_RULES,
-  known: readonly Detected[] = [],
 ): Detected[] {
   const signals = reconcile(input);
   const found: Detected[] = [];
@@ -185,17 +186,7 @@ export function detect(
           ),
         )
         .sort((a, b) => compareText(a.end, b.end) || compareText(a.start, b.start));
-      const first = list[0] as Signal;
-      const earlier = known
-        .filter(
-          ({ incident: i }) =>
-            i.project === first.project &&
-            i.environment === first.environment &&
-            i.condition === rule.id &&
-            i.affectedAliases.join() === first.scopeAlias,
-        )
-        .sort((a, b) => compareText(a.incident.firstSeen, b.incident.firstSeen));
-      found.push(...replay(rule, samples, first, now, earlier));
+      found.push(...replay(systemAlias, rule, samples, list[0] as Signal, now));
     }
   }
   return found.sort(
@@ -206,11 +197,11 @@ export function detect(
 }
 
 function replay(
+  systemAlias: string,
   rule: DetectionRule,
   samples: readonly Sample[],
   { project, environment, scopeAlias }: Signal,
   now: number,
-  earlier: readonly Detected[],
 ): Detected[] {
   const incidents: Open[] = [];
   let current: Open | null = null;
@@ -219,39 +210,14 @@ function replay(
   let previousEnd: string | null = null;
   let newest: Sample | null = null;
   const keep = (open: Open, list: readonly Sample[]) => {
-    for (const signal of list.flatMap(({ evidence }) => evidence)) {
-      open.evidence.set(signalKey(signal), signal);
-    }
+    for (const { evidence } of list) open.evidence.push(...evidence);
   };
-  const resume = ({ incident, onset, evidence }: Detected): Open => {
-    const open: Open = {
-      ...{ onset, known: incident, lastSeen: incident.lastSeen, closed: false },
-      evidence: new Map(evidence.map((signal) => [signalKey(signal), signal])),
-    };
-    incidents.push(open);
-    return open;
-  };
-  const isUsed = ({ incident }: Detected) =>
-    incidents.some((open) => open.known?.fingerprint === incident.fingerprint);
   for (const sample of samples) {
-    if (current === null) {
-      // It was never seen to end, so it is still open when this window begins.
-      const before = earlier.filter(({ incident: i }) => i.firstSeen <= sample.start).at(-1);
-      if (
-        before !== undefined &&
-        !before.ended &&
-        before.incident.lastSeen <= sample.start &&
-        !isUsed(before)
-      ) {
-        current = resume(before);
-        run = [];
-      }
-    }
     if (rule.contiguous && previousEnd !== null && previousEnd !== sample.start) run = [];
     previousEnd = sample.end;
     if (sample.value === null) {
       // A gap interrupts both counts. It neither proves trouble nor its end.
-      run = [];
+      if (!sample.isIdle || current === null) run = [];
       continue;
     }
     newest = sample;
@@ -263,26 +229,15 @@ function replay(
       run.push(sample);
       const [first] = run;
       if (run.length < rule.openAfter || first === undefined) continue;
-      const same = earlier.find(
-        (one) =>
-          one.incident.firstSeen <= first.start &&
-          first.start <= one.incident.lastSeen &&
-          !isUsed(one),
-      );
-      if (same === undefined) {
-        current = {
-          onset: { start: first.start, end: first.end },
-          ...{ known: null, lastSeen: sample.end, closed: false, evidence: new Map() },
-        };
-        incidents.push(current);
-      } else {
-        current = resume(same);
-        if (sample.end > current.lastSeen) current.lastSeen = sample.end;
-      }
+      current = {
+        onset: { start: first.start, end: first.end },
+        ...{ lastSeen: sample.end, closed: false, evidence: [] },
+      };
+      incidents.push(current);
       keep(current, run);
       run = [];
     } else if (sample.value > rule.close) {
-      if (sample.end > current.lastSeen) current.lastSeen = sample.end;
+      current.lastSeen = sample.end;
       keep(current, [sample]);
       run = [];
     } else if (sample.verified) {
@@ -300,18 +255,14 @@ function replay(
   // `samples` ends with a gap, or the newest value is old: nobody knows how it is now.
   const blind =
     newest === null || now - toMs(newest.end) > rule.maxAgeMs || samples.at(-1)?.value === null;
-  let previous: Sha256 | null = null;
+  let revivedFrom: Sha256 | null = null;
   return incidents.map((open): Detected => {
     const identity = {
-      ...{ project, environment, condition: rule.id, affectedAliases: [scopeAlias] },
-      firstSeen: open.known?.firstSeen ?? open.onset.start,
+      ...{ project, environment, scopeAlias: systemAlias },
+      ...{ condition: rule.id, affectedAliases: [scopeAlias] },
+      firstSeen: open.onset.start,
     };
-    const evidence = [...open.evidence.values()].slice(-5000);
-    const before = earlier.filter(({ incident: i }) => i.lastSeen < identity.firstSeen).at(-1);
-    const revivedFrom =
-      open.known === null
-        ? (previous ?? before?.incident.fingerprint ?? null)
-        : open.known.revivedFrom;
+    const evidence = open.evidence.slice(-5000);
     const stale = open === last && newest !== null && now - toMs(newest.end) > rule.maxAgeMs;
     const incident = parseIncident({
       ...identity,
@@ -326,7 +277,7 @@ function replay(
         ? "synthetic"
         : "observed",
     });
-    previous = incident.fingerprint;
+    revivedFrom = incident.fingerprint;
     return { incident, onset: open.onset, ended: open.closed, evidence };
   });
 }

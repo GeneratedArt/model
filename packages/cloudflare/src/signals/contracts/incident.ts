@@ -29,6 +29,8 @@ export interface Incident {
   readonly fingerprint: Sha256;
   readonly project: string;
   readonly environment: Environment;
+  /** Resource aliases are only unique inside it. */
+  readonly scopeAlias: string;
   readonly condition: string;
   readonly affectedAliases: readonly string[];
   readonly firstSeen: string;
@@ -54,8 +56,16 @@ export const INCIDENT_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: [
-    ...["version", "fingerprint", "project", "environment", "condition", "affectedAliases"],
-    ...["firstSeen", "lastSeen", "status", "signals", "hypotheses", "revivedFrom"],
+    ...["version", "fingerprint", "project", "environment", "scopeAlias", "condition"],
+    ...[
+      "affectedAliases",
+      "firstSeen",
+      "lastSeen",
+      "status",
+      "signals",
+      "hypotheses",
+      "revivedFrom",
+    ],
     "evidenceClass",
   ],
   properties: {
@@ -63,6 +73,7 @@ export const INCIDENT_SCHEMA = {
     fingerprint: DIGEST_SCHEMA,
     project: PROJECT_SCHEMA,
     environment: { enum: [...ENVIRONMENTS] },
+    scopeAlias: ALIAS_SCHEMA,
     condition: ID_SCHEMA,
     affectedAliases: {
       ...{ type: "array", items: ALIAS_SCHEMA, minItems: 1, maxItems: 50, uniqueItems: true },
@@ -99,18 +110,19 @@ export const INCIDENT_SCHEMA = {
 const check = compileSchema<Incident>(INCIDENT_SCHEMA);
 
 /**
- * Same project, environment, condition, scope and first moment: same incident. Later samples,
+ * Same project, environment, scope, condition, resources and first moment: same incident. Later samples,
  * repeated alerts and the order of the input do not change it.
  */
 export const incidentFingerprint = (
   incident: Pick<
     Incident,
-    "project" | "environment" | "condition" | "affectedAliases" | "firstSeen"
+    "project" | "environment" | "scopeAlias" | "condition" | "affectedAliases" | "firstSeen"
   >,
 ): Sha256 =>
   structuredDigest("cloudflare/incident/v1", {
     project: incident.project,
     environment: incident.environment,
+    scopeAlias: incident.scopeAlias,
     condition: incident.condition,
     affectedAliases: [...incident.affectedAliases].sort(compareText),
     firstSeen: incident.firstSeen,

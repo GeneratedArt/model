@@ -227,6 +227,7 @@ const identity = {
   project: "atlas",
   environment: "development",
   condition: "queue_dead_letters",
+  scopeAlias: "main",
   affectedAliases: ["render", "previews"],
   firstSeen: hour.start,
 } as const;
@@ -254,6 +255,7 @@ void test("a fingerprint covers identity and nothing that changes later", () => 
     { environment: "production" as const },
     { condition: "queue_delay" },
     { affectedAliases: ["render"] },
+    { scopeAlias: "side" },
     { firstSeen: hour.end },
   ]) {
     refuses(() => parseIncident({ ...incident, ...other }), /fingerprint/);

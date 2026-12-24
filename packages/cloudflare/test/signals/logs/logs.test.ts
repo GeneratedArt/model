@@ -471,6 +471,13 @@ void test("a category needs a line that says it happened", () => {
     "Navigation timeout set to 30000 ms",
     "r2 upload done, 0 failed",
     "object write path has a fail-safe",
+    "object storage upload finished, failed: 0",
+    "storage upload summary failed=0 ok=12",
+    '{"msg":"object upload","failed":0}',
+    "render timed out: false",
+    '{"render":"page","timedOut":false}',
+    "page render never timed out",
+    "render timeout not exceeded",
   ]) {
     assert.equal(categorize(line), "other", line);
   }
@@ -478,10 +485,19 @@ void test("a category needs a line that says it happened", () => {
     "TimeoutError: Navigation timeout of 30000 ms exceeded",
     "page render timed out",
     "Navigation timed-out",
+    "render timeout after 25000 ms",
+    "render timed out: retries not reached",
   ]) {
     assert.equal(categorize(line), "render_timeout", line);
   }
-  assert.equal(categorize("R2 upload failed"), "storage_write_failed");
+  for (const line of [
+    "R2 upload failed",
+    "storage upload failed: no such bucket",
+    "bucket not found, object upload failed",
+    "object upload done, 2 failures",
+  ]) {
+    assert.equal(categorize(line), "storage_write_failed", line);
+  }
 });
 
 void test("the newest lines and events are still arriving", async () => {

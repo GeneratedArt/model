@@ -10,7 +10,7 @@ import { parseSignal, reconcile, total } from "@generatedart/cloudflare/signals/
 
 - **`Signal`** is one quantity over one window. [`signal.ts`](signal.ts) lists every metric with its unit and `SIGNAL_SCHEMA`.
 - **`Change`** is a deployment or build with its commit, time and result. `fromReceipt` makes one, and a failure count, from a CI `Receipt` of `@generatedart/contracts`.
-- **`Incident`** is a condition in one scope, with evidence and hypotheses. Its fingerprint covers project, environment, condition, scope and first window, so it stays the same while the incident goes on.
+- **`Incident`** is a condition in one scope, with evidence and hypotheses. Its fingerprint covers project, environment, scope, condition, resources and first window, so it stays the same while the incident goes on.
 - **`SignalOperation`** is a provider operation with what is known of its permission. All of them are reads and all are disabled.
 
 ## Meaning
