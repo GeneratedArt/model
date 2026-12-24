@@ -1,0 +1,189 @@
+import type { Sha256 } from "@generatedart/contracts";
+import type { Context } from "./context.ts";
+import type { OperationDescriptor, Risk } from "./descriptor.ts";
+import type { ErrorCode, OutcomeStatus } from "./errors.ts";
+import type { Outcome } from "./outcome.ts";
+import type { ResourceKind, ResourceRef } from "./resource.ts";
+
+// Every part of the connector that touches something outside it. The host injects them, and
+// tests inject fixtures. None has a default that reaches a network.
+
+/** Wall-clock time in milliseconds since 1970, plus timers. */
+export interface Clock {
+  now(): number;
+  /** Runs `run` after `ms`. Returns a function that cancels it. */
+  after(ms: number, run: () => void): () => void;
+}
+
+// Provider requests (#76 sends, #71 provides the fixture)
+
+export interface HttpRequest {
+  readonly method: NonNullable<OperationDescriptor["method"]>;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string | null;
+}
+
+export interface HttpResponse {
+  readonly status: number;
+  /** Names in lower case. */
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterable<Uint8Array>;
+}
+
+/** Sends one request, follows no redirect and retries nothing. Throws only `HttpFailure`. */
+export interface HttpPort {
+  /** Whether answers are scripted. Decides the evidence class of every result. */
+  readonly synthetic: boolean;
+  send(request: HttpRequest, signal: AbortSignal): Promise<HttpResponse>;
+}
+
+/** No complete response. `sent` is false only if the provider certainly saw nothing. */
+export class HttpFailure extends Error {
+  override readonly name = "HttpFailure";
+  readonly sent: boolean;
+  constructor(sent: boolean) {
+    super(sent ? "the request may have arrived" : "the request was not sent");
+    this.sent = sent;
+  }
+}
+
+// Identity (#67 grants and aliases, #72 credentials, #74 policy)
+
+/** Provider IDs of one target. They stay inside the transport and trusted adapters. */
+export interface ResolvedTarget {
+  /** Values for the placeholders of an operation's path, such as `account_id`. */
+  readonly pathIds: Readonly<Record<string, string>>;
+  readonly grantRevision: string;
+}
+
+/** Knows only what the caller's grant lists. Null means unknown or not granted, never which. */
+export interface AliasDirectory {
+  resolve(context: Context, ref: ResourceRef): ResolvedTarget | null;
+  /** The reference for a provider ID, so that adapters can leave out everything else. */
+  aliasOf(
+    context: Context,
+    kind: ResourceKind,
+    scopeAlias: string,
+    providerId: string,
+  ): ResourceRef | null;
+}
+
+export interface AuthorizationRequest {
+  readonly context: Context;
+  readonly descriptor: OperationDescriptor;
+  /** Null only for a local operation about the whole project. */
+  readonly target: ResourceRef | null;
+  /** Needed exactly when the operation changes something. */
+  readonly approval: ApprovalUse | null;
+}
+
+export interface AuthorizationDecision {
+  /** Anything but `true` is a denial. */
+  readonly allowed: boolean;
+  /** A rule name, for receipts. */
+  readonly reason: string;
+  readonly policyRevision: string;
+  readonly grantRevision: string;
+}
+
+/** Asked again before every request, retry and page. A throw is a denial. */
+export interface Authorizer {
+  authorize(request: AuthorizationRequest): Promise<AuthorizationDecision>;
+}
+
+/** What an approval is about. A change to any field needs a new approval. */
+export interface ApprovalBinding {
+  readonly planDigest: Sha256;
+  readonly projectKey: string;
+  /** The principal the plan was made for. The approver must be somebody else. */
+  readonly requestedBy: string;
+  readonly environment: Context["environment"];
+  readonly risk: Risk;
+  /** Every operation and target of the plan, in order. */
+  readonly steps: readonly { readonly operationId: string; readonly target: ResourceRef }[];
+  readonly policyRevision: string;
+  readonly grantRevision: string;
+  readonly expiresAt: string;
+}
+
+export interface ApprovalUse {
+  /** An opaque name. The approval itself is looked up on the server. */
+  readonly approvalRef: string;
+  readonly binding: ApprovalBinding;
+}
+
+export interface ApprovalGate {
+  /** Uses the approval up for this plan. A second call is refused, also after a restart. */
+  consume(context: Context, use: ApprovalUse): Promise<AuthorizationDecision>;
+  /** Whether the approval this plan used up is still in force. Asked before every step. */
+  confirm(context: Context, use: ApprovalUse): Promise<AuthorizationDecision>;
+}
+
+/** Permission to sign requests for a while. It has no property that holds the secret. */
+export interface CredentialLease {
+  /** Changes with every rotation. */
+  readonly generation: string;
+  /** Aborts when the credential is revoked or replaced. */
+  readonly revoked: AbortSignal;
+  /** The headers that authenticate exactly this request. */
+  sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>;
+}
+
+export interface CredentialBroker {
+  /** Throws `credential_unavailable` if there is no active credential for this use. */
+  acquire(context: Context, descriptor: OperationDescriptor): Promise<CredentialLease>;
+}
+
+// Evidence (#75)
+
+export interface ActivityEvent {
+  /** `intent` is stored before a change is sent, and `reconciliation` after reading back. */
+  readonly kind: "decision" | "intent" | "result" | "reconciliation";
+  readonly projectKey: string;
+  readonly principalId: string;
+  readonly environment: Context["environment"];
+  readonly requestId: string;
+  readonly operationId: string;
+  readonly target: ResourceRef | null;
+  /** Of the arguments. The arguments themselves are never stored. */
+  readonly argumentDigest: Sha256;
+  readonly policyRevision: string | null;
+  readonly grantRevision: string | null;
+  readonly planDigest: Sha256 | null;
+  readonly approvalRef: string | null;
+  readonly attempt: number;
+  readonly status: OutcomeStatus | "pending";
+  readonly errorCode: ErrorCode | null;
+  readonly providerRequestId: string | null;
+  readonly beforeDigest: Sha256 | null;
+  readonly afterDigest: Sha256 | null;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly evidenceClass: "synthetic" | "observed";
+}
+
+/** Resolves once the event is durable. If it throws, nothing may be changed. */
+export interface AuditSink {
+  append(event: ActivityEvent): Promise<{ readonly eventId: string; readonly digest: Sha256 }>;
+}
+
+// Calling the provider (#76 implements, the other lanes use)
+
+export interface OperationCall {
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  /** Query parameters or GraphQL variables that the operation's schema allows. */
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
+/**
+ * The only way to read from the provider. It checks policy, resolves aliases, signs, sends
+ * within the deadline and records. The data is the provider's own and may hold IDs, so an
+ * adapter must reduce it to aliases before it returns anything.
+ */
+export interface OperationClient {
+  read<T>(context: Context, call: OperationCall, signal?: AbortSignal): Promise<Outcome<T>>;
+}

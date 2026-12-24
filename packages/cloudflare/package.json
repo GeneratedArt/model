@@ -1,0 +1,15 @@
+{
+  "name": "@generatedart/cloudflare",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/evidence-store": "workspace:*",
+    "ajv": "8.20.0"
+  }
+}
