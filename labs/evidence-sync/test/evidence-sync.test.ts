@@ -680,6 +680,31 @@ describe("restoring", () => {
     );
   });
 
+  it("puts older versions of a revocation in order, so the machine can still back up", () => {
+    const { remote } = setup();
+    const at = (n: number, target: Claim) =>
+      decide(target, "revoke", { id: "dec_same", createdAt: day(n) });
+    const all = [...records, at(5, later)];
+    const trusted = sync(source({ records: all }), remote);
+    const kept = records.find((r): r is Claim => r.schema === "Claim" && r.id === "clm_kept");
+    assert.ok(kept !== undefined);
+    // Newest first, and one older than the version in the backup. It still counts.
+    const decisions = [at(7, later), at(6, later), at(3, kept)];
+    const target = fresh();
+    restore(
+      remoteBackup(remote),
+      target,
+      options({ trusted, revocations: { decisions, withdrawn: new Set() } }),
+    );
+    const restored = readBack(target);
+    assert.deepEqual(
+      restored.filter((r) => r.id === "dec_same").map((r) => r.createdAt),
+      [3, 5, 6, 7].map(day),
+    );
+    assert.deepEqual(active(restored), []);
+    sync(source({ records: restored }), remote, trusted);
+  });
+
   it("writes nothing inside a Git work tree", () => {
     const { remote } = setup();
     sync(source(), remote);

@@ -330,18 +330,24 @@ describe("jobs replayed through the gateway", () => {
   });
 
   it("keeps a finished result when the alert for a stopped budget fails", async () => {
-    const { clock, gateway } = setup([[usage, done]]);
     const limits = { requests: null, tokens: null, busyMs: null, costMicros: 10 };
-    const budget = new Budget(limits, () => {
-      throw new Error("pager is down");
-    });
-    // Costs more than was reserved, so settling it stops the budget.
-    let asked = 0;
-    const result = await clock.drive(
-      runWithinBudget(gateway, budget, request(), () => (asked++ === 0 ? 1 : 99)),
-    );
-    assert.equal(result.output.kind, "text");
-    assert.equal(budget.signal.aborted, true);
+    // A rejection nobody handles would end the test process.
+    for (const alert of [
+      () => {
+        throw new Error("pager is down");
+      },
+      () => Promise.reject(new Error("pager is down")),
+    ]) {
+      const { clock, gateway } = setup([[usage, done]]);
+      const budget = new Budget(limits, alert);
+      // Costs more than was reserved, so settling it stops the budget.
+      let asked = 0;
+      const result = await clock.drive(
+        runWithinBudget(gateway, budget, request(), () => (asked++ === 0 ? 1 : 99)),
+      );
+      assert.equal(result.output.kind, "text");
+      assert.equal(budget.signal.aborted, true);
+    }
   });
 
   it("charges failed work in full and stops running work", async () => {

@@ -155,6 +155,16 @@ describe("atomic writes", () => {
       writeAtomic(join(repo, "file"), "x");
     }, /outside every Git/);
     assert.deepEqual(readdirSync(repo), [".git"]);
+    // The rename would put the file where the link is, not where it points.
+    const outside = join(openDataDir(fresh()), "file");
+    writeFileSync(outside, "old");
+    symlinkSync(outside, join(repo, "link"));
+    assert.throws(() => {
+      writeAtomic(join(repo, "link"), "x");
+    }, /outside every Git/);
+    assert.throws(() => RecordIndex.rebuild(join(repo, "link"), golden), /outside every Git/);
+    assert.deepEqual(readdirSync(repo), [".git", "link"]);
+    assert.equal(readFileSync(outside, "utf8"), "old");
   });
 
   it("swaps in a new file and cleans up after a failure", () => {
@@ -176,6 +186,13 @@ describe("atomic writes", () => {
 });
 
 describe("digest store", () => {
+  it("refuses a directory whose names others can read", () => {
+    const root = fresh();
+    mkdirSync(root, { recursive: true });
+    chmodSync(root, 0o755);
+    assert.throws(() => new DigestStore(root), /open to other users/);
+  });
+
   it("stores once, lists and verifies", () => {
     const store = new DigestStore(fresh());
     const digest = store.put(Buffer.from("synthetic"));
@@ -284,6 +301,7 @@ describe("record log", () => {
       () => log.append([at(5, "revoked"), at(4, "approved")]),
       isStoreError("older_version"),
     );
+    assert.throws(() => log.append([at(3, "approved")]), isStoreError("older_version"));
     assert.deepEqual(log.append([at(2, "approved")]), [], "already stored");
     assert.equal(log.read().length, 2);
   });
@@ -306,6 +324,15 @@ describe("record index", () => {
   const approved = claim({ id: "clm_approved", status: "approved" });
   const ids = (index: RecordIndex, query = "seed", o = {}) =>
     index.searchClaims(query, { ...options, ...o }).map((c) => c.id);
+
+  it("refuses a limit that is not a count", () => {
+    const index = RecordIndex.inMemory([approved]);
+    for (const limit of [-1, 0.5, NaN]) {
+      assert.throws(() => ids(index, "seed", { limit }), RangeError);
+    }
+    assert.deepEqual(ids(index, "seed", { limit: 0 }), []);
+    index.close();
+  });
 
   it("rebuilds twice to the same logical content", () => {
     const records = [...golden, approved];

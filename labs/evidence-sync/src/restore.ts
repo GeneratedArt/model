@@ -62,6 +62,21 @@ function onlyRevocations(decisions: readonly Decision[]): Decision[] {
   return [...new Map(decisions.map((d) => [d.digest, d])).values()];
 }
 
+/**
+ * Adds each record after the older versions of its ID and before the newer ones, which is the
+ * only order that a log or a later publish accepts. An older version still revokes its target.
+ */
+function merge(records: readonly EvidenceRecord[], added: readonly Decision[]): EvidenceRecord[] {
+  const merged = [...records];
+  for (const one of added) {
+    const newer = merged.findIndex(
+      (r) => r.id === one.id && r.project === one.project && r.createdAt > one.createdAt,
+    );
+    merged.splice(newer < 0 ? merged.length : newer, 0, one);
+  }
+  return merged;
+}
+
 /** What an interrupted restore can leave behind. */
 const LEFTOVER = /^(objects|records\.jsonl\.[0-9a-f-]{36}\.tmp)$/;
 
@@ -120,7 +135,7 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   requireArtifacts(withdrawn, records);
   const known = new Set(records.map((record) => record.digest));
   const added = revocations.filter((d) => !known.has(d.digest));
-  writeAtomic(log, serializeJsonl([...records, ...added]));
+  writeAtomic(log, serializeJsonl(merge(records, added)));
   return {
     head,
     records: records.length + added.length,
