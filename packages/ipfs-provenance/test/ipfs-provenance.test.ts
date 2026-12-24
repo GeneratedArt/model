@@ -7,6 +7,8 @@ import {
   type ApprovedRelease,
   type Blocks,
   buildManifest,
+  cidFor,
+  encodeNode,
   formatCid,
   type GetBlock,
   type ImportParameters,
@@ -114,6 +116,28 @@ test("missing, altered and substituted blocks are distinct errors", () => {
   throwsCode(() => new VerifiedReader(from(altered)).readFile(root), "block_mismatch");
   const limits = { maxBytes: 500, maxBlocks: 100, maxDepth: 5 };
   throwsCode(() => new VerifiedReader(from(blocks), limits).readFile(root), "limit_exceeded");
+});
+
+test("a node whose declared sizes do not match its children is malformed", () => {
+  const leaf = importFile(bytes(10), PROFILES["legacy-v1"]);
+  const read = (size: number): Uint8Array => {
+    const links = [{ cid: parseCid(leaf.root), name: "", size: 10 }];
+    const node = encodeNode({ kind: "file", data: new Uint8Array(), blockSizes: [size], links });
+    const root = formatCid(cidFor(1, "dag-pb", node));
+    return new VerifiedReader(from(leaf.blocks, new Map([[root, node]]))).readFile(root);
+  };
+  assert.equal(read(10).length, 10);
+  throwsCode(() => read(9), "block_malformed");
+});
+
+test("a ZIP entry hidden inside another entry is refused", () => {
+  const inner: ZipEntry = { name: "inner", bytes: utf8("x") };
+  const local = writeZip([inner]).subarray(0, 30 + inner.name.length + 1);
+  const zip = Buffer.from(writeZip([{ name: "outer", bytes: local }, inner]));
+  assert.equal(readZip(zip).size, 2);
+  // Point the second entry at the copy that is stored as the first entry's content.
+  zip.writeUInt32LE(30 + "outer".length, zip.lastIndexOf("PK\u0001\u0002") + 42);
+  throwsCode(() => readZip(zip), "zip_unsafe");
 });
 
 test("ZIP reading returns exact files and refuses hostile archives", () => {

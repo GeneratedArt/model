@@ -48,6 +48,9 @@ export interface ReleaseTrace {
   version: 1;
   repository: string;
   tag: string;
+  /** From the release notes. Null when absent or when the release step failed. */
+  bundleCid: string | null;
+  metadataCid: string | null;
   /** `synthetic` when any admitted evidence is synthetic. */
   evidenceClass: "observed" | "synthetic";
   policy: string;
@@ -354,12 +357,18 @@ export function traceRelease(query: ReleaseQuery, evidence: readonly Evidence[])
     pin: pin(view, tag),
     publish: publish(view, tag),
   };
+  const release =
+    steps.release.state === "failed"
+      ? undefined
+      : latest(view.all("release", (r) => r.tag === tag))?.value;
   const states = Object.values(steps).map((s) => s.state);
   const body = {
     schema: "generatedart.release-trace",
     version: 1,
     repository: query.repository.fullName,
     tag,
+    bundleCid: release?.bundleCid ?? null,
+    metadataCid: release?.metadataCid ?? null,
     evidenceClass: admission.accepted.some((e) => e.evidenceClass === "synthetic")
       ? "synthetic"
       : "observed",

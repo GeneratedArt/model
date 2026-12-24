@@ -154,6 +154,10 @@ test("missing logs and a changed log set are errors, and leave the state alone",
   const drop = (n: number): Range => ({ ...full, logs: full.logs.filter((_, i) => i !== n) });
   // Without token 0's mint, token 1's mint is out of sequence.
   throwsCode(() => ingest(empty(), drop(1)), "history_inconsistent");
+  const minted = full.logs[2];
+  assert.ok(minted);
+  const twice = { ...full, logs: [...full.logs, { ...minted, logIndex: 50 }] };
+  throwsCode(() => ingest(empty(), twice), "history_inconsistent");
   const state = ingest(empty(), drop(5));
   throwsCode(() => ingest(state, full), "log_set_changed");
   assert.equal(owner(state, 0), A);
@@ -284,6 +288,9 @@ test("a token hash comes from evidence or stays unresolved", () => {
   for (const value of ["0x", `0x${"0".repeat(64)}`])
     assert.equal(reason({ ...read, value }), "read_invalid");
   assert.equal(reason({ ...read, blockHash: "0x01" }), "read_orphaned");
+  // Canonical, but before the token existed.
+  const beforeMint = base.headers[0]?.hash ?? "";
+  assert.equal(reason({ ...read, blockHash: beforeMint }), "read_orphaned");
   assert.equal(reason({ ...read, chainId: 84532 }), "no_evidence");
   assert.equal(reason(read, { ...read, value: null }), "resolved");
   assert.equal(tokenReceipt(blind, [finality(blind)], PROJECT, "0")?.final, false);

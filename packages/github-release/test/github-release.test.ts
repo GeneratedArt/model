@@ -278,6 +278,7 @@ test("publishing twice is one event unless the content changed or the order is w
   ]);
   const newer = snapshot("n", "2026-01-01T00:00:00.000Z", { ...publish, tag: "v1.10.0" });
   assert.deepEqual(problems([...complete, newer]), ["publish:failed:published_out_of_order"]);
+  assert.deepEqual(problems([...complete, { ...newer, at: LATE }]), []);
   const older = { ...newer, observation: { ...publish, tag: "v0.9.0" } };
   assert.deepEqual(problems([...complete, older]), []);
 });
