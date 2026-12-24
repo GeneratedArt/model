@@ -40,6 +40,11 @@ export class MemoryBranches implements BranchPort {
     this.leases.set(leaseRef, { repository, files, baseRevision, patchDigest, live: true });
     return Promise.resolve({ leaseRef });
   }
+  release(_: Context, leaseRef: string): Promise<void> {
+    const lease = this.leases.get(leaseRef);
+    if (lease) lease.live = false;
+    return Promise.resolve();
+  }
   read(_: Context, leaseRef: string): Promise<Patch | null> {
     const lease = this.leases.get(leaseRef);
     if (!lease?.live) return Promise.resolve(null);

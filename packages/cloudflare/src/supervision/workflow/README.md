@@ -17,21 +17,22 @@ node packages/cloudflare/test/supervision/workflow/measure.ts
 | `submit`                   | executor | `in_review`              | the patch touches a file that the plan does not name                                                                                                                                |
 | `review`                   | reviewer | `reviewed`               | the reviewer had a part in the change, a check did not pass, or the branch has moved. After a rejection the patch can be changed                                                    |
 | Approval, outside the flow | person   |                          | the approval gate decides. It is bound to the digest from `approvalFor`, used once and has an end                                                                                   |
-| `execute`                  | executor | `executing`, then an end | the approval, the receipts or the branch are no longer good, or the executor is not simulated                                                                                       |
+| `execute`                  | executor | `executing`, then an end | the approval, the receipts, the risk or the branch are no longer good, or the executor is not simulated                                                                             |
 
-A principal has one role. Whoever shaped a change cannot review it, also after a change of role. A new plan drops the patch and the review of the old one, and a new diagnosis also drops the plan.
+A principal has one role. Whoever shaped a change cannot review it, also after a change of role. A new plan drops the patch and the review of the old one, and a new diagnosis also drops the plan. The old branch goes back when the next one is taken, and the work in it is given up.
 
-Another sighting brings its receipts along. They replace the ones that have expired. If a receipt behind the leading hypothesis is gone, the incident has to be diagnosed again before it can go on.
+Another sighting brings its receipts along. They replace the ones that have expired. A receipt that comes back with other dates is refused. If a receipt behind the leading hypothesis is gone, the incident has to be diagnosed again before it can go on.
 
 The ends are `resolved`, `recovered` and `needs_person`. A failed step or check runs the recovery, last step first. The reason with `needs_person` says why:
 
-| Reason                           | What to do                                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------------------------- |
-| `cause_not_decided`              | Collect the evidence that the hypotheses ask for and report the incident again              |
-| `approval_withdrawn`, `stopped`  | Look at the log for the steps that ran. No recovery ran, because its permission is gone too |
-| `step_result_unknown`            | Read the resource. The step may have taken effect and was not repeated                      |
-| `check_not_known`                | Run the check by hand. A check that was skipped has not passed                              |
-| `recovery_failed`, `interrupted` | Restore the resource by hand from the plan                                                  |
+| Reason                           | What to do                                                                                                                    |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `cause_not_decided`              | Collect the evidence that the hypotheses ask for and report the incident again                                                |
+| `approval_withdrawn`, `stopped`  | Look at the log for the steps that ran. No recovery ran, because its permission is gone too                                   |
+| `risk_changed`                   | The manifest calls the next step riskier than the approved plan does, or no longer has it. Nothing more ran, also no recovery |
+| `step_result_unknown`            | Read the resource. The step may have taken effect and was not repeated                                                        |
+| `check_not_known`                | Run the check by hand. A check that was skipped has not passed                                                                |
+| `recovery_failed`, `interrupted` | Restore the resource by hand from the plan                                                                                    |
 
 ## Issues
 
@@ -45,7 +46,7 @@ A repository change is a third thing. `orchestratorBranches` takes the lease of 
 
 Each step is an event in a hash chain, stored before it counts. If it cannot be stored, the step does not happen. `new Workflow(ports, events)` rebuilds the state and refuses a log with a gap, an edit or another project. The end of the log can be cut off without notice, so the store has to prevent that.
 
-After a crash, `settle` reads what the started steps did and runs none again. An approval stays used. If all steps took effect and the check fails, `settle` runs the recovery. The approval is asked for again before every step, on the way back too, and `stop` works during both.
+After a crash, `settle` reads what the started steps did and runs none again. An approval stays used. If all steps took effect and the check fails, `settle` runs the recovery. The approval and the risk are read again before every step, on the way back too, and `stop` works during both.
 
 Every event, view and draft says that it is synthetic. The log holds the hypotheses and plans as written, so it is private.
 

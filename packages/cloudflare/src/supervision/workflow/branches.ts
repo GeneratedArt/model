@@ -1,11 +1,21 @@
 import type { Sha256 } from "@generatedart/contracts";
-import type { Context } from "../../core/contracts/index.ts";
+import { ConnectorError, type Context } from "../../core/contracts/index.ts";
 import type { Patch, PlanInput } from "./records.ts";
 import type { BranchPort } from "./workflow.ts";
 
+interface Held {
+  readonly taskId: string;
+  readonly epoch: number;
+  readonly principalId: string;
+}
+const refOf = ({ taskId, epoch }: Held) => `${taskId}@${epoch}`;
+const taskOf = (leaseRef: string) => leaseRef.slice(0, leaseRef.lastIndexOf("@"));
+
 /** The part of `Orchestrator` from `@generatedart/orchestrator` (#16) that is used here. */
-export interface LeaseSource {
-  acquire(taskId: string, principalId: string): Promise<{ readonly taskId: string }>;
+export interface LeaseSource<L extends Held = Held> {
+  acquire(taskId: string, principalId: string): Promise<L>;
+  liveLeases(): readonly L[];
+  release(lease: L): Promise<unknown>;
   submission(taskId: string): {
     readonly digest: Sha256;
     readonly baseRevision: string;
@@ -17,8 +27,8 @@ export interface LeaseSource {
  * Branches from the orchestrator. Somebody with that authority must have added a task for these
  * files before. This only takes its lease, so a cloud grant never becomes a repository grant.
  */
-export function orchestratorBranches(
-  source: LeaseSource,
+export function orchestratorBranches<L extends Held>(
+  source: LeaseSource<L>,
   options: {
     readonly repository: string;
     readonly taskFor: (scope: Pick<PlanInput, "repository" | "files">) => string | null;
@@ -33,16 +43,23 @@ export function orchestratorBranches(
       const principal = options.principalFor(context);
       if (taskId === null || principal === null) return null;
       try {
-        await source.acquire(taskId, principal);
+        return { leaseRef: refOf(await source.acquire(taskId, principal)) };
       } catch (error) {
         if (conflicts.includes((error as { code?: string }).code ?? "")) return null;
         throw error;
       }
-      return { leaseRef: taskId };
+    },
+    /** Ends exactly that lease, and only for its holder. A submission stays with its review. */
+    async release(context, leaseRef) {
+      const lease = source.liveLeases().find((one) => refOf(one) === leaseRef);
+      if (!lease) return;
+      if (lease.principalId !== options.principalFor(context))
+        throw new ConnectorError("conflict", "somebody else holds the branch");
+      await source.release(lease);
     },
     /** Null until the writer has submitted, and again when the submission is stale or rejected. */
     read(_, leaseRef): Promise<Patch | null> {
-      const found = source.submission(leaseRef);
+      const found = source.submission(taskOf(leaseRef));
       if (!found) return Promise.resolve(null);
       const { digest: patchDigest, baseRevision, files } = found;
       return Promise.resolve({
