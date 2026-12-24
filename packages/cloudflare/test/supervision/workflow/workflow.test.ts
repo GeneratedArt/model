@@ -555,6 +555,36 @@ test("a branch comes from the orchestrator, with its lease and its patch digest"
   }
 });
 
+test("a branch does not hand over what a later holder of the task submitted", async () => {
+  const bench = new Bench();
+  const orchestrator = await bench.open();
+  try {
+    await orchestrator.addTasks([bench.task("repair", { fileScopes: ["src/a.txt"] })]);
+    const branches = orchestratorBranches(orchestrator, {
+      repository: "synthetic/example",
+      taskFor: () => "tsk_repair",
+      principalFor: () => "writer-1",
+    });
+    const { flow, to } = setUp({ branches, repositories: new Set(["synthetic/example"]) });
+    const plan = { repository: "synthetic/example", files: ["src/a.txt"] };
+    const { id } = await to.planned(syntheticPlan(plan));
+    await flow.takeBranch(as("executor"), id);
+    const [first] = orchestrator.liveLeases();
+    await orchestrator.release(first!);
+    const second = await orchestrator.acquire("tsk_repair", "writer-2");
+    write(second.worktree, { "src/a.txt": "by somebody else\n" });
+    const { submission } = await orchestrator.submit(second, PASS);
+    assert.equal(submission?.author, "writer-2");
+    await rejects(flow.submit(as("executor"), id), "conflict", /no longer held/);
+    const read = (epoch: number) => branches.read(as("executor"), `tsk_repair@${epoch}`);
+    assert.equal(await read(first!.epoch), null);
+    assert.equal((await read(second.epoch))?.patchDigest, submission.digest);
+  } finally {
+    orchestrator.close();
+    bench.close();
+  }
+});
+
 test("a receipt from the future and an executor that is not simulated are refused", async () => {
   const { flow, clock } = setUp();
   const early = syntheticIncident(clock.now() + 120_000);
