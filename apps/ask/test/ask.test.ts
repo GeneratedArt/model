@@ -139,6 +139,27 @@ describe("answers", () => {
     assert.match(a.reason ?? "", /live state/);
   });
 
+  it("knows other ways to ask about live state, and leaves questions about code alone", () => {
+    const reason = (text: string) => ask.ask(q(text)).reason ?? "";
+    for (const text of [
+      "What is the mainnet address of the Piece contract?",
+      "At which address is the Piece contract on Base?",
+      "Has the capture worker been rolled out to customers?",
+      "Which version of the capture worker is serving traffic?",
+      "Did the preview route go live?",
+    ]) {
+      assert.notEqual(ask.ask(q(text)).status, "answered", text);
+      assert.match(reason(text), /live state/, text);
+    }
+    for (const text of [
+      "Which address does the Piece contract send royalties to?",
+      "How is the capture worker released?",
+      "Which file stores the contract address?",
+    ]) {
+      assert.doesNotMatch(reason(text), /live state/, text);
+    }
+  });
+
   it("abstains when nothing matches", () => {
     for (const text of ["Which Zendesk plan covers refunds?", "?", "the of and"]) {
       const a = ask.ask(q(text));

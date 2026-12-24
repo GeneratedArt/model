@@ -55,10 +55,15 @@ revision. Each receipt needs the same check ID, the exact SHA, a non-null `patch
 repair, and an actor. An adapter in `packages/ci-receipts` can build it from CI runs. Only
 synthetic receipts have been used so far.
 
+Receipts from CI name a runner as their actor, so they do not say who did the work. For those,
+`participants` must name the author of the patch and of the lesson.
+
 ## Limits
 
 - `verify` finds accidents and casual edits. Somebody who can write the file can recompute the
   digests as well.
+- Expiry is judged at the time the caller gives. Whoever opens this to others must supply the clock.
+- The checks for secrets look for known shapes. A secret in plain words gets through.
 - `participants` is what the submitter says. Nothing can prove that a name is missing.
 - Principals are asserted, not authenticated. The caller must know who sent a decision.
 - Conflict detection works by topic. Two claims with different topics can still disagree.

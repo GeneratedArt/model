@@ -113,6 +113,14 @@ const OUTSIDE: readonly (readonly [string, RegExp])[] = [
   ],
 ];
 
+/** The same question put as "has it been released?" or "what serves traffic?". */
+const LIVE: readonly RegExp[] = [
+  /^(?:has|have|did|was|were|is|are)\b.*\b(?:rolled out|shipped|launched|released|gone live|went live|go live|in use by)\b/i,
+  /\b(?:is|are) (?:\w+ ){0,2}(?:serving|handling|receiving|processing) (?:\w+ ){0,2}(?:traffic|customers?|users?|visitors?)\b/i,
+  /\b(?:mainnet|testnet|sepolia|live|production|on-?chain) (?:[\w-]+ ){0,3}address(?:es)?\b/i,
+  /\baddress(?:es)?\b.*\b(?:on|to) (?:the )?(?:base|ethereum|mainnet|testnet|sepolia)\b/i,
+];
+
 /** The question is about something going wrong, so findings are looked for more widely. */
 const CONCERN =
   /\b(?:errors?|invalid|valid|correct\w*|never|missing|not|twice|unsafe|wrong|happens?)\b/i;
@@ -229,7 +237,9 @@ export class Ask {
     const budget = q.budget ?? 12_000;
     const { terms: asked, form } = terms(q.text);
     const ranked = retriever.search(q.text, variant, 12);
-    const outside = OUTSIDE.find(([, pattern]) => pattern.test(q.text))?.[0] ?? null;
+    const outside =
+      OUTSIDE.find(([, pattern]) => pattern.test(q.text))?.[0] ??
+      (LIVE.some((pattern) => pattern.test(q.text)) ? (OUTSIDE[0]?.[0] ?? null) : null);
 
     // Passages enter in rank order until the budget is spent, so the same question always reads
     // the same source.

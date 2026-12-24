@@ -204,6 +204,16 @@ describe("queries", () => {
     assert.match(ask("2.4.0").statements.join(), /^preload\(\) was removed/);
     assert.equal(ask().statements.length, 2);
     assert.ok(ask().warnings.some((w) => /differs between library versions/.test(w)));
+    for (const [name, count] of [
+      ["p5.js", 1],
+      ["P5", 1],
+      ["three", 0],
+    ] as const) {
+      const [hit] = real.query({ text: "loading assets", library: { name, version: "2.4.0" } });
+      assert.equal(hit?.statements.length, count, name);
+      const silent = !hit.warnings.some((w) => /Nothing is recorded/.test(w));
+      assert.equal(silent, count === 1, name);
+    }
     assert.deepEqual(ask("0.9").statements, []);
     assert.ok(ask("0.9").warnings.some((w) => /Nothing is recorded/.test(w)));
   });

@@ -213,7 +213,8 @@ export class Library {
         warnings: ["The documentation differs between library versions. Name one."],
       };
     }
-    const about = card.versions.filter((v) => v.library === library.name);
+    const name = library.name.toLowerCase().replace(/\.?js$/, "");
+    const about = card.versions.filter((v) => v.library === name);
     const apply = about.filter(
       (v) =>
         compareVersions(library.version, v.from) >= 0 &&
@@ -222,9 +223,7 @@ export class Library {
     return {
       statements: apply.map((v) => v.statement),
       warnings:
-        about.length > 0 && apply.length === 0
-          ? [`Nothing is recorded for ${library.name} ${library.version}.`]
-          : [],
+        apply.length === 0 ? [`Nothing is recorded for ${library.name} ${library.version}.`] : [],
     };
   }
 

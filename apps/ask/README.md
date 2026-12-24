@@ -30,7 +30,9 @@ It is good at the cross-component faults that `repo-graph` analyses and at showi
 
 Website revision `363e142f`. "Cites" is the share of answerable questions where a citation overlaps a right location. "All" needs every right location. "Mentions" looks for literal strings a right answer would show. "Declines" is the share of unanswerable questions not marked `answered`. "Wrongly" is the share of answerable questions not marked `answered`. These are automatic checks and no person has judged the answers.
 
-**Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. Later fixes, to how "How is X deployed?" is read and after a code review, left these scores unchanged.
+**Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. Later fixes, to how "How is X deployed?" is read and after a code review, left these scores unchanged. Its questions and answers are public here, so from now on it is a development set.
+
+Session 06 then asked three questions about live state that were wrongly marked `answered`. They are now declined, along with paraphrases of the same kind. Other wordings can still slip through, as the "Declines" column shows.
 
 | Variant            | Recall@5 |  MRR | Cites |  All | Mentions | Declines | Wrongly | p95 ms |
 | ------------------ | -------: | ---: | ----: | ---: | -------: | -------: | ------: | -----: |

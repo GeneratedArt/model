@@ -16,6 +16,7 @@ import {
 import {
   Memory,
   repairProblems,
+  statementProblems,
   type MemoryOptions,
   type Repair,
   type Submission,
@@ -495,6 +496,15 @@ describe("standing", () => {
     assert.deepEqual(memory.decide(decision(c, [s]), at(110)).reasons, ["parent_not_in_force"]);
   });
 
+  it("does not admit a claim whose parent nobody has seen", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("c");
+    const c = claim("c", "Third capture lesson", [s], from(sha256("never submitted")));
+    memory.submit({ claim: c, topic: "c", sources: [s], repair: null, participants: [] }, at(20));
+    const d = memory.decide(decision(c, [s]), at(110));
+    assert.deepEqual([d.applied, d.reasons], [false, ["parent_not_in_force"]]);
+  });
+
   it("needs a grant for the sources of a parent too", () => {
     const denied = new Set<string>();
     const memory = new Memory(
@@ -591,6 +601,35 @@ describe("standing", () => {
     for (const t of ["xoxb-", "sk_live_", "glpat-", "AIza"]) {
       const token = (t + filler).slice(0, t === "AIza" ? 39 : undefined);
       assert.deepEqual(submit("t", `Use ${token} here`).reasons, ["credential"]);
+    }
+  });
+
+  it("finds unnamed keys and Drive IDs, and leaves hashes and code alone", () => {
+    const mixed = "aB3/".repeat(10);
+    for (const bad of [
+      mixed,
+      `aws_secret_access_key: ${mixed}`,
+      "password=letmein",
+      'API_KEY = "abcd1234efgh"',
+      `folder 1${"Ab-9_x".repeat(5)}Zz`,
+    ]) {
+      assert.notDeepEqual(statementProblems(bad), [], bad);
+    }
+    for (const good of [
+      `commit ${"1a2b3c4d5e".repeat(4)} broke the capture job`,
+      `digest sha256:${"1f".repeat(32)}`,
+      "The handler takes token: string and password: string",
+      "workers/capture/src/index.ts:42 throws before any work when cid is missing",
+    ]) {
+      assert.deepEqual(statementProblems(good), [], good);
+    }
+  });
+
+  it("refuses a time in any other form, which would sort wrongly", () => {
+    const { memory } = filled(["a"]);
+    for (const bad of ["", "2026", "2026-01-01", "2026-01-01T00:00:00Z", "zzz"]) {
+      assert.throws(() => memory.search("capture", { ...use, at: bad }), /milliseconds/);
+      assert.throws(() => memory.publish(bad), /milliseconds/);
     }
   });
 

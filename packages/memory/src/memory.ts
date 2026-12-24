@@ -14,6 +14,14 @@ import { privateDatabase } from "@generatedart/research-inventory";
 import { repairProblems, type Repair } from "./repair.ts";
 import { statementProblems } from "./sanitize.ts";
 
+/** Times are compared as text, so any other form would sort wrongly and revive what has expired. */
+function checkTime(at: string): void {
+  const time = new Date(at);
+  if (Number.isNaN(time.getTime()) || time.toISOString() !== at) {
+    throw new ContractError("semantic_violation", "time must be UTC with milliseconds");
+  }
+}
+
 export type State = Claim["status"];
 
 /** Answers whether a source may be used for a purpose now. Errors count as no. */
@@ -303,6 +311,7 @@ export class Memory {
 
   /** Takes a claim as far as `pending`. Nothing submitted can approve itself. */
   submit(input: Submission, at: string): Result {
+    checkTime(at);
     const claim = validateRecord(input.claim);
     if (claim.schema !== "Claim") throw new ContractError("unknown_schema", "not a claim");
     if (claim.project !== this.#options.project) {
@@ -453,6 +462,7 @@ export class Memory {
 
   /** Applies an admission or revocation. Refusals are recorded with the reason. */
   decide(value: Decision, at: string): Result & { applied: boolean } {
+    checkTime(at);
     const d = validateRecord(value);
     if (d.schema !== "Decision") throw new ContractError("unknown_schema", "not a decision");
     if (d.project !== this.#options.project) {
@@ -602,12 +612,14 @@ export class Memory {
     );
     if (claim === undefined) {
       if (this.state(digest) !== null) return false;
-      const source = this.#get(
-        `SELECT s.digest FROM records r LEFT JOIN sources s ON s.id = r.id
-         WHERE r.digest = ? AND r.schema = 'SourceRef'`,
+      const known = this.#get(
+        `SELECT r.schema, s.digest FROM records r LEFT JOIN sources s ON s.id = r.id
+         WHERE r.digest = ?`,
         digest,
       );
-      return source === undefined || source["digest"] === digest;
+      // Nobody has seen an unknown parent, so nothing can be said to rest on it.
+      if (known === undefined) return false;
+      return known["schema"] !== "SourceRef" || known["digest"] === digest;
     }
     return !this.#staleSources(digest) && this.#parents(digest).every((p) => this.#stands(p, at));
   }
@@ -690,6 +702,7 @@ export class Memory {
 
   /** Records what a source looks like now. Null means it is gone. */
   observeSource(sourceId: string, digest: string | null, at: string): string[] {
+    checkTime(at);
     this.#sound();
     return this.#transaction(() => {
       const known = this.#get("SELECT digest FROM sources WHERE id = ?", sourceId);
@@ -742,6 +755,7 @@ export class Memory {
    * in between leaves the old generation serving and the unfinished one is replaced later.
    */
   publish(at: string): Generation {
+    checkTime(at);
     this.#sound();
     const manifest = this.#transaction(() => {
       this.#run(
@@ -821,6 +835,7 @@ export class Memory {
 
   /** Serves an earlier generation again. Claims revoked or quarantined since then stay out. */
   rollback(number: number, by: string, at: string): Generation {
+    checkTime(at);
     return this.#transaction(() => {
       const g = this.generation(number);
       if (g === null) throw new Error("no such generation");
@@ -832,6 +847,7 @@ export class Memory {
 
   /** The single test for whether a claim may be used. Everything that reads goes through it. */
   #inForce(use: Use): Map<string, Claim> {
+    checkTime(use.at);
     this.#sound();
     const rows = this.#all(
       `SELECT c.digest, r.body FROM members m JOIN claims c ON c.digest = m.claim
@@ -1103,6 +1119,7 @@ export class Memory {
     revocations: readonly Revocation[],
     at: string,
   ): Memory {
+    checkTime(at);
     const { digest, ...body } = snapshot;
     if (structuredDigest("memory-snapshot/1", body) !== digest) {
       throw new ContractError("digest_mismatch", "snapshot was changed");
