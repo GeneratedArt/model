@@ -530,12 +530,23 @@ test("a branch comes from the orchestrator, with its lease and its patch digest"
     assert.equal(await ports.branches.take(as("executor"), plan), null, "the file is taken");
     assert.equal(await ports.branches.take(as("observer"), plan), null, "nobody over there");
 
-    const [lease] = orchestrator.liveLeases();
+    // A second plan gives the first lease back. Another principal's lease stays.
+    const [old] = orchestrator.liveLeases();
+    const ref = `tsk_repair@${old!.epoch}`;
+    await rejects(ports.branches.release(as("observer"), ref), "conflict", /somebody else/);
+    await ports.branches.release(as("executor"), "tsk_repair@99");
+    assert.equal(orchestrator.liveLeases().length, 1);
+    taskId = "tsk_repair";
+    await flow.plan(as("planner"), id, syntheticPlan(plan));
+    await flow.takeBranch(as("executor"), id);
+    const [lease, ...others] = orchestrator.liveLeases();
+    assert.equal(others.length, 0);
+    assert.notEqual(lease!.epoch, old!.epoch);
     write(lease!.worktree, { "src/a.txt": "repaired\n" });
     const { submission } = await orchestrator.submit(lease!, PASS);
     const sent = await flow.submit(as("executor"), id);
     assert.equal(sent.state, "in_review");
-    const patch = await ports.branches.read(as("executor"), "tsk_repair");
+    const patch = await ports.branches.read(as("executor"), `tsk_repair@${lease!.epoch}`);
     assert.equal(patch?.patchDigest, submission?.digest);
     assert.equal(sent.changeDigest, changeDigestOf(sent.planDigest!, patch!));
   } finally {
@@ -720,16 +731,96 @@ test("a new sighting renews the evidence, and an old diagnosis does not outlive 
   assert.deepEqual([again.state, again.planDigest], ["diagnosed", null]);
   assert.equal((await flow.plan(as("planner"), id, syntheticPlan())).state, "planned");
   // More evidence takes nothing away from a diagnosis that still has its own.
-  await see([two!]);
+  const more = { ...two!, digest: sha256("one more receipt") };
+  await see([more]);
   assert.deepEqual(
     new Set(flow.evidence(as("observer"), id)),
-    new Set([fresh.digest, two!.digest]),
+    new Set([fresh.digest, more.digest]),
   );
   assert.equal((await flow.plan(as("planner"), id, syntheticPlan())).state, "planned");
   const other = { ...RESOURCE, alias: "other" };
   await rejects(
-    flow.open(as("observer"), { ...syntheticIncident(now), resource: other }),
+    flow.open(as("observer"), { ...syntheticIncident(now), evidence: [more], resource: other }),
     "conflict",
     /another resource/,
   );
+});
+
+test("a receipt does not come back with other dates, also after a restart", async () => {
+  const { flow, to, clock, ports, log } = setUp();
+  await to.open();
+  const old = syntheticIncident(clock.now());
+  clock.advance(3_600_000);
+  const later = syntheticIncident(clock.now());
+  const other = { ...later, fingerprint: sha256("other") };
+  const fresh = { ...later.evidence[0]!, digest: sha256("fresh") };
+  await flow.open(as("observer"), { ...later, evidence: [fresh] });
+  for (const one of [flow, new Workflow(ports, log.events)]) {
+    await rejects(one.open(as("observer"), later), "stale_state", /other dates/);
+    await rejects(one.open(as("observer"), other), "stale_state", /other dates/);
+    const longer = old.evidence.map((e) => ({ ...e, expiresAt: later.evidence[0]!.expiresAt }));
+    await rejects(
+      one.open(as("observer"), { ...later, evidence: longer }),
+      "stale_state",
+      /other dates/,
+    );
+    const changed = { ...fresh, expiresAt: "2026-01-01T01:30:00.000Z" };
+    const unseen = { ...fresh, digest: sha256("unseen") };
+    const twice = [unseen, { ...changed, digest: unseen.digest }];
+    for (const evidence of [[changed], twice])
+      await rejects(one.open(as("observer"), { ...later, evidence }), "stale_state", /other dates/);
+  }
+});
+
+test("a new diagnosis or plan gives the old branch back", async () => {
+  const { flow, to, ports, log, receipts, branches } = setUp();
+  const { id } = await to.submitted();
+  const live = () => [...branches.leases].filter(([, l]) => l.live).map(([ref]) => ref);
+  await flow.diagnose(as("observer"), id, syntheticDiagnosis(receipts));
+  await flow.plan(as("planner"), id, syntheticPlan());
+  await flow.plan(as("planner"), id, syntheticPlan());
+  const again = new Workflow(ports, log.events);
+  assert.equal((await again.takeBranch(as("executor"), id)).state, "branch_ready");
+  assert.deepEqual(live(), ["lease_2"]);
+  await again.plan(as("planner"), id, syntheticPlan());
+  await again.takeBranch(as("executor"), id);
+  assert.deepEqual(live(), ["lease_3"]);
+});
+
+test("an operation that became riskier or was withdrawn does not run", async () => {
+  for (const now of ["DESTRUCTIVE", null, "SOMETHING_NEW"] as const) {
+    const risks = new Map<string, unknown>();
+    const riskOf = (id: string) =>
+      risks.has(id) ? (risks.get(id) as "DESTRUCTIVE" | null) : ("DEV_WRITE" as const);
+    // Before the run begins, the approval is not even used.
+    const early = setUp({ riskOf });
+    const ready = await early.to.approved();
+    risks.set("preview.version.select", now);
+    await rejects(ready.run(), now === "DESTRUCTIVE" ? "policy_denied" : "operation_disabled");
+    assert.deepEqual(early.executor.ran, []);
+    risks.clear();
+    assert.equal((await ready.run()).state, "resolved", "the approval was still unused");
+
+    // During the run, the next step does not start.
+    const during = setUp({ riskOf });
+    const { run } = await during.to.approved();
+    const second = syntheticPlan().steps[1]!.operationId;
+    during.executor.before = () => risks.set(second, now);
+    const end = await run();
+    assert.deepEqual([end.state, end.reason], ["needs_person", "risk_changed"]);
+    assert.equal(during.executor.ran.length, 1);
+    risks.clear();
+
+    // The same goes for the way back.
+    const back = setUp({ riskOf });
+    back.executor.checks.set("steps:smoke", "failed");
+    const failing = await back.to.approved();
+    const last = syntheticPlan().recovery[1]!.operationId;
+    back.executor.before = ({ operationId }) => {
+      if (operationId === second) risks.set(last, now);
+    };
+    const ended = await failing.run();
+    assert.deepEqual([ended.state, ended.reason], ["needs_person", "risk_changed"]);
+    assert.equal(back.executor.ran.length, 2);
+  }
 });

@@ -68,6 +68,8 @@ export interface BranchPort {
     context: Context,
     scope: Pick<PlanInput, "repository" | "files">,
   ): Promise<{ readonly leaseRef: string } | null>;
+  /** Gives a lease back, and the work in it up. One that is over already is no error. */
+  release(context: Context, leaseRef: string): Promise<void>;
   /** What the branch holds now. Null if the lease is over. */
   read(context: Context, leaseRef: string): Promise<Patch | null>;
 }
@@ -136,6 +138,8 @@ interface Item {
   planDigest: Sha256 | null;
   plannedBy: string | null;
   leaseRef: string | null;
+  /** The lease of a plan that was replaced. It goes back before another is taken. */
+  oldLeaseRef: string | null;
   patch: Patch | null;
   changeDigest: Sha256 | null;
   reviewedBy: string | null;
@@ -187,6 +191,8 @@ export class Workflow {
   readonly #ports: WorkflowPorts;
   readonly #items = new Map<string, Item>();
   readonly #stops = new Map<string, AbortController>();
+  /** The dates of every receipt in the log, also of those that no incident holds any more. */
+  readonly #receipts = new Map<Sha256, Pick<Evidence, "observedAt" | "expiresAt">>();
   #sequence = 0;
   #last: Sha256 | null = null;
   #queue: Promise<unknown> = Promise.resolve();
@@ -274,13 +280,7 @@ export class Workflow {
         if (refKey(target) !== allowed)
           throw refuse("policy_denied", "a step is about another resource");
       }
-      // The planner may call a change riskier than the manifest does, and never less risky.
-      for (const { operationId } of [...plan.steps, ...plan.recovery]) {
-        const risk = this.#ports.riskOf(operationId);
-        if (risk === null) throw refuse("operation_disabled", "a step is not in the manifest");
-        if (RISKS.indexOf(risk) > RISKS.indexOf(plan.risk))
-          throw refuse("policy_denied", "the plan understates its risk");
-      }
+      this.#risksOf(plan);
       const planDigest = planDigestOf(id, item.incident.resource.environment, plan);
       return this.#record(context, id, { kind: "planned", plan, planDigest });
     });
@@ -323,9 +323,10 @@ export class Workflow {
 
   takeBranch(context: Context, id: string): Promise<ItemView> {
     return this.#one(async () => {
-      const { plan } = this.#at(id, "planned");
+      const { plan, oldLeaseRef } = this.#at(id, "planned");
       await this.#may(context, "branch.write", id);
       if (!plan) throw refuse("conflict", "there is no plan");
+      if (oldLeaseRef !== null) await this.#ports.branches.release(context, oldLeaseRef);
       const lease = await this.#ports.branches.take(context, plan);
       if (!lease) throw refuse("conflict", "somebody else works on these files");
       return this.#record(context, id, { kind: "branch_taken", leaseRef: lease.leaseRef });
@@ -395,6 +396,7 @@ export class Workflow {
       if (context.principalId === item.reviewedBy)
         throw refuse("policy_denied", "a reviewer cannot carry the change out");
       this.#current(item);
+      if (item.plan) this.#risksOf(item.plan);
       await this.#unchanged(context, item);
       const binding = this.#binding(item, approval.expiresAt);
       const { approvalRef } = approval;
@@ -476,6 +478,33 @@ export class Workflow {
     return this.#verify(context, item, "steps", signal);
   }
 
+  /** The planner may call a change riskier than the manifest does, and never less risky. */
+  #risksOf(plan: PlanInput, steps: readonly Step[] = [...plan.steps, ...plan.recovery]): void {
+    for (const { operationId } of steps) {
+      const risk = this.#ports.riskOf(operationId);
+      // A word that is not a known risk is no answer either.
+      if (risk === null || !RISKS.includes(risk))
+        throw refuse("operation_disabled", "a step is not in the manifest");
+      if (RISKS.indexOf(risk) > RISKS.indexOf(plan.risk))
+        throw refuse("policy_denied", "the plan understates its risk");
+    }
+  }
+
+  /** Why a step may not run now, although it could when the run began. Null if it may. */
+  async #barrier(context: Context, item: Item, step: Step, signal: AbortSignal) {
+    const stopped = () => signal.aborted;
+    if (stopped()) return "stopped";
+    // Whoever withdrew the approval may not want the way back either, so nothing else runs.
+    if (!(await this.#inForce(context, item))) return "approval_withdrawn";
+    if (stopped()) return "stopped";
+    try {
+      if (item.plan) this.#risksOf(item.plan, [step]);
+      return null;
+    } catch {
+      return "risk_changed";
+    }
+  }
+
   /** Whether the approval that this run used is still in force. */
   async #inForce(context: Context, item: Item): Promise<boolean> {
     if (!item.approval) return false;
@@ -488,12 +517,9 @@ export class Workflow {
   async #carryOut(context: Context, item: Item, signal: AbortSignal) {
     const { id } = item;
     const steps = item.plan?.steps ?? [];
-    const stopped = () => signal.aborted;
     for (const [index, step] of steps.entries()) {
-      if (stopped()) return this.#stopFor(context, id, "stopped");
-      if (!(await this.#inForce(context, item)))
-        return this.#stopFor(context, id, "approval_withdrawn");
-      if (stopped()) return this.#stopFor(context, id, "stopped");
+      const barrier = await this.#barrier(context, item, step, signal);
+      if (barrier) return this.#stopFor(context, id, barrier);
       const result = await this.#step(context, item, "steps", index, step, signal);
       if (result === "unknown") return this.#stopFor(context, id, "step_result_unknown");
       if (result === "failed") return this.#recover(context, item, index - 1, signal);
@@ -531,12 +557,10 @@ export class Workflow {
     // A stop is a stop. Whether to go back is then for a person to say.
     if (stopped()) return this.#stopFor(context, item.id, "stopped");
     for (let index = last; index >= 0; index--) {
-      // Whoever withdrew the approval may not want the way back either, so nothing else runs.
-      if (!(await this.#inForce(context, item)))
-        return this.#stopFor(context, item.id, "approval_withdrawn");
-      if (stopped()) return this.#stopFor(context, item.id, "stopped");
       const step = item.plan?.recovery[index];
       if (!step) return this.#stopFor(context, item.id, "recovery_failed");
+      const barrier = await this.#barrier(context, item, step, signal);
+      if (barrier) return this.#stopFor(context, item.id, barrier);
       const result = await this.#step(context, item, "recovery", index, step, signal);
       if (result !== "done") return this.#stopFor(context, item.id, "recovery_failed");
       if (index > 0 && stopped()) return this.#stopFor(context, item.id, "stopped");
@@ -615,7 +639,13 @@ export class Workflow {
 
   #fresh(evidence: IncidentInput["evidence"]): void {
     const now = this.#ports.clock.now();
-    for (const { observedAt, expiresAt } of evidence) {
+    const dates = new Map(this.#receipts);
+    for (const { digest, observedAt, expiresAt } of evidence) {
+      // A digest names one exact receipt, and a receipt does not get other dates later.
+      const known = dates.get(digest) ?? { observedAt, expiresAt };
+      if (known.observedAt !== observedAt || known.expiresAt !== expiresAt)
+        throw refuse("stale_state", "a receipt came back with other dates");
+      dates.set(digest, known);
       if (!(Date.parse(observedAt) <= now && now < Date.parse(expiresAt)))
         throw refuse("stale_state", "a receipt has expired or is from the future");
     }
@@ -701,12 +731,17 @@ export class Workflow {
   #apply({ happened: h, incidentId: id, principalId, sequence, digest }: WorkflowEvent): void {
     this.#sequence = sequence + 1;
     this.#last = digest;
+    if (h.kind === "opened" || h.kind === "seen_again")
+      for (const { digest: one, observedAt, expiresAt } of h.kind === "opened"
+        ? h.incident.evidence
+        : h.evidence)
+        this.#receipts.set(one, { observedAt, expiresAt });
     if (h.kind === "opened") {
       this.#items.set(id, {
         ...{ id, incident: h.incident, follows: h.follows, state: "open", reason: null },
         ...{ sightings: 1, existingIssue: h.incident.existingIssue, issueRequested: false },
         ...{ makers: new Set([principalId]), diagnosis: null, plan: null, planDigest: null },
-        ...{ plannedBy: null, leaseRef: null, patch: null, changeDigest: null },
+        ...{ plannedBy: null, leaseRef: null, oldLeaseRef: null, patch: null, changeDigest: null },
         ...{ reviewedBy: null, attemptRef: null, approval: null, ran: [] },
       });
       return;
@@ -725,6 +760,7 @@ export class Workflow {
         item.existingIssue = h.issue;
         break;
       case "diagnosed":
+        item.oldLeaseRef = item.leaseRef ?? item.oldLeaseRef;
         Object.assign(item, {
           ...{ state: "diagnosed", diagnosis: h.diagnosis, plan: null, planDigest: null },
           ...{ plannedBy: null, leaseRef: null, patch: null, changeDigest: null, reviewedBy: null },
@@ -732,6 +768,7 @@ export class Workflow {
         item.makers.add(principalId);
         break;
       case "planned":
+        item.oldLeaseRef = item.leaseRef ?? item.oldLeaseRef;
         Object.assign(item, {
           ...{ state: "planned", plan: h.plan, planDigest: h.planDigest, plannedBy: principalId },
           ...{ leaseRef: null, patch: null, changeDigest: null, reviewedBy: null },
@@ -739,7 +776,7 @@ export class Workflow {
         item.makers.add(principalId);
         break;
       case "branch_taken":
-        Object.assign(item, { state: "branch_ready", leaseRef: h.leaseRef });
+        Object.assign(item, { state: "branch_ready", leaseRef: h.leaseRef, oldLeaseRef: null });
         item.makers.add(principalId);
         break;
       case "submitted":
