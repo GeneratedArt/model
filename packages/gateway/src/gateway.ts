@@ -92,9 +92,8 @@ interface Meter {
 }
 
 function reported({ inputTokens, outputTokens }: Usage): number | null {
-  return inputTokens === null && outputTokens === null
-    ? null
-    : (inputTokens ?? 0) + (outputTokens ?? 0);
+  // A prompt always has tokens, so a sum of zero was not measured.
+  return (inputTokens ?? 0) + (outputTokens ?? 0) || null;
 }
 
 function requireSize(bytes: number): void {
@@ -305,21 +304,30 @@ export class Gateway {
         } catch (caught) {
           // Once cancelled, whatever the adapter threw is a consequence of that.
           const error = fromAdapter(signal.aborted ? signal.reason : caught);
+          if (caught instanceof AdapterError && caught.usage !== null) {
+            const { inputTokens, outputTokens } = caught.usage;
+            meter.reportedTokens ??= reported({
+              inputTokens: isCount(inputTokens) ? inputTokens : null,
+              outputTokens: isCount(outputTokens) ? outputTokens : null,
+            });
+          }
           attempts.push({
             modelId: candidate.model.id,
             outcome: error.code,
             reportedTokens: meter.reportedTokens,
           });
           const more = index + 1 < candidates.length;
-          // A prompt too long for one listed model may fit the next. Nothing has run yet.
-          // Without fallback there is only one candidate.
-          if (error.code === "context_overflow" && more) {
+          // The next listed model may take a longer prompt, or still be permitted. Nothing has
+          // run yet. Without fallback there is only one candidate.
+          if ((error.code === "context_overflow" || error.reason === "permission_ended") && more) {
             index++;
             continue;
           }
           // It may have used tokens before it failed, so the final attempt's use is not the total.
           meter.unmeasured = true;
-          const spent = attempts.filter((a) => a.outcome !== "context_overflow").length;
+          const spent = attempts.filter(
+            (a) => a.outcome !== "context_overflow" && a.outcome !== "policy_denied",
+          ).length;
           if (progress.shown || !isRetryable(error) || spent >= request.budget.maxAttempts)
             throw error;
           if (error.code === "model_unavailable" && more) index++;
@@ -492,20 +500,22 @@ export class Gateway {
   ): Promise<Output> {
     if (input.operation === "embed") {
       const { vectors, usage } = await adapter.embed(model, input.inputs, signal);
+      requireUsage(usage);
       const size = vectors[0]?.length ?? 0;
       if (
         vectors.length !== input.inputs.length ||
         size === 0 ||
         vectors.some((v) => v.length !== size || !v.every(Number.isFinite))
       ) {
-        throw new AdapterError("malformed", "embedding shape");
+        throw new AdapterError("malformed", "embedding shape", usage);
       }
       return { output: { kind: "embeddings", vectors }, usage, firstTokenMs: null };
     }
     if (input.operation !== "rerank") throw new AdapterError("rejected", "operation");
     const { scores, usage } = await adapter.rerank(model, input.query, input.documents, signal);
+    requireUsage(usage);
     if (scores.length !== input.documents.length || !scores.every(Number.isFinite)) {
-      throw new AdapterError("malformed", "score shape");
+      throw new AdapterError("malformed", "score shape", usage);
     }
     return { output: { kind: "scores", scores }, usage, firstTokenMs: null };
   }
@@ -558,7 +568,11 @@ export class Gateway {
           proposedCalls.push(this.#tools.check(offered, event.name, event.argumentsJson));
           break;
         case "usage":
-          usage = requireUsage(event);
+          // A later report may lack what an earlier one had.
+          usage = {
+            inputTokens: requireUsage(event).inputTokens ?? usage.inputTokens,
+            outputTokens: event.outputTokens ?? usage.outputTokens,
+          };
           meter.reportedTokens = reported(usage);
           break;
         case "done":

@@ -1,3 +1,5 @@
+import type { Usage } from "./types.ts";
+
 export type GatewayErrorCode =
   | "invalid_request"
   | "policy_denied"
@@ -46,8 +48,11 @@ export class GatewayError extends Error {
 export class AdapterError extends Error {
   override readonly name = "AdapterError";
   readonly kind: "unavailable" | "transient" | "rejected" | "malformed" | "interrupted";
-  constructor(kind: AdapterError["kind"], reason: string) {
+  /** Set when the runtime reported its use before the failure. */
+  readonly usage: Usage | null;
+  constructor(kind: AdapterError["kind"], reason: string, usage: Usage | null = null) {
     super(`${kind}: ${reason}`);
     this.kind = kind;
+    this.usage = usage;
   }
 }

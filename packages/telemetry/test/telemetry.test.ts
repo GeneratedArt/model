@@ -22,6 +22,7 @@ import {
   FakeAdapter,
   type FakeStep,
   Gateway,
+  GatewayError,
   type GatewayEvent,
   type GatewayRequest,
   VirtualClock,
@@ -338,6 +339,17 @@ describe("jobs replayed through the gateway", () => {
     assert.equal(budget.signal.aborted, true);
   });
 
+  it("charges nothing for a model that was passed over", async () => {
+    const error = new GatewayError("adapter_failure", "transient");
+    error.attempts = (
+      ["model_unavailable", "context_overflow", "policy_denied", "adapter_failure"] as const
+    ).map((outcome) => ({ modelId: "m", outcome, reportedTokens: null }));
+    const gateway = { run: () => Promise.reject(error) } as unknown as Gateway;
+    const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
+    await assert.rejects(runWithinBudget(gateway, budget, request()));
+    assert.equal(budget.held.tokens, 200);
+  });
+
   it("adds the reported use of every attempt", async () => {
     const late: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 146 };
     const fine: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 1 };
@@ -351,12 +363,15 @@ describe("jobs replayed through the gateway", () => {
   });
 
   it("keeps a finished result when the rate fails, and charges it as reserved", async () => {
-    for (const later of [NaN, -1, Infinity, null]) {
+    const broken = () => {
+      throw new Error("no rate");
+    };
+    for (const later of [() => NaN, () => -1, () => Infinity, () => null, broken]) {
       const { clock, gateway } = setup([[usage, done]]);
       const budget = new Budget({ requests: null, tokens: null, busyMs: null, costMicros: 10 });
       let asked = 0;
       const result = await clock.drive(
-        runWithinBudget(gateway, budget, request(), () => (asked++ === 0 ? 7 : later)),
+        runWithinBudget(gateway, budget, request(), () => (asked++ === 0 ? 7 : later())),
       );
       assert.equal(result.output.kind, "text");
       assert.equal(budget.held.costMicros, 7);
@@ -556,15 +571,9 @@ describe("cost per accepted result", () => {
     const observed = [sample({ evidenceClass: "observed" })];
     const located = { ...target, job: "job-1", evidenceClass: "observed" } as const;
     const reviews = countReviews([review(0, "approve")], () => located, AT);
-    assert.throws(() => report(observed, period, reviews, [rate]), /matches no recorded jobs/);
-    const groups = report([sample(), ...observed], period, reviews, [rate]);
-    assert.deepEqual(
-      groups.map((g) => [g.evidenceClass, g.review.accepted]),
-      [
-        ["observed", 0],
-        ["synthetic", 1],
-      ],
-    );
+    assert.deepEqual(reviews, []);
+    const [group] = report(observed, period, reviews, [rate]);
+    assert.equal(group?.cost?.microsPerAccepted, null);
   });
 
   it("does not let a synthetic decision replace an observed one", () => {
@@ -583,6 +592,19 @@ describe("cost per accepted result", () => {
       assert.deepEqual(
         observed.map((r) => r.accepted),
         [true],
+      );
+      assert.equal(countReviews([other, real], () => located, AT).length, 1);
+    }
+    // On a synthetic job both kinds count, and the later one decides.
+    for (const [verdict, kind, left] of [
+      ["reject", "review", [false]],
+      ["revoke", "revocation", []],
+    ] as const) {
+      const correction = review(0, verdict, 5, kind, { provenance });
+      const counted = countReviews([review(0, "approve"), correction], locate, AT);
+      assert.deepEqual(
+        counted.map((r) => r.accepted),
+        left,
       );
     }
   });
@@ -763,6 +785,16 @@ describe("local log", () => {
     assert.equal(log.record(event, { ...context, day: "2026-01-03" }), false);
     const { samples, period: kept } = log.read();
     assert.deepEqual([samples.length, kept.missingSamples], [1, 2]);
+    // A directory in the way of the day's file, and then of the count too.
+    rmSync(join(path, "2026-01-02.jsonl"));
+    mkdirSync(join(path, "2026-01-02.jsonl"));
+    assert.equal(log.record(event, context), false);
+    rmSync(join(path, "2026-01-02.jsonl"), { recursive: true });
+    assert.equal(log.read().period.missingSamples, 3);
+    rmSync(path, { recursive: true });
+    assert.equal(log.record(event, context), false);
+    mkdirSync(path, { mode: 0o700 });
+    assert.equal(log.read().period.missingSamples, 1);
   });
 
   it("says that a sample past the window was not stored", () => {

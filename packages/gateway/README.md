@@ -11,7 +11,7 @@ const result = await gateway.run(request, signal);
 
 ## Guarantees
 
-- **Denied by default.** Without a policy function every request fails. Only an exact `true` permits. Policy is asked once per candidate model and once per offered tool, and again if the request had to queue and before every retry or fallback.
+- **Denied by default.** Without a policy function every request fails. Only an exact `true` permits. Policy is asked once per candidate model and once per offered tool, and again if the request had to queue and before every retry or fallback. A listed model that lost its permission meanwhile is passed over, like one that never had it.
 - **No implicit model.** A route lists its candidates in order. Unlisted models are never used. Without `fallback: true` only the first counts, whatever the reason it cannot serve.
 - **Rights and capabilities gate first.** A model runs only when it is enabled, its rights are verified, unexpired and cover the purpose, and it supports the route, operation, classification and output budget. Each refusal names its reason. A descriptor with a missing or malformed field is refused, because such a field could pass a later check.
 - **Hosted inference is off.** It needs `hosted: "enabled"`, public data, an explicit route entry and policy approval. No hosted adapter ships here. Only `in_process` and `loopback` count as local.

@@ -63,6 +63,8 @@ export class TelemetryLog {
   readonly #allowed: Dimensions;
   readonly #retention: Retention;
   readonly #today: () => string;
+  /** Samples lost because nothing could be written, not even that. */
+  #unwritten = 0;
 
   constructor(
     dir: string,
@@ -95,14 +97,18 @@ export class TelemetryLog {
 
   /**
    * Stores the sample of a gateway event. Use this in `onEvent`, where the gateway ignores an
-   * error. Returns false if the sample was lost, and counts it as missing.
+   * error. Returns false if the sample was lost, and counts it as missing. If nothing can be
+   * written, that count lasts only as long as this object.
    */
   record(event: GatewayEvent, context: JobContext): boolean {
     try {
       return this.append(sampleFromEvent(event, context, this.#allowed));
-    } catch (error) {
-      if (!(error instanceof TelemetryError)) throw error;
-      this.#drop(this.#day());
+    } catch {
+      try {
+        this.#drop(this.#day());
+      } catch {
+        this.#unwritten++;
+      }
       return false;
     }
   }
@@ -169,6 +175,6 @@ export class TelemetryLog {
     const dropped = files
       .filter((name) => name.endsWith(".dropped"))
       .reduce((n, name) => n + statSync(join(this.#dir, name)).size, 0);
-    return { samples, period: { from, missingSamples: dropped + unreadable } };
+    return { samples, period: { from, missingSamples: dropped + unreadable + this.#unwritten } };
   }
 }

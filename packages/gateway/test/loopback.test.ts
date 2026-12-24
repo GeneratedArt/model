@@ -255,6 +255,9 @@ describe("loopback adapter", () => {
       "two choices": { model: "synthetic", choices: [text.choices[0], text.choices[0]] },
       "choices as an object": { model: "synthetic", choices: {} },
       "an empty choice slot": { model: "synthetic", choices: [null] },
+      "a completion": choice({ index: 0, text: "x" }),
+      "an old function call": delta({ function_call: { name: "read_file", arguments: "{}" } }),
+      "a list as refusal": delta({ refusal: [{ text: "no" }] }),
       "a delta as text": choice({ index: 0, delta: "x" }),
       "tool calls as an object": delta({ tool_calls: {} }),
       "tool calls that never came": delta({}, "tool_calls"),
@@ -267,7 +270,15 @@ describe("loopback adapter", () => {
       await new Promise((resolve) => server!.close(resolve));
     }
     const plain = await gatewayFor("mlx-lm", (_, response) => {
-      sse(response, delta({ content: null, tool_calls: null }), text, delta({}, "stop"), "[DONE]");
+      const absent = { content: null, tool_calls: null, refusal: null, function_call: null };
+      const first = delta(absent);
+      sse(
+        response,
+        { ...first, error: null, choices: [{ ...first.choices[0], message: null, text: null }] },
+        text,
+        delta({}, "stop"),
+        "[DONE]",
+      );
       response.end();
     });
     assert.ok(await plain.run(request()));
@@ -453,6 +464,14 @@ describe("loopback adapter", () => {
     await assert.rejects(
       gateway.run(request({ route: "reranking", input: rerank })),
       code("malformed_response"),
+    );
+    await new Promise((resolve) => server!.close(resolve));
+
+    const many = { prompt_tokens: 5_000_000 };
+    gateway = await gatewayFor("vllm", reply({ model: "synthetic", data: [], usage: many }));
+    await assert.rejects(
+      gateway.run(request({ route: "embedding", input: embed })),
+      (error) => error instanceof GatewayError && error.attempts[0]?.reportedTokens === 5_000_000,
     );
     await new Promise((resolve) => server!.close(resolve));
 

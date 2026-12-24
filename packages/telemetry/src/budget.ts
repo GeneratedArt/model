@@ -179,7 +179,7 @@ export async function runWithinBudget(
   });
   const settleInFull = (attempts: readonly Attempt[]) => {
     const tokens = attempts
-      .filter((attempt) => attempt.outcome !== "context_overflow")
+      .filter(({ outcome }) => outcome !== "context_overflow" && outcome !== "policy_denied")
       .reduce((n, attempt) => n + Math.max(perAttempt, attempt.reportedTokens ?? 0), 0);
     reservation.settle({ tokens: Math.max(tokens, perAttempt * maxAttempts) });
   };
@@ -192,7 +192,12 @@ export async function runWithinBudget(
   }
   // Only a single attempt has fully known use.
   if (result.attempts.length === 1) {
-    const cost = costOf(result.timing.totalMs);
+    let cost: number | null = null;
+    try {
+      cost = costOf(result.timing.totalMs);
+    } catch {
+      // Handled like any other rate that cannot be used.
+    }
     reservation.settle({
       busyMs: result.timing.totalMs,
       // A rate that fails now must not lose a finished result. It is charged as reserved.

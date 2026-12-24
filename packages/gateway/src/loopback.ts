@@ -39,7 +39,8 @@ const MAX_TOOL_CALLS = 128;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const malformed = () => new AdapterError("malformed", "unexpected response");
+const malformed = (usage: Usage | null = null) =>
+  new AdapterError("malformed", "unexpected response", usage);
 const count = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 
@@ -219,7 +220,7 @@ export class LoopbackAdapter implements ModelAdapter {
     for await (const data of this.#events(response)) {
       if (data === "[DONE]") return;
       const chunk = parse(data);
-      if (chunk["error"] !== undefined) throw new AdapterError("transient", "error in stream");
+      if ((chunk["error"] ?? null) !== null) throw new AdapterError("transient", "error in stream");
       if (chunk["model"] !== undefined) this.#requireServed(chunk["model"], call.model);
       if (isObject(chunk["usage"])) yield { type: "usage", ...readUsage(chunk["usage"]) };
       const choices = chunk["choices"] ?? [];
@@ -232,7 +233,10 @@ export class LoopbackAdapter implements ModelAdapter {
       // An answer in a shape this does not know must not pass for an empty one.
       if (
         !isObject(delta) ||
-        choice["message"] !== undefined ||
+        (choice["message"] ?? null) !== null ||
+        (choice["text"] ?? null) !== null ||
+        (delta["function_call"] ?? null) !== null ||
+        !["string", "undefined"].includes(typeof (delta["refusal"] ?? undefined)) ||
         (choice["index"] ?? 0) !== 0 ||
         !["string", "undefined"].includes(typeof (delta["content"] ?? undefined)) ||
         !Array.isArray(delta["tool_calls"] ?? [])
@@ -355,9 +359,10 @@ export class LoopbackAdapter implements ModelAdapter {
       signal,
     );
     this.#requireServed(body["model"], model);
-    const vectors = this.#ordered(body["data"], inputs.length, (item) => item["embedding"]);
-    if (!vectors.every((v): v is number[] => Array.isArray(v))) throw malformed();
-    return { vectors, usage: readUsage(body["usage"]) };
+    const usage = readUsage(body["usage"]);
+    const vectors = this.#ordered(body["data"], inputs.length, usage, (item) => item["embedding"]);
+    if (!vectors.every((v): v is number[] => Array.isArray(v))) throw malformed(usage);
+    return { vectors, usage };
   }
 
   async rerank(
@@ -375,27 +380,30 @@ export class LoopbackAdapter implements ModelAdapter {
       signal,
     );
     this.#requireServed(body["model"], model);
+    const usage = readUsage(body["usage"]);
     const scores = this.#ordered(
       body["results"],
       documents.length,
+      usage,
       (item) => item["relevance_score"],
     );
-    if (!scores.every((s): s is number => typeof s === "number")) throw malformed();
-    return { scores, usage: readUsage(body["usage"]) };
+    if (!scores.every((s): s is number => typeof s === "number")) throw malformed(usage);
+    return { scores, usage };
   }
 
   /** Results may arrive in any order. Every index must appear exactly once. */
   #ordered(
     items: unknown,
     length: number,
+    usage: Usage,
     pick: (item: Record<string, unknown>) => unknown,
   ): unknown[] {
-    if (!Array.isArray(items) || items.length !== length) throw malformed();
+    if (!Array.isArray(items) || items.length !== length) throw malformed(usage);
     const result = new Map<number, unknown>();
     for (const item of items as unknown[]) {
-      if (!isObject(item)) throw malformed();
+      if (!isObject(item)) throw malformed(usage);
       const index = count(item["index"]);
-      if (index === null || index >= length || result.has(index)) throw malformed();
+      if (index === null || index >= length || result.has(index)) throw malformed(usage);
       result.set(index, pick(item));
     }
     return Array.from({ length }, (_, index) => result.get(index));

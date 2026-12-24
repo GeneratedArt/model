@@ -860,6 +860,72 @@ describe("time, cancellation and concurrency", () => {
     }
   });
 
+  it("passes over a fallback that lost its permission meanwhile", async () => {
+    const adapters = ["a", "b", "c"].map(
+      (id) =>
+        new FakeAdapter({
+          id,
+          script: (_, n) => {
+            if (id === "a") return [{ type: "fail", kind: "unavailable" }];
+            return n === 1 ? [{ type: "fail", kind: "transient" }] : [done];
+          },
+        }),
+    );
+    let asked = 0;
+    const { gateway } = setup({
+      clock: new VirtualClock(),
+      models: ["a", "b", "c"].map((id) => model({ id, adapterId: id })),
+      adapters,
+      routes: [{ route: "code", models: ["a", "b", "c"], fallback: true }],
+      // Permitted when all three were first considered, and refused after that.
+      policy: (query) => ({
+        ...allowAll(query),
+        allow: query.resource !== "model:b" || asked++ === 0,
+      }),
+    });
+    // One each for a and c, and a retry. Passing over b costs none.
+    const three = { maxOutputTokens: 50, maxAttempts: 3 };
+    const result = await gateway.run(request({ budget: three }));
+    assert.deepEqual(
+      result.attempts.map((a) => a.outcome),
+      ["model_unavailable", "policy_denied", "adapter_failure", "ok"],
+    );
+    assert.equal(adapters[1]?.calls.length, 0);
+  });
+
+  it("keeps the use a runtime reported, whatever it sends after that", async () => {
+    const use = (inputTokens: number | null, outputTokens: number | null): FakeStep => ({
+      type: "usage",
+      inputTokens,
+      outputTokens,
+    });
+    const fail: FakeStep = { type: "fail", kind: "interrupted" };
+    const attempt = async (...steps: FakeStep[]) => {
+      const error = await fails(
+        setup({ adapter: scripted(steps) }).gateway.run(request()),
+        "stream_interrupted",
+      );
+      return error.attempts[0]?.reportedTokens;
+    };
+    assert.equal(await attempt(use(4, 9000), use(null, null), fail), 9004);
+    assert.equal(await attempt(use(0, 0), fail), null);
+    assert.equal(await attempt(fail), null);
+    const { usage } = await setup({
+      adapter: scripted([use(4, 3), say("x"), use(null, 5), done]),
+    }).gateway.run(request());
+    assert.deepEqual(usage, { inputTokens: 4, outputTokens: 5 });
+
+    const adapter = new FakeAdapter();
+    const reported = { inputTokens: 5_000_000, outputTokens: null };
+    adapter.embed = async () => ({ vectors: [], usage: reported });
+    const input = { operation: "embed", inputs: ["a"] } as const;
+    const error = await fails(
+      setup({ adapter }).gateway.run(request({ route: "embedding", input })),
+      "malformed_response",
+    );
+    assert.equal(error.attempts[0]?.reportedTokens, 5_000_000);
+  });
+
   it("passes on a slot granted to a request that was cancelled in the same turn", async () => {
     const slots = new Slots(1, 2);
     const release = await slots.acquire(new AbortController().signal);

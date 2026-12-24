@@ -88,8 +88,8 @@ export interface ReviewTarget extends GroupKey {
 /**
  * Counts independent review outcomes as of one instant. The latest verdict on each target
  * stands until it expires. A revocation withdraws it and an abstention changes nothing. A job
- * counts once however many outputs it had, and is accepted if any of them was. Observed and
- * synthetic decisions are judged apart, so a synthetic one never changes an observed result.
+ * counts once however many outputs it had, and is accepted if any of them was. Synthetic
+ * decisions on an observed job are left out. On a synthetic job every decision counts.
  * Contract validation has already ruled out self-approval.
  */
 export function countReviews(
@@ -101,15 +101,19 @@ export function countReviews(
     // Compared as text, so any other form could bring back an expired approval.
     throw new TelemetryError("at", "must be a UTC instant with milliseconds");
   }
-  const latest = new Map<string, { decision: Decision; tied: boolean }>();
+  const latest = new Map<Sha256, { decision: Decision; target: ReviewTarget; tied: boolean }>();
   for (const decision of decisions) {
     validateRecord(decision);
     if (decision.kind !== "review" && decision.kind !== "revocation") continue;
     if (decision.verdict === "abstain" || decision.createdAt > at) continue;
-    const key = `${decision.provenance.evidenceClass} ${decision.target.digest}`;
-    const previous = latest.get(key);
+    const { digest } = decision.target;
+    const previous = latest.get(digest);
+    const target = previous?.target ?? locate(digest);
+    if (target === undefined) continue;
+    const synthetic = decision.provenance.evidenceClass === "synthetic";
+    if (synthetic && target.evidenceClass === "observed") continue;
     if (previous === undefined || previous.decision.createdAt < decision.createdAt) {
-      latest.set(key, { decision, tied: false });
+      latest.set(digest, { decision, target, tied: false });
     } else if (
       previous.decision.createdAt === decision.createdAt &&
       previous.decision.digest !== decision.digest
@@ -120,19 +124,10 @@ export function countReviews(
   if ([...latest.values()].some(({ tied }) => tied)) {
     throw new TelemetryError("decisions", "two decisions on one target have the same time");
   }
-  const counted = [...latest.values()].flatMap(({ decision }) => {
+  const counted = [...latest.values()].flatMap(({ decision, target }) => {
     if (decision.verdict !== "approve" && decision.verdict !== "reject") return [];
     if (decision.expiresAt !== null && decision.expiresAt <= at) return [];
-    const target = locate(decision.target.digest);
-    if (target === undefined) return [];
-    // Work counts as observed only if both the job and its review are.
-    const synthetic = decision.provenance.evidenceClass === "synthetic";
-    return [
-      {
-        target: synthetic ? { ...target, evidenceClass: "synthetic" as const } : target,
-        accepted: decision.verdict === "approve",
-      },
-    ];
+    return [{ target, accepted: decision.verdict === "approve" }];
   });
   const jobs = new Map<string, (typeof counted)[number]>();
   for (const item of counted) {
