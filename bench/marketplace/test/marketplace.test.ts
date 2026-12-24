@@ -81,6 +81,7 @@ const loadCheck = (over: Partial<LoadCheck> = {}): LoadCheck => ({
   reviewer: "reviewer-1",
   checkedAt: "2026-05-01T00:00:00.000Z",
   outcome: "nothing_missing",
+  evidenceClass: "synthetic",
   ...over,
 });
 
@@ -333,6 +334,18 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "artwork_unread",
   ],
   [
+    "a layout called unknown without a reason",
+    { artifact: { ...artifact(), layout: { status: "unknown", findings: [] } } },
+    "DMRp",
+    "artwork_unread",
+  ],
+  [
+    "a load check with an outcome that is not known",
+    { artifact: unread, loadChecks: [loadCheck({ outcome: "fine" as "nothing_missing" })] },
+    "DMRp",
+    "artwork_broken,artwork_unread",
+  ],
+  [
     "a person found a file missing",
     { artifact: unread, loadChecks: [loadCheck({ outcome: "file_missing" }), loadCheck()] },
     "DMRp",
@@ -546,8 +559,27 @@ test("wei stays exact and other number formats are refused", () => {
 });
 
 test("a load check names a reviewer and settles nothing but the scan", () => {
-  const nobody = complete({ loadChecks: [loadCheck({ reviewer: " " })] });
-  assert.throws(() => reconcile(nobody), TermsError);
+  const { artist } = complete().terms;
+  const nobody = [
+    "",
+    " ",
+    "\0",
+    "\u200b",
+    "\u2060",
+    "\u3164",
+    "\u2800",
+    ` ${artist.toUpperCase()}`,
+  ];
+  for (const reviewer of nobody) {
+    const input = complete({ loadChecks: [loadCheck({ reviewer })] });
+    assert.throws(() => reconcile(input), TermsError, JSON.stringify(reviewer));
+  }
+  const settled = reconcile(complete({ artifact: unread, loadChecks: [loadCheck(), loadCheck()] }));
+  assert.deepEqual(settled.artworkCheckedBy, ["reviewer-1"]);
+  assert.match(explain(settled), /could not read all of the artwork.*"reviewer-1"/);
+  const idle = reconcile(complete({ loadChecks: [loadCheck()] }));
+  assert.deepEqual(idle.artworkCheckedBy, []);
+  assert.doesNotMatch(explain(idle), /Load check/);
   const broken = artifact({ blocks: [] });
   const report = reconcile(complete({ artifact: broken, loadChecks: [loadCheck()] }));
   assert.equal(report.actions.display.status, "blocked");
@@ -569,6 +601,10 @@ test("the report carries the synthetic label of any of its evidence", () => {
   };
   assert.equal(reconcile(complete(observed)).evidenceClass, "observed");
   assert.equal(reconcile(complete({ evidenceClass: "observed" })).evidenceClass, "synthetic");
+  const checks = (evidenceClass: "observed" | "synthetic"): string =>
+    reconcile(complete({ ...observed, loadChecks: [loadCheck({ evidenceClass })] })).evidenceClass;
+  assert.equal(checks("observed"), "observed");
+  assert.equal(checks("synthetic"), "synthetic");
   assert.equal(
     reconcile(complete({ ...observed, evidenceClass: "synthetic" })).evidenceClass,
     "synthetic",

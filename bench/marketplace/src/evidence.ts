@@ -59,6 +59,7 @@ export interface LoadCheck {
   reviewer: string;
   checkedAt: string;
   outcome: "nothing_missing" | "file_missing";
+  evidenceClass: "observed" | "synthetic";
 }
 
 export type Use = "display" | "mint" | "render" | "print";

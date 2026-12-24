@@ -14,6 +14,7 @@ import { traceDigest } from "@generatedart/github-release";
 import { type DivergenceCode, DIVERGENCES } from "./divergence.ts";
 import {
   type EditionEvidence,
+  type LoadCheck,
   parseInstant,
   parseUint,
   TermsError,
@@ -51,6 +52,8 @@ export interface EditionReport {
    */
   actions: Record<Action, { status: "eligible" | "blocked"; blockers: DivergenceCode[] }>;
   findings: Finding[];
+  /** People whose load check settled what the dependency scan could not read. */
+  artworkCheckedBy: string[];
   ledger: { owner: string | null; tokenHash: string | null; supply: number | null };
   /** Royalties are a request by the contract. No evidence here can show that one was paid. */
   royalty: "signal_only";
@@ -102,10 +105,15 @@ function checkRelease({ release, terms }: EditionEvidence, out: Findings): void 
 
 const isMetadata = (code: string): boolean => code.startsWith("metadata_");
 
-function checkArtifact(input: EditionEvidence, out: Findings): void {
+/** Returns the reviewers whose check settled what the scan could not read. */
+function checkArtifact(input: EditionEvidence, out: Findings): string[] {
   const { artifact, terms, loadChecks } = input;
   const now = parseInstant(input.asOf, "asOf");
-  if (loadChecks.some((c) => c.reviewer.trim() === "")) throw new TermsError("loadCheck.reviewer");
+  // Someone has to have looked, and not the artist whose work it is.
+  const isNamed = ({ reviewer }: LoadCheck): boolean =>
+    reviewer.replace(/[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, "") !== "" &&
+    !same(reviewer.trim(), terms.artist);
+  if (!loadChecks.every(isNamed)) throw new TermsError("loadCheck.reviewer");
   const checks = loadChecks.filter(
     (c) =>
       c.bundleCid === terms.bundleCid && parseInstant(c.checkedAt, "loadCheck.checkedAt") <= now,
@@ -113,7 +121,7 @@ function checkArtifact(input: EditionEvidence, out: Findings): void {
   const blocks: Action[] = ["display", "mint", "render"];
   if (artifact === null) {
     out.add("missing", "artifact_absent", blocks, "artifact");
-    return;
+    return [];
   }
   const wrongBundle =
     artifact.subject.bundleCid !== terms.bundleCid ||
@@ -130,15 +138,22 @@ function checkArtifact(input: EditionEvidence, out: Findings): void {
   if (codes.some((code) => code !== "scan_incomplete")) {
     out.add("diverged", "artwork_broken", blocks, "artifact");
   }
-  if (codes.includes("scan_incomplete")) {
-    if (!checks.some((c) => c.outcome === "nothing_missing")) {
-      out.add("missing", "artwork_unread", blocks, "artifact", "loadChecks");
-    }
+  const clean = checks.filter((c) => c.outcome === "nothing_missing");
+  const unread = codes.includes("scan_incomplete");
+  // A report that calls the layout unknown without a reason is not taken for a clean one.
+  const unexplained =
+    artifact.layout.status === "unknown" &&
+    artifact.layout.findings.length === 0 &&
+    artifact.subject.tokens.length > 0 &&
+    !artifact.integrity.findings.includes("bytes_not_retrieved");
+  if (unexplained || (unread && clean.length === 0)) {
+    out.add("missing", "artwork_unread", blocks, "artifact", "loadChecks");
   }
   // Bytes do not change under a CID, so one missing file outweighs any later check.
   if (checks.some((c) => c.outcome !== "nothing_missing")) {
     out.add("diverged", "artwork_broken", blocks, "loadChecks");
   }
+  return unread ? [...new Set(clean.map((c) => c.reviewer))].sort() : [];
 }
 
 /** A report about token 0 says nothing about token 1, nor about token 0 with another hash. */
@@ -399,7 +414,7 @@ export function reconcile(input: EditionEvidence): EditionReport {
   };
   const out = new Findings();
   checkRelease(input, out);
-  checkArtifact(input, out);
+  const artworkCheckedBy = checkArtifact(input, out);
   checkContract(input, out);
   const ledger = checkLedger(input, out);
   checkMetadata(input, ledger, out);
@@ -421,7 +436,9 @@ export function reconcile(input: EditionEvidence): EditionReport {
     version: 1,
     asOf: input.asOf,
     evidenceClass:
-      input.evidenceClass === "observed" && input.release?.evidenceClass !== "synthetic"
+      input.evidenceClass === "observed" &&
+      input.release?.evidenceClass !== "synthetic" &&
+      input.loadChecks.every((c) => c.evidenceClass === "observed")
         ? "observed"
         : "synthetic",
     subject: {
@@ -433,6 +450,7 @@ export function reconcile(input: EditionEvidence): EditionReport {
     evidence,
     actions: Object.fromEntries(EVERY.map((a) => [a, statusOf(a)])) as EditionReport["actions"],
     findings: out.list,
+    artworkCheckedBy,
     ledger: {
       owner: ledger.receipt?.owner ?? null,
       tokenHash: ledger.tokenHash,
@@ -462,6 +480,10 @@ export function explain(report: EditionReport): string {
   for (const action of ACTIONS) {
     const { status, blockers } = report.actions[action];
     lines.push(`- ${action}: ${status}${blockers.length > 0 ? ` (${blockers.join(", ")})` : ""}`);
+  }
+  if (report.artworkCheckedBy.length > 0) {
+    const names = report.artworkCheckedBy.map((name) => JSON.stringify(name)).join(", ");
+    lines.push(`The scan could not read all of the artwork. Load check recorded by ${names}.`);
   }
   for (const f of report.findings) {
     lines.push("", `${f.code} [${f.state}]`, f.explanation, `Recovery: ${f.recovery}`);
