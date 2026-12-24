@@ -726,5 +726,14 @@ void test("a network policy with a mistake in it is not accepted", () => {
       JSON.stringify(change),
     );
   }
-  assert.equal(networkKinds({ ...POLICY, ...target("AAAA", "2606:2800:21f:cb07::1") }).length, 7);
+  const address = target("AAAA", "2606:2800:21f:cb07::1");
+  assert.equal(networkKinds({ ...POLICY, ...address }).length, 7);
+  const again = target("AAAA", "2606:2800:021F:CB07:0:0:0:1").targets.map((one) => ({
+    ...one,
+    alias: "again",
+  }));
+  assert.throws(
+    () => networkKinds({ ...POLICY, targets: [...address.targets, ...again] }),
+    /value of a target is listed twice/,
+  );
 });
