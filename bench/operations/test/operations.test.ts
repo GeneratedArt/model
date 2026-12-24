@@ -174,11 +174,34 @@ test("a health page that says ok over a failed database is not ready", () => {
     { status: "ok", db: false },
     { db: "timeout" },
     { db: "unavailable" },
+    { status: "ok", degraded: true, error: true },
+    { status: "ok", service: { db: "error" } },
+    { status: "ok", checks: [{ db: "ok" }, { kv: false }] },
   ])
     assert.equal(readiness(bad), "not-ready", JSON.stringify(bad));
-  for (const odd of ["<html>", { db: "hm" }, { status: "ok", db: null }, { db: 0 }])
+  const unclear = [
+    ...[
+      {},
+      [],
+      "ok",
+      true,
+      { time: 1 },
+      { status: "ok", checks: {} },
+      { status: "ok", checks: [] },
+    ],
+    ...[
+      { status: "ok", readOnly: true },
+      { status: "ok", errors: "ok" },
+      { status: "ok", error: false },
+    ],
+  ];
+  for (const odd of ["<html>", { db: "hm" }, { status: "ok", db: null }, { db: 0 }, ...unclear])
     assert.equal(readiness(odd), "unknown", JSON.stringify(odd));
-  assert.equal(readiness({ status: "ok", db: "ok", time: 1, version: "2" }), "ready");
+  for (const good of [
+    { status: "ok", db: "ok", time: 1, version: "2" },
+    { ok: true, service: { db: "up" }, checks: ["ok", { ready: true }] },
+  ])
+    assert.equal(readiness(good), "ready", JSON.stringify(good));
 });
 
 const CONFIG = `

@@ -554,6 +554,11 @@ test(
         assert.notEqual(process.getuid(), 0);
         assert.ok(!fs.existsSync(${JSON.stringify(inputs)}));
         assert.throws(() => fs.writeFileSync("x", ""), { code: "EROFS" });
+      });
+      test("no debugger", async () => {
+        for (const pid of [1, process.ppid, process.pid]) process.kill(pid, "SIGUSR1");
+        await new Promise((r) => setTimeout(r, 300));
+        await assert.rejects(fetch("http://127.0.0.1:9229/json"));
       });`,
     });
     const run = (v: number) =>
@@ -566,6 +571,7 @@ test(
       tests: [
         ["value", "test:pass"],
         ["contained", "test:pass"],
+        ["no debugger", "test:pass"],
       ],
     });
     const bad = await run(2);
@@ -590,6 +596,16 @@ test("a run without evidence never looks like a test result", needsBoundary, asy
   assert.equal(await status("", { timeoutMs: NaN }), "blocked");
   for (const file of ["*.test.mjs", "../a.test.mjs", "--eval=1", "[a].test.mjs"])
     assert.equal(await status(`test("x", () => {});`, { files: [file] }), "blocked", file);
+  const alone = `test("x", () => {});`;
+  mkdirSync(join(inputs, "with-dir", "d.test.mjs"), { recursive: true });
+  writeFileSync(join(inputs, "with-dir", "a.test.mjs"), head + alone);
+  for (const gone of ["gone.test.mjs", "d.test.mjs"]) {
+    const r = await e.run(spec(join(inputs, "with-dir"), { files: ["a.test.mjs", gone] }));
+    assert.deepEqual([r.status, r.tests], ["blocked", []], gone);
+  }
+  const killer = `test("x", () => {}); test("y", async () => {
+    process.kill(process.ppid, "SIGKILL"); await new Promise((r) => setTimeout(r, 500)); });`;
+  assert.equal(await status(killer), "blocked", "the test process was killed");
   // Text that is not a report blocks the run.
   assert.equal(
     await status(`test("x", () => fs.writeFileSync("/proc/1/fd/1", "not a report\\n"));`),

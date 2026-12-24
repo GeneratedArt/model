@@ -127,7 +127,8 @@ const PROTECTED_NAMES = [
  */
 const REVIEWED_POLICY = "sha256:a1a5ebd8d37fee9fddd1924f0c809955670ce255138d4979db8e2376626ea08e";
 /**
- * Files that a lease can cover: source, tests, notes and JSON fixtures. Tools
+ * Files that a lease can cover: source, tests, a README and JSON fixtures. Agents
+ * take instructions from many Markdown names, so no other Markdown file is open. Tools
  * read configuration from dotfiles, `*.config.*`, `tsconfig` files, declaration
  * files and nested `node_modules`, so a writer could switch a check off there.
  */
@@ -135,8 +136,10 @@ export function isRoutineFile(path: string): boolean {
   const segments = path.split("/");
   const name = segments.at(-1) ?? "";
   return (
-    segments.every((s) => /^[A-Za-z0-9_]/.test(s) && s.toLowerCase() !== "node_modules") &&
-    /\.(?:ts|json|md)$/.test(name) &&
+    segments.every(
+      (s) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(s) && s.toLowerCase() !== "node_modules",
+    ) &&
+    (name === "README.md" || /\.(?:ts|json)$/.test(name)) &&
     !/\.config\.|\.d\.ts$|^[tj]sconfig/i.test(name)
   );
 }

@@ -1,5 +1,6 @@
 import type { NonceStore } from "./approvals.ts";
 import { evaluate, type CapabilityRequest, type TrustedContext } from "./engine.ts";
+import { safeRelativePath } from "./paths.ts";
 import { isOpenScope, type LoadedPolicy } from "./policy.ts";
 import type { ReceiptLog } from "./receipts.ts";
 
@@ -131,6 +132,8 @@ export function authorizeActions(
       classification: query.classification,
     };
     const decision = Object.hasOwn(DECISIONS, query.action) ? DECISIONS[query.action] : undefined;
+    if (kind === "path" && safeRelativePath(name.replace(/\/$/, "")) === null)
+      return refuse("path_invalid");
     if (decision) {
       if (query.target === null) return refuse("target_missing");
       if (decision.evidence && facts.evidenceResolved !== true)
@@ -156,6 +159,8 @@ export function authorizeActions(
       if (context.lease?.epoch !== query.leaseEpoch) return refuse("lease_stale");
       return ask(options, "repo.write", { ...resource, type: "model-repo", path: name }, context);
     }
+    // Only a submitted patch has a target, and a patch is submitted under a lease.
+    if (query.target !== null) return refuse("lease_stale");
     // No lease exists yet. The files themselves are asked about when the work is submitted.
     return ask(
       options,

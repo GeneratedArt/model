@@ -7,7 +7,7 @@ node packages/runner/src/cli.ts probe
 GART_RUNNER_NODE=/path/to/node-22.24.0 GART_REQUIRE_RUNNER=1 pnpm test packages/runner
 ```
 
-`GART_RUNNER_NODE` must be the official Node 22.24.0 linux-x64 binary. Its digest is pinned in `profiles.json`. Another build is refused, and the container tests are then **skipped**. Set `GART_REQUIRE_RUNNER=1` where a skip must fail.
+`GART_RUNNER_NODE` must be the official Node 22.24.0 linux-x64 binary. Its digest is pinned in `profiles.json`. Another build is refused, and the container tests are then **skipped**, while `pnpm test` still exits 0. Set `GART_REQUIRE_RUNNER=1` where a skip must fail.
 
 ## What a job gets
 
@@ -16,20 +16,20 @@ GART_RUNNER_NODE=/path/to/node-22.24.0 GART_REQUIRE_RUNNER=1 pnpm test packages/
 | Identity     | User namespace, no capabilities, `no_new_privs`, seccomp deny list                                                                                                                                       |
 | Input        | Copied, digested and mounted read-only                                                                                                                                                                   |
 | Writes       | `tmpfs` scratch and output only, both size-limited                                                                                                                                                       |
-| Network      | New network namespace with no interface configured. There is no option to open it                                                                                                                        |
+| Network      | New network namespace with no interface configured. There is no option to open it. Only Unix, IP and netlink sockets can be created, so no vsock                                                         |
 | Host access  | No host sockets, home directory, environment or credentials                                                                                                                                              |
 | Limits       | CPU, memory and swap, process count, wall time, captured output                                                                                                                                          |
 | Cancellation | The whole container is killed and the runner counts survivors                                                                                                                                            |
 | Artifacts    | Declared paths only. All of them together stay within the output limit. Links are refused                                                                                                                |
 | Cleanup      | Container, mounts, cgroups and state are removed. A separate watchdog removes the container if the runner dies or hangs. The job stops if the watchdog dies. A leftover makes the receipt `clean: false` |
 
-The probe starts a canary in the same configuration and exercises each property. Reading a configuration file is not proof, so a declared but ineffective limit reports as `BLOCKED`. The system call check needs `/usr/bin/perl` on the host and tries 10 of the denied calls.
+The probe starts a canary in the same configuration and exercises each property. Reading a configuration file is not proof, so a declared but ineffective limit reports as `BLOCKED`. The system call check needs `/usr/bin/perl` on the host and tries 12 of the denied calls.
 
 Every job goes through the [#4](../../security/policy) policy. The runner fills in the isolation level that it measured.
 
 ## Running tests for a reviewer
 
-`testExecutor` runs a list of test files and returns what a reporter wrote about them. It has the shape of the `Executor` that [#18](https://github.com/GeneratedArt/model/issues/18) defines. A job that used up a limit is `timeout`. Every other job without evidence is `blocked`.
+`testExecutor` runs a list of test files and returns what a reporter wrote about them. It has the shape of the `Executor` that [#18](https://github.com/GeneratedArt/model/issues/18) defines. A job that used up a limit is `timeout`. Every other job without evidence is `blocked`, and so is a run with a missing test file or whose `node --test` process was killed.
 
 - Tests start in `/input/work`, which is read-only. They can write to `$TMPDIR`.
 - Another subject directory is at `$GART_SUBJECT`. Links in either directory block the run.

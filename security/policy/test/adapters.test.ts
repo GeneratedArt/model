@@ -62,9 +62,15 @@ test("the orchestrator gets a lease for open scopes and writes inside its lease 
   for (const path of [
     ...["packages/", "packages/memory/", "packages/memory", "security/policy/src/"],
     ...["packages/runner/src/", "packages/Runner/src/", ".github/workflows/", "docs/a.md"],
-    ...["packages/memory/src/.github/", "packages/memory/src/eslint.config.ts", "../x/", "/"],
+    ...["packages/memory/src/.github/", "packages/memory/src/eslint.config.ts"],
+    ...["packages/orche\u017ftrator/src/a.ts", "packages/memory/src/SKILL.md"],
   ])
     assert.equal(answer(write(path)), "protected_path", path);
+
+  for (const path of ["../x/", "/", "packages/memory/src/../../x.ts"])
+    assert.equal(answer(write(path)), "path_invalid", path);
+  const late = { ...write("bench/x/src/a.ts"), target: D("a") };
+  assert.equal(answer(late), "lease_stale", "a patch without a lease");
 
   const lease = { project: "generatedart-model", paths: ["packages/memory/src"], epoch: 4 };
   const held = { lease: { ...lease, expiresAt: NOW + 1000 }, currentLeaseEpoch: 4 };
@@ -120,6 +126,7 @@ test("one signed approval serves one promotion, however often it is asked about"
   for (const resource of ["task:tsk_a", "path:packages/memory/src/a.ts", "task:tsk_a"])
     assert.deepEqual(ask({ ...promote, resource }), { allow: true, reason: "allowed" });
   assert.equal(log.receipts.length, 3);
+  assert.equal(ask({ ...promote, resource: "path:../../etc/passwd" }).reason, "path_invalid");
 
   const nonces = new MemoryBoundNonces();
   const first = authorizeActions({ loaded, nonces, facts });

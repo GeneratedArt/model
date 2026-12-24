@@ -41,7 +41,7 @@
     },
     "node-verify": {
       "toolchain": "node-22.24.0-linux-x64",
-      "arguments": [],
+      "arguments": ["--disable-sigusr1"],
       "maxEntries": 1,
       "limits": {
         "wallMs": 60000,

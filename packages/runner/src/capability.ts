@@ -69,6 +69,7 @@ my %want = (
   ptrace => [101, 1, -1, 0, 0, 0], kcmp => [312, 1, 0, 0, 0, 0, 0], personality => [135, 1, 0xffffffff],
   process_vm_readv => [310, 1, 0, 0, 0, 0, 0, 0], io_uring_setup => [425, 1, 0, 0],
   clone_newuser => [56, 1, 0x10000200, 0, 0, 0, 0], clone3 => [435, 38, 0, 0],
+  socket_vsock => [41, 1, 40, 1, 0], socket_alg => [41, 1, 38, 5, 0],
 );
 my $bad = 0;
 for my $name (keys %want) {
@@ -168,7 +169,7 @@ export async function probe(
           `const r=require("child_process").spawnSync(${JSON.stringify(PERL)},["-e",${JSON.stringify(SYSCALLS)}],{encoding:"utf8"});console.log(r.stdout)`,
           [],
         );
-        checks["syscallsDenied"] = calls.stdout.toString("utf8").trim() === "checked 10 bad 0";
+        checks["syscallsDenied"] = calls.stdout.toString("utf8").trim() === "checked 12 bad 0";
       } finally {
         engine.extraFiles = [];
       }

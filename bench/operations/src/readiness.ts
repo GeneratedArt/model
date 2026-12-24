@@ -103,23 +103,43 @@ const answers = (h: HealthAnswer): boolean =>
 
 const GOOD = /^(?:ok|pass|passed|up|healthy|ready)$/i;
 const BAD = /^(?:error|fail|down|unknown|degraded|timeout|unavailable|unhealthy|not)/i;
-/** Fields that describe the service and not its health. */
+/** Fields whose plain value describes the service and not its health. */
 const INFORMATION = new Set(["time", "timestamp", "version", "uptime", "service", "environment"]);
+/** `true` means healthy under the first names and unhealthy under the second. */
+const GOOD_KEY = /^(?:ok|up|healthy|ready|success|connected|available)$/i;
+const BAD_KEY =
+  /error|fail|degraded|down|timeout|unhealthy|unavailable|unready|disconnected|maintenance/i;
 
-/** Every value in the body that could say something about health. */
-function* signals(body: unknown, depth = 0): Generator {
-  if (typeof body !== "object" || body === null || depth > 5) yield body;
-  else
-    for (const [key, value] of Object.entries(body))
-      if (!INFORMATION.has(key)) yield* signals(value, depth + 1);
+type Signal = "good" | "bad" | "unclear";
+function signal(key: string, value: unknown): Signal {
+  if (value === false) return BAD_KEY.test(key) ? "unclear" : "bad";
+  if (value === true) return BAD_KEY.test(key) ? "bad" : GOOD_KEY.test(key) ? "good" : "unclear";
+  if (typeof value !== "string") return "unclear";
+  if (BAD.test(value)) return "bad";
+  return GOOD.test(value) && !BAD_KEY.test(key) ? "good" : "unclear";
 }
-const isBad = (v: unknown) => v === false || (typeof v === "string" && BAD.test(v));
-const isGood = (v: unknown) => v === true || (typeof v === "string" && GOOD.test(v));
-const understood = (body: unknown): boolean => [...signals(body)].every(isGood);
+
+/** What each value in the body says about health. An empty object or list says nothing clear. */
+function* signals(body: unknown, key = "", depth = 0): Generator<Signal> {
+  if (typeof body !== "object" || body === null) {
+    if (!INFORMATION.has(key)) yield signal(key, body);
+    return;
+  }
+  const entries = Object.entries(body);
+  if (entries.length === 0 || depth > 5) yield "unclear";
+  else for (const [k, v] of entries) yield* signals(v, Array.isArray(body) ? key : k, depth + 1);
+}
+/** At least one good signal, and nothing else. */
+function understood(body: unknown): boolean {
+  const all = [...signals(body)];
+  return typeof body === "object" && all.length > 0 && all.every((s) => s === "good");
+}
 
 /** A health page can say "ok" at the top and report an error below. */
 export function healthContradiction(health: HealthAnswer | null): string | null {
-  if (!health || ![...signals(health.body)].some(isBad)) return null;
+  if (!health || ![...signals(health.body)].includes("bad")) return null;
   const status = (health.body as { status?: unknown } | null)?.status;
-  return isGood(status) ? "health: says ok while a dependency reports an error" : "health: error";
+  return typeof status === "string" && GOOD.test(status)
+    ? "health: says ok while a dependency reports an error"
+    : "health: error";
 }

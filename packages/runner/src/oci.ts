@@ -66,6 +66,8 @@ const DENIED_SYSCALLS = [
   "userfaultfd",
   "vhangup",
 ];
+/** Unix, IPv4, IPv6 and netlink. Others, such as vsock, can reach past the network namespace. */
+const SOCKET_FAMILIES = [1, 2, 10, 16];
 const NEW_NAMESPACES = 0x7e020080; // CLONE_NEW{TIME,NS,CGROUP,UTS,IPC,USER,PID,NET}
 
 export interface SpecInput {
@@ -175,6 +177,12 @@ export function ociSpec(s: SpecInput): object {
         syscalls: [
           { names: DENIED_SYSCALLS, action: "SCMP_ACT_ERRNO", errnoRet: 1 },
           { names: ["clone"], action: "SCMP_ACT_ERRNO", errnoRet: 1, args: namespaceFlagRules() },
+          {
+            names: ["socket", "socketpair"],
+            action: "SCMP_ACT_ERRNO",
+            errnoRet: 1,
+            args: otherFamilyRules(),
+          },
           // clone3 hides its flags in memory, so libc is told to fall back to clone.
           { names: ["clone3"], action: "SCMP_ACT_ERRNO", errnoRet: 38 },
         ],
@@ -194,6 +202,17 @@ export function ociSpec(s: SpecInput): object {
       readonlyPaths: ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"],
     },
   };
+}
+
+/** Every family below the highest allowed one that is not on the list, and all above it. */
+function otherFamilyRules(): object[] {
+  const last = Math.max(...SOCKET_FAMILIES);
+  return [
+    { index: 0, value: last, op: "SCMP_CMP_GT" },
+    ...Array.from({ length: last }, (_, value) => value)
+      .filter((value) => !SOCKET_FAMILIES.includes(value))
+      .map((value) => ({ index: 0, value, op: "SCMP_CMP_EQ" })),
+  ];
 }
 
 /** One masked comparison per flag; runc joins rules on the same argument with OR. */

@@ -48,6 +48,7 @@ The script scan is a heuristic. It finds honest mistakes, and determined code ca
 ## Limits
 
 - Everything observed here is synthetic. It says nothing about how a real artwork behaves.
+- The network namespace does not cover vsock. Chromium filters its own renderers, but nothing filters the browser process.
 - A container shares the host kernel. A VM backend, its GPU isolation and its review are still to do.
 - The positive control does not cover popups, geolocation, camera, WebGL, WebGPU, parent access or service workers. Those are denied for other reasons too, so they are weaker evidence. Checks that need a parent page run in the embedded mode only.
 - Frame count is not limited. CPU share and wall time bound the work instead.

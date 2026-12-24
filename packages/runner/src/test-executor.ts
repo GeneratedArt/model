@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeRelativePath } from "@generatedart/security-policy";
@@ -33,7 +41,7 @@ const LAUNCHER = `import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 const { files, coverage, subject } = JSON.parse(readFileSync("/input/launcher/job.json", "utf8"));
 const { status } = spawnSync(process.execPath, [
-  "--disable-warning=ExperimentalWarning", "--test",
+  "--disable-warning=ExperimentalWarning", "--disable-sigusr1", "--test",
   ...(coverage ? ["--experimental-test-coverage"] : []),
   "--test-reporter=/input/launcher/reporter.ts", "--test-reporter-destination=stdout", ...files,
 ], { cwd: "/input/work", env: { ...process.env, GART_SUBJECT: subject }, stdio: ["ignore", "inherit", "ignore"] });
@@ -69,6 +77,10 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
           cpSync(from, join(input, name), { recursive: true, verbatimSymlinks: true });
         };
         copy(spec.directory, "work");
+        // `node --test` drops a missing file without a word when another one exists.
+        const isFile = (f: string) =>
+          lstatSync(join(input, "work", f), { throwIfNoEntry: false })?.isFile() === true;
+        if (!spec.files.every(isFile)) return none("blocked");
         const shared = spec.subject === spec.directory;
         if (!shared) copy(spec.subject, "subject");
         mkdirSync(join(input, "launcher"));
@@ -97,7 +109,8 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
         );
         options.onReceipt?.(receipt);
         if (EXHAUSTED.includes(receipt.outcome)) return none("timeout");
-        if (!evidence) return none("blocked");
+        // Any other code means that `node --test` was killed, so its list is not complete.
+        if (!evidence || (receipt.exitCode !== 0 && receipt.exitCode !== 1)) return none("blocked");
         const report = options.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(evidence.stdout),
         );

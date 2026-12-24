@@ -386,6 +386,10 @@ test("T13 a lease over a protected path still needs human approval", () => {
     "packages/runner/src/oci.ts",
     "packages/memory/package.json",
     "packages/memory/src/CLAUDE.md",
+    ...["CLAUDE.local", "AGENTS.override", "GEMINI", "SKILL", "notes"].map(
+      (name) => `packages/memory/src/${name}.md`,
+    ),
+    "packages/memory/src/\u0430.ts",
     "packages/memory/src/.Claude/settings.json",
     "packages/memory/src",
     "packages/memory/SRC/a.ts",

@@ -90,7 +90,7 @@ Policy `2026-12-24.3`, digest `sha256:a1a5ebd8d37fee9fddd1924f0c809955670ce25513
 A lease alone is enough to write to these paths: `adapters/*/src`, `adapters/*/test`, `bench/*/src`, `bench/*/test`, `packages/*/src`, `packages/*/test`. Everything else needs human
 approval as well, including `security`, `packages/artwork-sandbox`, `packages/ci-receipts`, `packages/contracts`, `packages/evidence-store`, `packages/gateway`, `packages/orchestrator`, `packages/runner` and these names in any directory:
 `.claude`, `.github`, `.npmrc`, `.pnpmfile.cjs`, `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS`, `package.json`. The approver signs `pathSubject(path, digest)`, so an approval for one file does not
-fit another. In the open paths a lease covers `.ts`, `.json` and `.md` files only. Dotfiles, `*.config.*`, `tsconfig*`,
+fit another. In the open paths a lease covers `.ts` and `.json` files and `README.md` only. Dotfiles, `*.config.*`, `tsconfig*`,
 declaration files and `node_modules` need approval there too, because tools take their configuration from them.
 
 The forbidden operations and resources, the known tools and the minimum conditions of each tool are also fixed in
