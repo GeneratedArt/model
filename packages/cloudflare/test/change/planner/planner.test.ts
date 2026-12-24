@@ -1,0 +1,780 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { ConnectorError, type ErrorCode, type ResourceRef } from "@generatedart/cloudflare";
+import { CREDENTIAL_CANARY, fixtureRef } from "@generatedart/cloudflare/core/fixtures";
+import {
+  apply,
+  approvalUse,
+  covers,
+  differences,
+  planDigest,
+  PlanJournal,
+  type ChangeKind,
+  type JsonObject,
+  type Observer,
+  type Reader,
+  type StepDraft,
+} from "@generatedart/cloudflare/change/planner";
+import { FixtureCloud, Refusal, setup, type Fault } from "../support/cloud.ts";
+
+// Two invented change kinds. `queue.pair` changes two queues, one step each.
+
+const queueRef = fixtureRef({ kind: "queue", alias: "render" });
+const deadRef = fixtureRef({ kind: "queue", alias: "render-dead" });
+const PROVIDER_ID = "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
+
+const settings: Observer = async (reader, target) => {
+  const queue = (await reader.read("queues.get", target)) as { settings: JsonObject };
+  const { delivery_delay: delay = null, message_retention_period: retention = null } =
+    queue.settings;
+  return { state: { delay, retention }, outputs: { seen: "value-1" } };
+};
+
+const step = (target: ResourceRef, delay: number, before: number): StepDraft => {
+  const call = (value: number) => ({
+    ...{ operationId: "queues.update", target, params: {}, files: [] as const },
+    body: { settings: { delivery_delay: value } },
+    ...{ observer: "settings", expected: { delay: value }, summary: `delay ${value}` },
+  });
+  return {
+    ...{ ...call(delay), id: target.alias.replace("-", "_") },
+    ...{ recoverability: "reversible", recovery: call(before) },
+  };
+};
+
+const spec = {
+  type: "object",
+  additionalProperties: false,
+  required: ["delay"],
+  properties: { delay: { type: "integer", minimum: 0, maximum: 43_200 } },
+};
+const base = {
+  ...{ targetKind: "queue" as const, spec, observers: { settings }, baseline: "settings" },
+};
+const impact = { affects: [], notes: [], quota: null, cost: null };
+
+const delayOf = async (reader: Reader, target: ResourceRef) =>
+  (await reader.observe("settings", target))?.["delay"] as number;
+
+const pair: ChangeKind = {
+  ...{ ...base, kind: "queue.pair" },
+  plan: async ({ target, spec: { delay }, reader }) => ({
+    steps: [
+      step(target, delay as number, await delayOf(reader, target)),
+      step(deadRef, (delay as number) + 1, await delayOf(reader, deadRef)),
+    ],
+    ...{ impact, recoveryLimits: [] },
+  }),
+};
+const one: ChangeKind = {
+  ...{ ...base, kind: "queue.one" },
+  plan: async ({ target, spec: { delay }, reader }) => ({
+    steps: [step(target, delay as number, await delayOf(reader, target))],
+    ...{ impact, recoveryLimits: [] },
+  }),
+};
+
+function world(options: Parameters<typeof setup>[2] = {}, kinds: ChangeKind[] = []) {
+  const delays = new Map([
+    ["queue-1", 0],
+    ["queue-2", 0],
+  ]);
+  const state = (id = "") => {
+    const delay = delays.get(id);
+    if (delay === undefined) throw new Refusal(404);
+    return { queue_id: id, settings: { delivery_delay: delay, message_retention_period: 60 } };
+  };
+  const cloud = new FixtureCloud({
+    "GET /accounts/*/queues": () => [...delays.keys()].map(state),
+    "GET /accounts/*/queues/*": ({ match }) => state(match[1]),
+    "PATCH /accounts/*/queues/*": ({ match, body }) => {
+      state(match[1]);
+      const next = body as { settings: { delivery_delay: number } };
+      delays.set(match[1] ?? "", next.settings.delivery_delay);
+      return state(match[1]);
+    },
+  });
+  const w = setup([pair, one, ...kinds], cloud, options);
+  w.directory
+    .add("atlas", queueRef, "queue_id", "queue-1")
+    .add("atlas", deadRef, "queue_id", "queue-2");
+  return { ...w, delays, now: () => [...delays.values()] };
+}
+
+const code = (expected: ErrorCode) => (error: unknown) =>
+  error instanceof ConnectorError && error.code === expected;
+const states = (receipt: { steps: readonly { state: string }[] }) =>
+  receipt.steps.map(({ state }) => state);
+
+void test("a plan is shown, approved, carried out and undone", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  assert.equal(stored.status, "validated");
+  assert.deepEqual(w.cloud.changes, []);
+  const [first] = stored.plan.steps;
+  assert.deepEqual(first?.differences, [{ path: "/delay", before: 0, after: 5 }]);
+  assert.equal(stored.plan.risk, "DEV_WRITE");
+  assert.equal(stored.plan.evidenceClass, "synthetic");
+
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "succeeded");
+  assert.deepEqual(states(receipt), ["verified", "verified"]);
+  assert.deepEqual(w.now(), [5, 6]);
+  assert.equal(w.cloud.commits.length, 2);
+  assert.equal(w.audit.events.filter(({ kind }) => kind === "reconciliation").length, 2);
+
+  const recovery = await w.recover(stored.ref);
+  assert.deepEqual(
+    recovery.plan.steps.map(({ id }) => id),
+    ["undo_render_dead", "undo_render"],
+  );
+  assert.notEqual(recovery.plan.digest, stored.plan.digest);
+  assert.equal((await w.run(recovery)).status, "succeeded");
+  assert.deepEqual(w.now(), [0, 0]);
+  assert.equal(w.executor.receipt(w.context(), stored.ref).status, "failed");
+  assert.match(w.executor.receipt(w.context(), stored.ref).reason ?? "", /^undone by pln_/);
+});
+
+void test("the digest names exactly one plan", async () => {
+  const w = world();
+  const { plan } = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const { digest, ...content } = plan;
+  const reversed = Object.fromEntries(Object.entries(content).reverse()) as typeof content;
+  assert.equal(planDigest(reversed), digest);
+  assert.notEqual(planDigest({ ...content, requestedBy: "agent:other" }), digest);
+  const again = await w.plan("queue.pair", queueRef, { delay: 5 });
+  assert.notEqual(again.plan.digest, digest);
+  assert.notEqual((await w.plan("queue.pair", queueRef, { delay: 6 })).plan.digest, digest);
+});
+
+void test("a plan and a receipt hold no provider value and no credential", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const text = JSON.stringify([stored.plan, await w.run(stored)]);
+  for (const secret of ["queue-1", "0123456789abcdef0123456789abcdef", "value-1"]) {
+    assert.ok(!text.includes(secret));
+  }
+  assert.ok(!text.includes(CREDENTIAL_CANARY) && !text.includes("canary-message"));
+});
+
+void test("a bad intent makes no plan", async () => {
+  const w = world();
+  const { baselineRef } = await w.clock.drive(
+    w.planner.baseline(w.context(), "queue.pair", queueRef),
+  );
+  const good = {
+    ...{ changeKind: "queue.pair", target: queueRef, desiredSpec: { delay: 5 } },
+    ...{ baselineRef, findingRef: null },
+  };
+  const cases: [ErrorCode, object][] = [
+    ["invalid_request", { changeKind: "queue.other" }],
+    ["invalid_request", { desiredSpec: { delay: 5, token: "x" } }],
+    ["invalid_request", { desiredSpec: {} }],
+    ["invalid_request", { extra: true }],
+    ["invalid_request", { target: fixtureRef() }],
+    ["policy_denied", { target: { ...queueRef, environment: "production" } }],
+    ["policy_denied", { target: { ...queueRef, alias: "unknown" } }],
+    ["stale_state", { baselineRef: null }],
+    ["stale_state", { baselineRef: `sha256:${"0".repeat(64)}` }],
+  ];
+  for (const [expected, change] of cases) {
+    const intent = { ...good, ...change };
+    await assert.rejects(w.clock.drive(w.planner.plan(w.context(), intent)), code(expected));
+  }
+  w.authorizer.rule = ({ descriptor }) => descriptor.id !== "change.plan";
+  const sent = w.cloud.requests.length;
+  await assert.rejects(w.clock.drive(w.planner.plan(w.context(), good)), code("policy_denied"));
+  await assert.rejects(
+    w.clock.drive(w.planner.baseline(w.context(), "queue.pair", queueRef)),
+    code("policy_denied"),
+  );
+  assert.equal(w.cloud.requests.length, sent);
+  assert.deepEqual(w.cloud.changes, []);
+});
+
+void test("a change kind cannot propose a careless step", async () => {
+  const good = step(queueRef, 5, 0);
+  const recovery = good.recovery ?? assert.fail();
+  const bad: Record<string, StepDraft[]> = {
+    "no recovery": [{ ...good, recovery: null }],
+    "a recovery for nothing": [{ ...good, recoverability: "irreversible" }],
+    "a recovery to elsewhere": [step(queueRef, 5, 1)],
+    "a recovery of another thing": [{ ...good, recovery: { ...recovery, target: deadRef } }],
+    "a recovery that only reads": [
+      { ...good, recovery: { ...recovery, operationId: "queues.get" } },
+    ],
+    "a read": [{ ...good, operationId: "queues.get" }],
+    "an unknown operation": [{ ...good, operationId: "queues.explode" }],
+    "a disabled operation": [{ ...good, operationId: "r2.lifecycle.update" }],
+    "a secret": [{ ...good, operationId: "workers.secrets.put", target: fixtureRef() }],
+    "another kind of target": [{ ...good, target: fixtureRef() }],
+    "a field the operation does not have": [{ ...good, body: { name: "x" } }],
+    "no effect": [{ ...good, expected: { delay: 0 } }],
+    "the same name twice": [good, step(queueRef, 6, 5)],
+    nothing: [],
+    "a provider ID": [{ ...good, summary: PROVIDER_ID }],
+    "an unknown observer": [{ ...good, observer: "other", recovery: null }],
+    "too many steps": Array.from({ length: 21 }, (_, i) => ({ ...good, id: `s${i}` })),
+  };
+  for (const [name, steps] of Object.entries(bad)) {
+    const kind: ChangeKind = {
+      ...{ ...base, kind: "queue.bad" },
+      plan: () => Promise.resolve({ steps, impact, recoveryLimits: [] }),
+    };
+    const w = world({}, [kind]);
+    await assert.rejects(w.plan("queue.bad", queueRef, { delay: 5 }), ConnectorError, name);
+    if (name === "another kind of target") {
+      await assert.rejects(w.plan("queue.bad", queueRef, { delay: 5 }), /has the wrong kind/);
+    }
+    assert.deepEqual(w.cloud.changes, [], name);
+  }
+});
+
+void test("production makes ordinary work high risk", async () => {
+  const w = world({ environment: "production" });
+  const production = { ...queueRef, environment: "production" } as const;
+  w.directory.add("atlas", production, "queue_id", "queue-1");
+  const stored = await w.plan("queue.one", production, { delay: 5 });
+  assert.equal(stored.plan.risk, "HIGH");
+  assert.equal(approvalUse(stored.plan, "apr_x").binding.risk, "HIGH");
+});
+
+void test("nothing is changed without a matching approval and the planned state", async () => {
+  type W = ReturnType<typeof world>;
+  const cases: [string, ErrorCode, (w: W) => unknown][] = [
+    ["no approval", "approval_invalid", () => "apr_other"],
+    [
+      "revoked",
+      "approval_invalid",
+      (w) => {
+        w.approvals.onAsk = () => w.approvals.revoked.add("apr_test");
+      },
+    ],
+    ["another policy", "approval_invalid", (w) => (w.approvals.policyRevision = "policy-2")],
+    ["another grant", "approval_invalid", (w) => (w.approvals.grantRevision = "grant-2")],
+    ["expired", "approval_invalid", (w) => w.clock.advance(3_600_000)],
+    ["stale state", "stale_state", (w) => w.delays.set("queue-1", 1)],
+    ["stale second step", "stale_state", (w) => w.delays.set("queue-2", 1)],
+    ["gone", "not_found", (w) => w.delays.delete("queue-1")],
+    ["grant revoked", "policy_denied", (w) => w.directory.revokeAll()],
+    ["policy denies", "policy_denied", (w) => (w.authorizer.rule = () => false)],
+    ["live provider", "operation_disabled", (w) => (w.cloud.synthetic = false)],
+  ];
+  for (const [name, expected, change] of cases) {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    w.approve(stored, "apr_test");
+    const answer = change(w);
+    const approvalRef = answer === "apr_other" ? answer : "apr_test";
+    const attempt = w.executor.execute(w.context(), { planRef: stored.ref, approvalRef });
+    await assert.rejects(w.clock.drive(attempt), code(expected), name);
+    assert.deepEqual(w.cloud.changes, [], name);
+    assert.equal(w.executor.receipt(w.context(), stored.ref).status, "validated", name);
+  }
+});
+
+void test("an approval for another version of a plan does not count", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const other = await w.plan("queue.pair", queueRef, { delay: 6 });
+  w.approve(other, "apr_other");
+  const use = { planRef: stored.ref, approvalRef: "apr_other" };
+  await assert.rejects(
+    w.clock.drive(w.executor.execute(w.context(), use)),
+    code("approval_invalid"),
+  );
+  // One approval is good for one plan and one run.
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "succeeded");
+  await assert.rejects(w.run(stored), code("conflict"));
+  assert.equal(w.cloud.changes.length, 2);
+  for (const field of ["projectKey", "environment"] as const) {
+    const context = w.context({ [field]: field === "projectKey" ? "borealis" : "preview" });
+    assert.throws(() => w.executor.receipt(context, stored.ref), code("policy_denied"));
+  }
+});
+
+const PATCH = "PATCH ";
+
+void test("what a fault leaves behind is reported as it is, and nothing is sent twice", async () => {
+  type Row = [Fault, string, string[], number[]];
+  const rows: Row[] = [
+    [{ on: PATCH, kind: "status", status: 403 }, "failed", ["refused", "not_started"], [0, 0]],
+    [{ on: PATCH, kind: "status", status: 409 }, "failed", ["refused", "not_started"], [0, 0]],
+    [{ on: PATCH, kind: "unsent" }, "failed", ["refused", "not_started"], [0, 0]],
+    [{ on: PATCH, kind: "lost_after" }, "succeeded", ["verified", "verified"], [5, 6]],
+    [
+      { on: PATCH, kind: "error_after", status: 502 },
+      "succeeded",
+      ["verified", "verified"],
+      [5, 6],
+    ],
+    [{ on: PATCH, kind: "lost_before" }, "unknown", ["sent", "not_started"], [0, 0]],
+    [{ on: PATCH, kind: "status", status: 500 }, "unknown", ["sent", "not_started"], [0, 0]],
+    [
+      { on: PATCH, skip: 1, kind: "status", status: 403 },
+      "recovery_required",
+      ["verified", "refused"],
+      [5, 0],
+    ],
+    [{ on: PATCH, skip: 1, kind: "lost_before" }, "unknown", ["verified", "sent"], [5, 0]],
+    [{ on: PATCH, skip: 1, kind: "lost_after" }, "succeeded", ["verified", "verified"], [5, 6]],
+  ];
+  for (const [fault, status, steps, delays] of rows) {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    w.cloud.faults.push(fault);
+    const receipt = await w.run(stored);
+    const name = JSON.stringify(fault);
+    assert.equal(receipt.status, status, name);
+    assert.deepEqual(states(receipt), steps, name);
+    assert.deepEqual(w.now(), delays, name);
+    assert.equal(new Set(w.cloud.changes).size, w.cloud.changes.length, name);
+    await assert.rejects(w.run(stored), code("conflict"), name);
+  }
+});
+
+void test("an unknown plan blocks others until time shows that nothing happened", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const other = await w.plan("queue.pair", queueRef, { delay: 7 });
+  w.cloud.faults.push({ on: PATCH, kind: "lost_before" });
+  assert.equal((await w.run(stored)).status, "unknown");
+  await assert.rejects(w.run(other), code("conflict"));
+  await assert.rejects(w.recover(stored.ref), code("conflict"));
+  assert.equal((await w.reconcile(stored.ref)).status, "unknown");
+
+  w.clock.advance(300_000);
+  const settled = await w.reconcile(stored.ref);
+  assert.equal(settled.status, "failed");
+  assert.deepEqual(states(settled), ["not_applied", "not_started"]);
+  assert.equal((await w.run(other)).status, "succeeded");
+  assert.equal(w.cloud.changes.length, 3);
+});
+
+void test("a late effect is found, and a foreign one is never explained away", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.cloud.faults.push({ on: PATCH, kind: "lost_before" });
+  await w.run(stored);
+  w.delays.set("queue-1", 5);
+  const late = await w.reconcile(stored.ref);
+  assert.equal(late.status, "recovery_required");
+  assert.deepEqual(states(late), ["verified", "not_started"]);
+
+  const v = world();
+  const second = await v.plan("queue.pair", queueRef, { delay: 5 });
+  v.cloud.faults.push({ on: PATCH, kind: "lost_before" });
+  await v.run(second);
+  v.delays.set("queue-1", 3);
+  v.clock.advance(3_000_000);
+  assert.equal((await v.reconcile(second.ref)).status, "unknown");
+});
+
+void test("an accepted change that never shows stays unknown", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.cloud.faults.push({
+    ...{ on: "GET ", skip: 3, kind: "run" },
+    run: () => void w.delays.set("queue-1", 0),
+  });
+  const receipt = await w.run(stored);
+  // The first look after the change sees the old value, and so do all the others.
+  assert.equal(receipt.status, "unknown");
+  w.clock.advance(3_000_000);
+  assert.equal((await w.reconcile(stored.ref)).status, "unknown");
+});
+
+void test("an approval that ends between two steps stops the plan", async () => {
+  type W = ReturnType<typeof world>;
+  const ends: Record<string, (w: W, approvalRef: string) => void> = {
+    revoked: (w, approvalRef) => w.approvals.revoked.add(approvalRef),
+    expired: (w) => {
+      w.clock.advance(11_000);
+    },
+    "state changed": (w) => w.delays.set("queue-2", 9),
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    const w = world({ planMs: 10_000 });
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    const run = () => {
+      end(w, `apr_${stored.ref}`);
+    };
+    w.cloud.faults.push({ on: PATCH, kind: "run", run });
+    const receipt = await w.run(stored);
+    assert.equal(receipt.status, "recovery_required", name);
+    assert.deepEqual(states(receipt), ["verified", "not_started"], name);
+    assert.equal(w.cloud.changes.length, 1, name);
+  }
+});
+
+void test("a plan stopped halfway is undone by its own approved recovery", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(stored)).status, "recovery_required");
+  const recovery = await w.recover(stored.ref);
+  assert.deepEqual(
+    recovery.plan.steps.map(({ id }) => id),
+    ["undo_render"],
+  );
+  assert.equal((await w.run(recovery)).status, "succeeded");
+  assert.deepEqual(w.now(), [0, 0]);
+  // Its resources are free again.
+  assert.equal(
+    (await w.run(await w.plan("queue.pair", queueRef, { delay: 5 }))).status,
+    "succeeded",
+  );
+});
+
+void test("a recovery that fails halfway can be planned again", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  await w.run(stored);
+  const first = await w.recover(stored.ref);
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(first)).status, "recovery_required");
+  assert.deepEqual(w.now(), [5, 0]);
+  await assert.rejects(w.recover(first.ref), code("invalid_request"));
+  // Nobody else gets in before the rest is undone.
+  const other = await w.plan("queue.pair", queueRef, { delay: 7 });
+  await assert.rejects(w.run(other), code("conflict"));
+
+  const second = await w.recover(stored.ref);
+  assert.deepEqual(
+    second.plan.steps.map(({ id }) => id),
+    ["undo_render"],
+  );
+  assert.equal((await w.run(second)).status, "succeeded");
+  assert.deepEqual(w.now(), [0, 0]);
+  assert.equal(w.executor.receipt(w.context(), first.ref).status, "failed");
+  const next = await w.plan("queue.pair", queueRef, { delay: 5 });
+  assert.equal((await w.run(next)).status, "succeeded");
+});
+
+void test("a failed recovery gives a stopped plan its resources back", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(stored)).status, "recovery_required");
+  const first = await w.recover(stored.ref);
+  w.cloud.faults.push({ on: PATCH, kind: "status", status: 403 });
+  assert.equal((await w.run(first)).status, "failed");
+  const early = await w.plan("queue.one", queueRef, { delay: 7 });
+  await assert.rejects(w.run(early), code("conflict"));
+  const unapproved = await w.recover(stored.ref);
+  const use = { planRef: unapproved.ref, approvalRef: "apr_none" };
+  await assert.rejects(
+    w.clock.drive(w.executor.execute(w.context(), use)),
+    code("approval_invalid"),
+  );
+  const other = await w.plan("queue.one", queueRef, { delay: 7 });
+  await assert.rejects(w.run(other), code("conflict"));
+  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
+});
+
+void test("a recovery does not overwrite what somebody else changed", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  await assert.rejects(w.recover(stored.ref), code("conflict"));
+  await w.run(stored);
+  w.delays.set("queue-1", 8);
+  await assert.rejects(w.recover(stored.ref), code("stale_state"));
+  w.delays.set("queue-1", 5);
+  const recovery = await w.recover(stored.ref);
+  w.delays.set("queue-1", 8);
+  await assert.rejects(w.run(recovery), code("stale_state"));
+  assert.deepEqual(w.now(), [8, 6]);
+});
+
+void test("an interrupted executor is continued without sending again", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "plans-"));
+  try {
+    for (const where of ["before the request", "after the request", "after the result"] as const) {
+      const journal = join(dir, `${where.replaceAll(" ", "-")}.db`);
+      const w = world({ journal });
+      const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+      const context = w.context();
+      const use = w.approve(stored);
+      // The process ends: from some point on, nothing it does has an effect any more.
+      const crash = () => {
+        w.journal.close();
+      };
+      if (where === "after the result")
+        w.cloud.faults.push({ on: "GET ", skip: 3, kind: "run", run: crash });
+      else {
+        w.cloud.faults.push(
+          where === "before the request"
+            ? { on: PATCH, kind: "lost_before" }
+            : { on: PATCH, kind: "run", run: () => undefined },
+        );
+        const append = w.audit.append.bind(w.audit);
+        w.audit.append = (event) => {
+          if (event.kind === "result" && event.operationId === "queues.update") crash();
+          return append(event);
+        };
+      }
+      await assert.rejects(w.clock.drive(w.executor.execute(context, use)), where);
+
+      // A new process with the same provider and the same journal.
+      const next = setup([pair], w.cloud, { journal });
+      next.directory
+        .add("atlas", queueRef, "queue_id", "queue-1")
+        .add("atlas", deadRef, "queue_id", "queue-2");
+      next.clock.advance(w.clock.now() - next.clock.now());
+      const again = next.approvals;
+      again.allow(approvalUse(stored.plan, use.approvalRef));
+      await again.consume(context, approvalUse(stored.plan, use.approvalRef));
+      const other = { planRef: stored.ref, approvalRef: "apr_other" };
+      if (where !== "before the request") {
+        const swapped = next.executor.execute(next.context(), other);
+        await assert.rejects(next.clock.drive(swapped), code("approval_invalid"), where);
+      }
+      // The old lease still holds, because the old process might be alive.
+      const early = next.executor.execute(next.context(), use);
+      await assert.rejects(next.clock.drive(early), code("conflict"), where);
+      next.clock.advance(100_000);
+      const receipt = await next.clock.drive(next.executor.execute(next.context(), use));
+      if (where === "before the request") assert.equal(receipt.status, "unknown");
+      else {
+        assert.equal(receipt.status, "succeeded", where);
+        assert.deepEqual(w.now(), [5, 6]);
+      }
+      assert.equal(new Set(w.cloud.changes).size, w.cloud.changes.length, where);
+      next.journal.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("two executors cannot run plans for the same resource at once", async () => {
+  const w = world();
+  const one = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const two = await w.plan("queue.pair", queueRef, { delay: 7 });
+  const use = w.approve(one);
+  const runs = await w.clock.drive(
+    Promise.allSettled([
+      w.executor.execute(w.context(), use),
+      w.executor.execute(w.context(), use),
+      w.executor.execute(w.context(), w.approve(two)),
+    ]),
+  );
+  assert.deepEqual(
+    runs.map(({ status }) => status),
+    ["fulfilled", "rejected", "rejected"],
+  );
+  assert.deepEqual(w.now(), [5, 6]);
+  assert.equal(w.cloud.changes.length, 2);
+  await assert.rejects(w.run(two), code("stale_state"));
+});
+
+void test("an executor that lost its lease writes nothing more", async () => {
+  const w = world();
+  const { ref, status } = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const old = w.journal.acquire({ ref, status }, ["r"], 0, 100);
+  assert.throws(() => w.journal.acquire({ ref, status }, ["r"], 99, 200), code("conflict"));
+  const fresh = w.journal.acquire({ ref, status }, ["r"], 100, 200);
+  const event = { kind: "approval", approvalRef: "apr_x" } as const;
+  assert.throws(() => {
+    w.journal.append(old, 150, event);
+  }, code("conflict"));
+  assert.throws(() => {
+    w.journal.append(fresh, 200, event);
+  }, code("conflict"));
+  w.journal.append(fresh, 150, event);
+  w.journal.finish(fresh, 150, "failed", null);
+  assert.throws(() => w.journal.acquire({ ref, status }, ["r"], 300, 400), code("conflict"));
+});
+
+void test("a stored plan that was edited is not used", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "plans-"));
+  try {
+    const journal = join(dir, "plans.db");
+    const w = world({ journal });
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    const db = new DatabaseSync(journal);
+    db.exec(`UPDATE plans SET body = replace(body, '"delivery_delay":5', '"delivery_delay":9')`);
+    await assert.rejects(w.run(stored), code("plan_mismatch"));
+    assert.deepEqual(w.cloud.changes, []);
+    db.exec("PRAGMA user_version = 9");
+    db.close();
+    w.journal.close();
+    assert.throws(() => new PlanJournal(journal), /another version/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("without evidence a change is not made, or stays in doubt", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const append = w.audit.append.bind(w.audit);
+  w.audit.append = (event) =>
+    event.kind === "reconciliation" ? Promise.reject(new Error("full")) : append(event);
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "unknown");
+  assert.match(receipt.reason ?? "", /audit_unavailable/);
+  w.audit.append = append;
+  assert.equal((await w.reconcile(stored.ref)).status, "recovery_required");
+});
+
+void test("a plan made for other operations is not carried out", async () => {
+  const w = world({ manifestDigest: `sha256:${"0".repeat(64)}` });
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  await assert.rejects(w.run(stored), code("plan_mismatch"));
+  assert.deepEqual(w.cloud.changes, []);
+});
+
+void test("an unexpected fault while sending leaves the plan unknown", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.client.mutate = () => Promise.reject(new Error("canary-message"));
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "unknown");
+  assert.ok(!JSON.stringify(receipt).includes("canary-message"));
+});
+
+void test("a grant that changes while planning, or a list with a gap, makes no plan", async () => {
+  const kind = (plan: ChangeKind["plan"]): ChangeKind => ({ ...one, kind: "queue.odd", plan });
+  for (const field of ["policyRevision", "grantRevision"] as const) {
+    const w = world({}, [
+      kind((input) => {
+        w.authorizer[field] = "changed";
+        if (field === "grantRevision") w.directory.revision = "changed";
+        return one.plan(input);
+      }),
+    ]);
+    await assert.rejects(w.plan("queue.odd", queueRef, { delay: 5 }), code("policy_denied"), field);
+  }
+  const w = world({}, [
+    kind(async (input) => {
+      await input.reader.read("queues.list", fixtureRef({ kind: "account", alias: "main" }));
+      return one.plan(input);
+    }),
+  ]);
+  w.cloud.gap = 1;
+  await assert.rejects(w.plan("queue.odd", queueRef, { delay: 5 }), code("provider_unavailable"));
+  w.cloud.gap = 0;
+  assert.equal((await w.plan("queue.odd", queueRef, { delay: 5 })).status, "validated");
+});
+
+void test("provider values enter a request only when it is sent", async () => {
+  const kind: ChangeKind = {
+    ...{ ...one, kind: "queue.filled" },
+    plan: ({ target }) => {
+      const first = step(target, 5, 0);
+      const settings = {
+        delivery_delay: 6,
+        id: { $id: "queue_id", of: { ...queueRef } },
+        list: [{ $see: "settings", of: { ...queueRef }, output: "seen" }],
+      };
+      const second = { ...step(deadRef, 6, 0), body: { settings } };
+      return Promise.resolve({ steps: [first, second], impact, recoveryLimits: [] });
+    },
+  };
+  const w = world({}, [kind]);
+  const stored = await w.plan("queue.filled", queueRef, { delay: 5 });
+  assert.ok(!JSON.stringify(stored.plan).includes("queue-1"));
+  assert.equal((await w.run(stored)).status, "succeeded");
+  const sent = w.cloud.requests.filter(({ method }) => method === "PATCH").at(-1)?.body;
+  assert.deepEqual(JSON.parse(sent as string), {
+    settings: { delivery_delay: 6, id: "queue-1", list: ["value-1"] },
+  });
+});
+
+void test("a provider value that is gone stops the step before it is sent", async () => {
+  const see = (output: string) => ({ $see: "settings", of: { ...queueRef }, output });
+  for (const output of ["other", "constructor"]) {
+    const kind: ChangeKind = {
+      ...{ ...one, kind: "queue.filled" },
+      plan: ({ target }) => {
+        const settings = { delivery_delay: 5, value: see(output) };
+        const steps = [{ ...step(target, 5, 0), body: { settings } }];
+        return Promise.resolve({ steps, impact, recoveryLimits: [] });
+      },
+    };
+    const w = world({}, [kind]);
+    const receipt = await w.run(await w.plan("queue.filled", queueRef, { delay: 5 }));
+    assert.equal(receipt.status, "failed");
+    assert.match(receipt.reason ?? "", /stale_state/);
+    assert.deepEqual(w.cloud.changes, []);
+  }
+});
+
+void test("a step that is in place but unhealthy stops the plan, and an unused one is left", async () => {
+  let problem: string | null = "unhealthy";
+  const inert = { recoverability: "inert", recovery: null } as const;
+  const kind = (first: StepDraft): ChangeKind => ({
+    ...{ ...one, kind: "queue.checked" },
+    observers: { settings: async (...args) => ({ ...(await settings(...args)), problem }) },
+    plan: () =>
+      Promise.resolve({ steps: [first, step(deadRef, 6, 0)], impact, recoveryLimits: [] }),
+  });
+  const w = world({}, [kind(step(queueRef, 5, 0))]);
+  const stored = await w.plan("queue.checked", queueRef, { delay: 5 });
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "recovery_required");
+  assert.match(receipt.reason ?? "", /unhealthy/);
+  assert.deepEqual(w.now(), [5, 0]);
+  problem = null;
+  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
+  assert.deepEqual(w.now(), [0, 0]);
+
+  const v = world({}, [kind({ ...step(queueRef, 5, 0), ...inert })]);
+  const second = await v.plan("queue.checked", queueRef, { delay: 5 });
+  assert.equal((await v.run(second)).status, "succeeded");
+  const recovery = await v.recover(second.ref);
+  assert.deepEqual(
+    recovery.plan.steps.map(({ id }) => id),
+    ["undo_render_dead"],
+  );
+  assert.ok(recovery.plan.recoveryLimits.includes("step render leaves something unused behind"));
+
+  // If only the unused part exists, nothing is in effect and nothing needs recovery.
+  const u = world({}, [kind({ ...step(queueRef, 5, 0), ...inert })]);
+  const third = await u.plan("queue.checked", queueRef, { delay: 5 });
+  u.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await u.run(third)).status, "failed");
+});
+
+void test("an artifact with other bytes is not sent", async () => {
+  const digest = `sha256:${"1".repeat(64)}` as const;
+  const files = [{ name: "worker.js", contentType: "application/javascript", digest }];
+  const w = world({}, [
+    {
+      ...{ ...one, kind: "queue.files" },
+      plan: () =>
+        Promise.resolve({
+          steps: [{ ...step(queueRef, 5, 0), files }],
+          ...{ impact, recoveryLimits: [] },
+        }),
+    },
+  ]);
+  const stored = await w.plan("queue.files", queueRef, { delay: 5 });
+  w.artifacts.files.set(digest, Buffer.from("other"));
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "failed");
+  assert.match(receipt.reason ?? "", /plan_mismatch/);
+  assert.deepEqual(w.cloud.changes, []);
+});
+
+void test("states are compared by what a change expects", () => {
+  assert.ok(covers({ a: 1, b: { c: [1], d: 2 } }, { b: { c: [1] } }));
+  assert.ok(!covers({ b: { c: [1, 2] } }, { b: { c: [1] } }));
+  assert.ok(!covers(null, { a: null }));
+  assert.ok(!covers({}, { a: null }));
+  assert.ok(covers(null, null));
+  assert.ok(!covers({ a: 1 }, null));
+  assert.deepEqual(apply({ a: { b: 1, c: 2 } }, { a: { b: 3 } }), { a: { b: 3, c: 2 } });
+  assert.equal(apply({ a: 1 }, null), null);
+  assert.deepEqual(differences({ "a/b": { c: 1 } }, { "a/b": { c: 2, d: 3 } }), [
+    { path: "/a~1b/c", before: 1, after: 2 },
+    { path: "/a~1b/d", before: null, after: 3 },
+  ]);
+  assert.deepEqual(differences({ a: 1 }, null), [{ path: "/", before: { a: 1 }, after: null }]);
+});

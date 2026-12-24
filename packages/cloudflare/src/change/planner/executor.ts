@@ -1,0 +1,530 @@
+import { sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
+import {
+  ConnectorError,
+  parseResourceRef,
+  refKey,
+  requireContext,
+  type AliasDirectory,
+  type ApprovalGate,
+  type ApprovalUse,
+  type AuditSink,
+  type Clock,
+  type Context,
+  type ErrorCode,
+  type MutationClient,
+  type ResourceRef,
+  type UploadFile,
+} from "../../core/contracts/index.ts";
+import type { JournalEvent, Lease, NewEvent, PlanJournal, StoredPlan } from "./journal.ts";
+import {
+  covers,
+  isObject,
+  stateDigest,
+  planRef,
+  type Json,
+  type Observation,
+  type Plan,
+  type PlanStatus,
+  type PlanStep,
+} from "./model.ts";
+import type { ChangePlanner } from "./planner.ts";
+
+/** Reviewed bytes by digest, such as the built modules of a Worker. */
+export interface Artifacts {
+  get(digest: Sha256): Uint8Array;
+}
+
+export interface ExecutorPorts {
+  readonly planner: ChangePlanner;
+  readonly mutations: MutationClient;
+  readonly approvals: ApprovalGate;
+  readonly directory: AliasDirectory;
+  readonly manifestDigest: Sha256;
+  readonly journal: PlanJournal;
+  readonly artifacts: Artifacts;
+  readonly audit: AuditSink;
+  readonly clock: Clock;
+  readonly limits?: Partial<ExecutorLimits>;
+}
+
+export interface ExecutorLimits {
+  /** How long to look for the effect of a step. */
+  readonly verifyMs: number;
+  readonly pollMs: number;
+  /** After this long, a change that is still not visible counts as never made. */
+  readonly settleMs: number;
+}
+
+export const DEFAULT_EXECUTOR_LIMITS: ExecutorLimits = {
+  verifyMs: 20_000,
+  pollMs: 1000,
+  settleMs: 300_000,
+};
+
+/** The lease outlives the deadline a little, so that the last result can still be stored. */
+const LEASE_GRACE_MS = 30_000;
+
+export interface StepReceipt {
+  readonly id: string;
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly recoverability: PlanStep["recoverability"];
+  /** `sent` means that the outcome is not known. */
+  readonly state: "not_started" | "refused" | "sent" | "not_applied" | "verified";
+  readonly beforeDigest: Sha256 | null;
+  readonly afterDigest: Sha256 | null;
+  readonly errorCode: ErrorCode | null;
+}
+
+/** What happened to a plan so far. */
+export interface AttemptReceipt {
+  readonly planRef: string;
+  readonly planDigest: Sha256;
+  readonly recovers: string | null;
+  readonly status: PlanStatus;
+  readonly reason: string | null;
+  readonly approvalRef: string | null;
+  readonly steps: readonly StepReceipt[];
+  readonly startedAt: string | null;
+  readonly updatedAt: string;
+  readonly evidenceClass: Plan["evidenceClass"];
+}
+
+/** Ends the execution in a state that needs a person or another plan. */
+class Stop extends Error {
+  readonly status: "failed" | "unknown" | "recovery_required";
+  readonly code: ErrorCode;
+  readonly reason: string;
+  constructor(status: Stop["status"], code: ErrorCode, reason: string) {
+    super(reason);
+    this.status = status;
+    this.code = code;
+    this.reason = reason;
+  }
+}
+
+type StepState = StepReceipt["state"];
+
+function stepState(events: readonly JournalEvent[], id: string): StepState {
+  let state: StepState = "not_started";
+  for (const event of events) {
+    if (!("step" in event) || event.step !== id) continue;
+    if (event.kind === "intent") state = "sent";
+    else if (event.kind === "result") state = event.result === "refused" ? "refused" : "sent";
+    else state = event.kind;
+  }
+  return state;
+}
+
+export function receiptOf({ ref, plan, status, events }: StoredPlan): AttemptReceipt {
+  const last = events.findLast((event) => event.kind === "status");
+  const approval = events.find((event) => event.kind === "approval");
+  const iso = (at: number) => new Date(at).toISOString();
+  return {
+    ...{ planRef: ref, planDigest: plan.digest, recovers: plan.recovers, status },
+    reason: last?.kind === "status" ? last.reason : null,
+    approvalRef: approval?.kind === "approval" ? approval.approvalRef : null,
+    steps: plan.steps.map((step) => {
+      const own = events.filter((event) => "step" in event && event.step === step.id);
+      const began = own.findLast((event) => event.kind === "intent");
+      const result = own.findLast((event) => event.kind === "result");
+      const verified = own.findLast((event) => event.kind === "verified");
+      return {
+        ...{ id: step.id, operationId: step.operationId, target: step.target },
+        recoverability: step.recoverability,
+        state: stepState(events, step.id),
+        beforeDigest: began?.kind === "intent" ? began.before : null,
+        afterDigest: verified?.kind === "verified" ? verified.after : null,
+        errorCode: result?.kind === "result" ? result.code : null,
+      };
+    }),
+    startedAt: approval === undefined ? null : iso(approval.at),
+    updatedAt: iso(events.at(-1)?.at ?? 0),
+    evidenceClass: plan.evidenceClass,
+  };
+}
+
+export const approvalUse = (plan: Plan, approvalRef: string): ApprovalUse => ({
+  approvalRef,
+  binding: {
+    ...{ planDigest: plan.digest, projectKey: plan.projectKey, requestedBy: plan.requestedBy },
+    ...{ environment: plan.environment, risk: plan.risk },
+    steps: plan.steps.map(({ operationId, target }) => ({ operationId, target })),
+    policyRevision: plan.policyRevision,
+    grantRevision: plan.grantRevision,
+    expiresAt: plan.expiresAt,
+  },
+});
+
+const denied = (reason: string) => new ConnectorError("policy_denied", reason);
+
+/**
+ * Carries out approved plans against a fixture provider. Every request is stored before it is
+ * sent and is sent at most once per plan. Whatever cannot be proven afterwards is `unknown`.
+ */
+export class PlanExecutor {
+  readonly #ports: ExecutorPorts;
+  readonly #limits: ExecutorLimits;
+
+  constructor(ports: ExecutorPorts) {
+    this.#ports = ports;
+    this.#limits = { ...DEFAULT_EXECUTOR_LIMITS, ...ports.limits };
+  }
+
+  /** The receipt of a plan, without asking the provider. */
+  receipt(context: Context, ref: string): AttemptReceipt {
+    return receiptOf(this.#load(context, ref));
+  }
+
+  /**
+   * Starts a plan, or continues one whose executor was interrupted. A plan that stopped is not
+   * tried again. Throws a `ConnectorError` if nothing was tried. After that every end, good or
+   * bad, is in the receipt.
+   */
+  async execute(
+    context: Context,
+    { planRef: ref, approvalRef }: { readonly planRef: string; readonly approvalRef: string },
+  ): Promise<AttemptReceipt> {
+    const { mutations, approvals, clock, journal } = this.#ports;
+    const stored = this.#load(context, ref);
+    const { plan, status, events } = stored;
+    if (mutations.live) {
+      throw new ConnectorError("operation_disabled", "plans run only against a fixture");
+    }
+    if (!["validated", "approved", "executing", "verifying"].includes(status)) {
+      throw new ConnectorError("conflict", "the plan was already tried; make a new one");
+    }
+    const use = approvalUse(plan, approvalRef);
+    const approval = events.find((event) => event.kind === "approval");
+    if (approval?.kind === "approval" && approval.approvalRef !== approvalRef) {
+      throw new ConnectorError("approval_invalid", "the plan was started with another approval");
+    }
+    this.#requireCurrent(plan);
+
+    const lease = this.#acquire(context, stored);
+    try {
+      if (approval === undefined) {
+        // Everything that can be checked for free comes before the approval is used up.
+        await this.#checkAll(context, plan);
+        this.#requireAllowed(plan, await this.#ask(() => approvals.consume(context, use)));
+        journal.append(lease, clock.now(), { kind: "approval", approvalRef });
+        journal.append(lease, clock.now(), { kind: "status", status: "approved", reason: null });
+      }
+    } catch (error) {
+      journal.release(lease, plan.recovers === null ? null : this.#open(context, plan.recovers));
+      throw error;
+    }
+    return this.#carryOn(context, lease, async () => {
+      for (const step of plan.steps) await this.#step(context, lease, plan, step, use);
+    });
+  }
+
+  /**
+   * Finds out what became of a plan that was interrupted or stopped as `unknown`. It only
+   * reads. If nothing is in doubt any more, the plan ends or asks for recovery.
+   */
+  async reconcile(context: Context, ref: string): Promise<AttemptReceipt> {
+    const stored = this.#load(context, ref);
+    if (!["executing", "verifying", "unknown", "approved"].includes(stored.status)) {
+      return receiptOf(stored);
+    }
+    const lease = this.#acquire(context, stored);
+    return this.#carryOn(context, lease, async () => {
+      const { plan } = stored;
+      for (const step of plan.steps) {
+        if (stepState(stored.events, step.id) === "sent") {
+          await this.#settle(context, lease, plan, step);
+        }
+      }
+      const { events } = this.#load(context, ref);
+      const isDone = plan.steps.every((step) => stepState(events, step.id) === "verified");
+      if (!isDone) throw this.#stop(plan, events, "cancelled", "interrupted before the last step");
+    });
+  }
+
+  #load(context: Context, ref: string): StoredPlan {
+    requireContext(context);
+    const stored = this.#ports.journal.load(context.projectKey, ref);
+    if (stored === null || stored.plan.environment !== context.environment) {
+      throw denied("no such plan");
+    }
+    return stored;
+  }
+
+  #requireCurrent(plan: Plan): void {
+    if (this.#ports.clock.now() >= Date.parse(plan.expiresAt)) {
+      throw new ConnectorError("approval_invalid", "the plan expired");
+    }
+    if (plan.manifestDigest !== this.#ports.manifestDigest) {
+      throw new ConnectorError("plan_mismatch", "the operations changed since the plan");
+    }
+  }
+
+  async #ask(question: () => ReturnType<ApprovalGate["confirm"]>) {
+    try {
+      return await question();
+    } catch {
+      throw new ConnectorError("approval_invalid", "the approval could not be checked");
+    }
+  }
+
+  #requireAllowed(plan: Plan, decision: Awaited<ReturnType<ApprovalGate["confirm"]>>): void {
+    if (
+      (decision.allowed as unknown) !== true ||
+      decision.policyRevision !== plan.policyRevision ||
+      decision.grantRevision !== plan.grantRevision
+    ) {
+      throw new ConnectorError("approval_invalid", "the approval is not in force for this plan");
+    }
+  }
+
+  /** The stopped plan, if it still waits for recovery and should keep its locks. */
+  #open(context: Context, ref: string): string | null {
+    return this.#load(context, ref).status === "recovery_required" ? ref : null;
+  }
+
+  #acquire(context: Context, stored: StoredPlan): Lease {
+    const { plan } = stored;
+    const resources = plan.steps.map((step) => `${plan.projectKey}/${refKey(step.target)}`);
+    const until = Date.parse(context.deadline) + LEASE_GRACE_MS;
+    return this.#ports.journal.acquire(
+      stored,
+      [...new Set(resources)].sort(),
+      this.#ports.clock.now(),
+      until,
+      plan.recovers,
+    );
+  }
+
+  async #carryOn(
+    context: Context,
+    lease: Lease,
+    work: () => Promise<void>,
+  ): Promise<AttemptReceipt> {
+    const { journal, clock } = this.#ports;
+    const { plan } = this.#load(context, lease.ref);
+    let status: PlanStatus = "succeeded";
+    let reason: string | null = null;
+    try {
+      await work();
+    } catch (error) {
+      const { events } = this.#load(context, lease.ref);
+      const known = error instanceof ConnectorError ? error : null;
+      const stop =
+        error instanceof Stop
+          ? error
+          : this.#stop(plan, events, known?.code ?? "internal_error", known?.reason ?? "fault");
+      ({ status } = stop);
+      reason = `${stop.code}: ${stop.reason}`;
+    }
+    const original = plan.recovers === null ? null : this.#open(context, plan.recovers);
+    const returnTo = status === "succeeded" || status === "unknown" ? null : original;
+    journal.finish(lease, clock.now(), status, reason, returnTo);
+    if (status === "succeeded" && plan.recovers !== null) {
+      journal.settle(plan.recovers, lease.ref, clock.now());
+    }
+    return receiptOf(this.#load(context, lease.ref));
+  }
+
+  /** How a plan ends when no further step is taken. */
+  #stop(plan: Plan, events: readonly JournalEvent[], code: ErrorCode, reason: string): Stop {
+    const states = plan.steps.map((step) => stepState(events, step.id));
+    if (states.includes("sent")) return new Stop("unknown", code, reason);
+    const isInPlace = plan.steps.some(
+      ({ recoverability }, i) => states[i] === "verified" && recoverability !== "inert",
+    );
+    return new Stop(isInPlace ? "recovery_required" : "failed", code, reason);
+  }
+
+  #append(lease: Lease, event: NewEvent): void {
+    this.#ports.journal.append(lease, this.#ports.clock.now(), event);
+  }
+
+  #look(context: Context, step: PlanStep): Promise<Observation> {
+    const { planner } = this.#ports;
+    return planner.reader(context, planner.kind(step.changeKind)).look(step.observer, step.target);
+  }
+
+  /** Whether every first state still is what the plan was made for. */
+  async #checkAll(context: Context, plan: Plan): Promise<void> {
+    for (const step of plan.steps) {
+      if ("digest" in step.before) await this.#requireBefore(context, step, step.before.digest);
+    }
+  }
+
+  async #requireBefore(context: Context, step: PlanStep, digest: Sha256 | null): Promise<void> {
+    if (stateDigest((await this.#look(context, step)).state) !== digest) {
+      throw new ConnectorError("stale_state", `step ${step.id}: the state changed since the plan`);
+    }
+  }
+
+  async #step(
+    context: Context,
+    lease: Lease,
+    plan: Plan,
+    step: PlanStep,
+    use: ApprovalUse,
+  ): Promise<void> {
+    const { events } = this.#load(context, lease.ref);
+    const state = stepState(events, step.id);
+    if (state === "verified") {
+      this.#requireHealthy(plan, step, events);
+      return;
+    }
+    if (state === "sent") {
+      // An earlier executor was interrupted here. Read, and never send again.
+      await this.#settle(context, lease, plan, step);
+      return;
+    }
+    if (state !== "not_started") {
+      throw this.#stop(plan, events, "conflict", `step ${step.id} was already tried`);
+    }
+
+    this.#requireCurrent(plan);
+    let before: Sha256 | null;
+    if ("digest" in step.before) before = step.before.digest;
+    else {
+      const { after } = step.before;
+      const earlier = events.findLast((e) => e.kind === "verified" && e.step === after);
+      if (earlier?.kind !== "verified") throw new Error("the earlier step was not verified");
+      before = earlier.after;
+    }
+    await this.#requireBefore(context, step, before);
+    const call = await this.#fill(context, step);
+    const confirmed = await this.#ask(() => this.#ports.approvals.confirm(context, use));
+    this.#requireAllowed(plan, confirmed);
+
+    this.#append(lease, { kind: "status", status: "executing", reason: null });
+    this.#append(lease, { kind: "intent", step: step.id, before });
+    const outcome = await this.#ports.mutations.mutate(context, {
+      ...{ ...call, approval: use, beforeDigest: before },
+    });
+    const code = outcome.error?.code ?? null;
+    const isOpen = outcome.status === "unknown" || outcome.status === "partial";
+    const result = outcome.status === "ok" ? "accepted" : isOpen ? "uncertain" : "refused";
+    this.#append(lease, { kind: "result", step: step.id, result, code });
+    if (result === "refused") {
+      const { events: all } = this.#load(context, lease.ref);
+      throw this.#stop(plan, all, code ?? "internal_error", `step ${step.id} was refused`);
+    }
+    await this.#settle(context, lease, plan, step);
+  }
+
+  /** Stops after a step whose effect is there but was found wanting. */
+  #requireHealthy(plan: Plan, { id }: PlanStep, events: readonly JournalEvent[]): void {
+    const seen = events.findLast((event) => event.kind === "verified" && event.step === id);
+    if (seen?.kind !== "verified" || seen.problem === null) return;
+    throw this.#stop(plan, events, "recovery_required", `step ${id}: ${seen.problem}`);
+  }
+
+  /** Reads until the effect of a step that was sent is visible, or certainly not coming. */
+  async #settle(context: Context, lease: Lease, plan: Plan, step: PlanStep): Promise<void> {
+    const { clock } = this.#ports;
+    const { events } = this.#load(context, lease.ref);
+    const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
+    if (began?.kind !== "intent") throw new Error("the step was not started");
+    this.#append(lease, { kind: "status", status: "verifying", reason: null });
+    const started = clock.now();
+    let isBefore: boolean;
+    for (;;) {
+      const observed = await this.#look(context, step).catch((error: unknown) => {
+        const code = error instanceof ConnectorError ? error.code : "internal_error";
+        throw new Stop("unknown", code, `step ${step.id}: its effect could not be read`);
+      });
+      const { state, problem = null } = observed;
+      if (covers(state, step.expected)) {
+        const after = stateDigest(state);
+        await this.#reconciled(context, plan, step, began.before, after, null);
+        this.#append(lease, { kind: "verified", step: step.id, after, problem });
+        this.#requireHealthy(plan, step, this.#load(context, lease.ref).events);
+        return;
+      }
+      isBefore = stateDigest(state) === began.before;
+      const { verifyMs, pollMs } = this.#limits;
+      const end = Math.min(started + verifyMs, Date.parse(context.deadline) - 1);
+      if (clock.now() + pollMs > end) break;
+      await new Promise<void>((resolve) => clock.after(pollMs, resolve));
+    }
+    const result = events.findLast((e) => e.kind === "result" && e.step === step.id);
+    const wasAccepted = result?.kind === "result" && result.result === "accepted";
+    if (isBefore && !wasAccepted && clock.now() - began.at >= this.#limits.settleMs) {
+      await this.#reconciled(context, plan, step, began.before, began.before, "network_failure");
+      this.#append(lease, { kind: "not_applied", step: step.id });
+      const { events: all } = this.#load(context, lease.ref);
+      throw this.#stop(plan, all, "network_failure", `step ${step.id} never took effect`);
+    }
+    throw new Stop("unknown", "mutation_uncertain", `step ${step.id}: its effect is not visible`);
+  }
+
+  /** Tells the activity log what reading back showed. Without that the step stays in doubt. */
+  async #reconciled(
+    context: Context,
+    plan: Plan,
+    step: PlanStep,
+    beforeDigest: Sha256 | null,
+    afterDigest: Sha256 | null,
+    errorCode: ErrorCode | null,
+  ): Promise<void> {
+    const at = new Date(this.#ports.clock.now()).toISOString();
+    const { events } = this.#load(context, planRef(plan.digest));
+    const approval = events.find((event) => event.kind === "approval");
+    const { operationId, target, params, body, files } = step;
+    try {
+      await this.#ports.audit.append({
+        ...{
+          kind: "reconciliation",
+          projectKey: plan.projectKey,
+          principalId: context.principalId,
+        },
+        ...{ environment: plan.environment, requestId: context.requestId, operationId, target },
+        argumentDigest: structuredDigest("cloudflare-step/v1", { params, body, files }),
+        ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
+        planDigest: plan.digest,
+        approvalRef: approval?.kind === "approval" ? approval.approvalRef : null,
+        ...{ attempt: 1, status: errorCode === null ? "ok" : "failed", errorCode },
+        ...{ providerRequestId: null, beforeDigest, afterDigest, startedAt: at, finishedAt: at },
+        evidenceClass: plan.evidenceClass,
+      });
+    } catch {
+      throw new Stop("unknown", "audit_unavailable", `step ${step.id}: not recorded`);
+    }
+  }
+
+  /** Puts provider values and artifact bytes into a call. */
+  async #fill(context: Context, { changeKind, ...step }: PlanStep) {
+    const { planner, directory, artifacts } = this.#ports;
+    const reader = planner.reader(context, planner.kind(changeKind));
+    const fill = async (value: Json): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all((value as readonly Json[]).map(fill));
+      if (!isObject(value)) return value;
+      const { $id: name, $see: observer, output } = value;
+      if (typeof name === "string") {
+        const id = directory.resolve(context, parseResourceRef(value["of"]))?.pathIds[name];
+        if (id === undefined) throw denied("a resource in the plan is not granted");
+        return id;
+      }
+      if (typeof observer === "string" && typeof output === "string") {
+        const { outputs = {} } = await reader.look(observer, parseResourceRef(value["of"]));
+        const found = Object.hasOwn(outputs, output) ? outputs[output] : undefined;
+        if (found === undefined) {
+          throw new ConnectorError("stale_state", `step ${step.id}: a value it needs is gone`);
+        }
+        return found;
+      }
+      const entries = Object.entries(value).map(async ([key, one]) => [key, await fill(one)]);
+      return Object.fromEntries((await Promise.all(entries)) as [string, unknown][]);
+    };
+    const files: UploadFile[] = step.files.map(({ name, contentType, digest }) => {
+      const bytes = artifacts.get(digest);
+      if (sha256(bytes) !== digest) {
+        throw new ConnectorError("plan_mismatch", "an artifact is not the planned one");
+      }
+      return { name, contentType, bytes };
+    });
+    return {
+      ...{ operationId: step.operationId, target: step.target, files },
+      params: (await fill(step.params)) as Record<string, unknown>,
+      body: (await fill(step.body)) as Record<string, unknown>,
+    };
+  }
+}

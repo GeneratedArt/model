@@ -1,10 +1,12 @@
-import { sha256 } from "@generatedart/contracts";
+import { canonicalize, sha256 } from "@generatedart/contracts";
 import {
   ConnectorError,
   createContext,
   refKey,
   type ActivityEvent,
   type AliasDirectory,
+  type ApprovalGate,
+  type ApprovalUse,
   type AuditSink,
   type AuthorizationDecision,
   type AuthorizationRequest,
@@ -185,6 +187,47 @@ export class FixtureAuthorizer implements Authorizer {
       policyRevision: this.policyRevision,
       grantRevision: this.grantRevision,
     });
+  }
+}
+
+/** Grants what `allow` was given, once per approval, until it is revoked. */
+export class FixtureApprovals implements ApprovalGate {
+  readonly #granted = new Map<string, string>();
+  readonly #used = new Set<string>();
+  readonly revoked = new Set<string>();
+  /** Set to answer from another revision than the approval was given for. */
+  policyRevision: string | null = null;
+  grantRevision: string | null = null;
+  /** Called before every answer, so that a test can change something at that moment. */
+  onAsk: (() => unknown) | null = null;
+
+  /** Stands for a person who approved exactly this. */
+  allow({ approvalRef, binding }: ApprovalUse): void {
+    this.#granted.set(approvalRef, canonicalize(binding));
+  }
+
+  #decide({ approvalRef, binding }: ApprovalUse, isFresh: boolean): AuthorizationDecision {
+    this.onAsk?.();
+    const allowed =
+      isFresh &&
+      !this.revoked.has(approvalRef) &&
+      this.#granted.get(approvalRef) === canonicalize(binding);
+    return {
+      allowed,
+      reason: allowed ? "fixture_allows" : "fixture_denies",
+      policyRevision: this.policyRevision ?? binding.policyRevision,
+      grantRevision: this.grantRevision ?? binding.grantRevision,
+    };
+  }
+
+  consume(_context: Context, use: ApprovalUse): Promise<AuthorizationDecision> {
+    const decision = this.#decide(use, !this.#used.has(use.approvalRef));
+    if (decision.allowed) this.#used.add(use.approvalRef);
+    return Promise.resolve(decision);
+  }
+
+  confirm(_context: Context, use: ApprovalUse): Promise<AuthorizationDecision> {
+    return Promise.resolve(this.#decide(use, this.#used.has(use.approvalRef)));
   }
 }
 
