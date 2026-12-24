@@ -108,4 +108,5 @@ again. A rebased patch has another digest and needs another rerun.
 - `observeSource` must be told about changes. It does not watch anything.
 - One writer at a time.
 
-Rollback: revert the commit that added this package and delete the private memory file.
+Rollback: revert the commit that added this package. Save `revocations()` before you delete the
+private memory file, because nothing else holds that list.

@@ -65,4 +65,10 @@ leaves or loses permission.
   copies of that template are withdrawn too.
 - Text shared by a revoked file and a different, still eligible file stays through the latter.
 
-Rollback: revert the commit that added this package and delete the private index file.
+- Withdrawals live only in the index file. **Deleting the file forgets them, and the next sync would
+  serve the text again.** Save `index.withdrawals()` first and give it to the new index with
+  `restoreWithdrawals` before the first sync. An index of an older format does this by itself: it
+  keeps its withdrawals and the approved folder, drops everything else and needs a sync.
+
+Rollback: revert the commit that added this package. Save the withdrawals, then delete the private
+index file.

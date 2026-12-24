@@ -1,16 +1,32 @@
-/** What follows a name when it is clearly no value: a type, a call, a variable, a placeholder. */
+/**
+ * What follows a name when it is clearly no value: a type, a call, a variable, a placeholder. Each
+ * has to be the whole word, or a value could hide behind it.
+ */
 const REFERENCES: readonly RegExp[] = [
-  /^(?:string|str|text|null|undefined|unknown|any|required|optional)\b/i,
+  /^(?:string|str|text|null|undefined|unknown|any|required|optional)(?![\w-])/i,
   /^[\w.]*\(/,
-  /^(?:\w+\.)*env\./,
-  /^(?:this|self|req|request|body|input|config|ctx|options|opts|props|params|args|user|session|settings|secrets|data|form)(?:\.[A-Za-z_]+)+(?![\w.])/,
+  /^(?:\w+\.)*env\.[A-Za-z_]+(?!\w)/,
+  /^(?:this|self|req|request|body|input|config|ctx|options|opts|props|params|args|user|session|settings|secrets|data|form)(?:\.[A-Za-z_]+)*\.[a-z_]*(?:pass|password|passwd|pwd|token|secret|key|hash)(?!\w|\.\w)/i,
   // The form has to show that it is a variable, because `password=mypassword` is a real password.
   /^[a-z]+(?:[A-Z][a-z]+)*(?:Token|Password|Secret|Key|Hash)(?!\w)/,
   /^(?:[A-Z]+_)+(?:TOKEN|PASSWORD|SECRET|KEY|HASH)(?!\w)/,
-  /^(?:\$\{|\{\{|<[a-z]|\*{3}|\[redacted\])/i,
-  // A rule about passwords. Anything less clear than these openings is refused.
-  /^(?:must|should|shall|may|can|cannot|is|are|was|were|has|needs)\s+(?:(?:not|never|always|only)\s+)?(?:be|been|have|contain|match|come|stay|expire|to|at|hashed|stored|checked|compared|sent|set|read|kept|encrypted|required|missing|empty|validated|rejected)\b/i,
+  /^(?:\$\{[^}\s]*\}|\{\{[^}]*\}\}|<[a-z][^>]*>|\*{3,}|\[redacted\])(?![\w*-])/i,
 ];
+/** A rule about passwords. Anything less clear than these openings is refused. */
+const RULE =
+  /^(?:must|should|shall|may|can|cannot|is|are|was|were|has|needs)\s+(?:(?:not|never|always|only)\s+)?(?:be|been|have|contain|match|come|stay|expire|to|at|hashed|stored|checked|compared|sent|set|read|kept|encrypted|required|missing|empty|validated|rejected)\b/i;
+/** Letters with digits, as in a password. Names of algorithms and sizes look the same. */
+const MIXED = /^(?=.*[a-z])(?=.*\d).{6,}$/i;
+const ALGORITHM = /^(?:sha-?\d+|argon2\w*|pbkdf2|base64\w*|utf-?\d+|aes-?\d+\S*|\d+-?[a-z]+)$/i;
+
+function isReference(rest: string): boolean {
+  if (REFERENCES.some((r) => r.test(rest))) return true;
+  if (!RULE.test(rest)) return false;
+  const words = (rest.split("\n")[0] ?? "")
+    .split(/[\s"'`(),;]+/)
+    .map((w) => w.replace(/[.:!?]+$/, ""));
+  return !words.some((w) => MIXED.test(w) && !ALGORITHM.test(w));
+}
 
 /** A name, and what a value after it looks like. */
 const NAMED: readonly (readonly [RegExp, RegExp])[] = [
@@ -32,7 +48,7 @@ function namesSecret(statement: string): boolean {
   return NAMED.some(([name, value]) =>
     [...statement.matchAll(name)].some((m) => {
       const rest = statement.slice(m.index + m[0].length);
-      return value.test(rest) && !REFERENCES.some((r) => r.test(rest));
+      return value.test(rest) && !isReference(rest);
     }),
   );
 }
@@ -71,9 +87,11 @@ const RULES: readonly (readonly [string, RegExp])[] = [
 
 /** A lesson is one written statement. Logs, credentials and personal data are refused, not edited. */
 export function statementProblems(statement: string): string[] {
+  // Checked first, because the patterns are slow on a very long text.
+  if (statement.length > 2000) return ["not_atomic"];
   const out = RULES.filter(([, pattern]) => pattern.test(statement)).map(([name]) => name);
   if (namesSecret(statement)) out.push("credential");
   if (statement.includes("\u001B[")) out.push("terminal_output");
-  if (statement.split("\n").length > 12 || statement.length > 2000) out.push("not_atomic");
+  if (statement.split("\n").length > 12) out.push("not_atomic");
   return [...new Set(out)];
 }

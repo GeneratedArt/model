@@ -74,6 +74,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, tokenize = 'unicode61
 /** Raise this with every change to the tables above. */
 const FORMAT = 2;
 
+/** What was withdrawn. Nothing else in the index is a record of its own: a sync finds it again. */
+export interface Withdrawal {
+  readonly fileId: string;
+  readonly reason: string;
+  readonly at: string;
+  /** Digests of every version that was indexed, to recognise copies. */
+  readonly versions: readonly string[];
+}
+
 const DESCENDANTS = `
 WITH RECURSIVE tree(id) AS (
   SELECT fileId FROM files WHERE presence <> 'tombstoned'
@@ -97,20 +106,74 @@ export class DriveIndex {
     this.#db.exec(
       "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
     );
-    // Reading an older file would fail halfway, or show text without knowing its revision.
-    const tables = this.#all("SELECT count(*) AS n FROM sqlite_master")[0]?.["n"];
-    const format = this.#all("PRAGMA user_version")[0]?.["user_version"];
-    if (tables !== 0 && format !== FORMAT) {
+    try {
+      this.#upgrade();
+    } catch (error) {
       this.#db.close();
-      throw new Error("index was made by another version: delete the file and sync again");
+      throw error;
     }
-    this.#db.exec(`PRAGMA user_version = ${FORMAT};`);
-    this.#db.exec(SCHEMA);
     this.#db.exec("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)");
   }
 
   close(): void {
     this.#db.close();
+  }
+
+  /**
+   * Empties a file of an older format and keeps what a sync cannot find again: the withdrawals and
+   * the approved folder. The text goes, because its revision may be unknown.
+   */
+  #upgrade(): void {
+    const format = Number(this.#all("PRAGMA user_version")[0]?.["user_version"]);
+    const objects = () =>
+      this.#all("SELECT name, sql FROM sqlite_master WHERE type = 'table'").map((t) => ({
+        name: String(t["name"]),
+        virtual: /^create virtual/i.test(String(t["sql"])),
+      }));
+    const old = objects();
+    if (old.length === 0 || format === FORMAT) {
+      this.#db.exec(SCHEMA);
+      this.#db.exec(`PRAGMA user_version = ${FORMAT};`);
+      return;
+    }
+    const has = (table: string, column: string): boolean =>
+      this.#all("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", table, column).length > 0;
+    if (
+      format > FORMAT ||
+      !["fileId", "reason", "at"].every((c) => has("revocations", c)) ||
+      !has("meta", "value")
+    ) {
+      throw new Error("index has an unknown format: its withdrawals cannot be read, so keep it");
+    }
+    const kept = this.#all("SELECT fileId, reason, at FROM revocations ORDER BY rowid");
+    const digests = [
+      ["versions", "digest"],
+      ["revocations", "contentDigest"],
+      ["files", "contentDigest"],
+    ].flatMap(([table = "", column = ""]) =>
+      has(table, column)
+        ? this.#all(`SELECT fileId, ${column} AS digest FROM ${table} WHERE ${column} IS NOT NULL`)
+        : [],
+    );
+    const root = this.meta("root");
+    this.#db.exec("PRAGMA foreign_keys = OFF");
+    this.transaction(() => {
+      // Dropping a virtual table also drops the tables behind it.
+      for (const t of old.filter((o) => o.virtual)) this.#db.exec(`DROP TABLE "${t.name}"`);
+      for (const t of objects()) this.#db.exec(`DROP TABLE "${t.name}"`);
+      this.#db.exec(SCHEMA);
+      const insert = "INSERT OR IGNORE INTO";
+      for (const r of kept) {
+        const [fileId, reason, at] = [r["fileId"], r["reason"], r["at"]].map(String);
+        this.#run(`${insert} revocations VALUES (?, ?, ?)`, fileId ?? "", reason ?? "", at ?? "");
+      }
+      for (const v of digests) {
+        this.#run(`${insert} versions VALUES (?, ?)`, String(v["digest"]), String(v["fileId"]));
+      }
+      this.setMeta("root", root);
+      this.#db.exec(`PRAGMA user_version = ${FORMAT};`);
+    });
+    this.#db.exec("PRAGMA foreign_keys = ON");
   }
 
   transaction<T>(body: () => T): T {
@@ -333,6 +396,29 @@ export class DriveIndex {
       }
     });
   }
+
+  /** Keep this list outside the index. A new index does not know what an old one withdrew. */
+  withdrawals(): Withdrawal[] {
+    return this.#all("SELECT fileId, reason, at FROM revocations ORDER BY fileId").map((r) => ({
+      fileId: String(r["fileId"]),
+      reason: String(r["reason"]),
+      at: String(r["at"]),
+      versions: this.#all(
+        "SELECT digest FROM versions WHERE fileId = ? ORDER BY digest",
+        String(r["fileId"]),
+      ).map((v) => String(v["digest"])),
+    }));
+  }
+  /** Withdraws everything in the list, copies included. Repeating it changes nothing. */
+  restoreWithdrawals(list: readonly Withdrawal[]): void {
+    for (const w of list) {
+      for (const digest of w.versions) {
+        this.#run("INSERT OR IGNORE INTO versions VALUES (?, ?)", digest, w.fileId);
+      }
+      this.revoke(w.fileId, w.reason, w.at);
+    }
+  }
+
   isRevoked(fileId: string, digest: string | null = null): boolean {
     return (
       this.#all(

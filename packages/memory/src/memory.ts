@@ -112,7 +112,7 @@ export interface Derived {
 }
 
 export interface Snapshot {
-  readonly schema: "memory-snapshot/1";
+  readonly schema: "memory-snapshot/2";
   readonly project: string;
   readonly tables: Readonly<Record<string, readonly Record<string, string | number | null>[]>>;
   readonly digest: string;
@@ -1420,8 +1420,8 @@ export class Memory {
     const tables = Object.fromEntries(
       TABLES.map((t) => [t, this.#all(`SELECT * FROM ${t}`).map((r) => ({ ...r }))]),
     );
-    const body = { schema: "memory-snapshot/1" as const, project: this.#options.project, tables };
-    return { ...body, digest: structuredDigest("memory-snapshot/1", body) };
+    const body = { schema: "memory-snapshot/2" as const, project: this.#options.project, tables };
+    return { ...body, digest: structuredDigest("memory-snapshot/2", body) };
   }
 
   /**
@@ -1438,7 +1438,10 @@ export class Memory {
   ): Memory {
     checkTime(at);
     const { digest, ...body } = snapshot;
-    if (structuredDigest("memory-snapshot/1", body) !== digest) {
+    if ((snapshot.schema as string) !== "memory-snapshot/2") {
+      throw new ContractError("unsupported_version", "backup has another format");
+    }
+    if (structuredDigest("memory-snapshot/2", body) !== digest) {
       throw new ContractError("digest_mismatch", "snapshot was changed");
     }
     if (snapshot.project !== options.project) {

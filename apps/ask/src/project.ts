@@ -46,7 +46,13 @@ export function identify(
   ) {
     throw new UsageError("--repository is owner/name and --repository-id a positive number");
   }
-  const short = own?.repository.split("/")[1]?.toLowerCase() ?? "website";
+  // A namespace has fewer characters to choose from than a repository name.
+  const name = own?.repository.split("/")[1]?.toLowerCase() ?? "website";
+  const short = name
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63);
+  if (short === "") throw new UsageError("--repository has no letter or digit in its name");
   // The name "website" is also the namespace of its evidence, so nothing else may use it.
   if (own === null || short === "website" || id === website.repositoryId) {
     if (!isWebsite) {

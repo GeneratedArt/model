@@ -81,16 +81,14 @@ const ABOUT_CODE = [
   /\bversion of (?:p5|three|node|playwright|solidity|solc|python|ruby|jekyll|astro|hono|wrangler|typescript|react|foundry|pnpm|npm)\b/i,
   /\b(?:configured|declared|defined|inherit(?:s|ed)?)\b/i,
 ];
-/** "When" and "if" ask how the code behaves, unless a place is named. */
-const CONDITION =
-  /\S\s+(?:when|whenever|if|unless|before|after|until|while|during|each time|every time)\b/i;
+/** Words that ask about this moment even when a part of the code is named. */
+const NOW = /\b(?:currently|today|to date)\b/i;
 
 export function outside(question: string): Outside | null {
   const text = question.trim();
   const certain = CERTAIN.find(([, pattern]) => pattern.test(text));
   if (certain !== undefined) return { reason: certain[0], certain: true };
   if (!WORDING.some((pattern) => pattern.test(text))) return null;
-  if (ABOUT_CODE.some((pattern) => pattern.test(text))) return null;
-  if (CONDITION.test(text) && !new RegExp(`\\b${PLACE}\\b`, "i").test(text)) return null;
+  if (!NOW.test(text) && ABOUT_CODE.some((pattern) => pattern.test(text))) return null;
   return { reason: MAYBE, certain: false };
 }

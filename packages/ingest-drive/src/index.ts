@@ -4,7 +4,7 @@ export type { Decision, RightsPort } from "./rights.ts";
 export { SyntheticDrive } from "./synthetic.ts";
 export { GoogleDriveProvider } from "./google.ts";
 export { DriveIndex, extractDigest } from "./index-store.ts";
-export type { ContentState, FileRow, Hit, Presence } from "./index-store.ts";
+export type { ContentState, FileRow, Hit, Presence, Withdrawal } from "./index-store.ts";
 export { freshSearch, sync } from "./sync.ts";
 export type { BatchCounts, BatchReceipt, SyncOptions } from "./sync.ts";
 export { split } from "./split.ts";

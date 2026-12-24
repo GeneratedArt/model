@@ -17,6 +17,7 @@ import {
   Memory,
   repairProblems,
   statementProblems,
+  type Snapshot,
   type MemoryOptions,
   type Repair,
   type Submission,
@@ -523,6 +524,38 @@ describe("what Session 01 found", () => {
     assert.equal(late.memory.state(late.a.digest)?.state, "quarantined");
     late.memory.decide(withdraw(late.r.failure), at(213));
     assert.equal(late.memory.state(late.b.digest)?.state, "revoked");
+  });
+
+  it("lets only a claim that could itself be served vouch for a run", () => {
+    const memory = new Memory(":memory:", options());
+    const [sa, sb] = [source("a"), source("b")];
+    const r = repair();
+    const a = claim("a", "The capture lesson itself", [sa]);
+    memory.submit({ ...lesson("a", sa, { repair: r }), claim: a }, at(20));
+    const until = decision(a, [sa, r.rerun], { expiresAt: at(2000) });
+    assert.equal(memory.decide(until, at(110)).state, "approved");
+    const provenance = { ...base("", "author").provenance, derivedFrom: [r.rerun.digest] };
+    admit(memory, claim("b", "Derived from the capture run", [sb], { provenance }), [sb]);
+    memory.publish(at(200));
+    assert.deepEqual(ids(memory), ["clm_a", "clm_b"]);
+    assert.deepEqual(ids(memory, "capture", { ...use, at: at(2000) }), [], "approval expired");
+
+    const copy = Memory.restore(":memory:", options(), memory.snapshot(), [], at(300));
+    copy.observeSource(sb.id, sb.digest, at(301));
+    assert.deepEqual(ids(copy), [], "the source of the other claim is not confirmed yet");
+    copy.observeSource(sa.id, sa.digest, at(302));
+    assert.deepEqual(ids(copy), ["clm_a", "clm_b"]);
+  });
+
+  it("says that a backup has another format, and does not call it damaged", () => {
+    const { memory } = plainClaim();
+    const { digest: _digest, ...body } = memory.snapshot();
+    const old = { ...body, schema: "memory-snapshot/1" };
+    const backup = { ...old, digest: structuredDigest("memory-snapshot/1", old) };
+    assert.throws(
+      () => Memory.restore(":memory:", options(), backup as unknown as Snapshot, [], at(300)),
+      { code: "unsupported_version" },
+    );
   });
 
   it("refuses a file of another format", () => {
@@ -1128,6 +1161,12 @@ describe("standing", () => {
       "password: correct horse battery",
       "client_secret=abcdefghij",
       "client_secret: abcdefghijkl",
+      "password: must be hunter2222",
+      "password: ***hunter2222",
+      "password: input.hunter",
+      "password: refreshTokenabc",
+      "password: this.password9x",
+      "password: this.password and then password = letmein",
       "password=mypassword",
       'password: "refreshToken"',
       "password: canary-row",
@@ -1147,6 +1186,8 @@ describe("standing", () => {
       "It sets token = getToken() and password = c.env.DB_PASSWORD",
       "It returns 401 when token === expectedToken",
       "password: must be hashed",
+      "password: must be hashed with argon2id or sha256",
+      "password: *** in the log",
       "password: this.password",
       "token = refreshToken",
       "password = DB_PASSWORD",
@@ -1352,7 +1393,7 @@ describe("backup", () => {
     assert.throws(load(edited), /snapshot was changed/);
     const { schema, tables } = edited;
     const body = { schema, project, tables };
-    const forged = { ...body, digest: structuredDigest("memory-snapshot/1", body) };
+    const forged = { ...body, digest: structuredDigest("memory-snapshot/2", body) };
     assert.throws(load(forged), /snapshot is damaged/);
   });
 

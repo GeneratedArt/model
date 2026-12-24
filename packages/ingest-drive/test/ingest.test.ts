@@ -602,20 +602,90 @@ describe("content", () => {
 });
 
 describe("file format", () => {
-  it("says to rebuild an index of another version", () => {
+  const inFile = async (body: (file: string) => Promise<void>) => {
     const dir = mkdtempSync(join(tmpdir(), "drive-"));
     try {
-      const file = join(dir, "old.sqlite");
-      const old = new DatabaseSync(file);
-      old.exec("CREATE TABLE files (fileId TEXT PRIMARY KEY, title TEXT) STRICT");
-      old.close();
-      assert.throws(() => new DriveIndex(file), /delete the file and sync again/);
-      const now = join(dir, "new.sqlite");
-      new DriveIndex(now).close();
-      new DriveIndex(now).close();
+      await body(join(dir, "index.sqlite"));
     } finally {
       rmSync(dir, { recursive: true });
     }
+  };
+  const change = (file: string, sql: string) => {
+    const db = new DatabaseSync(file);
+    db.exec(sql);
+    db.close();
+  };
+
+  it("keeps the withdrawals of an older index and drops the rest", async () => {
+    await inFile(async (file) => {
+      const first = setup(drive(), file);
+      await sync(first.index, first.provider, first.options);
+      first.index.revoke("notes", "withdrawn", AT);
+      const list = first.index.withdrawals();
+      first.index.close();
+      change(file, "PRAGMA user_version = 1");
+
+      const provider = drive();
+      provider.put("copy", "root", "document", { sections: text("Quasar dithering.") });
+      const { index, options, find } = setup(provider, file);
+      assert.deepEqual(index.withdrawals(), list);
+      assert.deepEqual([index.files(), find("hexagonal")], [[], []]);
+      assert.ok(!readFileSync(file).includes("exagonal"));
+      await assert.rejects(
+        sync(index, provider, { ...options, rootId: "outside" }),
+        /bound to another root/,
+      );
+      await sync(index, provider, options);
+      assert.deepEqual([find("hexagonal"), find("quasar")], [["plan"], []]);
+      index.close();
+      const again = new DriveIndex(file, () => new Date(AT));
+      assert.equal(again.files().length > 0, true, "a current file is left alone");
+      again.close();
+    });
+  });
+
+  it("reads withdrawals from the first format, which kept one digest beside them", async () => {
+    await inFile(async (file) => {
+      change(
+        file,
+        `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+         CREATE TABLE revocations (
+           fileId TEXT PRIMARY KEY, contentDigest TEXT, reason TEXT NOT NULL, at TEXT NOT NULL
+         ) STRICT;
+         INSERT INTO revocations VALUES ('notes', 'digest', 'withdrawn', '${AT}')`,
+      );
+      const index = new DriveIndex(file);
+      const expected = { fileId: "notes", reason: "withdrawn", at: AT, versions: ["digest"] };
+      assert.deepEqual(index.withdrawals(), [expected]);
+      index.close();
+    });
+    for (const sql of ["PRAGMA user_version = 99", "DROP TABLE revocations"]) {
+      await inFile(async (file) => {
+        new DriveIndex(file).close();
+        change(file, `PRAGMA user_version = 1; ${sql}`);
+        assert.throws(() => new DriveIndex(file), /withdrawals cannot be read, so keep it/);
+      });
+    }
+  });
+
+  it("carries withdrawals to a new index", async () => {
+    const old = setup();
+    await sync(old.index, old.provider, old.options);
+    old.index.revoke("notes", "withdrawn", AT);
+    const provider = drive();
+    provider.put("copy", "root", "document", { sections: text("Quasar dithering.") });
+    const { index, options, find } = setup(provider);
+    index.restoreWithdrawals(old.index.withdrawals());
+    await sync(index, provider, options);
+    assert.deepEqual([find("hexagonal"), find("quasar")], [["plan"], []]);
+    assert.deepEqual(index.withdrawals(), old.index.withdrawals());
+
+    // Also when the text is there already.
+    const late = setup(provider);
+    await sync(late.index, provider, late.options);
+    assert.deepEqual(late.find("quasar"), ["copy"], "the same text is stored once");
+    late.index.restoreWithdrawals(old.index.withdrawals());
+    assert.deepEqual(late.find("quasar"), []);
   });
 });
 

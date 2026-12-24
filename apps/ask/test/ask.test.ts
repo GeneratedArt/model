@@ -177,8 +177,8 @@ describe("answers", () => {
 
   it("sorts a public list of ordinary and live questions", () => {
     const file = join(import.meta.dirname, "../fixtures/live-state.json");
-    const { ordinary, live } = JSON.parse(readFileSync(file, "utf8")) as Record<
-      "ordinary" | "live",
+    const { ordinary, unclear, live } = JSON.parse(readFileSync(file, "utf8")) as Record<
+      "ordinary" | "unclear" | "live",
       string[]
     >;
     assert.ok(ordinary.length >= 20 && live.length >= 20);
@@ -190,6 +190,8 @@ describe("answers", () => {
       live.filter((text) => outside(text) === null),
       [],
     );
+    // Both readings are possible, so the lines are shown and the answer stays open.
+    for (const text of unclear) assert.equal(outside(text)?.certain, false, text);
   });
 
   it("still shows source lines when the wording only suggests live state", () => {
@@ -283,6 +285,18 @@ describe("limits", () => {
     } finally {
       other.dispose();
     }
+  });
+
+  it("takes every repository name that GitHub allows", () => {
+    for (const [name, namespace] of [
+      ["a/foo_bar", "foo-bar"],
+      ["a/.github", "github"],
+      ["A/Foo.Bar.git", "foo-bar"],
+    ] as const) {
+      const { project } = identify(repo.dir, "HEAD", { repository: name, id: "7" });
+      assert.deepEqual([project.namespace, project.classification], [namespace, "private"]);
+    }
+    assert.throws(() => identify(repo.dir, "HEAD", { repository: "a/_", id: "7" }), UsageError);
   });
 
   it("explains a repository name it cannot use", () => {
