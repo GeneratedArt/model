@@ -2,7 +2,7 @@
 
 <!-- Written by test/guide/reference/write.ts from the tool descriptors. Do not edit. -->
 
-60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:545c979b9296073f212949782e1789f568b35204cf6d9ee9680daddee91f90bd`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
+60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:a26ff6e456edace294640762cae73eb8cb2b04480ea242f7595394db95ebe513`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
 
 **None of them runs against Cloudflare.** 12 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
 
