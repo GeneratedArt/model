@@ -16,6 +16,8 @@ import { World } from "./world.ts";
 const ACCOUNT = "a".repeat(32);
 const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}`;
 const IDS = [
+  ...["r2.buckets.create", "r2.buckets.delete", "workers.scripts.delete"],
+  ...["workers.domains.attach", "d1.databases.create", "d1.databases.delete"],
   ...["queues.create", "queues.update", "queues.delete"],
   ...["queues.consumers.create", "queues.consumers.update"],
 ];
@@ -68,7 +70,7 @@ function rig(scope = scopeOf()) {
     queue.push(answer(result, status));
     await send("POST", path, reads);
   };
-  const refuses = (method: "POST" | "PATCH" | "DELETE", path: string, what: string) =>
+  const refuses = (method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, what: string) =>
     assert.rejects(
       send(method, path),
       (error) => error instanceof HttpFailure && !error.sent,
@@ -85,9 +87,12 @@ test("only what the provider confirmed as made belongs to the trial", async () =
   await make("/queues", { queue_id: "huge", more: "x".repeat(300_000) });
   await make("/queues", null);
   await make("/queues", { queue_id: 7 });
-  assert.equal(guard.hasLeftovers, false);
+  assert.equal(guard.hasLeftovers, true, "three were made, and nobody can remove them by name");
   for (const id of ["refused", "unread", "huge", "7", "null"])
     await refuses("DELETE", `/queues/${id}`, id);
+  guard.enter("create");
+  await make("/queues", { queue_id: "refused" }, 409);
+  assert.equal(guard.hasLeftovers, false, "a clear refusal made nothing");
   await make("/queues", { queue_id: "mine", queue_name: "cert-1" });
   assert.equal(guard.hasLeftovers, true);
   await refuses("DELETE", "/queues/cert-1", "its name is no ID here");
@@ -106,7 +111,7 @@ test("a delete that was refused removes nothing", async () => {
 });
 
 test("a part goes with its whole, and nothing lent becomes one's own", async () => {
-  const { guard, make, send, refuses } = rig(scopeOf(["lent"]));
+  const { guard, make, send, refuses } = rig(scopeOf(["queues/lent"]));
   guard.enter("create");
   await make("/queues", { queue_id: "mine" });
   await make("/queues/mine/consumers", { id: "part" });
@@ -167,4 +172,84 @@ test("requests at the same time cannot pass the cap together", async () => {
   assert.equal(all.filter(({ status }) => status === "fulfilled").length, 2);
   assert.equal(guard.sent, 2);
   assert.ok(stops.every((rule) => rule === "request_cap"));
+});
+
+test("a thing is known by its kind, and by the name that its paths use", async () => {
+  const { guard, make, send, refuses } = rig();
+  guard.enter("create");
+  await make("/r2/buckets", { name: "api" });
+  await refuses("DELETE", "/workers/scripts/api", "a Worker of the same name");
+  assert.equal(guard.hasLeftovers, true);
+  await make("/queues", { queue_id: "q1", name: "x", id: "y" });
+  for (const id of ["x", "y"]) await refuses("DELETE", `/queues/${id}`, id);
+  await make("/d1/database", { uuid: "d1", name: "drill" });
+  await refuses("DELETE", "/d1/database/drill", "databases go by their ID");
+  for (const path of ["/r2/buckets/api", "/queues/q1", "/d1/database/d1"])
+    await send("DELETE", path);
+  assert.equal(guard.hasLeftovers, false);
+});
+
+test("a change that names nothing in its path is refused", async () => {
+  const { guard, send, stops } = rig(scopeOf(["workers/scripts/api"]));
+  guard.enter("create");
+  await assert.rejects(send("PUT", "/workers/domains"));
+  assert.deepEqual([stops, guard.sent], [["unexpected_request"], 0]);
+});
+
+test("what was lent is lent as one kind", async () => {
+  const { guard, send, refuses } = rig(scopeOf(["queues/api"]));
+  guard.enter("create");
+  await send("PATCH", "/queues/api");
+  await refuses("DELETE", "/queues/api", "lent, not given");
+  await refuses("DELETE", "/workers/scripts/api", "another kind");
+});
+
+test("a creation without a clear answer counts as left behind", async () => {
+  for (const [end, left] of [
+    [() => Promise.reject(new HttpFailure(true)), true],
+    [() => Promise.reject(new HttpFailure(false)), false],
+    [() => Promise.resolve(answer(null, 502)), true],
+    [() => Promise.resolve(answer(null, 429)), false],
+  ] as const) {
+    const guard = new Guard(
+      scopeOf(),
+      [ACCOUNT],
+      () => Promise.resolve(null),
+      () => undefined,
+    );
+    guard.enter("create");
+    const request = { method: "POST", url: `${API}/queues`, headers: {}, body: null } as const;
+    const http = guard.wrap({ synthetic: true, send: end });
+    await http.send(request, new AbortController().signal).catch(() => undefined);
+    assert.equal(guard.hasLeftovers, left);
+  }
+});
+
+test("two first requests at the same time cannot go to two providers", async () => {
+  const stops: StopRule[] = [];
+  const guard = new Guard(
+    scopeOf(),
+    [ACCOUNT],
+    () => Promise.resolve(null),
+    (rule) => stops.push(rule),
+  );
+  guard.enter("create");
+  const request = { method: "POST", url: `${API}/queues`, headers: {}, body: null } as const;
+  const { signal } = new AbortController();
+  const both = [true, false].map((synthetic) =>
+    guard.wrap({ synthetic, send: () => Promise.resolve(answer(null)) }).send(request, signal),
+  );
+  const states = (await Promise.allSettled(both)).map(({ status }) => status);
+  assert.deepEqual(states, ["fulfilled", "rejected"]);
+  assert.deepEqual([stops, guard.sent, guard.synthetic], [["mixed_networks"], 1, true]);
+});
+
+test("a name that would be a longer path is no name, and unknown things stay unknown", async () => {
+  const { guard, make, send, refuses } = rig(scopeOf(["queues/mine"]));
+  guard.enter("create");
+  await make("/queues", { queue_id: "mine/consumers/theirs" });
+  await refuses("PUT", "/queues/mine/consumers/theirs", "it was never made");
+  await make("/queues", { queue_id: "known" });
+  await send("DELETE", "/queues/known");
+  assert.equal(guard.hasLeftovers, true, "the first one is still somewhere");
 });

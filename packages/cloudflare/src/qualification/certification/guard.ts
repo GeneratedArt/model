@@ -29,25 +29,50 @@ interface Allowed {
   readonly risk: OperationDescriptor["risk"];
   readonly method: string;
   readonly path: RegExp;
+  readonly template: string;
 }
 interface Match extends Allowed {
+  /** The decoded path up to each resource that it names, so that a queue is never a Worker. */
   readonly resources: readonly string[];
+  readonly pathname: string;
 }
-/** Something that this trial made, by every name the provider gave it. */
+/** Something that this trial made. */
 interface Made {
-  readonly names: ReadonlySet<string>;
+  /** Its own path. Null while nobody has read what the provider called it. */
+  address: string | null;
   /** It is no part of something else, so it has to be removed by itself. */
   readonly standsAlone: boolean;
 }
 
+/** What the last part of a path below each collection is called, such as `queue_id`. */
+const ITEM_OF = new Map(
+  MANIFEST.list().flatMap(({ descriptor: { path } }) => {
+    const found = /^(.+)\/\{([^}]+)\}$/u.exec(path ?? "");
+    return found === null ? [] : [[found[1] ?? "", found[2] ?? ""] as const];
+  }),
+);
+
+/** `HIDDEN` was refused before, so nothing here can turn into another path. */
+const decoded = (path: string): string => {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+};
+
 const LONGEST_ANSWER = 256 * 1024;
-const NAMES = ["id", "uuid", "queue_id", "name"];
-const namesIn = (answer: string): string[] => {
+/** The one field that the paths below this collection use. Another name proves nothing. */
+const nameIn = (answer: string, collection: string): string | null => {
+  const item = ITEM_OF.get(collection);
+  if (item === undefined) return null;
+  const fields = item.endsWith("_name") ? [item, "name"] : [item, "uuid", "id"];
   try {
     const { result } = JSON.parse(answer) as { result?: Record<string, unknown> | null };
-    return NAMES.map((key) => result?.[key]).filter((one) => typeof one === "string");
+    const found = fields.map((key) => result?.[key]).find((one) => one !== undefined);
+    return typeof found === "string" && found !== "" && !found.includes("/") ? found : null;
   } catch {
-    return [];
+    return null;
   }
 };
 
@@ -83,7 +108,7 @@ export class Guard {
         const { method, path, risk } = MANIFEST.get(id).descriptor;
         return method === null || path === null
           ? []
-          : [{ id, risk, method, path: patternOf(path, scopeIds) }];
+          : [{ id, risk, method, path: patternOf(path, scopeIds), template: path }];
       });
     this.#tokenChecks = resolve(["tokens.account.verify", "tokens.user.verify"]);
     this.#allowed = resolve(scope.operations.map(({ id }) => id));
@@ -98,7 +123,10 @@ export class Guard {
     this.#step = null;
   }
 
-  /** Whether something that this trial made has not been removed again, as far as was seen. */
+  /**
+   * Whether something that this trial made has not been removed again. What was perhaps made, by
+   * a request without a clear answer, counts too: nobody could remove it by its name.
+   */
   get hasLeftovers(): boolean {
     return this.#made.some(({ standsAlone }) => standsAlone);
   }
@@ -114,12 +142,7 @@ export class Guard {
     send: async (request, signal) => {
       const found = this.#find(request.method, request.url);
       const refused =
-        found === null
-          ? "unexpected_request"
-          : // The answers of two providers in one report would prove nothing.
-            (this.synthetic ?? http.synthetic) !== http.synthetic
-            ? "mixed_networks"
-            : await this.#mayGoOn();
+        found === null ? "unexpected_request" : ((await this.#mayGoOn()) ?? this.#mixes(http));
       // Others may have been sent, and the step or the run may have ended, while this one waited.
       const rule =
         refused ??
@@ -131,12 +154,29 @@ export class Guard {
       }
       this.sent++;
       this.synthetic = http.synthetic;
-      const response = await http.send(request, signal);
-      return this.#scope.trials === null || found.risk === "READ"
-        ? response
-        : this.#watch(found, response);
+      if (this.#scope.trials === null || found.risk === "READ") return http.send(request, signal);
+      // Until the provider has clearly refused it, the thing may exist.
+      const standsAlone = found.resources.length === 0;
+      const made: Made | null = found.method === "POST" ? { address: null, standsAlone } : null;
+      if (made !== null) this.#made.push(made);
+      try {
+        const response = await http.send(request, signal);
+        return this.#watch(found, response, made);
+      } catch (error) {
+        if (error instanceof HttpFailure && !error.sent) this.#forget(made);
+        throw error;
+      }
     },
   });
+
+  /** The answers of two providers in one report would prove nothing. */
+  #mixes(http: HttpPort): StopRule | null {
+    return (this.synthetic ?? http.synthetic) === http.synthetic ? null : "mixed_networks";
+  }
+
+  #forget(gone: Made | null): void {
+    this.#made = this.#made.filter((one) => one !== gone);
+  }
 
   #find(method: string, url: string): Match | null {
     let target: URL;
@@ -156,34 +196,61 @@ export class Guard {
     for (const one of [...this.#tokenChecks, ...now]) {
       const match = one.method === method ? one.path.exec(target.pathname) : null;
       if (match === null) continue;
-      const found = { ...one, resources: match.slice(1) };
+      const { pathname } = target;
+      const names = match.slice(1);
+      const resources = names.map((_, n) => {
+        // The template tells which parts of the path are names, whatever they look like.
+        const parts = one.template.split("/");
+        const places = parts.flatMap((part, i) =>
+          /^\{/u.test(part) && !SCOPED.has(part) ? [i] : [],
+        );
+        // The two parts in front are /client/v4.
+        return decoded(
+          pathname
+            .split("/")
+            .slice(0, (places[n] ?? 0) + 3)
+            .join("/"),
+        );
+      });
+      const found = { ...one, pathname, resources };
       return found.risk === "READ" || this.#isOurs(found) ? found : null;
     }
     return null;
   }
 
-  /** A change may touch what this trial made. What the owner lent may be changed, not destroyed. */
-  #isOurs({ risk, resources }: Match): boolean {
-    const lent = risk === "DESTRUCTIVE" ? [] : (this.#scope.trials?.disposable ?? []);
+  #isLent(address: string): boolean {
+    const place = address.replace(/^\/client\/v4\/(?:accounts|zones)\/[^/]+\//u, "");
+    return this.#scope.trials?.disposable.includes(place) === true;
+  }
+
+  /**
+   * A change may touch what this trial made. What the owner lent may be changed, not destroyed.
+   * A change that names nothing in its path could be about anything, unless it makes something.
+   */
+  #isOurs({ method, risk, resources }: Match): boolean {
+    if (resources.length === 0) return method === "POST";
     return resources.every(
-      (name) => lent.includes(name) || this.#made.some(({ names }) => names.has(name)),
+      (address) =>
+        (risk !== "DESTRUCTIVE" && this.#isLent(address)) ||
+        this.#made.some((one) => one.address === address),
     );
   }
 
   /** Learns from the provider's own answer what was made or removed. */
-  #watch(found: Match, response: HttpResponse): HttpResponse {
-    if (response.status < 200 || response.status > 299) return response;
-    if (found.method === "DELETE")
-      this.#made = this.#made.filter(({ names }) => !names.has(found.resources.at(-1) ?? ""));
-    if (found.method !== "POST") return response;
-    const { body } = response;
+  #watch(found: Match, response: HttpResponse, made: Made | null): HttpResponse {
+    const { status, body } = response;
+    if (status >= 400 && status < 500) this.#forget(made);
+    if (status < 200 || status > 299) return response;
+    if (found.method === "DELETE") {
+      const gone = found.resources.at(-1);
+      this.#made = this.#made.filter(({ address }) => address === null || address !== gone);
+    }
+    if (made === null) return response;
     const learn = (answer: string): void => {
-      const lent = this.#scope.trials?.disposable ?? [];
-      const names = namesIn(answer).filter(
-        (name) => !lent.includes(name) && !found.resources.includes(name),
-      );
-      if (names.length > 0)
-        this.#made.push({ names: new Set(names), standsAlone: found.resources.length === 0 });
+      const name = nameIn(answer, found.template);
+      if (name === null) return;
+      const address = `${decoded(found.pathname)}/${name}`;
+      if (!this.#isLent(address)) made.address = address;
     };
     return {
       ...response,

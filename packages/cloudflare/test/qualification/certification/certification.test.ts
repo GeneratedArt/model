@@ -782,7 +782,7 @@ test("trials: what is lent can be changed and not deleted", async () => {
     const world = new World("dev_write");
     const { trials } = world.scope;
     assert.ok(trials);
-    world.edit({ trials: { ...trials, disposable: [seeded] } });
+    world.edit({ trials: { ...trials, disposable: [`queues/${seeded}`] } });
     const { before, run, send } = opened(world);
     before(async (step, trial) => {
       if (step === at && trial === 1)

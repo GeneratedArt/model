@@ -33,18 +33,18 @@ The class follows from the network port that requests really went through. A rea
 
 `parseScope` is the exact schema. A scope is private, is loaded by name and holds aliases only.
 
-| Field               | Rule                                                                                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `accounts`, `zones` | Exact aliases. Samples stay inside them                                                                                                                                     |
-| `operations`        | IDs with the digest of the descriptor. A changed path, permission or risk stops the run                                                                                     |
-| `grant`             | Name, revision and exact permissions. A token that can do less or more is refused                                                                                           |
-| `window`            | At most a day                                                                                                                                                               |
-| `requestCap`        | Counted at the network, retries and the token check included                                                                                                                |
-| `costCap`           | In millionths of the currency. An unknown cost stops the run                                                                                                                |
-| `outputRef`         | A name for private storage. A report that cannot be stored is not complete                                                                                                  |
-| `evidenceDigest`    | Reads only. Fixes the independent answers before the first request                                                                                                          |
-| `samples`           | Reads only. Operation, target, page size and what to compare                                                                                                                |
-| `trials`            | Development only. How many, the proof that a restore has worked, the operations of each step, and `disposable`: existing resources that a trial may change but never delete |
+| Field               | Rule                                                                                                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts`, `zones` | Exact aliases. Samples stay inside them                                                                                                                                                                              |
+| `operations`        | IDs with the digest of the descriptor. A changed path, permission or risk stops the run                                                                                                                              |
+| `grant`             | Name, revision and exact permissions. A token that can do less or more is refused                                                                                                                                    |
+| `window`            | At most a day                                                                                                                                                                                                        |
+| `requestCap`        | Counted at the network, retries and the token check included                                                                                                                                                         |
+| `costCap`           | In millionths of the currency. An unknown cost stops the run                                                                                                                                                         |
+| `outputRef`         | A name for private storage. A report that cannot be stored is not complete                                                                                                                                           |
+| `evidenceDigest`    | Reads only. Fixes the independent answers before the first request                                                                                                                                                   |
+| `samples`           | Reads only. Operation, target, page size and what to compare                                                                                                                                                         |
+| `trials`            | Development only. How many, the proof that a restore has worked, the operations of each step, and `disposable`: existing resources that a trial may change but never delete, each by its path, such as `queues/<id>` |
 
 ## What it checks
 

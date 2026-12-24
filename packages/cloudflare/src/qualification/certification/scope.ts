@@ -61,8 +61,8 @@ export interface Scope {
     /** Which operations each step may send. Outside its step an operation does not pass. */
     readonly steps: Readonly<Record<TrialStep, readonly string[]>>;
     /**
-     * Resources that existed before and that a trial may change, by the name in the provider's
-     * path. It can never delete them. Everything else has to be made by the trial itself.
+     * Resources that existed before and that a trial may change, by the provider's path without
+     * the account or zone, such as `queues/<id>`. It can never delete them. Everything else has to be made by the trial itself.
      */
     readonly disposable: readonly string[];
   } | null;
@@ -123,7 +123,10 @@ const checkScope = compileSchema<Scope>(
         count: count(100),
         restoreEvidence: digest,
         steps: closed(Object.fromEntries(TRIAL_STEPS.map((step) => [step, list(name, 20, 1)]))),
-        disposable: list({ type: "string", pattern: "^[A-Za-z0-9_-]{1,100}$" }, 20),
+        disposable: list(
+          { type: "string", pattern: "^[a-z0-9_]+(?:/[A-Za-z0-9_-]{1,100}){1,5}$" },
+          20,
+        ),
       }),
     ),
   }),

@@ -39,10 +39,10 @@ The outcome is `unknown`, or the process ended in the middle.
 1. Do not send it again. Do not count it as failed.
 2. Wait. Some changes show only after a minute or more.
 3. Reconcile. That only reads.
-4. `succeeded`: done. `failed`: none of it is in place, and a new plan is possible. `recovery_required`: go to [Halfway](#a-change-stopped-halfway).
+4. `succeeded`: done. `failed`: none of it was in place when it looked. For KV and queues, look again some minutes later before you make a new plan, because they can show a change late. `recovery_required`: go to [Halfway](#a-change-stopped-halfway).
 5. Still `unknown`: a person looks at the resource in the provider's dashboard and writes down what is there. Nothing in the connector can close such a plan by hand yet, so escalate it.
 
-To let another process carry on after a crash, use the same principal and request ID. Anybody else is refused, and that uses the plan up.
+To let another process carry on after a crash, use the same principal. The request ID may be a new one. Anybody else is refused.
 
 ## The plan no longer fits
 
