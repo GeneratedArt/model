@@ -12,10 +12,15 @@ This verifies the [synthetic repair](fixtures/tasks/pick-index) and prints the p
 
 Nothing the writer reports is read. Every check runs on trees built from the base commit and the patch bytes.
 
+**A hostile patch can forge the project's own suite.** Those tests load the patched code into their own process, so it can write any result it likes, with or without a container. This affects `suite`, `no-new-skips`, `base-tests-still-pass`, `regression-test`, `coverage-measured` and `suite-sensitivity`. They show honest mistakes. Every packet records `patchCanForgeResults`.
+
+The oracle is separate. Its tests open the patched code with `openSubject` from [`subject.ts`](src/oracle-kit/subject.ts), which runs it in another process. That process may read the patched tree and nothing else, and only data comes back. An oracle that loads the code itself is refused. The restriction is Node's permission model, which is not a sandbox against every attack, so untrusted work still needs the runner of #17.
+
 | Check                   | Passes when                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------------- |
 | `oracle-independent`    | The writer wrote neither the oracle nor this verification                                       |
 | `patch-applies`         | The patch applies exactly and changes something                                                 |
+| `no-links`              | The patch adds or changes no symbolic link or submodule. Checked before any file is written     |
 | `failure-reproduced`    | Exactly the named oracle tests fail at the base, each on an assertion and not a crash           |
 | `oracle`                | The same oracle tests all run and pass with the patch                                           |
 | `suite`                 | The project's own suite passes                                                                  |
@@ -36,22 +41,24 @@ A check that did not run is `missing`, `timeout` or `blocked`, and never a pass.
 `disposePatch` returns `accepted`, `rejected`, `pending_review` or `blocked`. Acceptance needs all of these:
 
 - every required check passed, on the patch bytes and base commit being handed off now
-- a contract `Decision` from someone who did not work on the patch, made after the evidence, unexpired and unrevoked
+- a contract `Decision` from a person who did not work on the patch, write the oracle or run this verification
+- that decision is about this repository and was made after the evidence, unexpired and unrevoked
 - that decision names the patch digest **and** cites the receipt for this packet
 - its reasons include `expected_behavior_confirmed` and `security_reviewed`, and `security_findings_accepted` when the scan found something
-- no reviewer's latest decision is a rejection
+- no reviewer has a rejection open. Only a later valid approval by the same person takes one back
 
 `compareReceipts` lists every check that a supplied receipt claims as better than a fresh run showed. `toItemResult` passes a reviewed patch to [#6](../../evaluation/protocol). Values nobody measured stay null.
 
 ## With the orchestrator and runner
 
 - **#16** binds a decision to a patch digest. This package adds the receipt link, so an approval also names its evidence.
-- **#17** can implement `Executor`. A `blocked` run stays blocked here.
+- **#17** can implement `Executor`. A `blocked` run stays blocked here. It must start Node with `--disable-sigusr1`, as `localExecutor` does. The isolation label is the executor's own word, so the caller must know which executor it passes.
 - The included `localExecutor` is an ordinary process and **not a sandbox**. Use it only for synthetic tasks from this repository. Observed evidence produced without isolation is refused with `isolation_required`.
 
 ## Limits
 
 - Only Node's test runner is supported. Foundry and browser suites need their own executor.
+- Children that a test leaves behind are ended with the run, unless they started a session of their own.
 - Tests run once. A flaky test can pass by chance.
 - `test-integrity` reads lines, not syntax. It can flag a harmless edit, which the task owner may allow by path. `base-tests-still-pass` does not depend on that reading, except for the files allowed.
 - A patch could detect the oracle and behave differently for it. Hidden oracles and human reading are the defence.

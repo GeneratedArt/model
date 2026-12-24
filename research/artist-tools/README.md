@@ -22,7 +22,7 @@ Expected answers are private. The file holds a salted commitment to each one, an
 
 - Each participant sees a task once. Three participants cover all tasks in all arms, and a second group of three repeats the study.
 - Every arm has the same time limit and one attempt.
-- Two blinded reviewers decide acceptance. A wrong conclusion, an unsupported claim or a change to a reserved line cannot be accepted. An artist's veto stands.
+- Two blinded reviewers decide acceptance. A wrong conclusion, an unsupported claim or a change to a reserved line cannot be accepted. An artist's veto stands. Nobody who took part judges anyone's work.
 - Accepted results, unsupported claims, localization, disagreement, vetoes, review time and cost per accepted result are reported apart. There is no combined score.
 
 The mechanical check compares renders, so any correct fix passes. `renderTrusted` runs only this repository's own sources. A participant's source must be rendered in an isolated runner, or its fix stays `not_rendered`.
@@ -31,7 +31,7 @@ The mechanical check compares renders, so any correct fix passes. `renderTrusted
 
 None yet. For internal use only, the next step is to approve a panel and a runner.
 
-Nothing here is offered to artists. Each idea in [`src/concepts.ts`](src/concepts.ts) needs its own owner decision with an end date, whatever the study finds. These questions stay open for each one:
+Nothing here is offered to artists. Each idea in [`src/concepts.ts`](src/concepts.ts) needs its own proposal and its own owner decision with an end date, whatever the study finds. These questions stay open for each one:
 
 | Area          | Question                                                                   |
 | ------------- | -------------------------------------------------------------------------- |

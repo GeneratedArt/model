@@ -4,17 +4,17 @@ Owned by [#27](https://github.com/GeneratedArt/model/issues/27). Compares render
 
 Each dimension has its own result. None is folded into another.
 
-| Dimension   | Question                                              | Not a pass when                                     |
-| ----------- | ----------------------------------------------------- | --------------------------------------------------- |
-| Technical   | Did it run as its specification requires?             | `not_run`                                           |
-| Integrity   | Is the delivered file sound?                          | Damaged, truncated or unsupported                   |
-| Geometry    | Same size and position?                               | Another size, or the whole image moved              |
-| Pixels      | Which connected areas changed?                        | Too many pixels, or one area too large              |
-| Perceptual  | Is local structure the same (SSIM, mean and worst)?   | Below either limit                                  |
-| Color       | How far apart are the colours (CIEDE2000)?            | `not_valid` unless both images are sRGB or untagged |
-| Animation   | Do declared checkpoints match, on time?               | Missing, drifting or frozen                         |
-| Performance | Startup and slow frames against a declared budget?    | `not_measured`, `not_comparable`                    |
-| Human       | Do two blinded people agree that intent is preserved? | `pending`, `disagreed`, `vetoed`                    |
+| Dimension   | Question                                              | Not a pass when                                                         |
+| ----------- | ----------------------------------------------------- | ----------------------------------------------------------------------- |
+| Technical   | Did it run as its specification requires?             | `not_run`                                                               |
+| Integrity   | Is the delivered file sound?                          | Damaged, truncated or unsupported                                       |
+| Geometry    | Same size and position?                               | Another size, or the whole image moved                                  |
+| Pixels      | Which connected areas changed?                        | Too many pixels, or one area too large                                  |
+| Perceptual  | Is local structure the same (SSIM, mean and worst)?   | Below either limit                                                      |
+| Color       | How far apart are the colours (CIEDE2000)?            | `not_valid` unless both images are sRGB or untagged. That is not a pass |
+| Animation   | Do declared checkpoints match, on time?               | Missing, drifting or frozen                                             |
+| Performance | Startup and slow frames against a declared budget?    | `not_measured`, `not_comparable`                                        |
+| Human       | Do two blinded people agree that intent is preserved? | `pending`, `disagreed`, `vetoed`                                        |
 
 An artist's veto always stands. Preference is recorded and never counted as correctness.
 

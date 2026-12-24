@@ -40,7 +40,10 @@ The worst one wins, and every reason is reported.
 - **Exclusions.** The denominator is always the whole cohort. An excluded item counts as not accepted, so nobody gains by excluding one.
 - **Budget.** One attempt per item, with a time limit per level. Over budget is not accepted. Unmeasured time is incomplete. Unmeasured cost is reported as unknown and never as zero.
 - **Independence.** Inputs, repair lineages and project families never cross a split. A held-out item must be newer than everything the candidate has seen. Within a cohort, each lineage appears once.
-- **Leaks.** Every private answer has a random canary. A canary, salt or distinctive value found in anything the candidate can read invalidates the cohort. Short and numeric answers cannot be searched for, and the report lists them.
+- **Policy.** Only the published policy for a level is applied. A cohort that pins an easier one is invalid.
+- **Receipts.** Each item needs its own receipt and its own decision. A reviewer who wrote the cohort is refused.
+- **Leaks.** Every private answer has a random canary. A canary, salt or distinctive value found in anything the candidate can read invalidates the cohort. Short and numeric answers cannot be searched for, and the report counts them. A leak check names its cohort, configuration and sources. One for another run is invalid, and one that searched nothing is incomplete.
+- **Earlier cohorts.** The gate compares with the cohorts it is given. `seenCohorts: 0` means none was declared, not that none exists.
 - **Intervals.** A 95% Wilson interval is always shown and never used to pass a gate. 45 of 50 has a lower bound of 79%.
 
 ## Private answers
