@@ -146,6 +146,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/gateway':
+        specifier: workspace:*
+        version: link:../gateway
 
   research/inventory:
     dependencies:

@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@generatedart/contracts": "workspace:*"
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/gateway": "workspace:*"
   }
 }
