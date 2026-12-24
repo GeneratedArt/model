@@ -153,6 +153,20 @@ test("a registration that cannot be read is reported, never dropped", () => {
     ['import h from "hono"; new h["Hono"]();', "", "another Hono app"],
     ['import { Hono } from "./mine";', "", "Hono from another module"],
     ["", `a.get("/late", ${h});`, "a mounted app has another use"],
+    [
+      "",
+      'import { a as r2 } from "./routes/a"; r2.get("/x", h);',
+      "a mounted module is imported again",
+    ],
+    [
+      "",
+      'import * as r from "./routes/a.ts"; r.a.get("/x", h);',
+      "a mounted module is imported again",
+    ],
+    ["", '(await import("./routes/a")).a.get("/x", h);', "a mounted module is imported again"],
+    ["", "(await import(P)).a.get('/x', h);", "import is not a literal"],
+    ["a.onError((c) => c);", "", "onError in a mounted module"],
+    ['import tiny from "hono/tiny";', "", "Hono is not imported by name"],
     ["", "register(a);", "a mounted app has another use"],
     ["", "export default { fetch: other };", "the app is not the default export"],
     ["", 'app.route("/b", b);', "mounted module not found"],
@@ -167,6 +181,19 @@ test("a registration that cannot be read is reported, never dropped", () => {
     const files = source("").set("app/src/routes/a.ts", `export const a = ${init};`);
     assert.ok(extractRoutes(ENTRY, files).unresolved.length > 0, init);
   }
+  const twice = source("").set(
+    ENTRY,
+    `import { Hono } from "hono"; import { a, a as z } from "./routes/a";
+const app = new Hono(); app.route("/a", a); z.get("/x", ${h}); export default app;`,
+  );
+  assert.deepEqual(
+    extractRoutes(ENTRY, twice).unresolved.map((u) => u.why),
+    ["imported twice"],
+  );
+  const helper = source("").set("app/src/lib/h.ts", 'import { a } from "../routes/a.js";');
+  assert.deepEqual(extractRoutes(ENTRY, helper).unresolved, [
+    { file: "app/src/lib/h.ts", line: 1, why: "a mounted module is imported again" },
+  ]);
   const silent = extractRoutes(ENTRY, source("", "app.notFound(serve);"));
   assert.deepEqual([silent.unresolved, silent.fallbacks], [[], [{ file: ENTRY, line: 5 }]]);
   assert.equal(extractRoutes(ENTRY, new Map()).unresolved.length, 1);

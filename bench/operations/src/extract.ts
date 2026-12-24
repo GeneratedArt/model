@@ -91,10 +91,11 @@ function readModule(
         flag(lineOf(node), "Hono is not imported by name");
       if (names && ts.isNamedImports(names))
         for (const e of names.elements) {
-          if (from.startsWith("."))
-            out.imports.set(e.name.text, { name: (e.propertyName ?? e.name).text, from });
-          if ((e.propertyName ?? e.name).text === "Hono" && e.name.text !== "Hono")
-            flag(lineOf(e), "Hono has another name");
+          const name = (e.propertyName ?? e.name).text;
+          if ([...out.imports.values()].some((i) => i.from === from && i.name === name))
+            flag(lineOf(e), "imported twice");
+          if (from.startsWith(".")) out.imports.set(e.name.text, { name, from });
+          if (name === "Hono" && e.name.text !== "Hono") flag(lineOf(e), "Hono has another name");
           if (e.name.text === "Hono" && from !== "hono")
             flag(lineOf(e), "Hono from another module");
           if (e.name.text === app) flag(lineOf(e), "app is imported");
@@ -136,12 +137,35 @@ function readModule(
 const literal = (node: ts.Expression | undefined): string | null =>
   node && ts.isStringLiteralLike(node) ? node.text : null;
 
+/** The file that a relative import names, without its ending. */
+const target = (file: string, from: string): string =>
+  new URL(from, `file:///${file}`).pathname.slice(1).replace(/\.[cm]?[jt]s$/, "");
+
+/** Lines that name one of the modules, and lines that import something not written out. */
+function mentions(file: string, text: string, modules: ReadonlySet<string>) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const found: { line: number; module: string | null }[] = [];
+  const visit = (node: ts.Node): void => {
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    if (ts.isStringLiteralLike(node) && /^\.\.?(?:\/|$)/.test(node.text)) {
+      const module = target(file, node.text);
+      if (modules.has(module)) found.push({ line, module });
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+      if (literal(node.arguments[0]) === null) found.push({ line, module: null });
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
 /**
  * Reads Hono registrations from source text without running it. `entry` is the
  * file with the mounts, and `files` maps every path to its text.
  */
 export function extractRoutes(entry: string, files: ReadonlyMap<string, string>): Extraction {
   const out: Extraction = { routes: [], unresolved: [], middleware: [], fallbacks: [] };
+  const mounted = new Set<string>();
   const read = (file: string, app: string, prefix: string | null): void => {
     const flag = (line: number, why: string) => out.unresolved.push({ file, line, why });
     const text = files.get(file);
@@ -163,16 +187,15 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
       }
       if (prefix === null && method === "route") {
         const at = literal(args[0]);
-        const target = args[1];
-        const from = target && ts.isIdentifier(target) ? imports.get(target.text) : undefined;
+        const name = args[1] && ts.isIdentifier(args[1]) ? args[1].text : "";
+        const from = imports.get(name);
         if (at === null || args.length !== 2) flag(line, "mount is not a literal");
         else if (!from) flag(line, "mounted module not found");
         else {
-          mounts.set(
-            (target as ts.Identifier).text,
-            (mounts.get((target as ts.Identifier).text) ?? 0) + 1,
-          );
-          read(new URL(`${from.from}.ts`, `file:///${file}`).pathname.slice(1), from.name, at);
+          mounts.set(name, (mounts.get(name) ?? 0) + 1);
+          const module = target(file, from.from);
+          mounted.add(module);
+          read(`${module}.ts`, from.name, at);
         }
         continue;
       }
@@ -202,6 +225,17 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
     }
   };
   read(entry, "app", null);
+  // A second import of a mounted module, anywhere, could add a route that nobody sees here.
+  const seen = new Set<string>();
+  for (const [file, text] of files) {
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+    for (const { line, module } of mentions(file, text, mounted)) {
+      if (module === null) out.unresolved.push({ file, line, why: "import is not a literal" });
+      else if (file !== entry || seen.has(module))
+        out.unresolved.push({ file, line, why: "a mounted module is imported again" });
+      else seen.add(module);
+    }
+  }
   return out;
 }
 

@@ -189,6 +189,7 @@ test("a halt that cannot be written still stops the system", () => {
     assert.equal(new KillSwitch(stuck).halted, false, "another process does not see it");
     assert.equal(held.halted, true);
     assert.equal(held.releaseSubject(), null);
+    assert.equal(held.release(null, {} as never), "NO_HALT_RECORD");
     held.halt();
     assert.equal(new KillSwitch(stuck).halted, true, "the next halt reaches the disk");
     assert.notEqual(held.releaseSubject(), null);

@@ -327,6 +327,20 @@ test("a cancelled job whose store or index then fails is not tried again", async
   }
 });
 
+test("cancelling a repeat does not hide what an earlier delivery may have written", async () => {
+  const w = world();
+  assert.equal(
+    (await processDelivery({ message: mintJob, attempt: 1 }, w.deps)).capture,
+    "verified",
+  );
+  w.store.get = () => Promise.reject(new Error("synthetic"));
+  const r = await processDelivery(
+    { message: mintJob, attempt: 2, cancel: AbortSignal.abort() },
+    w.deps,
+  );
+  assert.deepEqual([r.delivery, r.capture], ["dead-letter", "unverified"]);
+});
+
 test("a late repeat of an old job does not move the edition pointer back", async () => {
   const w = world((job) => rendered({ bundleDigest: job.bundleDigest }));
   assert.equal((await once(mintJob, w)).capture, "verified");

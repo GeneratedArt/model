@@ -129,6 +129,7 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
   const key = outputKey(job);
   const again = attempt < deps.maxAttempts ? "retry" : "dead-letter";
 
+  /** The pointer may have been written, by this delivery or by an earlier one. */
   let pointing = false;
   const cancelled = () => d.cancel?.aborted === true;
   if (!deps.ledger.claim(id)) return report(again, "missing", ["IN_PROGRESS"], { jobId: id });
@@ -157,6 +158,7 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
 
     // A repeat is checked against the store and the index again, not assumed.
     let render = deps.ledger.evidence(id);
+    pointing = render !== null && job.edition !== null;
     if (render) {
       const before = await gather(render);
       if (before.status === "verified") return settle(before, render, true);
@@ -194,8 +196,8 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
     }
     return settle(await gather(render), render);
   } catch {
-    // Storage or index failed at an unknown point. A cancelled job is not tried again, or a later
-    // delivery without the signal would finish it. The pointer may have changed already.
+    // Storage or index failed at an unknown point. A cancelled job is not retried by itself. Someone
+    // who sends it again without the signal starts it again. The pointer may have changed already.
     if (cancelled())
       return pointing
         ? report("dead-letter", "unverified", ["DEPENDENCY_ERROR", "CANCELLED"], { jobId: id })

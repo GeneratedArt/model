@@ -45,3 +45,4 @@ A `Receipt` has no place for `oracleDigest`. A check keeps its ID when the test 
 - The Foundry and Playwright parsers were written against the documented report shapes and synthetic samples. They have not read a report from a real product run.
 - Redaction finds known credential shapes and planted markers. It cannot find an unknown secret format.
 - The outcomes are evidence about a run. They do not say that the tested code is correct.
+- In Node's TAP output an empty suite is `skip`. A test without a function, or a file without tests, looks like any other pass there. TAP does not show the difference.

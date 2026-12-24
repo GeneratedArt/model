@@ -72,11 +72,15 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
   const pending: Node[][] = [[]];
   let complete = true;
   let yaml: number | null = null;
+  let last: Node | null = null;
   for (const line of lines.slice(1)) {
     const indent = line.length - line.trimStart().length;
     const body = line.trim();
     if (yaml !== null) {
       if (body === "..." && indent === yaml) yaml = null;
+      // Node reports a suite without tests as a pass. Nothing ran in it.
+      else if (body === "type: 'suite'" && indent === yaml && last?.children.length === 0)
+        if (last.outcome === "pass") last.outcome = "skip";
       continue;
     }
     if (body === "---") {
@@ -92,7 +96,8 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
     if (!plan && !result) continue;
     if (indent % 4 !== 0) throw new Reject("PARSE", "TAP indentation");
     const depth = indent / 4;
-    if (depth > 16 || depth > levels.length) throw new Reject("PARSE", "TAP nesting");
+    // The innermost result comes first, so a line may be several levels deeper than the last.
+    if (depth > 16) throw new Reject("PARSE", "TAP nesting");
     while (levels.length <= depth) {
       levels.push(fresh());
       pending.push([]);
@@ -138,7 +143,8 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
         outcome = "advisory";
     } else if (levels.length > depth + 2) throw new Reject("PARSE", "TAP nesting");
     if (outcome === "fail") level.failed = true;
-    siblings.push({ name, outcome, children });
+    last = { name, outcome, children };
+    siblings.push(last);
   }
   if (levels.length !== 1 || yaml !== null) complete = false;
   const top = levels[0];

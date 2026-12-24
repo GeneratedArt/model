@@ -123,8 +123,9 @@ function signal(key: string, value: unknown): Signal {
 function* signals(body: unknown, key = "", depth = 0): Generator<Signal> {
   if (typeof body !== "object" || body === null) {
     const isInformation = depth === 1 && INFORMATION.has(key);
+    const isPlain = typeof body === "number" || (typeof body === "string" && !BAD.test(body));
     if (!isInformation) yield signal(key, body);
-    else if (typeof body === "string" && BAD.test(body)) yield "unclear";
+    else if (!isPlain) yield "unclear";
     return;
   }
   const entries = Object.entries(body);

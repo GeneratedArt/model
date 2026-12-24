@@ -752,6 +752,15 @@ test("every spelling of a TAP directive is honoured", () => {
   assert.equal(parent("    ok 1 - a # SKIP\n    ok 2 - b # TODO\n", "1..2"), "advisory");
   assert.equal(parent("    ok 1 - a # SKIP\n    ok 2 - b\n", "1..2"), "pass");
   assert.equal(parent("", "1..0"), "skip");
+  const suite = (name: string, pad = "") =>
+    `${pad}ok 1 - ${name}\n${pad}  ---\n${pad}  duration_ms: 1\n${pad}  type: 'suite'\n${pad}  ...\n`;
+  assert.deepEqual(outcomes(suite("none").trimEnd()), ["skip"]);
+  assert.equal(parent(suite("inner", "    "), "1..1"), "skip");
+  // As Node prints it: the innermost result first.
+  const inner = "            ok 1 - d\n            1..1\n";
+  const deep = `${inner}${suite("c", "        ")}        1..1\n${suite("b", "    ")}    1..1\n${suite("a").trimEnd()}`;
+  assert.deepEqual(outcomes(deep), ["pass", "pass", "pass", "pass"]);
+  assert.throws(() => outcomes(`${inner}ok 1 - a`), rejects("PARSE"), "levels are missing");
   for (const line of ["# SKIP x", "- # SKIP x", "# TODO", "-# skip"])
     assert.throws(() => outcomes(`ok 1 ${line}`), Reject, line);
 });

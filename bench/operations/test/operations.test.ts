@@ -194,6 +194,7 @@ test("a health page that says ok over a failed database is not ready", () => {
     ...[
       { status: "ok", readOnly: true },
       { status: "ok", service: "down" },
+      { status: "ok", uptime: false },
       { status: "ok", errors: "ok" },
       { status: "ok", error: false },
     ],
