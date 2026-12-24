@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { declaredNames, parseToml, type TomlTable, type TomlValue } from "./bindings.ts";
 import { compareWithMatrix, extractRoutes } from "./extract.ts";
@@ -51,7 +51,12 @@ export function unreadQueues(configs: readonly TomlTable[]): string[] {
     (Array.isArray(value) ? value : []).filter(
       (v): v is TomlTable => typeof v === "object" && !Array.isArray(v),
     );
-  for (const config of configs) {
+  const scopes = configs.flatMap((config) => {
+    const envs = config["env"];
+    const named = typeof envs === "object" && !Array.isArray(envs) ? Object.values(envs) : [];
+    return [config, ...items(named)];
+  });
+  for (const config of scopes) {
     const queues = config["queues"];
     if (typeof queues !== "object" || Array.isArray(queues)) continue;
     for (const p of items(queues["producers"]))
@@ -81,6 +86,14 @@ export function report(matrix: Matrix, source: string) {
     if (gitBlob(data) !== blob) problems.push(`file changed since review: ${path}`);
     files.set(path, data.toString("utf8"));
   }
+  const reviewed = new Set(Object.keys(matrix.blobs));
+  for (const name of readdirSync(at("workers/api/src"), { recursive: true, encoding: "utf8" })) {
+    const path = `workers/api/src/${name}`;
+    if (name.endsWith(".ts") && !reviewed.has(path)) problems.push(`file not reviewed: ${path}`);
+  }
+  for (const worker of WORKERS)
+    if (!reviewed.has(`workers/${worker}/wrangler.toml`))
+      problems.push(`file not reviewed: workers/${worker}/wrangler.toml`);
   problems.push(...compareWithMatrix(matrix, extractRoutes("workers/api/src/index.ts", files)));
 
   const configs: TomlTable[] = [];

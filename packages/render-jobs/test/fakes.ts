@@ -28,7 +28,7 @@ export const previewJob: RenderJob = {
 export const mintJob: RenderJob = {
   ...previewJob,
   kind: "mint",
-  edition: { chainId: 1, contract: `0x${"1".repeat(40)}`, tokenId: 7 },
+  edition: { chainId: 1, contract: `0x${"1".repeat(40)}`, tokenId: 7, replaces: null },
 };
 export const EDITION = `1:0x${"1".repeat(40)}:7`;
 
@@ -92,10 +92,10 @@ export class FakeStore implements ObjectStore {
 export class FakeIndex implements EditionIndex {
   readonly rows = new Map<string, string | null>([[EDITION, null]]);
   fault: "none" | "throw-before" | "throw-after" = "none";
-  async setImage(id: string, key: string) {
+  async setImage(id: string, key: string, replaces: string | null) {
     await Promise.resolve();
     if (this.fault === "throw-before") throw new Error("synthetic");
-    const known = this.rows.has(id);
+    const known = this.rows.has(id) && this.rows.get(id) === replaces;
     if (known) this.rows.set(id, key);
     if (this.fault === "throw-after") throw new Error("synthetic");
     return known ? 1 : 0;
@@ -105,7 +105,9 @@ export class FakeIndex implements EditionIndex {
   }
 }
 
-export function world(answer: () => RenderEvidence | Promise<RenderEvidence> = rendered) {
+export function world(
+  answer: (job: RenderJob) => RenderEvidence | Promise<RenderEvidence> = () => rendered(),
+) {
   const store = new FakeStore();
   const index = new FakeIndex();
   const counts = { renders: 0 };
@@ -114,9 +116,9 @@ export function world(answer: () => RenderEvidence | Promise<RenderEvidence> = r
     index,
     ledger: new MemoryLedger(),
     renderer: {
-      render: async () => {
+      render: async (job) => {
         counts.renders++;
-        return answer();
+        return answer(job);
       },
     },
     deadline: () => new Promise(() => undefined),

@@ -13,17 +13,21 @@ export function decodeUtf8(bytes: Uint8Array): string {
 
 /**
  * JSON.parse plus the checks it lacks: duplicate keys, nesting depth and
- * numbers that would silently lose precision.
+ * numbers that would silently lose precision. Test tools print such numbers in
+ * fields that nobody here reads, so with `odd: "text"` they stay as their text.
  */
-export function parseStrictJson(text: string, maxDepth = 32): unknown {
+export function parseStrictJson(
+  text: string,
+  { maxDepth = 32, odd = "refuse" }: { maxDepth?: number; odd?: "refuse" | "text" } = {},
+): unknown {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = odd === "text" ? JSON.parse(text, keepOddNumbers) : JSON.parse(text);
   } catch {
     throw new Reject("BAD_JSON");
   }
   try {
-    scan(text, maxDepth);
+    scan(text, maxDepth, odd === "text");
   } catch (err) {
     // The scanner can run out of stack on a very long string of escapes.
     throw err instanceof Reject ? err : new Reject("BAD_JSON", "cannot be checked");
@@ -32,7 +36,7 @@ export function parseStrictJson(text: string, maxDepth = 32): unknown {
 }
 
 /** Runs on text that is already known to be valid JSON. */
-function scan(text: string, maxDepth: number): void {
+function scan(text: string, maxDepth: number, allowOdd: boolean): void {
   const stack: (Set<string> | null)[] = [];
   const token = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]]|-?\d[\d.eE+-]*/g;
   const colon = /[ \t\r\n]*:/y;
@@ -51,15 +55,24 @@ function scan(text: string, maxDepth: number): void {
       if (keys?.has(key)) throw new Reject("DUPLICATE_KEY");
       if (key === "__proto__") throw new Reject("SCHEMA", "reserved key");
       keys?.add(key);
-    } else if (
-      !Number.isFinite(Number(t)) ||
-      (/^-?\d+$/.test(t) && !Number.isSafeInteger(Number(t))) ||
-      decimal(t) !== decimal(String(Number(t)))
-    ) {
+    } else if (!allowOdd && !isExact(t)) {
       throw new Reject("BAD_JSON", "number loses precision");
     }
   }
 }
+
+/** Node passes the source text of a number as a third argument. */
+function keepOddNumbers(_key: string, value: unknown, context?: { source?: string }): unknown {
+  if (typeof value !== "number") return value;
+  return context?.source !== undefined && isExact(context.source)
+    ? value
+    : (context?.source ?? null);
+}
+
+const isExact = (t: string): boolean =>
+  Number.isFinite(Number(t)) &&
+  (!/^-?\d+$/.test(t) || Number.isSafeInteger(Number(t))) &&
+  decimal(t) === decimal(String(Number(t)));
 
 /** Significant digits and exponent, so that 1.50, 1.5 and 15e-1 compare equal. */
 function decimal(text: string): string {

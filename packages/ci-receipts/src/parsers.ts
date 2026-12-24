@@ -154,7 +154,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 /** `forge test --json`: { "file:Contract": { test_results: { "name()": { status } } } } */
 export function parseFoundry(text: string, _member: string, redact: Redactor): ParsedReport {
   const out = new Collector("foundry", redact);
-  const root = parseStrictJson(text);
+  const root = parseStrictJson(text, { odd: "text" });
   if (!isObject(root)) throw new Reject("PARSE", "foundry root");
   let complete = Object.keys(root).length > 0;
   for (const [suite, value] of Object.entries(root)) {
@@ -189,7 +189,7 @@ function listOf(value: unknown): unknown[] {
 /** Playwright JSON reporter. A flaky test is advisory, never a pass. */
 export function parsePlaywright(text: string, _member: string, redact: Redactor): ParsedReport {
   const out = new Collector("playwright", redact);
-  const root = parseStrictJson(text);
+  const root = parseStrictJson(text, { odd: "text" });
   if (!isObject(root) || !Array.isArray(root["suites"]) || !Array.isArray(root["errors"]))
     throw new Reject("PARSE", "playwright root");
   let complete = root["errors"].length === 0;

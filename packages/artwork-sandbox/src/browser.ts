@@ -190,6 +190,21 @@ class Cgroups {
   }
 }
 
+/** Removes empty groups of a harness that was killed. New ones get time to fill. */
+export function sweepCgroups(now = Date.now(), minAgeMs = 10 * 60_000): void {
+  for (const c of ["memory", "pids", "cpu"])
+    for (const name of readdirSync(`${CGROUP}/${c}`)) {
+      if (!/^gart-artwork-[0-9a-f]{12}$/.test(name)) continue;
+      const path = `${CGROUP}/${c}/${name}`;
+      try {
+        // The kernel refuses to remove a group that still holds a process.
+        if (now - statSync(path).ctimeMs >= minAgeMs) rmdirSync(path);
+      } catch {
+        // In use, or removed by another harness.
+      }
+    }
+}
+
 /** Reads the live processes instead of trusting the launch flags. */
 function inspect(pids: number[]): BrowserRun["processes"] {
   const hostNetwork = readlinkSync("/proc/self/ns/net");

@@ -389,6 +389,17 @@ test("T13 a lease over a protected path still needs human approval", () => {
     "packages/memory/src/.Claude/settings.json",
     "packages/memory/src",
     "packages/memory/SRC/a.ts",
+    // Places where a tool would read configuration.
+    "packages/memory/src/eslint.config.js",
+    "packages/memory/src/eslint.config.ts",
+    "packages/memory/src/tsconfig.json",
+    "packages/memory/src/globals.d.ts",
+    "packages/memory/src/.prettierrc",
+    "packages/memory/src/.eslint.ts",
+    "packages/memory/src/CLAUDE.local.md/x.ts/.mcp.json",
+    "packages/memory/src/node_modules/x/index.ts",
+    "packages/memory/src/run.sh",
+    "packages/memory/src/a.js",
   ]) {
     expect(write(path, D("a")), writer({ lease: wide }), "APPROVAL_MISSING");
   }

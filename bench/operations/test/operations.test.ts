@@ -132,6 +132,11 @@ test("each kind of evidence answers its own question only", () => {
   assert.equal(status({ observed: "no" }), "missing");
   assert.equal(status({ exercised: "failed", configured: "no" }), "failed");
   assert.equal(status({ configured: "unknown" }), "unverified");
+  assert.equal(status({ observed: "unknown" }), "unverified");
+  for (const odd of [undefined, null, "skipped", "FAILED", "not run", true])
+    for (const key of ["exercised", "observed", "configured"])
+      assert.equal(status({ [key]: odd }), "unknown", `${key} ${String(odd)}`);
+  assert.equal(status({ note: "x" } as object), "unknown");
   for (const at of [null, NaN, NOW - 1001, NOW + 1]) assert.equal(status({ at }), "stale");
 });
 
@@ -158,6 +163,22 @@ test("a health page that says ok over a failed database is not ready", () => {
   for (const httpStatus of [503, 302, null, NaN])
     assert.equal(assess({ httpStatus, body: null }, [dep()], ["DB"], NOW).readiness, "not-ready");
   assert.equal(assess({ httpStatus: 503, body: null }, [], ["DB"], NOW).liveness, "silent");
+  const readiness = (health: unknown) =>
+    assess(health === null ? null : { httpStatus: 200, body: health }, [dep()], ["DB"], NOW)
+      .readiness;
+  assert.equal(readiness(null), "unknown", "nobody asked");
+  for (const bad of [
+    { status: "error" },
+    { status: "degraded" },
+    { db: { status: "down" } },
+    { status: "ok", db: false },
+    { db: "timeout" },
+    { db: "unavailable" },
+  ])
+    assert.equal(readiness(bad), "not-ready", JSON.stringify(bad));
+  for (const odd of ["<html>", { db: "hm" }, { status: "ok", db: null }, { db: 0 }])
+    assert.equal(readiness(odd), "unknown", JSON.stringify(odd));
+  assert.equal(readiness({ status: "ok", db: "ok", time: 1, version: "2" }), "ready");
 });
 
 const CONFIG = `
@@ -210,6 +231,8 @@ test("bindings are read per environment and are not inherited", () => {
 test("a queue that nobody reads is named, including a dead-letter queue", () => {
   const config = parseToml(CONFIG);
   assert.deepEqual(unreadQueues([config]), ["jobs", "other-dlq"]);
+  const named = parseToml('[[env.x.queues.producers]]\nqueue = "only-there"');
+  assert.deepEqual(unreadQueues([named]), ["only-there"]);
   const reader = parseToml('[[queues.consumers]]\nqueue = "jobs"');
   assert.deepEqual(unreadQueues([config, reader]), ["other-dlq"]);
 });
@@ -223,6 +246,13 @@ test("configuration outside the supported subset is an error, not a guess", () =
     "a = [1",
     "a = 1 2",
     'a = """x"""',
+    "a = { b = 1, b = 2 }",
+    "[a]\nb = 1\n[a]\nc = 1",
+    "a = 01",
+    "[a..b]",
+    "[__proto__]",
+    "a = { __proto__ = 1 }",
+    "a = 9007199254740993",
   ])
     assert.throws(() => parseToml(text), Error, text);
 });
@@ -240,10 +270,13 @@ test("queue and rollback numbers that are missing stay unknown", () => {
   assert.equal(queueStatus({ ...q, deadLetters: 1 }), "dead-letters");
   assert.equal(queueStatus({ ...q, consumers: 0 }), "no-consumer");
   for (const key of ["oldestAgeMs", "deadLetters", "consumers"])
-    assert.equal(queueStatus({ ...q, [key]: null }), "unknown");
+    for (const odd of [null, undefined, NaN, -1, "0"])
+      assert.equal(queueStatus({ ...q, [key]: odd }), "unknown");
   const r = { target: "v1", running: "v1", schemaCompatible: true, readBack: true };
   assert.equal(rollbackStatus(r), "recovered");
   assert.equal(rollbackStatus({ ...r, running: "v2" }), "failed");
   assert.equal(rollbackStatus({ ...r, readBack: false }), "failed");
   assert.equal(rollbackStatus({ ...r, schemaCompatible: null }), "unknown");
+  const words = { schemaCompatible: "no", readBack: "no" } as unknown as typeof r;
+  assert.equal(rollbackStatus({ ...r, ...words }), "unknown");
 });

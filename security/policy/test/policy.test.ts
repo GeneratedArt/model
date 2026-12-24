@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { renderMatrix } from "../src/cli.ts";
@@ -27,6 +38,37 @@ const mutate = (f: (p: Policy) => void) => {
 
 test("a policy that widens authority does not load", () => {
   assert.deepEqual(lintPolicy(loaded.policy), []);
+  const fixed: [string, (p: Policy) => void][] = [
+    ["classifications are fixed", (p) => p.classifications.reverse()],
+    [
+      "must be able to halt",
+      (p) => {
+        for (const rule of p.principals["research-reader"]!.allow)
+          rule.tools = rule.tools.filter((t) => t !== "runtime.halt");
+      },
+    ],
+    [
+      "may not approve",
+      (p) =>
+        p.principals["independent-reviewer"]!.allow.push({
+          tools: ["patch.promote"],
+          requires: ["reviewed", "approval"],
+        }),
+    ],
+    ...loaded.policy.protectedPaths.map((path): [string, (p: Policy) => void] => [
+      `must include ${path}`,
+      (p) => (p.protectedPaths = p.protectedPaths.filter((x) => x !== path)),
+    ]),
+    ...loaded.policy.protectedNames.map((name): [string, (p: Policy) => void] => [
+      `must include ${name}`,
+      (p) => (p.protectedNames = p.protectedNames.filter((x) => x !== name)),
+    ]),
+  ];
+  for (const [expected, f] of fixed)
+    assert.ok(
+      mutate(f).some((problem) => problem.includes(expected)),
+      expected,
+    );
   const cases: [string, (p: Policy) => void][] = [
     [
       "default",
@@ -215,4 +257,42 @@ test("the README matrix is generated from the policy", () => {
   assert.ok(
     readFileSync(new URL("../README.md", import.meta.url), "utf8").includes(renderMatrix()),
   );
+});
+
+test("the policy file on disk is the one that was reviewed", () => {
+  // Also covers edits that the lint cannot judge, such as another profile map.
+  const dir = mkdtempSync(join(tmpdir(), "gart-policy-"));
+  try {
+    cpSync(new URL("../", import.meta.url), join(dir, "policy"), {
+      recursive: true,
+      filter: (from) => !from.includes("node_modules"),
+    });
+    const file = join(dir, "policy", "policy.json");
+    const load = () =>
+      spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { loadPolicy } from ${JSON.stringify(join(dir, "policy/src/policy.ts"))}; loadPolicy();`,
+        ],
+        { encoding: "utf8" },
+      );
+    symlinkSync(
+      fileURLToPath(new URL("../node_modules", import.meta.url)),
+      join(dir, "policy/node_modules"),
+    );
+    assert.equal(load().status, 0, load().stderr);
+    const text = readFileSync(file, "utf8");
+    writeFileSync(
+      file,
+      text.replace(
+        '"typescript-engineer": "engineering-writer"',
+        '"typescript-engineer": "human-approver"',
+      ),
+    );
+    assert.match(load().stderr, /not the reviewed version/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

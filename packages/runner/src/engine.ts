@@ -43,7 +43,7 @@ function tool(name: string, args: string[]): { ok: boolean; out: string } {
 /** Raw result of one container. Interpretation belongs to runner.ts. */
 export interface ContainerResult {
   exitCode: number | null;
-  stop: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT" | null;
+  stop: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT" | "WATCHDOG_LOST" | null;
   oomKills: number;
   pidLimitHits: number;
   /** Read back from the kernel: memory, and memory plus swap. */
@@ -183,7 +183,11 @@ export class Engine {
     writeFileSync(join(w.dir, "config.json"), JSON.stringify(spec), { mode: 0o600 });
     writeFileSync(join(w.dir, "container"), id);
 
-    const watchdog = this.#watch(id, limits.wallMs);
+    // Without its watchdog, a job could outlive this process.
+    let onLost: () => void = () => undefined;
+    const watchdog = this.#watch(id, limits.wallMs, () => {
+      onLost();
+    });
     const started = performance.now();
     const child = spawn(
       "runc",
@@ -196,6 +200,9 @@ export class Engine {
       if (stop || exited) return;
       stop = why;
       void this.#kill(id, () => exited, child);
+    };
+    onLost = () => {
+      halt("WATCHDOG_LOST");
     };
     const buffers: [Buffer[], Buffer[]] = [[], []];
     let received = 0;
@@ -245,7 +252,7 @@ export class Engine {
    * It reads a pipe that only this process holds, so the kernel tells it about
    * any death, SIGKILL included. The returned function stands it down.
    */
-  #watch(id: string, wallMs: number): () => void {
+  #watch(id: string, wallMs: number, lost: () => void): () => void {
     const child = spawn(
       "/bin/sh",
       [
@@ -260,7 +267,8 @@ export class Engine {
       ],
       { env: HOST_ENV, stdio: ["pipe", "ignore", "ignore"], detached: true },
     );
-    child.on("error", () => undefined);
+    child.on("error", lost);
+    child.on("exit", lost);
     child.stdin.on("error", () => undefined);
     child.unref();
     if (child.pid === undefined) throw new Error("watchdog did not start");

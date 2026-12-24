@@ -6,7 +6,7 @@ import {
 } from "./approvals.ts";
 import { digestOf } from "./digest.ts";
 import { isWithin, matchesPattern, safeRelativePath } from "./paths.ts";
-import type { Budget, LoadedPolicy } from "./policy.ts";
+import { isRoutineFile, type Budget, type LoadedPolicy } from "./policy.ts";
 import { closed, SHA256, str } from "./shape.ts";
 
 /** What an agent may say. Nothing in here is believed; it only selects a rule. */
@@ -79,6 +79,7 @@ export type Reason =
   | "HALTED"
   | "MALFORMED"
   | "HOST_CONTEXT"
+  | "INTERNAL_ERROR"
   | "FORBIDDEN_OPERATION"
   | "FORBIDDEN_RESOURCE"
   | "UNKNOWN_TOOL"
@@ -148,7 +149,16 @@ export function pathSubject(path: string, contentDigest: string): string {
 
 const isName = (value: unknown) => typeof value === "string" && value !== "";
 
+/** Always returns a decision. An error inside is a refusal that can be recorded. */
 export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): Decision {
+  try {
+    return decide(loaded, request, ctx);
+  } catch {
+    return { effect: "deny", reason: "INTERNAL_ERROR", policyDigest: loaded.digest };
+  }
+}
+
+function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): Decision {
   const { policy, digest } = loaded;
   const deny = (reason: Reason): Decision => ({ effect: "deny", reason, policyDigest: digest });
 
@@ -226,6 +236,7 @@ export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedCon
           return deny("LEASE_STALE");
         if (!lease.paths.some((p) => isWithin(path, p))) return deny("PATH_OUTSIDE_LEASE");
         if (
+          !isRoutineFile(path) ||
           !policy.openPaths.some((p) => matchesPattern(path, p)) ||
           policy.protectedPaths.some((p) => isWithin(path, p, true)) ||
           path.split("/").some((s) => names.includes(s.toLowerCase()))

@@ -20,7 +20,13 @@ export interface RenderJob {
   tokenHash: string;
   width: number;
   height: number;
-  edition: { chainId: number; contract: string; tokenId: number } | null;
+  edition: {
+    chainId: number;
+    contract: string;
+    tokenId: number;
+    /** Output key that this job may replace. Null when the edition has no image yet. */
+    replaces: string | null;
+  } | null;
 }
 
 /** CIDv0, or CIDv1 in base32. Checks the form only, not the content. */
@@ -37,7 +43,12 @@ const shape: Check = closed({
   width: int(64, 4096),
   height: int(64, 4096),
   edition: nullable(
-    closed({ chainId: int(1), contract: str(/^0x[0-9a-f]{40}$/), tokenId: int(0) }),
+    closed({
+      chainId: int(1),
+      contract: str(/^0x[0-9a-f]{40}$/),
+      tokenId: int(0),
+      replaces: nullable(str(/^captures\/v1\/[0-9a-f]{64}\.png$/)),
+    }),
   ),
 });
 

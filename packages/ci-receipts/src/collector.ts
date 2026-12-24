@@ -37,9 +37,21 @@ export async function collect(
 ): Promise<CollectResult> {
   const runKey = ReceiptStore.runKey(want);
   let attributed = false;
+  // A real digest or a fixed word, never raw input. Letter case is not a difference.
+  const digest = (provider.artifact as { digest: unknown } | undefined)?.digest;
+  const lower = typeof digest === "string" ? digest.toLowerCase() : "";
+  const claimed = SHA256.test(lower) ? lower : "none";
   try {
-    checkProvider(want, provider);
-    attributed = true;
+    try {
+      checkProvider(want, provider);
+      attributed = true;
+    } catch (err) {
+      // Expiry is checked after the attribution, so the artifact is from this run.
+      attributed = err instanceof Reject && err.reason === "ARTIFACT_EXPIRED";
+      throw err;
+    }
+    // Known before the download, which may fail and would then hide it.
+    if (claimed !== "none" && deps.store.contradicts(runKey, claimed)) throw new Reject("CONFLICT");
     const bytes = await download(provider.artifact.downloadUrl, deps.transport, {
       ...deps.transfer,
       trustedDigest: provider.artifact.digest,
@@ -81,6 +93,7 @@ export async function collect(
           runId: want.runId,
           attempt: want.attempt,
           job: want.job,
+          artifactName: want.artifactName,
           artifactDigest,
           patchDigest: want.patchDigest,
           oracleDigest: want.oracleDigest,
@@ -100,9 +113,6 @@ export async function collect(
   } catch (err) {
     if (!(err instanceof Reject)) return { status: "unavailable", runKey };
     try {
-      // The digest column holds a real digest or a fixed word, never raw input.
-      const digest = provider.artifact.digest;
-      const claimed = digest !== null && SHA256.test(digest) ? digest : "none";
       deps.store.quarantine(runKey, err.reason, claimed, attributed);
     } catch {
       return { status: "unavailable", runKey };
@@ -118,6 +128,7 @@ const IDENTITY = [
   "runId",
   "attempt",
   "job",
+  "artifactName",
   "patchDigest",
   "oracleDigest",
 ] as const;

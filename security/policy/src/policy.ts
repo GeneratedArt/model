@@ -98,8 +98,47 @@ const NEVER_GRANTED = [
   "change-policy-at-runtime",
 ];
 const NEVER_REACHABLE = ["secret", "wallet", "production-service", "host-socket", "signing-key"];
-const PROTECTED = ["security", "packages/contracts", "packages/orchestrator", "packages/runner"];
-const PROTECTED_NAMES = [".claude", ".github", ".npmrc", "AGENTS.md", "CLAUDE.md", "package.json"];
+/** From least to most restricted. The order is what a reader's limit is measured by. */
+const CLASSIFICATIONS = ["public", "internal", "private", "restricted"];
+const PROTECTED = [
+  "security",
+  "packages/artwork-sandbox",
+  "packages/ci-receipts",
+  "packages/contracts",
+  "packages/evidence-store",
+  "packages/gateway",
+  "packages/orchestrator",
+  "packages/runner",
+];
+const PROTECTED_NAMES = [
+  ".claude",
+  ".github",
+  ".npmrc",
+  ".pnpmfile.cjs",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "CODEOWNERS",
+  "package.json",
+];
+/**
+ * The reviewed `policy.json`. Any edit to that file needs this value changed as
+ * well, so a wider grant cannot arrive as a change to data alone.
+ */
+const REVIEWED_POLICY = "sha256:e3217d566e2932616e0a5df757a1aaed0e265766df2b2661668bce67f0707eae";
+/**
+ * Files that a lease can cover: source, tests, notes and JSON fixtures. Tools
+ * read configuration from dotfiles, `*.config.*`, `tsconfig` files, declaration
+ * files and nested `node_modules`, so a writer could switch a check off there.
+ */
+export function isRoutineFile(path: string): boolean {
+  const segments = path.split("/");
+  const name = segments.at(-1) ?? "";
+  return (
+    segments.every((s) => /^[A-Za-z0-9_]/.test(s) && s.toLowerCase() !== "node_modules") &&
+    /\.(?:ts|json|md)$/.test(name) &&
+    !/\.config\.|\.d\.ts$|^[tj]sconfig/i.test(name)
+  );
+}
 const OPEN = /^(?:adapters|bench|packages)\/\*\/(?:src|test)$/;
 const FLOOR: Record<
   string,
@@ -179,6 +218,7 @@ export function lintPolicy(p: Unchecked): string[] {
   lacks(p.neverReachable, NEVER_REACHABLE, "neverReachable");
   lacks(p.protectedPaths, PROTECTED, "protectedPaths");
   lacks(p.protectedNames, PROTECTED_NAMES, "protectedNames");
+  if (p.classifications.join() !== CLASSIFICATIONS.join()) out.push("classifications are fixed");
   if (!p.openPaths.every((path) => OPEN.test(path))) out.push("openPaths is too wide");
   if (p.schema !== "generatedart.policy/v1") out.push("unsupported schema");
   if (p.default !== "deny") out.push("default must be deny");
@@ -229,8 +269,9 @@ export function lintPolicy(p: Unchecked): string[] {
     ) {
       out.push(`${name}: writer may not review or approve`);
     }
-    if (operations.has("review") && operations.has("approve"))
+    if (operations.has("review") && (operations.has("approve") || operations.has("promote")))
       out.push(`${name}: reviewer may not approve`);
+    if (!tools.includes("runtime.halt")) out.push(`${name}: must be able to halt`);
     if (operations.has("execute") && tools.includes("repo.write"))
       out.push(`${name}: writer may not execute`);
   }
@@ -252,5 +293,8 @@ export function loadPolicy(raw?: string): LoadedPolicy {
   const policy = JSON.parse(text) as Policy;
   const problems = lintPolicy(policy);
   if (problems.length) throw new Error(`policy rejected: ${problems.join("; ")}`);
-  return { policy, digest: digestOf(policy) };
+  const digest = digestOf(policy);
+  if (raw === undefined && digest !== REVIEWED_POLICY)
+    throw new Error("policy rejected: policy.json is not the reviewed version");
+  return { policy, digest };
 }

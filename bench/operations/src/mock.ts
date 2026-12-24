@@ -75,7 +75,9 @@ export class MockApi {
   handle(request: Request): Response {
     const route = this.#routes.get(request.route);
     if (!route) return { status: 404, at: "route" };
-    if (this.faults.kv || this.faults.db === "read") return { status: 500, at: "dependency" };
+    // The product answers its health route also when the database query fails.
+    if (this.faults.kv || (this.faults.db === "read" && request.route !== "GET /health"))
+      return { status: 500, at: "dependency" };
     const actor = this.#actor(request);
     const key = actor.id ?? actor.kind;
     const used = (this.#used.get(key) ?? 0) + 1;
@@ -122,10 +124,11 @@ export function queueStatus(q: {
   consumers: number | null;
   maxAgeMs: number;
 }): "flowing" | "delayed" | "dead-letters" | "no-consumer" | "unknown" {
-  if (q.consumers === null || q.deadLetters === null || q.oldestAgeMs === null) return "unknown";
+  const counts = [q.consumers, q.deadLetters, q.oldestAgeMs, q.maxAgeMs];
+  if (!counts.every((n) => Number.isSafeInteger(n) && Number(n) >= 0)) return "unknown";
   if (q.consumers === 0) return "no-consumer";
-  if (q.deadLetters > 0) return "dead-letters";
-  return q.oldestAgeMs > q.maxAgeMs ? "delayed" : "flowing";
+  if (Number(q.deadLetters) > 0) return "dead-letters";
+  return Number(q.oldestAgeMs) > q.maxAgeMs ? "delayed" : "flowing";
 }
 
 /** A rollback counts only when the old version answers and its data is readable. */
@@ -135,6 +138,7 @@ export function rollbackStatus(r: {
   schemaCompatible: boolean | null;
   readBack: boolean | null;
 }): "recovered" | "failed" | "unknown" {
-  if (r.running === null || r.schemaCompatible === null || r.readBack === null) return "unknown";
+  if (typeof r.running !== "string" || r.running === "" || r.target === "") return "unknown";
+  if (typeof r.schemaCompatible !== "boolean" || typeof r.readBack !== "boolean") return "unknown";
   return r.running === r.target && r.schemaCompatible && r.readBack ? "recovered" : "failed";
 }

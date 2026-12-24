@@ -30,6 +30,7 @@ export type RejectReason =
   | "PARSE"
   | "DUPLICATE_ASSERTION"
   | "CONFLICT"
+  | "CONTENT_DIFFERS"
   | "REDACTION_FAILED"
   | "CHECKPOINT_CONFLICT";
 

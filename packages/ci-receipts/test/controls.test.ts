@@ -768,3 +768,106 @@ test("hostile names cannot make redaction slow", () => {
     Reject,
   );
 });
+
+test("other invisible characters and longer secrets are redacted", () => {
+  const letters = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const gh = ["g", "hp_"].join("");
+  for (const c of [
+    "\u034f",
+    "\ufe0f",
+    "\u180e",
+    "\u061c",
+    "\u3164",
+    "\u{e0001}",
+    "\u2028",
+    "\u00ad",
+  ]) {
+    const out = redactor().text(`${gh}abcdefgh${c}${letters}`);
+    assert.ok(!out.includes("abcdefgh"), JSON.stringify(c));
+  }
+  for (const text of [
+    'password="correct horse battery staple"',
+    "passwd: 'correct horse battery staple'",
+    "mnemonic: correct horse battery staple",
+    "seed phrase = correct horse battery staple",
+    'Authorization: Digest username="u", response="horse battery staple"',
+  ])
+    assert.ok(!/horse|staple/.test(redactor().text(text)), text);
+});
+
+test("numbers that nobody reads do not cost a whole report", () => {
+  const text =
+    '{"a:B":{"test_results":{"t()":{"status":"Success","gas":18446744073709551615,"x":0.10000000000000001}}}}';
+  assert.equal(parseFoundry(text, "", redactor()).assertions[0]?.outcome, "pass");
+  assert.throws(() => parseStrictJson(text), rejects("BAD_JSON"));
+  assert.deepEqual(parseStrictJson("[18446744073709551615, 1.5, 1e999]", { odd: "text" }), [
+    "18446744073709551615",
+    1.5,
+    "1e999",
+  ]);
+});
+
+test("contradicting metadata disputes evidence, also when nothing can be downloaded", async () => {
+  const good = artifact();
+  const other = `sha256:${"7".repeat(64)}`;
+  const start = async () => {
+    const d = deps(good);
+    return { d, runKey: (await collect(want, provider(good), d)).runKey };
+  };
+  const down = () => Promise.reject(new Error("synthetic outage"));
+  const cases: [string, Parameters<typeof provider>[1], boolean][] = [
+    ["other bytes", { artifact: { digest: other } }, true],
+    ["other bytes in capitals", { artifact: { digest: `sha256:${"AB".repeat(32)}` } }, true],
+    ["other bytes, expired", { artifact: { digest: other, expired: true } }, true],
+    ["same bytes, expired", { artifact: { expired: true } }, false],
+    ["same bytes, outage", {}, false],
+    ["other run", { artifact: { digest: other, runId: 1002 } }, false],
+  ];
+  for (const [name, over, disputed] of cases) {
+    const { d, runKey } = await start();
+    await collect(want, provider(good, over), { ...d, transport: down });
+    assert.equal(d.store.isDisputed(runKey), disputed, name);
+  }
+  // A new marker changes the reading and not the evidence.
+  const { d, runKey } = await start();
+  const again = await collect(want, provider(good), {
+    ...d,
+    redactor: new Redactor(["subtracts"]),
+  });
+  assert.deepEqual(
+    [again.status, (again as { reason: string }).reason],
+    ["quarantined", "CONTENT_DIFFERS"],
+  );
+  assert.equal(d.store.observations(runKey)?.length, 2);
+});
+
+test("evidence from another artifact of the same job is not accepted", async () => {
+  const bytes = artifact();
+  const d = deps(bytes);
+  const rows = d.store.observations((await collect(want, provider(bytes), d)).runKey) ?? [];
+  const other = rows.map((r) => ({ ...r, artifactName: "other" }));
+  assert.throws(
+    () =>
+      assess(
+        want,
+        rows.map((r) => r.assertionId),
+        other,
+      ),
+    rejects("ATTRIBUTION_MISMATCH"),
+  );
+});
+
+test("a store from another version is refused when it opens", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gart-ci-"));
+  try {
+    const file = join(dir, "old.db");
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE quarantine (run_key TEXT)");
+    db.close();
+    assert.throws(() => new ReceiptStore(file), /another version/);
+    new ReceiptStore(join(dir, "new.db")).close();
+    new ReceiptStore(join(dir, "new.db")).close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

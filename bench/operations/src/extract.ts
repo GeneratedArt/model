@@ -1,3 +1,4 @@
+import ts from "typescript";
 import type { Matrix } from "./matrix.ts";
 
 export interface ExtractedRoute {
@@ -14,8 +15,109 @@ export interface Extraction {
   middleware: string[];
 }
 
-const SETUP = "notFound|onError";
-const VERBS = "get|post|put|patch|delete|options|head";
+const VERBS = new Set(["get", "post", "put", "patch", "delete", "options", "head"]);
+/** Calls on the app that add no route. */
+const SETUP = new Set(["notFound", "onError"]);
+
+interface Call {
+  method: string;
+  args: readonly ts.Expression[];
+  line: number;
+  text: string;
+}
+interface Module {
+  calls: Call[];
+  /** Named relative imports: local name to exported name and module. */
+  imports: Map<string, { name: string; from: string }>;
+}
+
+/**
+ * Finds every use of one app in the syntax tree. The accepted form is narrow: a
+ * top-level `const app = new Hono()` and top-level `app.method(...)` statements.
+ * Each other use of the name is reported, because it could register a route.
+ */
+function readModule(
+  file: string,
+  text: string,
+  app: string,
+  flag: (line: number, why: string) => void,
+): Module {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const lineOf = (node: ts.Node) =>
+    source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const out: Module = { calls: [], imports: new Map() };
+  // The list of syntax errors is not in the public type.
+  const { parseDiagnostics } = source as unknown as { parseDiagnostics: unknown[] };
+  if (parseDiagnostics.length > 0) flag(0, "file does not parse");
+  let declared = 0;
+
+  /** `const app = new Hono()` at the top level, without options. */
+  const isDeclaration = (name: ts.Node): boolean => {
+    const d = name.parent;
+    return (
+      ts.isVariableDeclaration(d) &&
+      d.name === name &&
+      d.initializer !== undefined &&
+      ts.isNewExpression(d.initializer) &&
+      d.initializer.expression.getText(source) === "Hono" &&
+      (d.initializer.arguments?.length ?? 0) === 0 &&
+      (d.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      d.parent.parent.parent === source
+    );
+  };
+  const callOf = (name: ts.Node): Call | null => {
+    const access = name.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== name) return null;
+    const call = access.parent;
+    if (access.questionDotToken || !ts.isCallExpression(call) || call.expression !== access)
+      return null;
+    if (call.questionDotToken || !ts.isExpressionStatement(call.parent)) return null;
+    if (call.parent.parent !== source) return null;
+    const line = lineOf(access.name);
+    const first = call.parent.getText(source).split("\n")[0] ?? "";
+    return { method: access.name.text, args: call.arguments, line, text: `${line} ${first}` };
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      const from = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : "";
+      const names = node.importClause?.namedBindings;
+      if (names && ts.isNamedImports(names))
+        for (const e of names.elements) {
+          if (from.startsWith("."))
+            out.imports.set(e.name.text, { name: (e.propertyName ?? e.name).text, from });
+          if ((e.propertyName ?? e.name).text === "Hono" && e.name.text !== "Hono")
+            flag(lineOf(e), "Hono has another name");
+          if (e.name.text === app) flag(lineOf(e), "app is imported");
+        }
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      const isMember = ts.isPropertyAccessExpression(parent) && parent.name === node;
+      const isKey = ts.isPropertyAssignment(parent) && parent.name === node;
+      if (node.text === app && !isMember && !isKey) {
+        const call = callOf(node);
+        if (isDeclaration(node)) declared++;
+        else if (call) out.calls.push(call);
+        else if (!ts.isExportAssignment(parent)) flag(lineOf(node), "app used in an unknown way");
+      } else if (node.text === "Hono" && !isMember && !isKey) {
+        const isApp =
+          ts.isNewExpression(parent) &&
+          ts.isVariableDeclaration(parent.parent) &&
+          ts.isIdentifier(parent.parent.name) &&
+          parent.parent.name.text === app;
+        if (!isApp) flag(lineOf(node), "another Hono app");
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (declared !== 1) flag(0, "app is not declared here");
+  return out;
+}
+
+const literal = (node: ts.Expression | undefined): string | null =>
+  node && ts.isStringLiteralLike(node) ? node.text : null;
 
 /**
  * Reads Hono registrations from source text without running it. `entry` is the
@@ -23,102 +125,67 @@ const VERBS = "get|post|put|patch|delete|options|head";
  */
 export function extractRoutes(entry: string, files: ReadonlyMap<string, string>): Extraction {
   const out: Extraction = { routes: [], unresolved: [], middleware: [] };
-  const root = files.get(entry);
-  if (root === undefined) {
-    out.unresolved.push({ file: entry, line: 0, why: "entry file missing" });
-    return out;
-  }
-  const read = (file: string, text: string, app: string, prefix: string) => {
-    const call = new RegExp(
-      `\\b${app}\\s*\\.\\s*(${VERBS}|all|on|use|route|mount|basePath)\\s*\\(`,
-      "g",
-    );
-    const lineOf = (index: number) => text.slice(0, index).split("\n").length;
-    const lines = text.split("\n");
-    // Every other appearance of the app could register something under another
-    // spelling: an alias, `app["get"]`, a type argument or a call that gets it.
-    const known = new RegExp(
-      `^${app}(?:\\s*\\.\\s*(?:${VERBS}|all|on|use|route|mount|basePath|${SETUP})\\s*\\(|;$| = new Hono(?:<[^()]*>)?\\(\\);$)`,
-      "m",
-    );
-    let declared = false;
-    for (const m of text.matchAll(new RegExp(`(?<![\\w$./-])${app}(?![\\w$-])`, "g"))) {
-      const before = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index);
-      const use = known.exec(text.slice(m.index, m.index + 300));
-      const isExport = use?.[0].endsWith(";") === true && !use[0].includes("=");
-      if (use?.[0].includes("=") && /^(?:export )?const $/.test(before)) declared = true;
-      else if (!use || (isExport && before !== "export default "))
-        out.unresolved.push({ file, line: lineOf(m.index), why: "app used in an unknown way" });
+  const read = (file: string, app: string, prefix: string | null): void => {
+    const flag = (line: number, why: string) => out.unresolved.push({ file, line, why });
+    const text = files.get(file);
+    if (text === undefined) {
+      flag(0, "file missing");
+      return;
     }
-    if (!declared) out.unresolved.push({ file, line: 0, why: "app is not declared here" });
-    const chain = new RegExp(
-      `\\)\\s*\\.\\s*(?:${VERBS}|all|on|use|route|mount)\\s*(?:<[^()]*>)?\\(\\s*(?:["'\`][/*]|\\w+\\s*,)`,
-      "g",
-    );
-    for (const m of text.matchAll(chain))
-      out.unresolved.push({ file, line: lineOf(m.index), why: "chained registration" });
-    for (const m of text.matchAll(call)) {
-      const line = text.slice(0, m.index).split("\n").length;
-      const rest = text.slice(m.index + m[0].length);
-      const verb = m[1] ?? "";
-      const flag = (why: string) => out.unresolved.push({ file, line, why });
-      const path = /^\s*"([^"]*)"\s*,\s*/.exec(rest);
-      if (verb === "route" && app === "app") {
-        const target = /^\s*"([^"]*)"\s*,\s*(\w+)\s*\)/.exec(rest);
-        if (!target) flag("mount is not a literal");
+    const { calls, imports } = readModule(file, text, app, flag);
+    for (const { method, args, line, text: shown } of calls) {
+      if (SETUP.has(method)) continue;
+      if (prefix === null && method === "use") {
+        out.middleware.push(shown);
         continue;
       }
-      if (verb === "use" && app === "app") {
-        out.middleware.push(`${line} ${(lines[line - 1] ?? "").trim()}`);
+      if (prefix === null && method === "route") {
+        const at = literal(args[0]);
+        const target = args[1];
+        const from = target && ts.isIdentifier(target) ? imports.get(target.text) : undefined;
+        if (at === null || args.length !== 2) flag(line, "mount is not a literal");
+        else if (!from) flag(line, "mounted module not found");
+        else read(new URL(`${from.from}.ts`, `file:///${file}`).pathname.slice(1), from.name, at);
         continue;
       }
-      if (!new RegExp(`^(?:${VERBS})$`).test(verb)) flag(`${verb} registration`);
-      else if (!path) flag("path is not a literal");
+      if (!VERBS.has(method)) {
+        flag(line, `${method} registration`);
+        continue;
+      }
+      const path = literal(args[0]);
+      const handler = args.at(-1);
+      if (path === null) flag(line, "path is not a literal");
+      else if (args.length < 2 || !handler || !ts.isArrowFunction(handler))
+        flag(line, "handler not recognised");
       else {
-        const guards = /^((?:require\w+(?:\("\w+"\))?\s*,\s*)*)(?:async\s*)?\(/.exec(
-          rest.slice(path[0].length),
-        );
-        if (!guards) {
-          flag("handler or guard not recognised");
-          continue;
-        }
-        const guard = guardOf(guards[1] ?? "");
-        if (guard === null) flag("guard not recognised");
+        const guard = guardOf(args.slice(1, -1));
+        if (guard === null) flag(line, "guard not recognised");
         else {
-          const local = path[1] === "/" && prefix !== "" ? "" : (path[1] ?? "");
-          out.routes.push({ route: `${verb.toUpperCase()} ${prefix}${local}`, guard, file, line });
+          const local = path === "/" && prefix !== null ? "" : path;
+          const route = `${method.toUpperCase()} ${prefix ?? ""}${local}`;
+          out.routes.push({ route, guard, file, line });
         }
       }
     }
   };
-  read(entry, root, "app", "");
-  const imports = new Map(
-    [...root.matchAll(/import\s*\{\s*(\w+)\s*\}\s*from\s*"(\.[^"]+)"/g)].map((m) => [m[1], m[2]]),
-  );
-  for (const m of root.matchAll(/\bapp\.route\(\s*"([^"]*)"\s*,\s*(\w+)\s*\)/g)) {
-    const [, prefix = "", name = ""] = m;
-    const line = root.slice(0, m.index).split("\n").length;
-    const from = imports.get(name);
-    const file = from && new URL(`${from}.ts`, `file:///${entry}`).pathname.slice(1);
-    const text = file === undefined ? undefined : files.get(file);
-    if (file === undefined || text === undefined)
-      out.unresolved.push({ file: entry, line, why: "mounted module not found" });
-    else read(file, text, name, prefix);
-  }
+  read(entry, "app", null);
   return out;
 }
 
-function guardOf(text: string): string | null {
-  const parts = text
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return "anonymous";
-  if (parts.length > 1) return null;
-  if (parts[0] === "requireAuth") return "session";
-  if (parts[0] === "requireInternal") return "internal";
-  const role = /^requireRole\("(\w+)"\)$/.exec(parts[0] ?? "")?.[1];
-  return role ? `role:${role}` : null;
+function guardOf(guards: readonly ts.Expression[]): string | null {
+  const [guard, ...more] = guards;
+  if (!guard) return "anonymous";
+  if (more.length > 0) return null;
+  if (ts.isIdentifier(guard))
+    return guard.text === "requireAuth"
+      ? "session"
+      : guard.text === "requireInternal"
+        ? "internal"
+        : null;
+  if (!ts.isCallExpression(guard) || guard.arguments.length !== 1) return null;
+  const role = literal(guard.arguments[0]);
+  const named = ts.isIdentifier(guard.expression) && guard.expression.text === "requireRole";
+  return named && role !== null && /^\w+$/.test(role) ? `role:${role}` : null;
 }
 
 /** Every difference between the reviewed table and the source. */

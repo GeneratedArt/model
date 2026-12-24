@@ -116,29 +116,61 @@ test("the extractor reads mounts, verbs and guards", () => {
 });
 
 test("a registration that cannot be read is reported, never dropped", () => {
+  const h = "async (c) => c";
+  const unknown = "app used in an unknown way";
   const cases: [string, string, string][] = [
-    ["a.get(PATH, async (c) => c);", "", "path is not a literal"],
-    ['a.get("/x", customGuard, async (c) => c);', "", "handler or guard not recognised"],
-    ['a.get("/x", requireOther, async (c) => c);', "", "guard not recognised"],
-    ['a.get("/x", requireAuth, requireInternal, async (c) => c);', "", "guard not recognised"],
-    ['a.all("/x", async (c) => c);', "", "all registration"],
-    ['a.on("GET", "/x", async (c) => c);', "", "on registration"],
+    [`a.get(PATH, ${h});`, "", "path is not a literal"],
+    [`a.get(\`/\${x}\`, ${h});`, "", "path is not a literal"],
+    ['a.get("/x", handler);', "", "handler not recognised"],
+    [`a.get("/x", customGuard, ${h});`, "", "guard not recognised"],
+    [
+      `a.get("/x", (c, next) => requireRole("steward")(c, next), ${h});`,
+      "",
+      "guard not recognised",
+    ],
+    [`a.get("/x", requireAuth, requireInternal, ${h});`, "", "guard not recognised"],
+    [`a.get("/x", requireRole(ROLE), ${h});`, "", "guard not recognised"],
+    [`a.all("/x", ${h});`, "", "all registration"],
+    [`a.on("GET", "/x", ${h});`, "", "on registration"],
     ['a.use("*", open);', "", "use registration"],
-    ["a.get<P>('/x', async (c) => c);", "", "app used in an unknown way"],
-    ['a["post"]("/x", async (c) => c);', "", "app used in an unknown way"],
-    ["const b = a;", "", "app used in an unknown way"],
-    ["register(a);", "", "app used in an unknown way"],
-    ['a.get("/x", async (c) => c).post("/y", async (c) => c);', "", "chained registration"],
-    ['a.get("/x", async (c) => c)\n  .all(PATH, async (c) => c);', "", "chained registration"],
+    ['a.route("/b", b);', "", "route registration"],
+    [`a["post"]("/x", ${h});`, "", unknown],
+    [`a?.delete("/x", ${h});`, "", unknown],
+    [`a.get("/x", ${h}).post("/y", ${h});`, "", unknown],
+    [`if (FLAG) a.get("/x", ${h});`, "", unknown],
+    ["const b = a;", "", unknown],
+    ["const { get } = a;", "", unknown],
+    ["register(a);", "", unknown],
+    ["export { a as other };", "", unknown],
+    ["const b = new Hono();", "", "another Hono app"],
+    [`new Hono().get("/x", ${h});`, "", "another Hono app"],
+    ["a.get(;", "", "file does not parse"],
     ["", 'app.route("/b", b);', "mounted module not found"],
     ["", "app.route(P, a);", "mount is not a literal"],
+    ["", 'app.route("/b", a).route("/c", a);', unknown],
   ];
-  for (const [routes, extra, why] of cases)
-    assert.deepEqual(
-      extractRoutes(ENTRY, source(routes, extra)).unresolved.map((u) => u.why),
-      [why],
-    );
+  for (const [routes, extra, why] of cases) {
+    const found = extractRoutes(ENTRY, source(routes, extra)).unresolved.map((u) => u.why);
+    assert.ok(found.includes(why), `${routes}${extra}: ${found.join()}`);
+  }
+  for (const init of ['new Hono().basePath("/v1")', "new Hono({ strict: false })", "make()"]) {
+    const files = source("").set("app/src/routes/a.ts", `export const a = ${init};`);
+    assert.ok(extractRoutes(ENTRY, files).unresolved.length > 0, init);
+  }
   assert.equal(extractRoutes(ENTRY, new Map()).unresolved.length, 1);
+  // Valid ways to write the accepted form.
+  const forms = extractRoutes(
+    ENTRY,
+    source(
+      `a.get<Env>('/x', async (c) => c);\na\n  ./* c */delete(\`/y\`, async (c) => c);\n// a.put("/z", async (c) => c);\nconst note = 'a.put("/z", h)';`,
+      'app\n  .route ("/b", a);',
+    ),
+  );
+  assert.deepEqual(forms.unresolved, []);
+  assert.deepEqual(
+    forms.routes.map((r) => r.route),
+    ["GET /", "GET /a/x", "DELETE /a/y", "GET /b/x", "DELETE /b/y"],
+  );
   const renamed = source("").set(
     "app/src/routes/a.ts",
     "const b = new Hono();\nexport { b as a };",

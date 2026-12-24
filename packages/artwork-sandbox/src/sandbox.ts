@@ -14,6 +14,7 @@ import {
   PRODUCT_HEADER_RULES,
   missingRequirement,
   runBrowser,
+  sweepCgroups,
   type BrowserLimits,
   type BrowserOutcome,
   type BrowserRun,
@@ -116,6 +117,7 @@ export async function probeSandbox(): Promise<SandboxCapability> {
   let browserVersion: string | null = null;
   if (blockedBy === null) {
     try {
+      sweepCgroups();
       for (const mode of ["embed", "direct"] as const) {
         const run = await runBrowser(fixtureFiles("capabilities"), mode, BROWSER_LIMITS);
         browserVersion = run.browserVersion;

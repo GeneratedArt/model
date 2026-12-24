@@ -5,6 +5,7 @@ export type TomlValue = string | number | boolean | TomlValue[] | TomlTable;
 export function parseToml(text: string): TomlTable {
   const root: TomlTable = {};
   let table = root;
+  const named = new Set<TomlTable>();
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = strip(lines[i] ?? "");
@@ -13,6 +14,8 @@ export function parseToml(text: string): TomlTable {
     if (header) {
       if (header[1]?.length !== header[3]?.length) throw new Error(`line ${i + 1}: bad table`);
       table = open(root, (header[2] ?? "").split("."), header[1] === "[[");
+      if (named.has(table)) throw new Error(`line ${i + 1}: table repeated`);
+      named.add(table);
       continue;
     }
     const pair = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
@@ -22,13 +25,18 @@ export function parseToml(text: string): TomlTable {
       if (++i >= lines.length) throw new Error("unclosed array");
       value += ` ${strip(lines[i] ?? "")}`;
     }
-    const key = pair[1] ?? "";
+    const key = safeKey(pair[1] ?? "");
     if (Object.hasOwn(table, key)) throw new Error(`line ${i + 1}: duplicate key`);
     const [parsed, rest] = read(value.trim());
     if (rest.trim() !== "") throw new Error(`line ${i + 1}: trailing text`);
     table[key] = parsed;
   }
   return root;
+}
+
+function safeKey(key: string): string {
+  if (key === "" || key === "__proto__") throw new Error("key not supported");
+  return key;
 }
 
 /** Removes a comment, leaving a `#` inside a string alone. */
@@ -47,6 +55,7 @@ function balanced(text: string): boolean {
 function open(root: TomlTable, path: string[], array: boolean): TomlTable {
   let at = root;
   path.forEach((key, i) => {
+    safeKey(key);
     const last = i === path.length - 1;
     const found = Object.hasOwn(at, key) ? at[key] : undefined;
     if (last && array) {
@@ -69,6 +78,9 @@ function read(text: string): [TomlValue, string] {
   const string = /^"((?:[^"\\]|\\.)*)"/.exec(text);
   if (string) return [JSON.parse(string[0]) as string, text.slice(string[0].length)];
   const scalar = /^(true|false|-?\d+(?:\.\d+)?)\b/.exec(text);
+  if (scalar && /^-?0\d/.test(scalar[0])) throw new Error("bad number");
+  if (scalar && /^-?\d+$/.test(scalar[0]) && !Number.isSafeInteger(Number(scalar[0])))
+    throw new Error("number out of range");
   if (scalar)
     return [
       scalar[0] === "true" ? true : scalar[0] === "false" ? false : Number(scalar[0]),
@@ -93,7 +105,8 @@ function read(text: string): [TomlValue, string] {
       const key = /^([A-Za-z0-9_-]+)\s*=\s*/.exec(rest);
       if (!key?.[1]) throw new Error("bad inline table");
       const [value, after] = read(rest.slice(key[0].length));
-      table[key[1]] = value;
+      if (Object.hasOwn(table, key[1])) throw new Error("duplicate key");
+      table[safeKey(key[1])] = value;
       rest = after.trimStart();
       if (rest.startsWith(",")) rest = rest.slice(1).trimStart();
       else if (!rest.startsWith("}")) throw new Error("bad inline table");

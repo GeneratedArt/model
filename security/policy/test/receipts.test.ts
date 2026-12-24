@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { evaluate, KillSwitch, MemoryNonceStore, ReceiptLog, verifyChain } from "../src/index.ts";
-import { approve, context, loaded, NOW, ownerKeys, request } from "./helpers.ts";
+import { approve, context, D, loaded, NOW, ownerKeys, request } from "./helpers.ts";
 
 test("denial receipts never contain caller-controlled text", () => {
   const marker = "SYNTHETIC-SENSITIVE-MARKER";
@@ -119,11 +119,57 @@ test("a hostile request or a lost clock still leaves a receipt", () => {
   for (const [r, ctx] of [
     [request("repo.read", "model-repo", { id, path: id }), context("repository-qa")],
     [request("repo.read", "model-repo"), context("repository-qa", { now: NaN })],
+    [
+      request("repo.read", "model-repo", { id: "\ud800", path: "a/\ud800.ts" }),
+      context("repository-qa"),
+    ],
   ] as const) {
     const receipt = log.append(r, ctx, evaluate(loaded, r, ctx));
     assert.equal(receipt.effect, "deny");
   }
   assert.equal(log.receipts[1]?.at, null);
   (log.receipts as unknown[]).length = 0;
-  assert.equal(log.receipts.length, 2, "a caller cannot empty the log");
+  assert.equal(log.receipts.length, 3, "a caller cannot empty the log");
+});
+
+test("an error inside the engine is a denial that can be recorded", () => {
+  const nonces = {
+    consume: () => {
+      throw new Error("synthetic");
+    },
+  };
+  const r = request("patch.promote", "patch", { digest: D("a") });
+  const ctx = context("programme-owner", {
+    observedDigest: D("a"),
+    subjectAuthor: "typescript-engineer-agent",
+    review: { reviewer: "reviewer-1", digest: D("a") },
+    approval: approve(),
+    approvalKeys: ownerKeys,
+    revokedApprovals: new Set(),
+    nonces,
+  });
+  const decision = evaluate(loaded, r, ctx);
+  assert.deepEqual([decision.effect, decision.reason], ["deny", "INTERNAL_ERROR"]);
+  assert.equal(new ReceiptLog(loaded).append(r, ctx, decision).reason, "INTERNAL_ERROR");
+});
+
+test("a halt that cannot be written still stops the system", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gart-switch-"));
+  try {
+    // The name leaves room for `.released` and not for the temporary file.
+    const file = join(dir, "s".repeat(240));
+    const mark = JSON.stringify({ schema: "generatedart.killswitch/v2", haltId: "a".repeat(32) });
+    writeFileSync(file, mark);
+    writeFileSync(`${file}.released`, mark);
+    const sw = new KillSwitch(file);
+    assert.equal(sw.halted, false);
+    assert.throws(() => {
+      sw.halt();
+    });
+    assert.equal(sw.halted, true);
+    assert.equal(sw.releaseSubject(), null, "a restart needs a new halt first");
+    assert.deepEqual(readdirSync(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

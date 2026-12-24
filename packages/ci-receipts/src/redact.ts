@@ -20,12 +20,14 @@ const RULES: readonly [string, RegExp][] = [
   ["provider-key", /(?<![A-Za-z0-9])(?:sk|rk|pk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}/g],
   ["registry-token", /npm_[A-Za-z0-9]{20,}/g],
   ["chat-token", /xox[abeoprs]-[A-Za-z0-9-]{10,}/g],
-  ["authorization", /\bauthorization["']?\s*[:=]\s*["']?(?:[a-z]+\s+)?[^\s"',;}]{4,}/gi],
+  ["authorization", /authorization["']?\s*[:=][^\n]*/gi],
+  // A recovery phrase is many plain words, so the rest of the line goes.
+  ["mnemonic", /(?:mnemonic|(?:seed|recovery)[ _-]?phrase)["']?\s*[:=][^\n]*/gi],
   ["url-credential", /([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:]+:[^\s/@]+@/gi],
   ["authorization", /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi],
   [
     "assignment",
-    /(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|jwt|mnemonic)[A-Za-z0-9_-]{0,100}["']?\s*[:=]\s*["']?[^\s"',;}]{4,}/gi,
+    /(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|jwt|mnemonic)[A-Za-z0-9_-]{0,100}["']?\s*[:=]\s*(?:"[^"]*|'[^']*|[^\s"',;}]{4,})/gi,
   ],
   ["email", /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g],
   ["session", /(?<![A-Za-z0-9])s_[0-9A-HJKMNP-TV-Z]{26}_[0-9a-f]{32}/g],
@@ -35,7 +37,7 @@ const RULES: readonly [string, RegExp][] = [
 const invisible = (text: string): string =>
   text.replace(
     // eslint-disable-next-line no-control-regex -- control characters are what this removes
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]|\p{Default_Ignorable_Code_Point}|\p{Cf}/gu,
     "",
   );
 

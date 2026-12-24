@@ -61,10 +61,12 @@ Policy `2026-12-24.2`, digest `sha256:e3217d566e2932616e0a5df757a1aaed0e265766df
 A lease alone is enough to write to these paths: `adapters/*/src`, `adapters/*/test`, `bench/*/src`, `bench/*/test`, `packages/*/src`, `packages/*/test`. Everything else needs human
 approval as well, including `security`, `packages/artwork-sandbox`, `packages/ci-receipts`, `packages/contracts`, `packages/evidence-store`, `packages/gateway`, `packages/orchestrator`, `packages/runner` and these names in any directory:
 `.claude`, `.github`, `.npmrc`, `.pnpmfile.cjs`, `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS`, `package.json`. The approver signs `pathSubject(path, digest)`, so an approval for one file does not
-fit another.
+fit another. In the open paths a lease covers `.ts`, `.json` and `.md` files only. Dotfiles, `*.config.*`, `tsconfig*`,
+declaration files and `node_modules` need approval there too, because tools take their configuration from them.
 
 The forbidden operations and resources, the known tools and the minimum conditions of each tool are also fixed in
-`src/policy.ts`. A policy file that drops one of them does not load.
+`src/policy.ts`. A policy file that drops one of them does not load. The digest of the reviewed `policy.json` is fixed there
+as well, so every edit to it needs a matching change to the code.
 
 The issues require 20 role profiles but do not list them. The names in `policy.json` are proposals. The authority of each
 one comes only from its principal, so renaming a profile does not change a permission.

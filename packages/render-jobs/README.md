@@ -14,15 +14,16 @@ A report has two separate fields. `delivery` says what happened to the queue mes
 
 A verified capture needs all of these: a versioned job, a page with status 200, a readiness signal rather than a timer, the job's token hash and bundle digest, a complete PNG of the requested size, the same bytes and metadata read back from the store, and for a mint the edition pointer read back.
 
-| Fault                         | Result                                                         |
-| ----------------------------- | -------------------------------------------------------------- |
-| Missing or invalid CID, hash  | `failed`, dead letter at once                                  |
-| No readiness signal, deadline | `timed-out`, retried, then dead letter                         |
-| Cancelled                     | `cancelled`, nothing stored                                    |
-| Object lost, altered, no tags | `unverified`, no pointer is written                            |
-| Duplicate delivery            | One render and one object. Evidence is read again, not assumed |
-| Index error or no row changed | `unverified`, the retry continues without rendering again      |
-| Browser or renderer failed    | `failed`, nothing stored                                       |
+| Fault                         | Result                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Missing or invalid CID, hash  | `failed`, dead letter at once                                                                                                |
+| No readiness signal, deadline | `timed-out`, retried, then dead letter                                                                                       |
+| Cancelled                     | `cancelled`, no pointer is written. An object can remain if the write had begun. After the pointer is written it is too late |
+| Old mint job delivered late   | `unverified`, the newer pointer stays. A job names the key it may replace                                                    |
+| Object lost, altered, no tags | `unverified`, no pointer is written                                                                                          |
+| Duplicate delivery            | One render and one object. Evidence is read again, not assumed                                                               |
+| Index error or no row changed | `unverified`, the retry continues without rendering again                                                                    |
+| Browser or renderer failed    | `failed`, nothing stored                                                                                                     |
 
 ## Product mismatches
 
@@ -46,5 +47,6 @@ Read from `GeneratedArt/website` at `363e142f`. Paths and blob digests are in `s
 - The job schema, output key and processor are proposals for the product. Nothing uses them there.
 - The queue, store and index are fakes. They do not show how Cloudflare Queues, R2 or D1 behave.
 - `MemoryLedger` is lost on restart. The next attempt then renders again. Different pixels give `OBJECT_MISMATCH` and go to review, because an existing object is never replaced.
+- The readiness signal and the token hash come from the page, so artist code can state both. They show that the page cooperated, and the bundle digest and stored bytes are the parts that do not depend on it.
 - The CID check covers its form only. `bundleDigest` binds the content.
 - The page status in the browser test is fixed at 200 by the harness.

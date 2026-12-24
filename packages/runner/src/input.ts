@@ -9,7 +9,7 @@ import {
   readFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { digestOf, safeRelativePath, sha256 } from "@generatedart/security-policy";
 
 export class InputRejected extends Error {
@@ -94,6 +94,7 @@ export function snapshotInput(
       listing.push([path, sha256(data)]);
     }
   };
-  walk(source, "");
+  // `resolve` drops a final slash, which would make the kernel follow a link.
+  walk(resolve(source), "");
   return { digest: digestOf(listing), files: new Set(listing.map(([p]) => p)) };
 }

@@ -15,8 +15,11 @@ export interface ObjectStore {
   get(key: string): Promise<StoredObject | null>;
 }
 export interface EditionIndex {
-  /** Sets the image pointer and returns the number of rows that changed. */
-  setImage(editionId: string, key: string): Promise<number>;
+  /**
+   * Sets the image pointer if it still holds `replaces`, in one statement, and
+   * returns the number of rows that changed.
+   */
+  setImage(editionId: string, key: string, replaces: string | null): Promise<number>;
   image(editionId: string): Promise<string | null>;
 }
 export interface Renderer {
@@ -55,7 +58,7 @@ export interface Dependencies {
   index: EditionIndex;
   renderer: Renderer;
   ledger: Ledger;
-  /** Resolves after the render deadline. Injected, so tests need no real time. */
+  /** Resolves after the deadline of one step: the render, or one store or index call. Injected, so tests need no real time. */
   deadline: (signal: AbortSignal) => Promise<void>;
   maxAttempts: number;
 }
@@ -86,6 +89,8 @@ export interface JobReport {
 export const isComplete = (r: JobReport): boolean => r.capture === "verified";
 
 export async function processDelivery(d: Delivery, deps: Dependencies): Promise<JobReport> {
+  // The queue sends this number. Without a usable one there is no retry limit.
+  const attempt = Number.isSafeInteger(d.attempt) && d.attempt > 0 ? d.attempt : 0;
   const report = (
     delivery: JobReport["delivery"],
     capture: CaptureStatus,
@@ -97,7 +102,7 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
       jobId: null,
       problems: [],
       duplicate: false,
-      attempt: d.attempt,
+      attempt,
       objectKey: null,
       imageDigest: null,
       ...over,
@@ -109,12 +114,20 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
   };
 
   // Another attempt cannot repair a bad message, so it goes straight to review.
-  const problems = diagnose(d.message);
+  // A private copy, so nobody can change the job while it runs.
+  let message: unknown = null;
+  try {
+    message = structuredClone(d.message);
+  } catch {
+    // It holds something that a queue message cannot. `diagnose` refuses null.
+  }
+  const problems = diagnose(message);
   if (problems.length > 0) return report("dead-letter", "failed", ["INVALID_JOB"], { problems });
-  const job = d.message as RenderJob;
+  if (attempt === 0) return report("dead-letter", "failed", ["INVALID_ATTEMPT"]);
+  const job = message as RenderJob;
   const id = jobId(job);
   const key = outputKey(job);
-  const again = d.attempt < deps.maxAttempts ? "retry" : "dead-letter";
+  const again = attempt < deps.maxAttempts ? "retry" : "dead-letter";
 
   if (!deps.ledger.claim(id)) return report(again, "missing", ["IN_PROGRESS"], { jobId: id });
   try {
@@ -134,9 +147,12 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
       assessCapture({
         job,
         render,
-        stored: await deps.store.get(key),
-        indexed: job.edition ? await deps.index.image(editionId(job.edition)) : null,
+        stored: await within(deps, deps.store.get(key)),
+        indexed: job.edition ? await within(deps, deps.index.image(editionId(job.edition))) : null,
       });
+
+    const cancelled = () => d.cancel?.aborted === true;
+    const stopped: Assessment = { status: "cancelled", reasons: ["CANCELLED"] };
 
     // A repeat is checked against the store and the index again, not assumed.
     let render = deps.ledger.evidence(id);
@@ -144,7 +160,7 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
       const before = await gather(render);
       if (before.status === "verified") return settle(before, render, true);
     }
-    if (d.cancel?.aborted) return settle({ status: "cancelled", reasons: ["CANCELLED"] }, null);
+    if (cancelled()) return settle(stopped, null);
     if (!render) {
       render = await renderWithin(job, d.cancel, deps);
       // Everything about the render itself must hold before anything is stored.
@@ -156,23 +172,45 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
         indexed: job.edition ? key : null,
       });
       if (alone.status !== "verified") return settle(alone, render);
+      if (cancelled()) return settle(stopped, null);
       deps.ledger.keepEvidence(id, render);
     }
     if (render.image) {
       const metadata = objectMetadata(job, render.image);
-      await deps.store.putIfAbsent(key, { bytes: render.image, metadata });
+      await within(deps, deps.store.putIfAbsent(key, { bytes: render.image, metadata }));
     }
     // The pointer is written only after the object has been read back intact.
-    const stored = await deps.store.get(key);
+    const stored = await within(deps, deps.store.get(key));
     const objectOnly = assessCapture({ job, render, stored, indexed: job.edition ? key : null });
     if (objectOnly.status !== "verified") return settle(objectOnly, render);
-    if (job.edition) await deps.index.setImage(editionId(job.edition), key);
+    // Last look. After the pointer is written, the capture is a fact.
+    if (cancelled()) return settle(stopped, null);
+    if (job.edition) {
+      const { replaces } = job.edition;
+      // A late repeat of an old job finds a newer pointer here and changes nothing.
+      await within(deps, deps.index.setImage(editionId(job.edition), key, replaces));
+    }
     return settle(await gather(render), render);
   } catch {
     // Storage or index failed at an unknown point. The next attempt reads both again.
     return report(again, "unverified", ["DEPENDENCY_ERROR"], { jobId: id });
   } finally {
     deps.ledger.release(id);
+  }
+}
+
+/** A store or index that never answers counts as a failure at an unknown point. */
+async function within<T>(deps: Dependencies, step: Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  try {
+    return await Promise.race([
+      step,
+      deps.deadline(stop.signal).then((): never => {
+        throw new Error("step deadline");
+      }),
+    ]);
+  } finally {
+    stop.abort();
   }
 }
 
@@ -194,8 +232,8 @@ async function renderWithin(
   const stop = new AbortController();
   let onCancel: () => void = () => undefined;
   try {
-    return await Promise.race([
-      deps.renderer.render(job, stop.signal).catch(() => ended("unavailable")),
+    const evidence = await Promise.race([
+      deps.renderer.render(structuredClone(job), stop.signal).catch(() => ended("unavailable")),
       deps.deadline(stop.signal).then(() => ended("timed-out")),
       new Promise<RenderEvidence>((resolve) => {
         onCancel = () => {
@@ -204,6 +242,10 @@ async function renderWithin(
         cancel?.addEventListener("abort", onCancel, { once: true });
       }),
     ]);
+    // The listener misses a cancellation that came before it was added.
+    if (cancel?.aborted) return ended("cancelled");
+    // A copy, so the renderer cannot change what was checked.
+    return structuredClone(evidence);
   } finally {
     cancel?.removeEventListener("abort", onCancel);
     stop.abort();

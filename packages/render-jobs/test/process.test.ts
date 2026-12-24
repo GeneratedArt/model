@@ -257,3 +257,112 @@ test("only assessCapture grants verified, and it needs every piece of evidence",
   assert.deepEqual(assessCapture(acknowledged).reasons, ["OBJECT_MISSING"]);
   assert.equal(TOKEN.length, 66);
 });
+
+test("a cancellation is seen at every step before the last write", async () => {
+  const run = async (
+    job: typeof mintJob,
+    arm: (w: ReturnType<typeof world>, stop: () => void) => void,
+  ) => {
+    const w = world();
+    const cancel = new AbortController();
+    arm(w, () => {
+      cancel.abort();
+    });
+    const r = await processDelivery({ message: job, attempt: 1, cancel: cancel.signal }, w.deps);
+    return { w, r };
+  };
+  const inRender = await run(mintJob, (w, stop) => {
+    w.deps.renderer = {
+      render: () => {
+        stop();
+        return Promise.resolve(rendered());
+      },
+    };
+  });
+  assert.deepEqual([inRender.r.capture, inRender.w.store.puts], ["cancelled", 0]);
+  // A renderer that fails because it was cancelled must not lead to a retry.
+  const failing = await run(mintJob, (w, stop) => {
+    w.deps.renderer = {
+      render: () => {
+        stop();
+        return Promise.resolve(rendered({ outcome: "browser-ended" }));
+      },
+    };
+  });
+  assert.deepEqual([failing.r.delivery, failing.r.capture], ["dead-letter", "cancelled"]);
+  for (const job of [mintJob, previewJob]) {
+    const inPut = await run(job, (w, stop) => {
+      const put = w.store.putIfAbsent.bind(w.store);
+      w.store.putIfAbsent = (key, object) => {
+        stop();
+        return put(key, object);
+      };
+    });
+    assert.deepEqual([inPut.r.capture, inPut.r.objectKey], ["cancelled", null]);
+    assert.equal(inPut.w.index.rows.get(EDITION), null);
+  }
+});
+
+test("a late repeat of an old job does not move the edition pointer back", async () => {
+  const w = world((job) => rendered({ bundleDigest: job.bundleDigest }));
+  assert.equal((await once(mintJob, w)).capture, "verified");
+  const edition = { ...mintJob.edition, replaces: outputKey(mintJob) } as typeof mintJob.edition;
+  const newer = { ...mintJob, bundleDigest: `sha256:${"7".repeat(64)}`, edition };
+  assert.equal((await once(newer, w)).capture, "verified");
+  const late = await once(mintJob, w);
+  assert.deepEqual([late.capture, late.reasons], ["unverified", ["INDEX_MISMATCH"]]);
+  assert.equal(w.index.rows.get(EDITION), outputKey(newer));
+  assert.ok(isComplete(await once(newer, w)), "the current one can still be repeated");
+});
+
+test("a bad attempt number or a changed message cannot confuse the report", async () => {
+  for (const attempt of [NaN, 0, -1, 1.5, undefined, "1"]) {
+    const w = world();
+    const r = await processDelivery({ message: previewJob, attempt: attempt as number }, w.deps);
+    assert.deepEqual([r.delivery, r.reasons, r.attempt], ["dead-letter", ["INVALID_ATTEMPT"], 0]);
+    assert.deepEqual([w.counts.renders, w.store.puts], [0, 0]);
+  }
+  const message = { ...previewJob };
+  const w = world((job) => {
+    job.tokenHash = message.tokenHash = `0x${"ef".repeat(32)}`;
+    return rendered();
+  });
+  const r = await once(message, w);
+  assert.deepEqual([r.jobId, r.capture], [jobId(previewJob), "verified"]);
+  assert.equal(w.store.objects.get(outputKey(previewJob))?.metadata["job-id"], jobId(previewJob));
+  assert.equal((await once({ ...previewJob, f: () => 1 }, w)).capture, "failed");
+});
+
+test("evidence of the wrong type is never verified and never throws", () => {
+  const image = png();
+  const stored = { bytes: image, metadata: objectMetadata(previewJob, image) };
+  const assess = (render: object, store: unknown = stored) =>
+    assessCapture({
+      job: previewJob,
+      render: { ...rendered(), ...render },
+      stored: store as typeof stored,
+      indexed: null,
+    }).status;
+  assert.equal(assess({}), "verified");
+  for (const outcome of ["constructor", "__proto__", undefined, null, 1])
+    assert.equal(assess({ outcome }), "failed");
+  for (const odd of ["text", {}, [], 5, undefined]) {
+    assert.equal(assess({ image: odd }), "unverified");
+    assert.equal(assess({}, { ...stored, bytes: odd }), "unverified");
+    assert.equal(assess({}, { ...stored, metadata: odd }), "unverified");
+  }
+});
+
+test("a store that never answers ends at the deadline", async () => {
+  const w = world();
+  w.store.get = () => new Promise(() => undefined);
+  let steps = 0;
+  // The render is the first step. Every later one runs out of time.
+  w.deps.deadline = () => (steps++ === 0 ? new Promise(() => undefined) : Promise.resolve());
+  w.store.putIfAbsent = () => new Promise(() => undefined);
+  const r = await once(previewJob, w);
+  assert.deepEqual(
+    [r.delivery, r.capture, r.reasons],
+    ["retry", "unverified", ["DEPENDENCY_ERROR"]],
+  );
+});

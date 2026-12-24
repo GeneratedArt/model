@@ -1,3 +1,5 @@
+import { closed, nullable, oneOf, str, type Check } from "@generatedart/security-policy";
+
 /**
  * Four separate questions about one dependency. None of them answers another:
  * a declared binding may not exist, and a page that answers may not reach it.
@@ -18,6 +20,17 @@ export interface DependencyEvidence {
   at: number | null;
 }
 
+const answer = oneOf("yes", "no", "unknown");
+const shape: Check = closed({
+  name: str(/^[\w.-]+$/, 100),
+  kind: oneOf("d1", "kv", "r2", "queue", "cron", "browser", "secret", "external"),
+  configured: answer,
+  observed: answer,
+  exercised: oneOf("passed", "failed", "unknown"),
+  evidenceClass: nullable(oneOf("observed", "synthetic")),
+  at: (v, at) => (v === null || typeof v === "number" ? null : `${at}: expected number`),
+});
+
 export type DependencyStatus =
   "ready" | "failed" | "missing" | "stale" | "synthetic-only" | "unverified" | "unknown";
 
@@ -26,13 +39,15 @@ export function dependencyStatus(
   now: number,
   maxAgeMs: number,
 ): DependencyStatus {
+  // An answer that this code does not know is no answer.
+  if (shape(d, "dependency")) return "unknown";
   if (d.exercised === "failed") return "failed";
   if (d.configured === "no" || d.observed === "no") return "missing";
   if (d.exercised === "unknown")
     return d.configured === "unknown" && d.observed === "unknown" ? "unknown" : "unverified";
   if (d.evidenceClass !== "observed") return "synthetic-only";
   if (d.at === null || !(d.at <= now && now - d.at <= maxAgeMs)) return "stale";
-  return d.configured === "yes" ? "ready" : "unverified";
+  return d.configured === "yes" && d.observed === "yes" ? "ready" : "unverified";
 }
 
 export interface HealthAnswer {
@@ -67,35 +82,44 @@ export function assess(
   for (const s of statuses) if (s.status !== "ready") gaps.push(`${s.name}: ${s.status}`);
   const contradiction =
     healthContradiction(health) ??
-    (health && !(health.httpStatus !== null && health.httpStatus >= 200 && health.httpStatus < 300)
-      ? "health: no success answer"
-      : null);
+    (health && !answers(health) ? "health: no success answer" : null);
   if (contradiction) gaps.push(contradiction);
+  else if (!health) gaps.push("health: no answer");
+  else if (!understood(health.body)) gaps.push("health: body not understood");
   if (required.length === 0) gaps.push("no required dependency is named");
 
   const bad = statuses.some((s) => s.status === "failed" || s.status === "missing");
   return {
     schema: "generatedart.operations/v1",
-    liveness:
-      health === null
-        ? "unknown"
-        : health.httpStatus !== null && health.httpStatus >= 200 && health.httpStatus < 300
-          ? "answers"
-          : "silent",
+    liveness: health === null ? "unknown" : answers(health) ? "answers" : "silent",
     readiness: bad || contradiction ? "not-ready" : gaps.length > 0 ? "unknown" : "ready",
     dependencies: statuses,
     gaps,
   };
 }
 
+const answers = (h: HealthAnswer): boolean =>
+  h.httpStatus !== null && h.httpStatus >= 200 && h.httpStatus < 300;
+
+const GOOD = /^(?:ok|pass|passed|up|healthy|ready)$/i;
+const BAD = /^(?:error|fail|down|unknown|degraded|timeout|unavailable|unhealthy|not)/i;
+/** Fields that describe the service and not its health. */
+const INFORMATION = new Set(["time", "timestamp", "version", "uptime", "service", "environment"]);
+
+/** Every value in the body that could say something about health. */
+function* signals(body: unknown, depth = 0): Generator {
+  if (typeof body !== "object" || body === null || depth > 5) yield body;
+  else
+    for (const [key, value] of Object.entries(body))
+      if (!INFORMATION.has(key)) yield* signals(value, depth + 1);
+}
+const isBad = (v: unknown) => v === false || (typeof v === "string" && BAD.test(v));
+const isGood = (v: unknown) => v === true || (typeof v === "string" && GOOD.test(v));
+const understood = (body: unknown): boolean => [...signals(body)].every(isGood);
+
 /** A health page can say "ok" at the top and report an error below. */
 export function healthContradiction(health: HealthAnswer | null): string | null {
-  if (!health || typeof health.body !== "object" || health.body === null) return null;
-  const body = health.body as Record<string, unknown>;
-  const { status, ...parts } = body;
-  const failing = Object.entries(parts).some(
-    ([, v]) => typeof v === "string" && /^(?:error|fail|down|unknown)/i.test(v),
-  );
-  if (!failing) return null;
-  return status === "ok" ? "health: says ok while a dependency reports an error" : "health: error";
+  if (!health || ![...signals(health.body)].some(isBad)) return null;
+  const status = (health.body as { status?: unknown } | null)?.status;
+  return isGood(status) ? "health: says ok while a dependency reports an error" : "health: error";
 }

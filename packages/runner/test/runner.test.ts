@@ -200,6 +200,10 @@ test("T02 links, pipes and hostile names in the input are refused", needsBoundar
   const dirLink = input({ "main.js": "" });
   symlinkSync("/etc", join(dirLink, "dir"));
   failsClosed(await runner.run(job(), dirLink, ctx), "REJECTED", "NOT_A_REGULAR_FILE");
+  const target = input({ "main.js": "" });
+  symlinkSync(target, `${target}-link`);
+  for (const root of [`${target}-link`, `${target}-link/`, `${target}-link/.`])
+    failsClosed(await runner.run(job(), root, ctx), "REJECTED", "NOT_A_DIRECTORY");
   const pipe = input({ "main.js": "" });
   assert.equal(spawnSync("mkfifo", [join(pipe, "p")]).status, 0);
   failsClosed(await runner.run(job(), pipe, ctx), "REJECTED", "NOT_A_REGULAR_FILE");
@@ -474,4 +478,27 @@ test("a directory swapped for a link during the copy is not followed", () => {
 
 test("untrusted artwork is not accepted: this runner never claims a VM boundary", () => {
   assert.ok(["none", "container"].includes(runner.capability.level));
+});
+
+test("a job stops when its watchdog is killed", needsBoundary, async () => {
+  const running = script("for(;;);", { limits: { wallMs: 8000 } });
+  await new Promise((r) => setTimeout(r, 1000));
+  const watchdogs = readdirSync("/proc").filter((pid) => {
+    try {
+      const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+      // The shell also starts helpers with the same arguments. Ours is the direct child.
+      const parent = /^PPid:\t(\d+)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1];
+      return (
+        args.includes("watchdog") &&
+        args.some((a) => a.startsWith(stateDir)) &&
+        Number(parent) === process.pid
+      );
+    } catch {
+      return false;
+    }
+  });
+  assert.equal(watchdogs.length, 1);
+  process.kill(Number(watchdogs[0]), "SIGKILL");
+  failsClosed(await running, "WATCHDOG_LOST");
+  nothingLeft();
 });

@@ -53,7 +53,7 @@ The other workers are not Hono route tables of this API and are not in the matri
 | `exercised`  | Did an operation go through it and get read back? | That it works later |
 | `unknown`    | Nobody has looked. It is never shown as a pass    |                     |
 
-`assess()` returns `ready` only when every required dependency has a recent exercise with observed evidence. HTTP 200 sets `liveness` and nothing else. Synthetic evidence can never give `ready`.
+`assess()` returns `ready` only when every required dependency is declared, seen to exist and has a recent exercise with observed evidence, and the health page was asked and reports no problem. An answer outside the known words counts as unknown. HTTP 200 sets `liveness` and nothing else. Synthetic evidence can never give `ready`.
 
 **Live status of every product dependency: unknown.** No live check was run.
 
@@ -76,5 +76,5 @@ The binding gap matters only if a named environment is the one deployed. A dashb
 ## Limits
 
 - The mock applies the reviewed table. It is not the product code, so a rehearsal shows what the table implies.
-- The extractor reads one style of Hono registration and reports anything else as unresolved. It does not see global middleware.
+- The extractor reads the syntax tree and accepts one narrow form: a top-level `const app = new Hono()` and top-level `app.method(...)` statements. Any other use of the app is reported as unresolved. It does not look inside a guard or a helper, so a change there shows only as a changed file.
 - This repository is public. Security observations about the product go to the owner in private and are not listed here.

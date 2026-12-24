@@ -137,6 +137,19 @@ export function auditEmbedding(o: EmbeddingObservation): string[] {
     if (!none(name)) problems.push(`csp:${name}`);
   for (const name of ["base-uri", "form-action"])
     if (!none(name, csp.get(name))) problems.push(`csp:${name}`);
+  if (!csp.has("default-src")) problems.push("csp:default-src");
+  // Every other source list, known to this code or not, has to name its origins.
+  for (const [name, values] of csp) {
+    if (!/-src(?:-elem|-attr)?$/.test(name) || name === "script-src") continue;
+    const isScript = name.startsWith("script-src");
+    const allowed = (v: string) =>
+      v === "'none'" ||
+      v === "'self'" ||
+      EXACT.test(v) ||
+      (!isScript && ["data:", "blob:"].includes(v)) ||
+      (name.startsWith("style-src") && v === "'unsafe-inline'");
+    if (values.length === 0 || !values.every(allowed)) problems.push(`csp:${name}`);
+  }
   const script = effective("script-src");
   // Named origins only. A scheme such as `https:` or a wildcard lets any site in.
   if (!script?.length || !script.every((v) => v === "'none'" || v === "'self'" || EXACT.test(v)))
@@ -150,5 +163,5 @@ export function auditEmbedding(o: EmbeddingObservation): string[] {
   const sandbox = csp.get("sandbox");
   if (!sandbox) problems.push("csp:sandbox-missing-for-direct-capture");
   else if (sandbox.some((t) => t !== "allow-scripts")) problems.push("csp:sandbox");
-  return problems;
+  return [...new Set(problems)];
 }

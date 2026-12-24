@@ -14,6 +14,7 @@ export interface Observation {
   runId: number;
   attempt: number;
   job: string;
+  artifactName: string;
   artifactDigest: string;
   patchDigest: string;
   oracleDigest: string;
@@ -30,6 +31,7 @@ const observationShape = closed({
   runId: int(1),
   attempt: int(1),
   job: str(),
+  artifactName: str(),
   artifactDigest: str(SHA256),
   patchDigest: str(SHA256),
   oracleDigest: str(SHA256),
@@ -37,6 +39,8 @@ const observationShape = closed({
   assertionName: str(),
   outcome: oneOf("pass", "fail", "skip", "incomplete", "advisory"),
 });
+
+const STORE_VERSION = 2;
 
 /** One transaction holds the observations and the checkpoint, or neither. */
 export class ReceiptStore {
@@ -46,7 +50,18 @@ export class ReceiptStore {
 
   constructor(path: string) {
     this.#db = new DatabaseSync(path);
+    const { user_version: version } = this.#db.prepare("PRAGMA user_version").get() as {
+      user_version: number;
+    };
+    const { n: tables } = this.#db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as {
+      n: number;
+    };
+    if (version !== STORE_VERSION && tables > 0) {
+      this.#db.close();
+      throw new Error("the store was written by another version: collect the runs again");
+    }
     this.#db.exec(`
+      PRAGMA user_version = ${STORE_VERSION};
       PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;
       CREATE TABLE IF NOT EXISTS observations (
         run_key TEXT NOT NULL, assertion_id TEXT NOT NULL, outcome TEXT NOT NULL, body TEXT NOT NULL,
@@ -73,8 +88,10 @@ export class ReceiptStore {
         .prepare("SELECT artifact_digest, content_digest FROM checkpoints WHERE run_key = ?")
         .get(runKey) as { artifact_digest: string; content_digest: string } | undefined;
       if (prior) {
-        if (prior.artifact_digest !== artifactDigest || prior.content_digest !== content)
-          throw new Reject("CONFLICT");
+        if (prior.artifact_digest !== artifactDigest) throw new Reject("CONFLICT");
+        // The same verified bytes read with other redaction markers or another
+        // parser. The first reading stands, because the evidence did not change.
+        if (prior.content_digest !== content) throw new Reject("CONTENT_DIFFERS");
         this.#db.exec("ROLLBACK");
         return "duplicate";
       }
@@ -110,6 +127,14 @@ export class ReceiptStore {
     this.#db
       .prepare("INSERT OR IGNORE INTO quarantine VALUES (?, ?, ?, ?)")
       .run(runKey, reason, artifactDigest, attributed ? 1 : 0);
+  }
+
+  /** True when accepted evidence for this run came from other bytes. */
+  contradicts(runKey: string, artifactDigest: string): boolean {
+    const prior = this.#db
+      .prepare("SELECT artifact_digest FROM checkpoints WHERE run_key = ?")
+      .get(runKey) as { artifact_digest: string } | undefined;
+    return prior !== undefined && prior.artifact_digest !== artifactDigest;
   }
 
   isDisputed(runKey: string): boolean {
@@ -181,7 +206,14 @@ export function fromJsonl(text: string): Observation[] {
       const problem = observationShape(value, `line ${i + 1}`);
       if (problem) throw new Reject("SCHEMA", problem);
       const row = value as Observation;
-      const id = digestOf([row.repository, row.runId, row.attempt, row.job, row.assertionId]);
+      const id = digestOf([
+        row.repository,
+        row.runId,
+        row.attempt,
+        row.job,
+        row.artifactName,
+        row.assertionId,
+      ]);
       if (ids.has(id)) throw new Reject("DUPLICATE_ASSERTION");
       ids.add(id);
       return row;

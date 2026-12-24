@@ -117,6 +117,8 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | n
   return null;
 }
 
+const isBytes = (v: unknown): v is Uint8Array => v instanceof Uint8Array;
+
 /** The object metadata that binds an image to its inputs. */
 export const objectMetadata = (job: RenderJob, image: Uint8Array): Record<string, string> => ({
   "job-id": jobId(job),
@@ -135,7 +137,8 @@ export function assessCapture(e: CaptureEvidence): Assessment {
   const { render, stored } = e;
   if (!render) return { status: "missing", reasons: ["NO_RENDER_EVIDENCE"] };
   if (render.outcome !== "rendered") {
-    const [status, reason] = FAILED[render.outcome] ?? ["failed", "RENDERER_UNAVAILABLE"];
+    const known = Object.hasOwn(FAILED, render.outcome) ? FAILED[render.outcome] : undefined;
+    const [status, reason] = known ?? ["failed", "RENDERER_UNAVAILABLE"];
     return { status, reasons: [reason] };
   }
   if (render.pageStatus !== 200) return { status: "failed", reasons: ["PAGE_ERROR"] };
@@ -144,15 +147,16 @@ export function assessCapture(e: CaptureEvidence): Assessment {
   if (render.readiness !== "signal") reasons.push("READINESS_NOT_SIGNALLED");
   if (render.tokenHash !== job.tokenHash) reasons.push("TOKEN_HASH_MISMATCH");
   if (render.bundleDigest !== job.bundleDigest) reasons.push("BUNDLE_MISMATCH");
-  if (!render.image) reasons.push("IMAGE_MISSING");
+  if (!isBytes(render.image)) reasons.push("IMAGE_MISSING");
   else {
     const size = pngSize(render.image);
     if (size?.width !== job.width || size.height !== job.height) reasons.push("IMAGE_DIMENSIONS");
-    if (!stored) reasons.push("OBJECT_MISSING");
+    if (!stored || !isBytes(stored.bytes)) reasons.push("OBJECT_MISSING");
     else {
+      const metadata = Object(stored.metadata) as Partial<Record<string, string>>;
       if (sha256(stored.bytes) !== sha256(render.image)) reasons.push("OBJECT_MISMATCH");
       const expected = objectMetadata(job, render.image);
-      if (Object.keys(expected).some((k) => stored.metadata[k] !== expected[k]))
+      if (Object.keys(expected).some((k) => metadata[k] !== expected[k]))
         reasons.push("OBJECT_METADATA");
     }
   }

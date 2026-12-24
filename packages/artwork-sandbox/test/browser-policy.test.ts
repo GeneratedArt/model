@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { Devtools } from "../src/devtools.ts";
 import { sha256 } from "@generatedart/security-policy";
-import { browserPath, runBrowser } from "../src/browser.ts";
+import { browserPath, runBrowser, sweepCgroups } from "../src/browser.ts";
 import { fixtureFiles, type FixtureName } from "../src/fixtures.ts";
 import {
   AdmissionRegister,
@@ -182,6 +182,19 @@ test("this policy passes its own audit and the product's observed embedding does
       ),
       source,
     );
+  for (const wide of [
+    "script-src-elem * 'unsafe-inline'",
+    "script-src-attr 'unsafe-inline'",
+    "img-src *",
+    "default-src *",
+    "child-src *",
+    "future-src *",
+    "font-src https:",
+  ]) {
+    const name = wide.split(" ")[0] ?? "";
+    const found = auditEmbedding({ ...ours, csp: `${wide}; ${ours.csp}` });
+    assert.ok(found.includes(`csp:${name}`), wide);
+  }
   for (const source of ["*", "https:", "", "https://else.invalid"])
     assert.ok(
       auditEmbedding({ ...ours, csp: `frame-ancestors ${source}; ${ours.csp}` }).includes(
@@ -202,6 +215,15 @@ test("a malformed browser message closes the connection and does not throw", asy
     await assert.rejects(pending, /browser closed/);
     await assert.rejects(client.send("x"), /browser closed/);
   }
+});
+
+test("an empty cgroup of a killed harness is swept, a fresh one is not", { skip }, () => {
+  const path = "/sys/fs/cgroup/memory/gart-artwork-0123456789ab";
+  mkdirSync(path);
+  sweepCgroups();
+  assert.ok(existsSync(path));
+  sweepCgroups(Date.now() + 11 * 60_000);
+  assert.ok(!existsSync(path));
 });
 
 test("a refused limit leaves no cgroup behind", { skip }, async () => {

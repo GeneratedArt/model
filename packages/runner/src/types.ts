@@ -41,6 +41,7 @@ export type RunOutcome =
   | "OOM_KILLED"
   | "PID_LIMIT"
   | "OUTPUT_LIMIT"
+  | "WATCHDOG_LOST"
   | "ARTIFACT_REJECTED"
   | "RUNNER_ERROR"
   | "CLEANUP_FAILED";

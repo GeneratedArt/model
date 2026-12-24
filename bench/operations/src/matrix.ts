@@ -83,7 +83,8 @@ export function decide(route: Route, actor: Actor, resource: Resource | null): V
       const owns =
         route.owner === "user"
           ? resource.ownerId !== null && resource.ownerId === actor.id
-          : resource.ownerWallet !== null && resource.ownerWallet === actor.wallet;
+          : resource.ownerWallet !== null &&
+            resource.ownerWallet.toLowerCase() === actor.wallet?.toLowerCase();
       const mayOverride = actor.role !== null && route.override.includes(actor.role);
       if (!owns && !mayOverride) return no(403, "owner");
     }

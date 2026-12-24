@@ -1,4 +1,12 @@
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { digestOf } from "./digest.ts";
@@ -47,14 +55,19 @@ export class KillSwitch {
 
   #write(file: string, haltId: string): void {
     const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-    const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, JSON.stringify({ schema: "generatedart.killswitch/v2", haltId }));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      const fd = openSync(tmp, "wx", 0o600);
+      try {
+        writeSync(fd, JSON.stringify({ schema: "generatedart.killswitch/v2", haltId }));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, file);
+    } catch (err) {
+      rmSync(tmp, { force: true });
+      throw err;
     }
-    renameSync(tmp, file);
     const dir = openSync(dirname(file), "r");
     try {
       fsyncSync(dir);
@@ -63,9 +76,20 @@ export class KillSwitch {
     }
   }
 
-  /** Any principal may stop the system. */
+  /**
+   * Any principal may stop the system. When the record cannot be written, for
+   * example on a full disk, both files are removed. That needs no space and
+   * reads as halted. The error is still thrown, because a restart then needs a
+   * new halt first.
+   */
   halt(): void {
-    this.#write(this.#halt, randomBytes(16).toString("hex"));
+    try {
+      this.#write(this.#halt, randomBytes(16).toString("hex"));
+    } catch (err) {
+      rmSync(this.#released, { force: true });
+      rmSync(this.#halt, { force: true });
+      throw err;
+    }
   }
 
   /**
