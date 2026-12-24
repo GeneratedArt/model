@@ -149,7 +149,7 @@ describe("through the transport", () => {
 
   it("counts objects of a granted folder through the S3 listing", async () => {
     const rows = baseRows().map((r) =>
-      r.ref.alias === "assets" ? { ...r, more: { object_prefixes: "captures/" } } : r,
+      r.ref.alias === "assets" ? { ...r, more: { object_prefix: "captures" } } : r,
     );
     const w = live(rows);
     w.fixture.client.answers.set(`${A}/r2/buckets/demo-assets`, [
