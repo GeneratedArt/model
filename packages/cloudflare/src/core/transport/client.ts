@@ -653,8 +653,8 @@ export class CloudflareTransport implements OperationClient, MutationClient {
 
 const NOT_SENT = "the request was not sent";
 
-const isEnded = ({ code }: ConnectorError) =>
-  code === "deadline_exceeded" || code === "cancelled" || code === "internal_error";
+const ENDED = ["deadline_exceeded", "cancelled", "internal_error", "credential_unavailable"];
+const isEnded = ({ code }: ConnectorError) => ENDED.includes(code);
 
 /** Settles with `promise`, or rejects with the reason of `signal` if that comes first. */
 function race<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
