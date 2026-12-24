@@ -359,6 +359,25 @@ describe("a writer with other records", () => {
     );
   });
 
+  it("refuses a source with a record listed twice or an older version after a newer one", () => {
+    const at = (day: number, status: Claim["status"]) =>
+      claim("two", { status, createdAt: `2026-01-0${day}T00:00:00.000Z` });
+    const old = at(1, "approved");
+    const known = [origin, at(2, "revoked")];
+    const { remote } = setup();
+    const trusted = sync(source({ records: known }), remote);
+    // The backup never saw the old version, so comparing it with the backup shows nothing.
+    for (const wrong of [
+      [...known, old, decide(old)],
+      [...known, origin],
+    ]) {
+      assert.throws(
+        () => sync(source({ records: wrong }), remote, trusted),
+        failsWith("invalid_source"),
+      );
+    }
+  });
+
   it("activates a claim only on a review or an admission", () => {
     const kinds = ["review", "admission", "policy", "promotion"] as const;
     const approving = kinds.filter((kind) => {

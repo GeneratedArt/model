@@ -15,32 +15,32 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, every record that refers to one that stays, and any claim whose source is not in the store. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does.
 2. `push` writes bytes, then a metadata row, then a message. Any interruption leaves something the next run recognises.
 3. `consume` checks the bytes against their digest and admits each blob at most once. A message it cannot satisfy becomes a dead letter.
-4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must have every record of the last checkpoint, in the same order, so nobody can undo a revocation they never saw or have lost. Withholding a record that was sent before also needs the last checkpoint head.
+4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must have every record of the last checkpoint, in the same order, and no older version after a newer one, so nobody can undo a revocation they never saw or have lost. Withholding a record that was sent before also needs the last checkpoint head.
 5. `restore` checks the proof and every byte, reapplies revocations and writes the record log last.
 
 `copyToFolder` and `folderBackup` do the same with a plain folder and no remote. `restore` cannot tell them apart.
 
 ## Failures tested
 
-| Failure                                             | Result                                                                        |
-| --------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Interruption before or after any single remote call | The next run ends in the same checkpoint, with each blob admitted once        |
-| Object stored, metadata failed                      | The object is found, checked and finished                                     |
-| Duplicate messages                                  | One admission                                                                 |
-| Queue lost                                          | Pending rows are sent again                                                   |
-| Damaged upload                                      | Dead letter, no checkpoint, repaired by the next push                         |
-| Damage after admission                              | Restore fails and lists the digests. `push` with `verify` repairs them        |
-| Credential expired or read-only                     | Stops, then continues with a valid one                                        |
-| Two writers                                         | One checkpoint. The other writer gets `checkpoint_conflict`                   |
-| Forged, edited or unknown checkpoint                | Refused                                                                       |
-| Writer without the latest records                   | `checkpoint_conflict`, even if it writes later                                |
-| Checkpoint damaged, lost or rolled back             | Refused until `rebuild` declares the local store right                        |
-| Artifact lost from the local store                  | `missing_locally`, instead of dropping it from the backup                     |
-| Withdrawal cut short before the next checkpoint     | Still restores, and lists the artifact under `withdrawnSince`                 |
-| Record digest on the withdrawal list                | `not_an_artifact`, because only a revocation withdraws a record               |
-| Restore into a directory that holds something else  | `target_not_empty`                                                            |
-| Restore interrupted                                 | No record log. Running it again continues                                     |
-| Artifact withdrawn during a push                    | Never admitted again. The next push with the withdrawal list removes any copy |
+| Failure                                             | Result                                                                                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Interruption before or after any single remote call | The next run ends in the same checkpoint, with each blob admitted once                                                                                              |
+| Object stored, metadata failed                      | The object is found, checked and finished                                                                                                                           |
+| Duplicate messages                                  | One admission                                                                                                                                                       |
+| Queue lost                                          | Pending rows are sent again                                                                                                                                         |
+| Damaged upload                                      | Dead letter, no checkpoint, repaired by the next push                                                                                                               |
+| Damage after admission                              | Restore fails and lists the digests. `push` with `verify` repairs them                                                                                              |
+| Credential expired or read-only                     | Stops, then continues with a valid one                                                                                                                              |
+| Two writers                                         | One checkpoint. The other writer gets `checkpoint_conflict`                                                                                                         |
+| Forged, edited or unknown checkpoint                | Refused                                                                                                                                                             |
+| Writer without the latest records                   | `checkpoint_conflict`, even if it writes later                                                                                                                      |
+| Checkpoint damaged, lost or rolled back             | Refused until `rebuild` declares the local store right                                                                                                              |
+| Artifact lost from the local store                  | `missing_locally`, instead of dropping it from the backup                                                                                                           |
+| Withdrawal cut short before the next checkpoint     | Still restores, and lists the artifact under `withdrawnSince`                                                                                                       |
+| Record digest on the withdrawal list                | `not_an_artifact`, because only a revocation withdraws a record                                                                                                     |
+| Restore into a directory that holds something else  | `target_not_empty`                                                                                                                                                  |
+| Restore interrupted                                 | No record log. Running it again continues. If a newer checkpoint dropped an artifact that was already copied, it is `target_not_empty`: start in an empty directory |
+| Artifact withdrawn during a push                    | Never admitted again. The next push with the withdrawal list removes any copy                                                                                       |
 
 ## Counterexample
 

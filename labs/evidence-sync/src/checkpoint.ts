@@ -14,6 +14,7 @@ import type { DigestStore } from "@generatedart/evidence-store";
 
 export type SyncErrorCode =
   | "checkpoint_conflict"
+  | "invalid_source"
   | "damaged"
   | "digest_mismatch"
   | "missing_locally"
@@ -200,6 +201,23 @@ export function requireArtifacts(
 }
 
 /**
+ * `RecordLog` refuses both of these, but a source need not come from one. An older version
+ * placed after a newer one would become current, and could bring back a revoked claim.
+ */
+function requireLogOrder(records: readonly EvidenceRecord[]): void {
+  if (new Set(records.map((record) => record.digest)).size < records.length) {
+    throw new SyncError("invalid_source", "a record is listed twice");
+  }
+  const newest = new Map<string, string>();
+  for (const record of records) {
+    if (record.createdAt < (newest.get(identity(record)) ?? "")) {
+      throw new SyncError("invalid_source", "an older version follows a newer one");
+    }
+    newest.set(identity(record), record.createdAt);
+  }
+}
+
+/**
  * Chooses what may leave this machine. Leaving out one record can change what another means:
  * an older version would look current, and a revoked claim would look approved. So these stay
  * together with a withheld record: all versions of its ID, the target of a withheld decision,
@@ -208,6 +226,7 @@ export function requireArtifacts(
  */
 export function plan(source: Source): Plan {
   requireArtifacts(source.withdrawn, source.records);
+  requireLogOrder(source.records);
   const ceiling = classificationRank(source.maxClassification);
   const byDigest = new Map(source.records.map((record) => [record.digest, record]));
   const mentions = new Map(source.records.map((record) => [record, new Set(strings(record))]));
