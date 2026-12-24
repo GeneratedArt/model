@@ -40,13 +40,13 @@ export const telemetry = [
   }),
   read("query_queue_metrics", "Read backlog, dead-letter and consumer metrics of one queue.", {
     scope: "resource",
-    ops: ["graphql.queue_metrics"],
+    ops: ["queues.metrics.get"],
     input: { queueAlias: alias, metricNames: names, window },
     output: metrics,
   }),
   read("inspect_service_health", "Show the health signals known for one resource.", {
     scope: "resource",
-    ops: ["healthchecks.list", "graphql.worker_metrics"],
+    ops: ["health_checks.list", "graphql.worker_metrics"],
     input: { resourceAlias: alias, window },
     output: object({
       state: oneOf("healthy", "degraded", "unhealthy", "unknown"),
@@ -55,13 +55,13 @@ export const telemetry = [
   }),
   read("get_worker_logs", "Read a Worker's recent log entries with private fields removed.", {
     scope: "resource",
-    ops: ["observability.telemetry.query"],
+    ops: ["telemetry.events.query"],
     input: { workerAlias: alias, window, ...pages },
     output: items({ at: instant, level: text(20), event: text(80), summary: text(500) }),
   }),
   read("query_logs", "Search one resource's logs by level and time.", {
     scope: "resource",
-    ops: ["observability.telemetry.query"],
+    ops: ["telemetry.events.query"],
     input: {
       resourceAlias: alias,
       window,

@@ -32,7 +32,7 @@ export const scope = [
   }),
   read("get_account", "Show one assigned account.", {
     scope: "account",
-    ops: ["accounts.get"],
+    ops: ["accounts.list"],
     input: { accountAlias: alias },
     output: object(summary),
   }),
@@ -103,13 +103,13 @@ export const compute = [
   }),
   read("get_worker", "Show one Worker's metadata. Source code is not included.", {
     scope: "resource",
-    ops: ["workers.scripts.settings.get", "workers.scripts.versions.list"],
+    ops: ["workers.settings.get", "workers.versions.list"],
     input: { workerAlias: alias },
     output: object({ ...summary, latestVersionAlias: orNull(alias), handlers: list(text(40), 20) }),
   }),
   read("get_worker_configuration", "Show a Worker's bindings and settings, without any values.", {
     scope: "resource",
-    ops: ["workers.scripts.settings.get", "workers.domains.list", "workers.routes.list"],
+    ops: ["workers.settings.get", "workers.domains.list", "workers.routes.list"],
     input: { workerAlias: alias },
     output: object({
       workerAlias: alias,
@@ -121,7 +121,7 @@ export const compute = [
   }),
   read("inspect_worker_deployment", "List a Worker's deployments and their share of traffic.", {
     scope: "resource",
-    ops: ["workers.scripts.deployments.list", "workers.scripts.versions.list"],
+    ops: ["workers.deployments.list", "workers.versions.list"],
     input: { workerAlias: alias, ...pages },
     output: items(deployment),
   }),
@@ -139,7 +139,7 @@ export const compute = [
   }),
   read("list_worker_builds", "List a Worker's builds. Logs are not included.", {
     scope: "resource",
-    ops: ["builds.list"],
+    ops: ["workers.builds.list"],
     input: { workerAlias: alias, ...pages },
     output: items(build),
   }),
@@ -163,7 +163,7 @@ export const storage = [
   }),
   read("inspect_d1_schema", "Show the tables, columns and indexes of a D1 database. No rows.", {
     scope: "resource",
-    ops: ["d1.schema.query"],
+    ops: ["d1.schema.inspect"],
     input: { databaseAlias: alias },
     output: object({
       tables: list(object({ name: text(120), columns: list(column), indexes: list(text(120)) })),
@@ -280,7 +280,7 @@ export const network = [
   }),
   read("inspect_waf_rules", "Summarize a zone's WAF rules. Expressions are left out.", {
     scope: "zone",
-    ops: ["rulesets.list", "rulesets.get"],
+    ops: ["rulesets.zone.list", "rulesets.zone.get"],
     input: { zoneAlias: alias, ...pages },
     output: items(rule),
   }),
@@ -292,7 +292,7 @@ export const network = [
   }),
   read("inspect_api_security", "Show a zone's API Shield configuration.", {
     scope: "zone",
-    ops: ["api_gateway.configuration.get", "api_gateway.operations.list"],
+    ops: ["api_shield.configuration.get", "api_shield.operations.list"],
     input: { zoneAlias: alias, ...pages },
     output: object({ enabled: orNull(flag), operationCount: orNull(count) }),
   }),

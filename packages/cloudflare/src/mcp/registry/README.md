@@ -3,9 +3,9 @@
 Owned by [#69](https://github.com/GeneratedArt/model/issues/69). Says which tools an agent can see, checks every call, and turns outcomes into MCP results. It sends nothing itself.
 
 ```ts
-import { CATALOGUE, dispatch, Registry } from "@generatedart/cloudflare/mcp/registry";
+import { CATALOGUE, dispatch, manifestView, Registry } from "@generatedart/cloudflare/mcp/registry";
 
-const registry = new Registry(CATALOGUE, manifest);
+const registry = new Registry(CATALOGUE, manifestView(MANIFEST));
 registry.discover(grant, "development", clock.now()); // MCP tools/list
 await dispatch(
   { registry, clock, evidenceClass, grant, authorize, adapterFor },
@@ -73,4 +73,4 @@ It refuses a tool that changed and kept its version.
 - The search for secrets knows some common forms. Adapters must leave secrets out themselves.
 - `authorize` decides about a tool. Each provider request is decided again by the transport.
 - Aborting the signal ends a call at once, but an adapter that ignores it keeps running. Its answer is discarded.
-- Operation IDs in the catalogue were chosen here and must be matched with the manifest of #73.
+- Matched with the first manifest of #73 at `94d177f`, these tools stay unavailable. The manifest has no operation yet for `list_workers_ai_models`, `query_worker_analytics`, `inspect_service_health`, `inspect_security_events` and `query_security_events`. It has turned off the one behind `list_accounts`, `get_account`, `list_containers`, `inspect_usage` and `inspect_billing`.

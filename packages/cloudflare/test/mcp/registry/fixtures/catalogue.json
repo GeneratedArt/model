@@ -47,7 +47,7 @@
   "get_account": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:7ae306e211bd25efcc34bfd1daf5f445c07fb0eeb695c7061480056501972ce0"
+    "digest": "sha256:23aae4420e0ecdf14befca266d63827221a461e8f4c77b937ec5d1d7aab6907b"
   },
   "get_resource_details": {
     "version": 1,
@@ -57,17 +57,17 @@
   "get_worker": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:42953ac8c461a40022e35f45bbbefb813305b2d5b9b8b3081a6671a1db0af831"
+    "digest": "sha256:8e0c1a88f3e958dbd54bbfa0f73483cd6ae3e38e6d9ee1d6ea8f41edebf83b90"
   },
   "get_worker_configuration": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:a406be514ebbcd5aae3063ab9f5cf865ec13e6ce63a16690cea2997c63a9b094"
+    "digest": "sha256:574756244ddf6a8ada9546a08f33fd45f3d94470b9688f50d234fca161382d90"
   },
   "get_worker_logs": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:63d6eeb6d76ae498eb5dcdd2a03be7ceea4009afe45b92dea70ec0ad99defb7b"
+    "digest": "sha256:ec5649b9460ce17eca45f96fb463468c749edd034293af5ae1a24f3011873265"
   },
   "get_zone": {
     "version": 1,
@@ -82,7 +82,7 @@
   "inspect_api_security": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:2cc5d2b958f2322ae092beb8c42482a702abb526878959df706538f4cc000e4f"
+    "digest": "sha256:a47944b0456c686c14d2fc5c86c43be083cbcfb56d651139a24bc923f7c12932"
   },
   "inspect_billing": {
     "version": 1,
@@ -97,7 +97,7 @@
   "inspect_d1_schema": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:b10ddf9c8daf129bea415f80f30301cd0f530bc74e9da8d11c660dcb6ffed0f0"
+    "digest": "sha256:8ff7f81e757651c03d8ae1c863d91f3bcff60b93d7a3b65371a53e4d26fdd692"
   },
   "inspect_dns_record": {
     "version": 1,
@@ -142,7 +142,7 @@
   "inspect_service_health": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:f482d5ec51989d8f633372f0c13ad4f342000ecbd00784839bbd32a2833e707e"
+    "digest": "sha256:6bb680c20c12d3d4e81692732cdc09946ec0784cf15e3e88ec18c3ec513c9d69"
   },
   "inspect_tls_configuration": {
     "version": 1,
@@ -157,12 +157,12 @@
   "inspect_waf_rules": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:21802f16de5d03d0fd170eeafaa45ea11782fa66da946c1cc0c296f2a868dd88"
+    "digest": "sha256:a2d41913f43e3a2b070071fc3544d55a9f6894987fcb896aa2e823ec3b04d025"
   },
   "inspect_worker_deployment": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:050a3e7768fc0326c62059677230ef4a7913f2ed84fb076fb8d011258e0c6ee2"
+    "digest": "sha256:a7abe3a422fea3ca6335836bce559e1e0b08f8f3de975f25c4f188c3534b0879"
   },
   "inspect_zero_trust": {
     "version": 1,
@@ -232,7 +232,7 @@
   "list_worker_builds": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:2343cce56399f081de65cb28cfd4fe5a507728c5e671144823309e1bf501caf6"
+    "digest": "sha256:24ab028d77a8740011259d26a515b7641017b7a5d6b57273ccec5f60427c1be5"
   },
   "list_workers": {
     "version": 1,
@@ -257,12 +257,12 @@
   "query_logs": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:8ae575eb8a4594d832e7fff0668c8d054c0069e440a672b3c4295ae94afa6176"
+    "digest": "sha256:32f67b657a86f27340b31686de9e27351a61fc41f89035f95fef416a9613f509"
   },
   "query_queue_metrics": {
     "version": 1,
     "risk": "READ",
-    "digest": "sha256:a7314c3d98427d8af91f046d1807561df3c7e22a81843f579a96b153a7dfd78d"
+    "digest": "sha256:11eeb1c6636b088f5afb360f964428b8c9d4b6d300e4284bf14eb26d2539b2c3"
   },
   "query_security_events": {
     "version": 1,
