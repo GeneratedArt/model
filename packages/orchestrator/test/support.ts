@@ -16,6 +16,7 @@ import {
   type Lease,
   Orchestrator,
   OrchestratorError,
+  type OrchestratorOptions,
   type Principal,
   type WorkResult,
 } from "../src/index.ts";
@@ -93,9 +94,7 @@ export class Bench {
     return this.git("show", `refs/heads/main:${path}`);
   }
 
-  open(
-    overrides: { writable?: boolean; gitDir?: string; authorize?: Authorize } = {},
-  ): Promise<Orchestrator> {
+  open(overrides: Partial<OrchestratorOptions> = {}): Promise<Orchestrator> {
     return Orchestrator.open({
       dir: join(this.root, "state"),
       gitDir: join(this.repo, ".git"),

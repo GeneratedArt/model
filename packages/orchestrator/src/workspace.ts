@@ -111,13 +111,10 @@ export class Workspace {
         (error, stdout) => {
           // Git's own message can quote file content, so only the command is named.
           if (error === null) resolve(stdout);
-          else
-            reject(
-              new OrchestratorError(
-                "git_failed",
-                args.find((arg) => !arg.startsWith("-")) ?? "git",
-              ),
-            );
+          else {
+            const command = args.find((arg) => !arg.startsWith("-")) ?? "git";
+            reject(new OrchestratorError("git_failed", command, { cause: { exit: error.code } }));
+          }
         },
       );
       child.stdin?.on("error", () => undefined);
@@ -276,7 +273,10 @@ export class Workspace {
     return output.toString("utf8").split("\0").filter(Boolean);
   }
 
-  /** Applies a diff in a worktree and commits the result without moving any branch. */
+  /**
+   * Applies a diff in a worktree and commits the result without moving any branch. Fails with
+   * `stale_patch` only if Git says that the diff does not fit, not if Git itself failed.
+   */
   async commitPatch(name: string, parent: string, diff: Buffer, message: string): Promise<string> {
     const scratch = mkdtempSync(join(tmpdir(), "ga-index-"));
     const env = { GIT_INDEX_FILE: join(scratch, "index") };
@@ -289,6 +289,14 @@ export class Workspace {
     try {
       await git(["read-tree", parent]);
       await git(["update-index", "--refresh", "-q"]);
+      try {
+        // Writes nothing, so exit 1 means a mismatch and never, say, a full disk.
+        await git(["apply", "--check", "--index", "--binary", "--whitespace=nowarn", "-"], diff);
+      } catch (error) {
+        const { cause } = error as { cause?: { exit?: unknown } };
+        if (cause?.exit !== 1) throw error;
+        throw new OrchestratorError("stale_patch", "patch no longer applies");
+      }
       await git(["apply", "--index", "--binary", "--whitespace=nowarn", "-"], diff);
       const tree = await this.#line(git(["write-tree"]));
       return await this.#line(git(["commit-tree", tree, "-p", parent, "-m", message]));

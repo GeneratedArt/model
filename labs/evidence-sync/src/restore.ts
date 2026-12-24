@@ -166,10 +166,14 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
   const revoked = new Set<Sha256>();
   for (const record of records) {
     current.set(`${record.project}/${record.id}`, record);
+  }
+  for (const record of records) {
     if (record.schema !== "Decision" || record.verdict === "abstain") continue;
     const { digest } = record.target;
     const key = `${record.project}/${digest}`;
     if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(digest);
+    // A later version of a decision replaces it. Only a revocation cannot be taken back.
+    if (current.get(`${record.project}/${record.id}`) !== record) continue;
     if (record.verdict === "approve") {
       // Promoting a patch or opening a gate is no judgement of a claim.
       if (record.kind !== "review" && record.kind !== "admission") continue;

@@ -1,4 +1,4 @@
-import { parseJsonl, type Sha256, sha256 } from "@generatedart/contracts";
+import { JsonlError, parseJsonl, type Sha256, sha256 } from "@generatedart/contracts";
 import {
   type Authenticator,
   type Backup,
@@ -76,6 +76,15 @@ function withdraw(remote: SimulatedRemote, digest: Sha256): void {
   remote.delete(blobKey(digest));
 }
 
+function isOneRecord(bytes: Uint8Array): boolean {
+  try {
+    return parseJsonl(bytes).length === 1;
+  } catch (error) {
+    if (error instanceof JsonlError) return false;
+    throw error;
+  }
+}
+
 /**
  * Drains the queue. Each blob is admitted at most once, however often its message arrives.
  * A message whose blob is absent or damaged is not acknowledged, so it ends as a dead letter.
@@ -93,7 +102,7 @@ export function consume(remote: SimulatedRemote): void {
     if (row["state"] === "pending") {
       const bytes = remote.get(blobKey(digest));
       if (bytes === null || sha256(bytes) !== digest) continue;
-      if (row["kind"] === "record" && parseJsonl(bytes).length !== 1) continue;
+      if (row["kind"] === "record" && !isOneRecord(bytes)) continue;
       remote.batch(
         [
           `INSERT INTO admissions (digest, message, at)
@@ -145,6 +154,11 @@ export function publish(
   const waiting = planned.blobs.filter((b) => !admitted.has(b.digest)).map((b) => b.digest);
   if (waiting.length > 0) {
     throw new SyncError("not_admitted", `${waiting.length} blobs are not admitted`, waiting);
+  }
+  const present = [...source.withdrawn].filter((digest) => remote.get(blobKey(digest)) !== null);
+  if (present.length > 0) {
+    // The checkpoint would say that these are gone.
+    throw new SyncError("withdrawn", "push the withdrawal first", present);
   }
   const next = nextCheckpoint(planned, remoteBackup(remote), options, remote.now(), authenticator);
   if (!next.isNew) return next.head;

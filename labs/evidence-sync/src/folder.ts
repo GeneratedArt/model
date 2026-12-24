@@ -10,6 +10,7 @@ import {
   openCheckpoint,
   plan,
   type PublishOptions,
+  requireRestorable,
   type Source,
   SyncError,
 } from "./checkpoint.ts";
@@ -34,6 +35,7 @@ export function copyToFolder(
       throw new SyncError("digest_mismatch", "local copy is damaged");
     }
   }
+  requireRestorable(planned, folderBackup(dir));
   if (next.isNew) {
     const checkpoint = Buffer.from(next.stored.bytes).toString("utf8");
     const file = JSON.stringify({ checkpoint, proof: next.stored.proof });

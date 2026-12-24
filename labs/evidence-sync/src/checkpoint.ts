@@ -6,6 +6,7 @@ import {
   decodeUtf8,
   type EvidenceRecord,
   isPlainObject,
+  parseJsonl,
   serializeJsonl,
   type Sha256,
   sha256,
@@ -230,39 +231,54 @@ export function plan(source: Source): Plan {
   requireLogOrder(source.records);
   const ceiling = classificationRank(source.maxClassification);
   const byDigest = new Map(source.records.map((record) => [record.digest, record]));
-  const mentions = new Map(source.records.map((record) => [record, new Set(strings(record))]));
-  const held = new Set<string>();
-  /** IDs and digests of withheld records. */
-  const names = new Set<string>();
-  /** An artifact is as restricted as the most restricted record that names it. */
-  const keep = new Set<Sha256>();
-  const mustStay = (record: EvidenceRecord) =>
-    held.has(identity(record)) ||
-    classificationRank(record.classification) > ceiling ||
-    [...(mentions.get(record) ?? [])].some((name) => names.has(name)) ||
-    (record.schema === "Claim" && record.evidence.some((e) => !byDigest.has(e.sourceDigest))) ||
-    (record.schema === "Decision" && keep.has(record.target.digest));
-  const hold = (record: EvidenceRecord) => {
-    held.add(identity(record));
-    names.add(record.digest).add(record.id);
-    artifactsOf(record).forEach((digest) => keep.add(digest));
-    if (record.schema !== "Decision") return;
-    const target = byDigest.get(record.target.digest);
-    if (target === undefined) keep.add(record.target.digest);
-    else held.add(identity(target));
+  const texts = new Map(source.records.map((record) => [record, new Set(strings(record))]));
+  /** The records that hold a string. Links are such strings: an ID or a digest. */
+  const mentioning = new Map<string, EvidenceRecord[]>();
+  for (const [record, all] of texts) {
+    for (const text of all) {
+      const others = mentioning.get(text);
+      if (others === undefined) mentioning.set(text, [record]);
+      else others.push(record);
+    }
+  }
+  const held = new Set<EvidenceRecord>();
+  /** What a withheld record names and no record is. An artifact is as restricted as that. */
+  const keep = new Set<string>();
+  const hold = (records: readonly EvidenceRecord[] = []) => {
+    records.forEach((record) => held.add(record));
   };
-  for (let before = -1; before !== names.size + held.size + keep.size;) {
-    before = names.size + held.size + keep.size;
-    source.records.filter(mustStay).forEach(hold);
+  hold(
+    source.records.filter(
+      (record) =>
+        classificationRank(record.classification) > ceiling ||
+        (record.schema === "Claim" && record.evidence.some((e) => !byDigest.has(e.sourceDigest))),
+    ),
+  );
+  // Iterating a set also visits what is added on the way, so each record is handled once.
+  for (const record of held) {
+    hold(mentioning.get(record.digest));
+    // Includes its other versions, which hold the same ID.
+    hold(mentioning.get(record.id));
+    if (record.schema === "Decision") {
+      const target = byDigest.get(record.target.digest);
+      if (target !== undefined) hold([target]);
+    }
+    for (const text of texts.get(record) ?? []) {
+      if (!/^sha256:/.test(text) || byDigest.has(text) || keep.has(text)) continue;
+      keep.add(text);
+      const users = mentioning.get(text) ?? [];
+      hold(users.filter((user) => user.schema === "Decision" && user.target.digest === text));
+    }
   }
 
-  const sent = source.records.filter((record) => !held.has(identity(record)));
+  const sent = source.records.filter((record) => !held.has(record));
   const local = source.artifacts.list();
   const named = new Set(sent.flatMap(artifactsOf));
   const artifacts = local.filter(
     (digest) => named.has(digest) && !keep.has(digest) && !source.withdrawn.has(digest),
   );
-  const left = local.filter((d) => !artifacts.includes(d) && !source.withdrawn.has(d)).length;
+  const withdrawn = local.filter((digest) => source.withdrawn.has(digest)).length;
+  const left = local.length - artifacts.length - withdrawn;
   return {
     blobs: [
       ...sent.map((record) => {
@@ -280,6 +296,24 @@ export function plan(source: Source): Plan {
     local: new Set(local),
     localRecords: source.records.map((record) => sha256(serializeJsonl([record]))),
   };
+}
+
+/**
+ * Reads back what a checkpoint will name, the way `restore` does. A backup that cannot be
+ * restored must fail here, while the original still exists.
+ */
+export function requireRestorable(planned: Plan, backup: Pick<Backup, "read">): void {
+  const damaged: Sha256[] = [];
+  const lines: Uint8Array[] = [];
+  for (const { digest, kind } of planned.blobs) {
+    const bytes = backup.read(digest);
+    if (bytes === null || sha256(bytes) !== digest) damaged.push(digest);
+    else if (kind === "record") lines.push(bytes);
+  }
+  if (damaged.length > 0) {
+    throw new SyncError("damaged", "the copy does not read back", damaged);
+  }
+  parseJsonl(Buffer.concat(lines));
 }
 
 /**

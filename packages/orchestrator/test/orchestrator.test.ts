@@ -12,7 +12,8 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { serializeRecord, validateRecord } from "@generatedart/contracts";
+import { inspect } from "node:util";
+import { serializeRecord, type Sha256, validateRecord } from "@generatedart/contracts";
 import {
   type ActionQuery,
   denyAll,
@@ -20,6 +21,7 @@ import {
   type Orchestrator,
   scopesOverlap,
   topologicalOrder,
+  type Verifier,
 } from "../src/index.ts";
 import { Bench, isCode, LEASE_MS, PASS, propose, stateOf, verified, write } from "./support.ts";
 
@@ -287,6 +289,14 @@ describe("leases", () => {
     const circular: unknown[] = [];
     circular.push(circular);
     bad.push({ outcome: "pass", reasonCode: null, checks: circular } as never);
+    const thrower = {
+      id: "tests",
+      required: true,
+      get outcome(): never {
+        throw new Error("SENTINEL");
+      },
+    };
+    bad.push({ outcome: "pass", reasonCode: null, checks: [thrower] } as never);
     for (const [i, result] of bad.entries()) {
       await o.addTasks([b.reader(`bad${i}`)]);
       const lease = await o.acquire(`tsk_bad${i}`, "reader-1");
@@ -1144,7 +1154,7 @@ describe("review and integration", () => {
       ["good", await verified(), null],
     ] as const) {
       await o.addTasks([b.task(name)]);
-      const digest = await approve(name);
+      const digest = await approve(name, { "src/a.txt": `${name}\n` });
       const done = o.integrate(`tsk_${name}`, b.promotion(digest), () =>
         Promise.resolve(result as never),
       );
@@ -1157,6 +1167,137 @@ describe("review and integration", () => {
       assert.deepEqual([receipt.reasonCode, receipt.patchDigest], [reason, digest]);
       if (reason !== null) await o.cancel(`tsk_${name}`);
     }
+  });
+
+  it("records a verifier that throws or never ends, and lets it run again", async () => {
+    const timers: (() => void)[] = [];
+    o.close();
+    o = await b.open({
+      verifyMs: 5000,
+      after: (ms, callback) => {
+        assert.equal(ms, 5000);
+        timers.push(callback);
+        return () => undefined;
+      },
+    });
+    await o.addTasks([b.task("one")]);
+    const promotion = b.promotion(await approve());
+    const seen: AbortSignal[] = [];
+    const verifiers: Record<string, Verifier> = {
+      verifier_crashed: () => {
+        throw new Error("SENTINEL");
+      },
+      verifier_timed_out: (_path, _task, _revision, signal) => {
+        seen.push(signal);
+        timers.at(-1)?.();
+        return new Promise(() => undefined);
+      },
+    };
+    for (const [reason, verify] of Object.entries(verifiers)) {
+      b.now += 1;
+      await assert.rejects(o.integrate("tsk_one", promotion, verify), (error: Error) => {
+        assert.doesNotMatch(inspect(error), /SENTINEL/);
+        return isCode("verification_failed")(error);
+      });
+      const receipt = o.exportRecords().at(-1);
+      assert.ok(receipt?.schema === "Receipt" && receipt.action === "verify_integration");
+      assert.deepEqual([receipt.outcome, receipt.reasonCode], ["incomplete", reason]);
+      assert.equal(stateOf(o, "tsk_one"), "approved");
+      assert.equal(o.status()[0]?.failures, 0);
+    }
+    assert.equal(seen[0]?.aborted, true);
+    await o.recover();
+    await o.integrate("tsk_one", promotion, verified);
+  });
+
+  it("does not take a failure of Git for a patch that no longer fits", async () => {
+    await o.addTasks([b.task("one")]);
+    const promotion = b.promotion(await approve());
+    for (const step of ["apply --index", "apply --check", "write-tree", "commit-tree"]) {
+      const code = step === "apply --check" ? 128 : 1;
+      await b.withGit(`[[ "$*" == *"${step}"* ]] && exit ${code}; git "$@"`, () =>
+        assert.rejects(o.integrate("tsk_one", promotion, verified), isCode("git_failed"), step),
+      );
+      assert.equal(stateOf(o, "tsk_one"), "approved", step);
+    }
+    // Adopted without a check of its scope, which only a fault could cause.
+    await b.withGit('[[ "$*" == *"apply --check"* ]] && exit 1; git "$@"', () =>
+      assert.rejects(o.integrate("tsk_one", promotion, verified), isCode("stale_patch")),
+    );
+    assert.equal(stateOf(o, "tsk_one"), "pending");
+  });
+
+  it("ends the lease and keeps the draft when Git fails late in a submission", async () => {
+    await o.addTasks([b.task("one")]);
+    for (const step of ["diff-tree", "rev-parse"]) {
+      const lease = await o.acquire("tsk_one", "writer-1");
+      write(lease.worktree, { "src/a.txt": "new\n" });
+      await b.withGit(`[[ "$*" == *${step}* ]] && exit 1; git "$@"`, () =>
+        assert.rejects(o.submit(lease, PASS), isCode("git_failed"), step),
+      );
+      const receipt = o.exportRecords().at(-1);
+      assert.ok(receipt?.schema === "Receipt" && receipt.reasonCode === "git_failed");
+      assert.deepEqual(o.quarantined().at(-1)?.files, ["src/a.txt"]);
+      assert.notEqual(stateOf(o, "tsk_one"), "leased");
+    }
+  });
+
+  it("does not use a decision on one task for another with the same patch", async () => {
+    await o.addTasks([b.task("one"), b.task("two")]);
+    const files = { "src/a.txt": "same\n" };
+    const digest = await propose(o, "tsk_one", files);
+    const receipts = new Map<string, { id: string; digest: Sha256 }>();
+    const remember = (name: string) => {
+      const receipt = o.exportRecords().findLast((r) => r.schema === "Receipt");
+      if (receipt !== undefined) receipts.set(name, { id: receipt.id, digest: receipt.digest });
+    };
+    remember("one");
+    assert.equal(await propose(o, "tsk_two", files), digest);
+    remember("two");
+    const linked = (name: string) => ({ evidence: [receipts.get(name)!] });
+    for (const evidence of [{}, linked("one")]) {
+      assert.throws(() => {
+        o.review("tsk_two", b.decision(digest, evidence));
+      }, isCode("wrong_target"));
+    }
+    o.review("tsk_two", b.decision(digest, linked("two")));
+    await assert.rejects(
+      o.integrate("tsk_two", b.promotion(digest), verified),
+      isCode("wrong_target"),
+    );
+    await o.integrate("tsk_two", b.promotion(digest, linked("two")), verified);
+  });
+
+  it("checks after verification that the approval is still in force", async () => {
+    await o.addTasks([b.task("one")]);
+    const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    const expiresAt = new Date(b.now + 1000).toISOString();
+    o.review("tsk_one", b.decision(digest, { expiresAt }));
+    const before = b.head();
+    const slow = () => {
+      b.now += 1000;
+      return verified();
+    };
+    await assert.rejects(o.integrate("tsk_one", b.promotion(digest), slow), isCode("not_approved"));
+    assert.equal(b.head(), before);
+  });
+
+  it("drops an approval when its own integration lands in the same scope", async () => {
+    await o.addTasks([b.task("one"), b.task("two")]);
+    const one = await approve("one", { "src/a.txt": "A\n" });
+    const two = await approve("two", { "src/b.txt": "B\n" } as never);
+    await o.integrate("tsk_one", b.promotion(one), verified);
+    assert.equal(stateOf(o, "tsk_two"), "pending");
+    await assert.rejects(o.integrate("tsk_two", b.promotion(two), verified), isCode("stale_patch"));
+  });
+
+  it("refuses a decision dated in the future", async () => {
+    await o.addTasks([b.task("one")]);
+    const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    const createdAt = new Date(b.now + 1).toISOString();
+    assert.throws(() => {
+      o.review("tsk_one", b.decision(digest, { createdAt }));
+    }, isCode("not_approved"));
   });
 
   it("does not integrate a task cancelled during verification", async () => {

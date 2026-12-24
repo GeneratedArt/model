@@ -52,6 +52,10 @@ export interface OrchestratorOptions {
   /** Which role each specialist profile runs as. */
   readonly profiles: Readonly<Record<string, Task["role"]>>;
   readonly leaseMs: number;
+  /** Longest a verification may take. Default: 30 minutes. */
+  readonly verifyMs?: number;
+  /** Calls back once after a delay and returns a way to cancel that. */
+  readonly after?: (ms: number, callback: () => void) => () => void;
   /** Wall clock in milliseconds. */
   readonly now?: () => number;
 }
@@ -85,7 +89,14 @@ export type Verifier = (
   worktree: string,
   task: Task,
   revision: string,
+  /** Aborts when the time is up. The result is then no longer used. */
+  signal: AbortSignal,
 ) => Promise<Pick<WorkResult, "outcome" | "checks">>;
+
+type VerifierResult = Awaited<ReturnType<Verifier>> | "verifier_crashed" | "verifier_timed_out";
+
+const isCode = (error: unknown, code: OrchestratorError["code"]) =>
+  error instanceof OrchestratorError && error.code === code;
 
 interface TaskRow {
   id: string;
@@ -161,6 +172,22 @@ function isWorkResult(value: unknown): value is WorkResult {
   const { outcome, reasonCode, checks } = value as Partial<Record<keyof WorkResult, unknown>>;
   const hasReason = reasonCode === null || typeof reasonCode === "string";
   return typeof outcome === "string" && hasReason && Array.isArray(checks);
+}
+
+/** A copy read once, or nothing usable. A value from a worker may run code when it is read. */
+function plain(value: unknown): unknown {
+  try {
+    return structuredClone(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function afterDelay(ms: number, callback: () => void): () => void {
+  const timer = setTimeout(callback, ms);
+  return () => {
+    clearTimeout(timer);
+  };
 }
 
 /** Marks a new database, and refuses one that another version of this code wrote. */
@@ -481,6 +508,27 @@ export class Orchestrator {
     if (used !== undefined || Date.parse(decision.createdAt) < row.submitted) {
       throw new OrchestratorError("wrong_target", "decision is on an earlier submission");
     }
+    // Two tasks can propose the same edit, for other purposes and behind other gates.
+    const twins = this.#all(
+      "SELECT 1 FROM submissions WHERE digest = ? AND task != ?",
+      row.digest,
+      row.task,
+    );
+    if (twins.length > 0 && !decision.evidence.some((e) => this.#isReceiptOf(row, e.digest))) {
+      throw new OrchestratorError(
+        "wrong_target",
+        "another task has the same patch, so the decision must link this one's receipt",
+      );
+    }
+  }
+
+  #isReceiptOf(row: SubmissionRow, digest: string): boolean {
+    const [found] = this.#all<{ body: string }>(
+      "SELECT body FROM records WHERE digest = ?",
+      digest,
+    );
+    const record = found === undefined ? null : parseRecord(found.body);
+    return record?.schema === "Receipt" && record.leaseEpoch === row.epoch;
   }
 
   #requireCurrent(decision: Decision): void {
@@ -832,7 +880,8 @@ export class Orchestrator {
     const live = this.#requireLive(lease);
     const { task } = this.#task(live.task);
     const invalid: WorkResult = { outcome: "fail", reasonCode: "invalid_result", checks: [] };
-    const result = isWorkResult(reported) ? { ...reported } : invalid;
+    const copy = plain(reported);
+    const result = isWorkResult(copy) ? copy : invalid;
     const name = worktreeName(live.epoch);
     let change: Change | null = null;
     let refusal: OrchestratorError | null = null;
@@ -859,13 +908,19 @@ export class Orchestrator {
     // Work that landed in this scope since the lease began makes the draft stale already.
     // That includes commits nobody has accepted yet, which can only make it more so.
     let accepted: string;
-    let stale: boolean;
-    do {
-      accepted = this.#head();
-      const head = await this.#workspace.resolve(this.#options.branch);
-      const landed = await this.#workspace.changedBetween(live.base, head);
-      stale = task.role === "writer" && scopesOverlap(task.fileScopes, landed);
-    } while (accepted !== this.#head());
+    let stale = false;
+    try {
+      do {
+        accepted = this.#head();
+        const head = await this.#workspace.resolve(this.#options.branch);
+        const landed = await this.#workspace.changedBetween(live.base, head);
+        stale = task.role === "writer" && scopesOverlap(task.fileScopes, landed);
+      } while (accepted !== this.#head());
+    } catch (error) {
+      if (!(error instanceof OrchestratorError)) throw error;
+      // The lease must end either way, or its paths stay blocked.
+      refusal ??= error;
+    }
     const settle = (result: WorkResult) => () => {
       // The lease may have ended while Git was running.
       const row = this.#requireLive(lease);
@@ -1115,7 +1170,9 @@ export class Orchestrator {
   /**
    * Adds an approved patch to the branch. It needs an owner's promotion of the same digest,
    * and `verify` must pass on the combined tree, because other work may have landed since the
-   * review. `verify` must not wait for `integrate`, `adopt` or `recover`: they wait for it. Whoever reviewed the patch cannot also promote it.
+   * review. `verify` must not wait for `integrate`, `adopt` or `recover`: they wait for it.
+   * If it throws or takes too long, the approval stays and only a receipt is added. Whoever
+   * reviewed the patch cannot also promote it.
    */
   integrate(taskId: string, promotion: Decision, verify: Verifier): Promise<string> {
     return this.#inTurn(() => this.#integrate(taskId, promotion, verify));
@@ -1164,9 +1221,9 @@ export class Orchestrator {
       let commit: string;
       try {
         commit = await this.#workspace.commitPatch(name, head, diff, message);
-      } catch {
-        this.#reject(row, "stale");
-        throw new OrchestratorError("stale_patch", "patch no longer applies");
+      } catch (error) {
+        if (isCode(error, "stale_patch")) this.#reject(row, "stale");
+        throw error;
       }
       const landed = (await this.#workspace.changedBetween(head, commit)).sort();
       if (JSON.stringify(landed) !== row.files) {
@@ -1175,13 +1232,13 @@ export class Orchestrator {
       }
       // Committed first, so nothing the checks write can enter the result.
       const started = this.#now();
-      const receipt = this.#sealVerification(
-        row,
-        commit,
-        started,
-        await verify(path, task, commit),
-      );
+      const result = await this.#verify((signal) => verify(path, task, commit, signal));
+      const receipt = this.#sealVerification(row, commit, started, result);
       this.#store(receipt);
+      if (typeof result === "string") {
+        // Says nothing about the patch, so it can be verified again.
+        throw new OrchestratorError("verification_failed", result);
+      }
       if (receipt.outcome !== "pass") {
         this.#reject(row, "rejected");
         throw new OrchestratorError("verification_failed", taskId);
@@ -1218,15 +1275,42 @@ export class Orchestrator {
     }
   }
 
+  /**
+   * The verifier's result, or why there is none. Its own error may quote anything, so it is
+   * neither kept nor passed on.
+   */
+  #verify(run: (signal: AbortSignal) => ReturnType<Verifier>): Promise<VerifierResult> {
+    const { verifyMs = 1_800_000, after = afterDelay } = this.#options;
+    const controller = new AbortController();
+    return new Promise((resolve) => {
+      const cancel = after(verifyMs, () => {
+        resolve("verifier_timed_out");
+        controller.abort();
+      });
+      const settle = (result: VerifierResult) => {
+        cancel();
+        resolve(result);
+      };
+      (async () => run(controller.signal))().then(
+        (result) => {
+          settle((plain(result) ?? {}) as Exclude<VerifierResult, string>);
+        },
+        () => {
+          settle("verifier_crashed");
+        },
+      );
+    });
+  }
+
   /** Passes only if at least one required check ran and all of them passed. */
   #sealVerification(
     row: SubmissionRow,
     commit: string,
     started: number,
-    result: Awaited<ReturnType<Verifier>>,
+    result: VerifierResult,
   ): Receipt {
     const { task } = this.#task(row.task);
-    const usable = isWorkResult({ reasonCode: null, ...result });
+    const usable = typeof result !== "string" && isWorkResult({ reasonCode: null, ...result });
     const checks = usable ? result.checks : [];
     const passed = usable && result.outcome === "pass" && checks.some((check) => check.required);
     const finishedAt = new Date(Math.max(this.#now(), started)).toISOString();
@@ -1265,6 +1349,7 @@ export class Orchestrator {
         checks,
         artifacts: [],
       } satisfies Draft<Receipt>);
+    if (typeof result === "string") return seal("incomplete", result, []);
     try {
       return passed ? seal("pass", null, checks) : seal("fail", "verification_failed", checks);
     } catch (error) {

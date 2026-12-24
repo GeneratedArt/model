@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
   type Claim,
+  JsonlError,
   type Decision,
   type Draft,
   type EvidenceRecord,
@@ -38,6 +39,7 @@ import {
   push,
   remoteBackup,
   RemoteError,
+  requireRestorable,
   restore,
   type RestoreOptions,
   type Revocations,
@@ -277,6 +279,24 @@ describe("replication", () => {
     );
     sync(from, remote);
     assert.equal(count(remote, "admissions"), records.length + 2);
+  });
+
+  it("turns bytes that are no record into a dead letter", () => {
+    const { remote } = setup();
+    for (const text of ["not a record\n", serializeJsonl([kept, revoked]), ""]) {
+      const bytes = Buffer.from(text);
+      const d = sha256(bytes);
+      remote.put(`blobs/${d.slice(7)}`, bytes);
+      remote.batch([
+        "INSERT INTO blobs (digest, kind, byte_length, state) VALUES (?, 'record', ?, 'pending')",
+        d,
+        bytes.byteLength,
+      ]);
+      remote.send(d);
+    }
+    consume(remote);
+    assert.equal(count(remote, "admissions"), 0);
+    assert.equal(remote.deadLetters.length, 3);
   });
 
   it("repairs damage found after admission only when asked to verify", () => {
@@ -599,6 +619,37 @@ describe("what may leave the machine", () => {
     assert.ok(!leaked.includes(hidden.digest) && !leaked.includes(quoting.digest));
   });
 
+  it("withholds an artifact that a withheld record names anywhere", () => {
+    const naming = claim("naming", {
+      ...secret,
+      provenance: { ...find("Claim").provenance, derivedFrom: [sha256("render one")] },
+    });
+    const { blobs, withheld } = plan(source({ records: [...records, naming] }));
+    const sent = blobs.filter((b) => b.kind === "artifact").map((b) => b.digest);
+    assert.deepEqual([sent, withheld], [[sha256("render two")], 2]);
+  });
+
+  it("sends what a withheld record only refers to", () => {
+    const hidden = claim("hidden", secret);
+    const onOrigin = decide(kept, "approve", {
+      id: "dec_on-origin",
+      target: { digest: origin.digest, authoredBy: "writer-1" },
+    });
+    const { blobs } = plan(source({ records: [origin, onOrigin, hidden, kept] }, []));
+    assert.equal(blobs.length, 3, "the source of the hidden claim is public");
+  });
+
+  it("follows a long chain of references", () => {
+    const chain: EvidenceRecord[] = [origin, claim("start", secret)];
+    for (let i = 0; i < 6000; i++) {
+      const derivedFrom = [chain.at(-1)!.digest];
+      chain.push(claim(`chain-${i}`, { provenance: { ...find("Claim").provenance, derivedFrom } }));
+    }
+    // Newest first is the worst order for a scan that repeats. That took minutes.
+    const { blobs } = plan(source({ records: chain.toReversed() }, []));
+    assert.equal(blobs.length, 1);
+  });
+
   it("withholds a claim whose source is restricted or not here", () => {
     const { digest: _, ...draft } = origin;
     const closed = sealRecord<"SourceRef">({ ...draft, ...secret });
@@ -900,6 +951,31 @@ describe("withdrawn artifacts", () => {
     }
   });
 
+  it("does not publish a withdrawal while the bytes are still there", () => {
+    const { remote } = setup();
+    const head = sync(source(), remote);
+    const announce = () => publish(withdrawing(), remote, authenticator, { trusted: head });
+    assert.throws(announce, failsWith("withdrawn"));
+    assert.equal(held(remote), true);
+    push(withdrawing(), remote);
+    assert.equal(announce().seq, 2);
+  });
+
+  it("removes what an interrupted write left of a withdrawn artifact", () => {
+    const { remote } = setup();
+    sync(source(), remote);
+    const target = fresh();
+    const hex = digest.slice(7);
+    new DigestStore(join(target, "objects")).put(Buffer.from("render one"));
+    const directory = join(target, "objects", hex.slice(0, 2));
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const partial = `${hex.slice(2)}.00000000-0000-4000-8000-000000000000.tmp`;
+    writeFileSync(join(directory, partial), "render t");
+    const revocations = { decisions: [], withdrawn: new Set([digest]) };
+    restore(remoteBackup(remote), target, options({ revocations }));
+    assert.ok(!existsSync(directory) || readdirSync(directory).length === 0);
+  });
+
   it("stays withdrawn when a later run lacks the list", () => {
     const { remote } = setup();
     const head = sync(withdrawing(), remote);
@@ -1027,6 +1103,42 @@ describe("a second local folder", () => {
     assert.throws(() => readFileSync(path), /ENOENT/);
   });
 
+  it("reads a copy back before it counts as a backup", () => {
+    const planned = plan(source());
+    const good = new Map(planned.blobs.map((b) => [b.digest, b.bytes()]));
+    const check = (changed: ReadonlyMap<Sha256, Uint8Array | null>, blobs = planned.blobs) => {
+      requireRestorable(
+        { ...planned, blobs },
+        { read: (d) => (changed.has(d) ? changed.get(d)! : good.get(d)!) },
+      );
+    };
+    check(new Map());
+    for (const { digest: d } of [planned.blobs[0]!, planned.blobs.at(-1)!]) {
+      for (const bytes of [null, Buffer.from("other")]) {
+        assert.throws(() => {
+          check(new Map([[d, bytes]]));
+        }, failsWith("damaged"));
+      }
+    }
+    // Intact, but nothing that a log can be read from.
+    const bytes = Buffer.from("not a record\n");
+    const blob = { digest: sha256(bytes), kind: "record" as const, bytes: () => bytes };
+    assert.throws(() => {
+      check(new Map([[blob.digest, bytes]]), [blob]);
+    }, JsonlError);
+  });
+
+  it("writes no checkpoint for a copy that does not read back", (t) => {
+    const folder = fresh();
+    const only = source({}, []);
+    t.mock.method(DigestStore.prototype, "get", () => Buffer.from("other"));
+    assert.throws(
+      () => copyToFolder(only, folder, authenticator, { trusted: null }, NOW),
+      failsWith("damaged"),
+    );
+    assert.equal(existsSync(join(folder, "checkpoint.json")), false);
+  });
+
   it("refuses an older folder than the one last written", () => {
     const folder = fresh();
     mkdirSync(folder, { mode: 0o700 });
@@ -1064,6 +1176,12 @@ describe("active claims", () => {
     const changed = sealRecord<"SourceRef">({ ...draft, createdAt: day(3) });
     assert.equal(ids(one, decide(one), changed), 0, "its source changed");
     assert.deepEqual(active([one, decide(one)]), [], "its source is missing");
+    const other = claim("other");
+    const version = { id: decide(one).id, createdAt: day(4) };
+    assert.equal(ids(one, decide(one), decide(one, "abstain", version)), 0, "taken back");
+    assert.equal(ids(one, decide(one), other, decide(other, "approve", version)), 1, "moved");
+    const undone = decide(one, "approve", { id: revoke.id, createdAt: day(4) });
+    assert.equal(ids(one, revoke, undone), 0, "a revocation cannot be replaced");
     const received = claim("one", { status: "received" });
     assert.equal(ids(received, decide(received)), 0);
   });

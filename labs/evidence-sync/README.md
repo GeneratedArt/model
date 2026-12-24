@@ -12,13 +12,13 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 
 ## How it works
 
-1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, every record that refers to one that stays, and any claim whose source is not in the store. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does.
+1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, every record that refers to one that stays, and any claim whose source is not in the store. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does, in any field.
 2. `push` writes bytes, then a metadata row, then a message. Any interruption leaves something the next run recognises.
 3. `consume` checks the bytes against their digest and admits each blob at most once. A message it cannot satisfy becomes a dead letter.
-4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must have every record of the last checkpoint, in the same order, and each version of an ID must be newer than the one before it, so nobody can undo a revocation they never saw or have lost. Withholding a record that was sent before also needs the last checkpoint head.
+4. `publish` writes a checkpoint once everything in it is admitted and everything withdrawn is gone. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must have every record of the last checkpoint, in the same order, and each version of an ID must be newer than the one before it, so nobody can undo a revocation they never saw or have lost. Withholding a record that was sent before also needs the last checkpoint head.
 5. `restore` checks the proof and every byte, reapplies revocations and writes the record log last.
 
-`copyToFolder` and `folderBackup` do the same with a plain folder and no remote. `restore` cannot tell them apart.
+`copyToFolder` and `folderBackup` do the same with a plain folder and no remote. `restore` cannot tell them apart. The copy is read back in full before the checkpoint is written.
 
 ## Failures tested
 
@@ -56,6 +56,7 @@ Two things prevent it, and both must be kept outside the backup: the head return
 - Bytes are not encrypted before upload. Whoever runs the remote could read them.
 - An artifact that a record names but the local store never had is not reported.
 - A sent record can still name the digest of a withheld artifact.
+- References are found in fields that hold exactly an ID or digest. A statement such as "see clm_x for the reason" is sent even if `clm_x` stays here.
 - Restricting a record later keeps it out of the next checkpoint. Copies already sent stay where they are, and record blobs have no removal at all.
 - `activeClaims` compares the names in records. It cannot tell whether a decision was really made by the principal it names.
 - Only claims are held back for a missing source. A receipt or decision that names something the store lacks is sent.
