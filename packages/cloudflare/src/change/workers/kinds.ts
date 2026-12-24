@@ -35,6 +35,8 @@ type Share = { readonly version: string; readonly percent: number };
 const malformed = (what: string) => new ConnectorError("malformed_response", what);
 /** Stands for a deployed version that the list of versions does not have. */
 const GONE = "gone";
+/** Only this many of the newest versions can get traffic. */
+const DEPLOYABLE = 100;
 const RELEASE_TAG = /^ga-[0-9a-f]{16}$/;
 
 interface Version {
@@ -65,6 +67,27 @@ const idsByLabel = (versions: readonly Version[]): Record<string, string> => {
   return Object.fromEntries(ids);
 };
 
+/** Texts for one instant can differ in precision, so they do not sort by themselves. */
+function instantOf(value: unknown): number {
+  const at = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  if (Number.isNaN(at)) throw malformed("a deployment has no time");
+  return at;
+}
+
+/** Refuses if a version that this change or its way back needs is too old for traffic. */
+async function requireDeployable(
+  reader: Reader,
+  target: ResourceRef,
+  labels: readonly string[],
+  uploads = 0,
+): Promise<void> {
+  const versions = await versionsOf(reader, target);
+  const old = versions.slice(DEPLOYABLE - uploads).map(({ label }) => label);
+  if (labels.some((label) => old.includes(label))) {
+    throw conflict(`only the ${DEPLOYABLE} newest versions can get traffic, and one is older`);
+  }
+}
+
 const inOrder = (shares: readonly Share[]) =>
   shares.toSorted((a, b) => (a.version < b.version ? -1 : 1));
 
@@ -74,9 +97,10 @@ const traffic =
   async (reader, target) => {
     const versions = await versionsOf(reader, target);
     const deployments = rows(await reader.read("workers.deployments.list", target));
-    const [latest] = deployments.toSorted((a, b) =>
-      String(a["created_on"]) < String(b["created_on"]) ? 1 : -1,
-    );
+    const [latest] = deployments
+      .map((one) => ({ one, at: instantOf(one["created_on"]) }))
+      .toSorted((a, b) => b.at - a.at)
+      .map(({ one }) => one);
     if (latest === undefined) return { state: null };
     const shares = rows(latest["versions"]).map((share) => {
       const { version_id: id, percentage: percent } = share;
@@ -174,7 +198,20 @@ const RESOURCES = {
   r2_bucket: ["r2.buckets.list", "bucket_name", "name"],
   d1: ["d1.databases.list", "id", "uuid"],
   queue: ["queues.list", "queue_name", "queue_name"],
+  service: ["workers.scripts.list", "service", "id"],
 } as const;
+/** These lead to nothing outside the version. */
+const SELF_CONTAINED = new Set(["plain_text", "json", "secret_text", "version_metadata"]);
+
+/** Bindings to something that `requireResources` cannot look for. */
+const unchecked = (bindings: readonly Row[]): readonly string[] =>
+  bindings
+    .filter(({ type, script_name: script }) => {
+      if (type === "durable_object_namespace") return script !== undefined;
+      return !SELF_CONTAINED.has(String(type)) && !Object.hasOwn(RESOURCES, String(type));
+    })
+    .map(({ name }) => String(name))
+    .toSorted();
 
 /** The provider refuses a version whose resources are gone. This finds out before. */
 async function requireResources(
@@ -227,6 +264,50 @@ export interface WorkerKindPorts {
 /** The changes of #88. Register them with the planner. */
 export function workerKinds({ store, health }: WorkerKindPorts): readonly ChangeKind[] {
   const observers = { traffic: traffic(health), uploads, settings };
+  const serving = async (reader: Reader, target: ResourceRef) =>
+    labelsOf(sharesOf(await reader.observe("traffic", target)));
+
+  /** What must hold for a release until its last step is sent. */
+  const requireFit = async (
+    reader: Reader,
+    target: ResourceRef,
+    releaseRef: Sha256,
+    current: readonly string[],
+  ) => {
+    const release = loadRelease(store, releaseRef);
+    if ((await migrationTag(reader, target)) !== release.migrationTag) {
+      throw conflict("the release changes Durable Object classes; a gradual upload cannot");
+    }
+    await requireInherited(reader, target, release);
+    const label = releaseTag(releaseRef);
+    const releases = (await reader.observe("uploads", target))?.["releases"] ?? {};
+    const isUploaded = Object.hasOwn(releases as object, label);
+    await requireDeployable(reader, target, [...current, label], isUploaded ? 0 : 1);
+    return isUploaded;
+  };
+
+  /** The version to return to, if the provider would still accept it. */
+  const requireVersion = async (
+    reader: Reader,
+    target: ResourceRef,
+    alias: string,
+    current: readonly string[],
+  ) => {
+    const ref: ResourceRef = { ...target, kind: "worker_version", alias };
+    const wanted = row(await reader.read("workers.versions.get", ref));
+    const version = (await versionsOf(reader, target)).find(({ id }) => id === wanted["id"]);
+    // Also refuses a version of another Worker.
+    if (version === undefined) throw conflict("the version is not one the Worker can return to");
+    await requireDeployable(reader, target, [...current, version.label]);
+    const resources = row(wanted["resources"]);
+    const runtime = isPlainObject(resources["script_runtime"]) ? resources["script_runtime"] : {};
+    if ((await migrationTag(reader, target)) !== (runtime["migration_tag"] ?? null)) {
+      throw conflict("Durable Object classes changed since that version");
+    }
+    const bindings = rows(resources["bindings"]);
+    await requireResources(reader, target, bindings);
+    return { version, bindings };
+  };
   const base = { targetKind: "worker" as const, observers };
 
   const deploy: ChangeKind<{ releaseRef: Sha256; trafficPercent: number }> = {
@@ -246,13 +327,8 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
         throw new ConnectorError("plan_mismatch", "the release is for another Worker");
       }
       const current = sharesOf(before);
-      if ((await migrationTag(reader, target)) !== release.migrationTag) {
-        throw conflict("the release changes Durable Object classes; a gradual upload cannot");
-      }
-      await requireInherited(reader, target, release);
+      const isUploaded = await requireFit(reader, target, releaseRef, labelsOf(current));
       const label = releaseTag(releaseRef);
-      const state = await reader.observe("uploads", target);
-      const isUploaded = Object.hasOwn((state?.["releases"] ?? {}) as object, label);
       const steps: PlanDraft["steps"][number][] = [];
       if (!isUploaded) {
         steps.push({
@@ -288,6 +364,9 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
         recoveryLimits: LIMITS,
       };
     },
+    async recheck({ target, spec: { releaseRef }, reader }) {
+      await requireFit(reader, target, releaseRef, await serving(reader, target));
+    },
   };
 
   const rollback: ChangeKind<{ knownVersionAlias: string }> = {
@@ -299,19 +378,11 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
       properties: { knownVersionAlias: ALIAS_SCHEMA },
     },
     async plan({ target, spec: { knownVersionAlias: alias }, before, reader }) {
-      const ref: ResourceRef = { ...target, kind: "worker_version", alias };
-      const wanted = row(await reader.read("workers.versions.get", ref));
-      const version = (await versionsOf(reader, target)).find(({ id }) => id === wanted["id"]);
-      // Also refuses a version of another Worker.
-      if (version === undefined) throw conflict("the version is not one the Worker can return to");
-      const resources = row(wanted["resources"]);
-      const runtime = isPlainObject(resources["script_runtime"]) ? resources["script_runtime"] : {};
-      if ((await migrationTag(reader, target)) !== (runtime["migration_tag"] ?? null)) {
-        throw conflict("Durable Object classes changed since that version");
-      }
-      const wantedBindings = rows(resources["bindings"] ?? []);
-      await requireResources(reader, target, wantedBindings);
       const current = sharesOf(before);
+      const { version, bindings: wantedBindings } = await requireVersion(
+        ...([reader, target, alias, labelsOf(current)] as const),
+      );
+      const missed = unchecked(wantedBindings);
       const others = labelsOf(current).filter((label) => label !== version.label);
       const bindings = await compare(
         ...([reader, target, others] as const),
@@ -332,10 +403,19 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
         ],
         impact: {
           ...{ affects: [], quota: null, cost: null },
-          notes: ["the code must still fit the data that newer versions wrote", ...bindings.notes],
+          notes: [
+            "the code must still fit the data that newer versions wrote",
+            ...bindings.notes,
+            ...(missed.length === 0
+              ? []
+              : [`not checked whether these still lead somewhere: ${missed.join(", ")}`]),
+          ],
         },
         recoveryLimits: LIMITS,
       };
+    },
+    async recheck({ target, spec: { knownVersionAlias: alias }, reader }) {
+      await requireVersion(reader, target, alias, await serving(reader, target));
     },
   };
 
@@ -354,7 +434,10 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
       },
       plan({ target, spec, before }) {
         if (before === null) throw conflict("the Worker has no settings");
-        const old = before as typeof spec;
+        const { others, ...old } = before as typeof spec & { others: readonly string[] };
+        if (others.length > 0) {
+          throw conflict("the Worker has log settings that this change does not know");
+        }
         return Promise.resolve({
           steps: isSame(old, spec)
             ? []
@@ -389,6 +472,10 @@ const settings: Observer = async (reader, target) => {
       observability: logs["enabled"] === true,
       samplingRate: typeof logs["head_sampling_rate"] === "number" ? logs["head_sampling_rate"] : 1,
       logpush: logpush === true,
+      // Sending `observability` could remove these, and they could not be brought back.
+      others: Object.keys(logs)
+        .filter((key) => key !== "enabled" && key !== "head_sampling_rate")
+        .toSorted(),
     },
   };
 };
@@ -473,7 +560,7 @@ async function bindingsOf(
   // The settings of a Worker are those of its newest version.
   if (versions[0]?.label === label) {
     const { bindings } = row(await reader.read("workers.settings.get", target));
-    return ofProvider(reader, target, rows(bindings ?? []));
+    return ofProvider(reader, target, rows(bindings));
   }
   // Another version can only be read by an alias, which few of them have.
   const id = versions.find((version) => version.label === label)?.id ?? "";
@@ -481,7 +568,7 @@ async function bindingsOf(
   if (alias === null) return null;
   const ref: ResourceRef = { ...target, kind: "worker_version", alias };
   const { bindings } = row(row(await reader.read("workers.versions.get", ref))["resources"]);
-  return ofProvider(reader, target, rows(bindings ?? []));
+  return ofProvider(reader, target, rows(bindings));
 }
 
 /** What moving traffic to `next` changes about the bindings, against every version that has it. */
@@ -535,7 +622,7 @@ async function requireInherited(
   release: WorkerRelease,
 ): Promise<void> {
   const current = row(await reader.read("workers.settings.get", target));
-  const old = new Map(rows(current["bindings"] ?? []).map((one) => [String(one["name"]), one]));
+  const old = new Map(rows(current["bindings"]).map((one) => [String(one["name"]), one]));
   for (const { type, name } of release.bindings) {
     if (type === "secret_text" && old.get(name)?.["type"] !== "secret_text") {
       throw conflict(`the secret ${name} is not set on the Worker`);
