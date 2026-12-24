@@ -768,6 +768,14 @@ test("dependencies must resolve inside the bundle", () => {
     assert.deepEqual(module(code), ["dependency_unresolved gone"], code);
   }
   assert.deepEqual(module("new URL('./', import.meta.url); new URL('..', import.meta.url)"), []);
+  for (const [to, code] of [
+    ["https://cdn.invalid/", "dependency_external"],
+    ["//cdn.invalid/", "dependency_external"],
+    ["/", "dependency_not_portable"],
+  ] as const) {
+    const [found] = module(`new URL('${to}', import.meta.url)`);
+    assert.ok(found?.startsWith(code), to);
+  }
   for (const query of ["?v=/", "#/"]) {
     assert.deepEqual(module(`new URL('./gone${query}', import.meta.url)`), [
       "dependency_unresolved gone",

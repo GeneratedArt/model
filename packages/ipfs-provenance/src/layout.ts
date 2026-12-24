@@ -106,9 +106,11 @@ function scriptReferences(from: string, code: string): Reference[] {
     ...captures(text, JS_REFERENCE).map((r) =>
       /^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(r) ? r : `/${r}`,
     ),
-    // One that ends in a slash is a base for other paths, not a file.
+    // A relative one that ends in a slash is a base for other paths, not a file.
     ...captures(text, JS_RELATIVE_URL).filter(
-      (to) => !/(?:^|\/)\.{0,2}$/.test(to.replace(/[?#].*$/s, "")),
+      (to) =>
+        /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(to) ||
+        !/(?:^|\/)\.{0,2}$/.test(to.replace(/[?#].*$/s, "")),
     ),
     ...captures(text, JS_IMPORT_SCRIPTS),
   ].map((to) => ({ from, to }));
