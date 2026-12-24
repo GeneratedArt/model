@@ -435,6 +435,26 @@ describe("review gate", () => {
 });
 
 describe("supplied receipts", () => {
+  it("names each way a receipt can disagree", () => {
+    const observed = good.receipt;
+    const claim = (change: Partial<typeof observed>) =>
+      compareReceipts({ ...observed, ...change }, observed);
+    const [first, ...rest] = observed.checks;
+    assert.ok(first);
+    assert.deepEqual(claim({ patchDigest: sha256("other") }), ["different_patch"]);
+    const moved = { ...observed.subject, revision: "c".repeat(40) };
+    assert.deepEqual(claim({ subject: moved }), ["different_revision"]);
+    assert.deepEqual(claim({ checks: [...observed.checks, { ...first, id: "made-up" }] }), [
+      "unverifiable_check:made-up",
+    ]);
+    assert.deepEqual(claim({ checks: [{ ...first, outcome: "skip" }, ...rest] }), [
+      `outcome_differs:${first.id}`,
+    ]);
+    assert.deepEqual(claim({ checks: [{ ...first, required: false }, ...rest] }), [
+      `required_check_demoted:${first.id}`,
+    ]);
+  });
+
   it("exposes a false green receipt by running the checks again", async () => {
     const broken = patchWith((dir) => {
       swap(dir, SOURCE, "Math.floor", "Math.ceil");
