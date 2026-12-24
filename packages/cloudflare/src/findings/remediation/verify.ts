@@ -65,7 +65,7 @@ function isGone(
     return was.some((item) => {
       const name = nameOf(item);
       if (name === null) return true;
-      return item.itemRef ? count(is, name) === 0 : count(is, name) < count(was, name);
+      return count(is, name) < count(was, name);
     });
   });
 }

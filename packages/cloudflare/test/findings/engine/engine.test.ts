@@ -54,6 +54,13 @@ describe("a snapshot", () => {
   const first = (fields: object) =>
     change(({ sections }) => Object.assign(sections[0] as object, fields));
 
+  it("takes any harmless alias", () => {
+    for (const alias of ["sk-shop", "pk-files", "my-pk-store"]) {
+      const items = [{ resource: ref("dns_record", alias), fields: {} }];
+      assert.doesNotThrow(first({ items }), alias);
+    }
+  });
+
   it("refuses a wrong structure and names the place, not the value", () => {
     const item = { resource: ref("dns_record", "www"), fields: {} };
     const cases: [() => unknown, RegExp][] = [
@@ -138,6 +145,8 @@ describe("a code", () => {
       "2025-01-31",
       "cfg_name",
       "disk-usage",
+      "sk-shop",
+      "my-pk-store",
       "1.2",
     ]) {
       assert.ok(kept(value), value);
@@ -188,6 +197,7 @@ describe("a field of a package", () => {
       ["left", "5+build"],
       ["socket.io", "4.8.1"],
       ["lodash.merge", "4.6.2"],
+      ["string.prototype.trim", "1.2.10"],
       ["a", "2"],
     ]) {
       assert.deepEqual(fields(name, version), { package: name, version });
@@ -196,6 +206,7 @@ describe("a field of a package", () => {
     for (const name of [
       "origin.example.com",
       "db1.internal.example.com",
+      "db1.prototype.acme.io",
       "acme.com",
       "db1.internal",
       "ip-203.0.113.7",

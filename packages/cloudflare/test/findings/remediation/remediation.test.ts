@@ -405,6 +405,9 @@ describe("a check after the fix", () => {
     for (const after of [[one], [one, one], [one, ["log", "c"]], [one, ["log"]]] as Rules[]) {
       assert.equal(outcome(known, after), "unknown", JSON.stringify(after));
     }
+    // An adapter gave two rules the same reference.
+    const same: Rules = [one, ["skip", "a"]];
+    assert.equal(outcome(same, [one]), "unknown");
     assert.equal(outcome([["skip", "b"]], [["log", "c"]]), "unknown", "another one took its place");
   });
 
