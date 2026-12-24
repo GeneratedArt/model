@@ -319,8 +319,7 @@ export class PlanExecutor {
       [...new Set(resources)].sort(),
       this.#ports.clock.now(),
       until,
-      // Its own attempts to undo it that stopped do not stand in its way.
-      plan.recovers ?? stored.ref,
+      plan.recovers,
     );
   }
 
