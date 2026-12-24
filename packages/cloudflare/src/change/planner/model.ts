@@ -126,6 +126,17 @@ export interface ChangeKind<Spec extends JsonObject = JsonObject> {
     readonly before: State;
     readonly reader: Reader;
   }): Promise<PlanDraft>;
+  /**
+   * What must still hold right before a step is sent and no observer sees, such as the proof of
+   * a backup. Asked before the approval is used, and again before each step. Throws to refuse.
+   * Not asked for a recovery.
+   */
+  recheck?(input: {
+    readonly target: ResourceRef;
+    readonly spec: Spec;
+    /** The state that the step starts from. */
+    readonly state: State;
+  }): Promise<void>;
 }
 
 export interface ChangeIntent {
