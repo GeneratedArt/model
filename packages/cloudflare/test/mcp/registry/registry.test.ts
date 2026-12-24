@@ -4,6 +4,7 @@ import {
   aliasesIn,
   CATALOGUE,
   descriptorProblems,
+  manifestView,
   Registry,
   RegistryError,
   schemaProblems,
@@ -175,4 +176,15 @@ test("a registered tool cannot be loosened afterwards", () => {
   assert.equal(kept.risk, "READ");
   assert.throws(() => Object.assign(kept, { enabled: false }), TypeError);
   assert.throws(() => Object.assign(kept.inputSchema, { additionalProperties: true }), TypeError);
+});
+
+test("a manifest that throws for a disabled operation still names the reason", () => {
+  const off = operation("zones.get", { disabledReason: "the provider deprecated it" });
+  const view = manifestView({ digest: manifest().digest, list: () => [{ descriptor: off }] });
+  const r = new Registry([named("get_zone"), named("get_account")], view);
+  const reasons = r.capabilities(everything, "development", NOW).map((c) => [c.tool, c.reason]);
+  assert.deepEqual(reasons, [
+    ["get_account", "operation_missing"],
+    ["get_zone", "operation_disabled"],
+  ]);
 });

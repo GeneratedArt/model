@@ -20,6 +20,15 @@ export interface OperationManifest {
   get(id: string): OperationDescriptor | undefined;
 }
 
+/** Wraps the manifest of #73, whose own `get` throws for an operation that is off. */
+export function manifestView(manifest: {
+  readonly digest: Sha256;
+  list(): readonly { readonly descriptor: OperationDescriptor }[];
+}): OperationManifest {
+  const known = new Map(manifest.list().map(({ descriptor }) => [descriptor.id, descriptor]));
+  return { digest: manifest.digest, get: (id) => known.get(id) };
+}
+
 /** What discovery needs to know of a project's grant (#67). The host supplies it. */
 export interface GrantView {
   readonly projectKey: string;
