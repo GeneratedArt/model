@@ -1,5 +1,6 @@
 import { canonicalize, type Sha256, structuredDigest } from "@generatedart/contracts";
 import {
+  type AuthorizationDecision,
   type Clock,
   compileSchema,
   type Context,
@@ -31,13 +32,6 @@ export interface ToolQuery {
   readonly aliases: readonly string[];
   readonly input: Readonly<Record<string, unknown>>;
 }
-export interface ToolDecision {
-  /** Anything but `true` is a denial. */
-  readonly allowed: boolean;
-  /** A rule name. It goes to the receipt and not to the caller. */
-  readonly reason: string;
-}
-
 /** An admitted call. Adapters get this, and never see one that was refused. */
 export interface AdmittedCall {
   readonly tool: Tool;
@@ -55,9 +49,10 @@ export interface DispatchPorts {
   readonly evidenceClass: Provenance["evidenceClass"];
   /** Read again for each check, so that a revocation counts at once. `null` means none. */
   readonly grant: (context: Context) => GrantView | null;
-  /** Asked with every call. A throw is a denial. */
-  readonly authorize: (query: ToolQuery) => Promise<ToolDecision>;
-  readonly adapter: Adapter;
+  /** Asked with every call. Anything but `allowed: true` is a denial, and so is a throw. */
+  readonly authorize: (query: ToolQuery) => Promise<AuthorizationDecision>;
+  /** What answers a tool. A tool without one is refused. */
+  readonly adapterFor: (toolId: string) => Adapter | undefined;
 }
 
 export interface CallRequest {
@@ -72,8 +67,10 @@ export interface DispatchResult {
   readonly outcome: Outcome<unknown>;
   /** The rule that stopped the call here. `null` when the adapter's own outcome was passed on. */
   readonly rule: Rule | null;
-  /** The reason policy gave. */
+  /** The reason policy gave. It is for the receipt and not for the caller. */
   readonly detail: string | null;
+  readonly policyRevision: string | null;
+  readonly grantRevision: string | null;
   readonly reachedAdapter: boolean;
   readonly inputDigest: Sha256 | null;
   readonly aliases: readonly string[];
@@ -92,6 +89,8 @@ export async function dispatch(
   const tool = registry.get(request.tool);
   const seen = {
     detail: null as string | null,
+    policyRevision: null as string | null,
+    grantRevision: null as string | null,
     reachedAdapter: false,
     inputDigest: null as Sha256 | null,
     aliases: [] as readonly string[],
@@ -137,19 +136,25 @@ export async function dispatch(
   const check = async (stage: ToolQuery["stage"], input: ToolQuery["input"]) => {
     const grant = usable();
     if (typeof grant === "string") return grant;
+    seen.grantRevision = grant.revision;
+    const query = {
+      stage,
+      context,
+      descriptor: tool.descriptor,
+      registryRevision: registry.revision,
+      grantRevision: grant.revision,
+      aliases: seen.aliases,
+      input,
+    };
     try {
-      const decision = await ports.authorize({
-        stage,
-        context,
-        descriptor: tool.descriptor,
-        registryRevision: registry.revision,
-        grantRevision: grant.revision,
-        aliases: seen.aliases,
-        input,
-      });
+      const decision = await untilAborted(() => ports.authorize(query), signal);
       seen.detail = decision.reason;
+      seen.policyRevision = decision.policyRevision;
       if ((decision.allowed as unknown) !== true) return "policy_denied";
+      if (decision.grantRevision !== grant.revision) return "policy_denied";
     } catch {
+      const ended = abortRule(signal);
+      if (ended) return ended;
       seen.detail = "policy_threw";
       return "policy_denied";
     }
@@ -162,6 +167,8 @@ export async function dispatch(
   // Whether the tool may be used comes first, so a refusal says nothing about its arguments.
   const first = usable();
   if (typeof first === "string") return stop(first);
+  const adapter = ports.adapterFor(request.tool);
+  if (!adapter) return stop("no_adapter");
   if (request.expectedRevision !== undefined && request.expectedRevision !== registry.revision)
     return stop("stale_registry");
 
@@ -178,16 +185,18 @@ export async function dispatch(
 
   const denied = await check("call", input);
   if (denied) return stop(denied);
-  if (signal.aborted) return stop("cancelled");
+  const ended = abortRule(signal);
+  if (ended) return stop(ended);
 
   // Once a write has left, only its adapter can say that it did not happen.
   const lost = (rule: Rule): Rule => (isMutation(tool.descriptor.risk) ? "outcome_unknown" : rule);
   let raw: unknown;
   seen.reachedAdapter = true;
   try {
-    raw = await ports.adapter({ tool, context, input, inputDigest, aliases: seen.aliases }, signal);
+    const call = { tool, context, input, inputDigest, aliases: seen.aliases };
+    raw = await untilAborted(() => adapter(call, signal), signal);
   } catch {
-    return stop(lost("adapter_failed"));
+    return stop(lost(abortRule(signal) ?? "adapter_failed"));
   }
 
   let answer: Outcome<unknown> | undefined;
@@ -221,6 +230,34 @@ export async function dispatch(
     return { outcome: { ...outcome, error } as Outcome<unknown>, rule: null, ...seen };
   }
   return { outcome, rule: null, ...seen };
+}
+
+/** Why the host stopped a call, or `null` if it did not. No known reason means a cancel. */
+function abortRule({
+  aborted,
+  reason,
+}: Pick<AbortSignal, "aborted"> & { reason: unknown }): Rule | null {
+  if (!aborted) return null;
+  if (reason === "deadline_exceeded" || reason === "shutting_down") return reason;
+  return "cancelled";
+}
+
+/** Waits for `run`, but not past an abort, in case what runs ignores its signal. */
+async function untilAborted<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => {
+      reject(new Error("aborted"));
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+  aborted.catch(() => undefined);
+  try {
+    return await Promise.race([aborted, run()]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 /** Everything but the data, which the tool's own schema covers. */

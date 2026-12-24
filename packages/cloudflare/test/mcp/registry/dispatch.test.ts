@@ -19,6 +19,7 @@ import {
 } from "../../../src/mcp/registry/index.ts";
 import {
   account,
+  allows,
   answer,
   AT,
   clock,
@@ -37,20 +38,21 @@ const MAIN = { accountAlias: "main" };
 const failed = (code: ConstructorParameters<typeof ConnectorError>[0], reason = "a_rule") =>
   fail(new ConnectorError(code, reason), provenance());
 
-function harness(edits: Partial<DispatchPorts> = {}) {
+type Edits = Partial<DispatchPorts> & { adapter?: Adapter };
+
+function harness({ adapter = async () => answer(account), ...edits }: Edits = {}) {
   const calls: string[] = [];
-  const adapter: Adapter = edits.adapter ?? (async () => answer(account));
   const ports: DispatchPorts = {
     registry,
     clock: clock(),
     evidenceClass: "synthetic",
     grant: () => everything,
-    authorize: async () => ({ allowed: true, reason: "test" }),
-    ...edits,
-    adapter: (call, signal) => {
+    authorize: allows,
+    adapterFor: () => (call, signal) => {
       calls.push(call.tool.descriptor.id);
       return adapter(call, signal);
     },
+    ...edits,
   };
   const run = (
     tool: string,
@@ -93,12 +95,13 @@ test("a refused call never reaches the adapter, says why and fits the schema too
   const late = clock();
   late.advance(3_600_000);
   const forged = JSON.parse(JSON.stringify(context())) as Context;
-  const cases: [string, string, unknown, Partial<DispatchPorts>?, More?][] = [
+  const cases: [string, string, unknown, Edits?, More?][] = [
     ["unknown_tool", "run_shell", MAIN],
     ["unknown_tool", "__proto__", MAIN],
     ["no_context", "get_account", MAIN, {}, { context: forged }],
     ["not_granted", "get_account", MAIN, { grant: () => grant(["get_zone"]) }],
     ["not_granted", "get_account", MAIN, { grant: () => null }],
+    ["no_adapter", "get_account", MAIN, { adapterFor: () => undefined }],
     ["not_granted", "get_account", MAIN, { grant: other({ projectKey: "other" }) }],
     ["not_granted", "get_account", MAIN, { grant: other({ principalId: "agent:other" }) }],
     ["grant_expired", "get_account", MAIN, { grant: other({ expiresAt: AT }) }],
@@ -118,7 +121,7 @@ test("a refused call never reaches the adapter, says why and fits the schema too
       "policy_denied",
       "get_account",
       MAIN,
-      { authorize: async () => ({ allowed: false, reason: "no" }) },
+      { authorize: async () => ({ ...(await allows()), allowed: false }) },
     ],
     ["policy_denied", "get_account", MAIN, { authorize: throws }],
     ["policy_denied", "get_account", MAIN, { authorize: async () => throws() }],
@@ -126,7 +129,13 @@ test("a refused call never reaches the adapter, says why and fits the schema too
       "policy_denied",
       "get_account",
       MAIN,
-      { authorize: async () => ({ allowed: 1, reason: "" }) as never },
+      { authorize: async () => ({ ...(await allows()), allowed: 1 }) as never },
+    ],
+    [
+      "policy_denied",
+      "get_account",
+      MAIN,
+      { authorize: async () => ({ ...(await allows()), grantRevision: "grant-0" }) },
     ],
   ];
   const fits = compileSchema(
@@ -169,7 +178,7 @@ test("policy sees the registry, the grant and every alias, before and after", as
   const { run } = harness({
     authorize: async (q) => {
       seen.push([q.stage, q.aliases, q.grantRevision, q.registryRevision, q.descriptor.risk]);
-      return { allowed: true, reason: "test" };
+      return allows();
     },
   });
   await run("get_account", MAIN);
@@ -187,7 +196,7 @@ test("a grant that changes while policy decides does not count", async () => {
       grant: () => current,
       authorize: async () => {
         current = next;
-        return { allowed: true, reason: "test" };
+        return allows();
       },
     }).run("get_account", MAIN);
   const revoked = await swap(null);
@@ -238,6 +247,37 @@ test("a write whose result is lost is unknown, and says to read first", async ()
   assert.equal((await run(async () => answer(done))).status, "ok");
   // The adapter may say that nothing happened.
   assert.equal((await run(async () => failed("conflict"))).status, "failed");
+});
+
+test("a call ends with its signal, even if policy or the adapter does not listen", async () => {
+  const never = () => new Promise<never>(() => undefined);
+  const run = async (tool: string, reason: unknown, edits: Edits) => {
+    const stop = new AbortController();
+    const input = tool === "get_account" ? MAIN : PLAN;
+    const { run, calls } = harness(edits);
+    const pending = run(tool, input, { signal: stop.signal });
+    setImmediate(() => stop.abort(reason));
+    const { rule, outcome } = await pending;
+    return [rule, outcome.status, calls.length];
+  };
+  const hung = { adapter: never };
+  assert.deepEqual(await run("get_account", undefined, hung), ["cancelled", "failed", 1]);
+  assert.deepEqual(await run("get_account", "deadline_exceeded", hung), [
+    "deadline_exceeded",
+    "unavailable",
+    1,
+  ]);
+  assert.deepEqual(await run("get_account", "shutting_down", hung), ["shutting_down", "failed", 1]);
+  assert.deepEqual(await run("execute_remediation", "deadline_exceeded", hung), [
+    "outcome_unknown",
+    "unknown",
+    1,
+  ]);
+  assert.deepEqual(await run("execute_remediation", "x", { authorize: never }), [
+    "cancelled",
+    "failed",
+    0,
+  ]);
 });
 
 test("an answer that is malformed, too large or holds a secret is withheld", async () => {

@@ -38,6 +38,9 @@ export const RULES = {
   output_too_large: "response_too_large",
   deadline_exceeded: "deadline_exceeded",
   cancelled: "cancelled",
+  shutting_down: "cancelled",
+  too_many_calls: "rate_limited",
+  audit_unavailable: "audit_unavailable",
   outcome_unknown: "mutation_uncertain",
 } as const satisfies Record<string, ErrorCode>;
 export type Rule = keyof typeof RULES;

@@ -67,6 +67,13 @@ export const grant = (tools: readonly string[], edits: Partial<GrantView> = {}):
   revision: "grant-1",
   ...edits,
 });
+/** What policy answers when it allows. */
+export const allows = async () => ({
+  allowed: true,
+  reason: "test",
+  policyRevision: "policy-1",
+  grantRevision: "grant-1",
+});
 export const everything = grant(CATALOGUE.map((d) => d.id));
 
 export const provenance = (edits: Partial<Provenance> = {}): Provenance =>

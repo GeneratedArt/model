@@ -8,7 +8,7 @@ import { CATALOGUE, dispatch, Registry } from "@generatedart/cloudflare/mcp/regi
 const registry = new Registry(CATALOGUE, manifest);
 registry.discover(grant, "development", clock.now()); // MCP tools/list
 await dispatch(
-  { registry, clock, evidenceClass, grant, authorize, adapter },
+  { registry, clock, evidenceClass, grant, authorize, adapterFor },
   context,
   call,
   signal,
@@ -44,10 +44,10 @@ There is no tool that forwards a search, a request or code.
 
 ## Order of a call
 
-1. The context was made by the host, the tool exists, and the grant covers it now.
+1. The context was made by the host, the tool exists, the grant covers it now, and it has an adapter.
 2. The arguments fit the schema.
 3. Policy allows this call with these aliases. A throw is a denial.
-4. The grant did not change while policy decided.
+4. The grant did not change while policy decided, and policy decided on this grant.
 5. The adapter runs.
 6. Grant and policy are asked again. A permission lost meanwhile withholds the answer.
 7. The answer fits the envelope and the tool's schema, is at most 256 KiB, and holds nothing that looks like a secret. Provider IDs are replaced and counted.
@@ -72,5 +72,5 @@ It refuses a tool that changed and kept its version.
 
 - The search for secrets knows some common forms. Adapters must leave secrets out themselves.
 - `authorize` decides about a tool. Each provider request is decided again by the transport.
-- A policy that never answers holds the call. The server in #95 puts the deadline around it.
+- Aborting the signal ends a call at once, but an adapter that ignores it keeps running. Its answer is discarded.
 - Operation IDs in the catalogue were chosen here and must be matched with the manifest of #73.
