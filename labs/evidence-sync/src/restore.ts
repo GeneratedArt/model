@@ -1,10 +1,12 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Claim,
+  ContractError,
   type Decision,
   type EvidenceRecord,
   parseJsonl,
+  resolveEvidence,
   serializeJsonl,
   type Sha256,
   sha256,
@@ -15,6 +17,7 @@ import {
   type Backup,
   type Head,
   openCheckpoint,
+  requireArtifacts,
   requireFresh,
   SyncError,
 } from "./checkpoint.ts";
@@ -59,6 +62,9 @@ function onlyRevocations(decisions: readonly Decision[]): Decision[] {
   return [...new Map(decisions.map((d) => [d.digest, d])).values()];
 }
 
+/** What an interrupted restore can leave behind. */
+const LEFTOVER = /^(objects|records\.jsonl\.[0-9a-f-]{36}\.tmp)$/;
+
 /**
  * Restores into an empty directory. Every byte is checked before the record log is written,
  * and the log is written last and whole, so a directory without `records.jsonl` is not a
@@ -66,7 +72,9 @@ function onlyRevocations(decisions: readonly Decision[]): Decision[] {
  */
 export function restore(backup: Backup, target: string, options: RestoreOptions): Restored {
   const log = join(target, "records.jsonl");
-  if (existsSync(log)) throw new SyncError("target_not_empty", "target already has records");
+  if (existsSync(target) && !readdirSync(target).every((name) => LEFTOVER.test(name))) {
+    throw new SyncError("target_not_empty", "target already has other files");
+  }
   const revocations = onlyRevocations(options.revocations?.decisions ?? []);
   const latest = backup.latest();
   if (latest === null) throw new SyncError("no_checkpoint", "backup has no checkpoint");
@@ -76,6 +84,12 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   openDataDir(target);
   const objects = new DigestStore(join(target, "objects"));
   const withdrawn = new Set([...(options.revocations?.withdrawn ?? []), ...checkpoint.withdrawn]);
+  const foreign = objects
+    .list()
+    .filter((digest) => !checkpoint.artifacts.includes(digest) && !withdrawn.has(digest));
+  if (foreign.length > 0) {
+    throw new SyncError("target_not_empty", "target has artifacts of another store", foreign);
+  }
   const withdrawnSince: Sha256[] = [];
   const damaged: Sha256[] = [];
   const read = (digest: Sha256): Uint8Array => {
@@ -103,6 +117,7 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   for (const digest of withdrawn) objects.delete(digest);
 
   const records = parseJsonl(Buffer.concat(lines));
+  requireArtifacts(withdrawn, records);
   const known = new Set(records.map((record) => record.digest));
   const added = revocations.filter((d) => !known.has(d.digest));
   writeAtomic(log, serializeJsonl([...records, ...added]));
@@ -121,8 +136,9 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
 }
 
 /**
- * Current claims that are approved, unexpired and not revoked at one instant. A revoked
- * digest stays revoked, so the order in which decisions are restored does not matter.
+ * Current claims that are approved, unexpired and not revoked at one instant, and whose
+ * sources are present and unchanged. A revoked digest stays revoked, so the order in which
+ * decisions are restored does not matter. Principals are compared by name, not authenticated.
  */
 export function activeClaims(records: readonly EvidenceRecord[], now: string): Claim[] {
   const current = new Map<string, EvidenceRecord>();
@@ -142,6 +158,18 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
       (record.createdAt === before.createdAt && record.verdict !== "approve");
     if (wins) verdicts.set(key, record);
   }
+  const isSupported = (claim: Claim) => {
+    try {
+      resolveEvidence(claim, (id) => {
+        const source = current.get(`${claim.project}/${id}`);
+        return source?.schema === "SourceRef" ? source : undefined;
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof ContractError) return false;
+      throw error;
+    }
+  };
   const live = (expiresAt: string | null) => expiresAt === null || expiresAt > now;
   return [...current.values()].filter((record): record is Claim => {
     if (record.schema !== "Claim" || record.status !== "approved") return false;
@@ -150,7 +178,10 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
       live(record.expiresAt) &&
       !revoked.has(record.digest) &&
       decision?.verdict === "approve" &&
-      live(decision.expiresAt)
+      // The decision says who the author is. The claim's own producer must not be the approver.
+      decision.decidedBy.id !== record.provenance.producer &&
+      live(decision.expiresAt) &&
+      isSupported(record)
     );
   });
 }

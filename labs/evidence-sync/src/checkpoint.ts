@@ -20,6 +20,7 @@ export type SyncErrorCode =
   | "no_checkpoint"
   | "not_admitted"
   | "not_a_revocation"
+  | "not_an_artifact"
   | "stale_backup"
   | "target_not_empty"
   | "unauthenticated"
@@ -48,6 +49,7 @@ export interface Authenticator {
 
 /** Enough for the simulation. A real key's storage and rotation are not designed here. */
 export function hmacAuthenticator(key: Uint8Array): Authenticator {
+  if (key.byteLength < 32) throw new RangeError("the key needs at least 32 bytes");
   const mac = (bytes: Uint8Array) =>
     createHmac("sha256", key)
       .update("generatedart:evidence-checkpoint/v1\n")
@@ -180,12 +182,30 @@ function strings(value: unknown): string[] {
 }
 
 /**
+ * Records are withdrawn by a revocation. Accepting their digests as withdrawn artifacts would
+ * change nothing, and the caller would believe the content was gone.
+ */
+export function requireArtifacts(
+  withdrawn: ReadonlySet<Sha256>,
+  records: readonly EvidenceRecord[],
+): void {
+  const wrong = records
+    .flatMap((record) => [record.digest, sha256(serializeJsonl([record]))])
+    .filter((digest) => withdrawn.has(digest));
+  if (wrong.length > 0) {
+    throw new SyncError("not_an_artifact", "a record cannot be withdrawn as an artifact", wrong);
+  }
+}
+
+/**
  * Chooses what may leave this machine. Leaving out one record can change what another means:
  * an older version would look current, and a revoked claim would look approved. So these stay
  * together with a withheld record: all versions of its ID, the target of a withheld decision,
- * and every record that refers to it. A decision also stays if its target artifact does.
+ * and every record that refers to it. A decision also stays if its target artifact does, and a
+ * claim if its source is not here, because nobody can say how restricted that source is.
  */
 export function plan(source: Source): Plan {
+  requireArtifacts(source.withdrawn, source.records);
   const ceiling = classificationRank(source.maxClassification);
   const byDigest = new Map(source.records.map((record) => [record.digest, record]));
   const mentions = new Map(source.records.map((record) => [record, new Set(strings(record))]));
@@ -198,6 +218,7 @@ export function plan(source: Source): Plan {
     held.has(identity(record)) ||
     classificationRank(record.classification) > ceiling ||
     [...(mentions.get(record) ?? [])].some((name) => names.has(name)) ||
+    (record.schema === "Claim" && record.evidence.some((e) => !byDigest.has(e.sourceDigest))) ||
     (record.schema === "Decision" && keep.has(record.target.digest));
   const hold = (record: EvidenceRecord) => {
     held.add(identity(record));

@@ -34,6 +34,8 @@ function store(remote: SimulatedRemote, key: string, digest: Sha256, bytes: Uint
  * admitted and repairs damage.
  */
 export function push(source: Source, remote: SimulatedRemote, { verify = false } = {}): void {
+  // Checks the withdrawal list before anything is deleted.
+  const { blobs } = plan(source);
   for (const digest of source.withdrawn) withdraw(remote, digest);
   const state = new Map(
     remote.query("SELECT digest, state FROM blobs").map((row) => [row["digest"], row["state"]]),
@@ -55,7 +57,7 @@ export function push(source: Source, remote: SimulatedRemote, { verify = false }
     ]);
     remote.send(digest);
   };
-  plan(source).blobs.forEach(pushBlob);
+  blobs.forEach(pushBlob);
 }
 
 /**

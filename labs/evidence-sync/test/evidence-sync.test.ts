@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -11,6 +19,7 @@ import {
   parseJsonl,
   type Receipt,
   sealRecord,
+  serializeJsonl,
   type Sha256,
   sha256,
 } from "@generatedart/contracts";
@@ -79,10 +88,13 @@ const receipt = (name: string, artifacts: string[], overrides: Partial<Draft<Rec
     ...overrides,
   });
 
+/** What every claim here rests on. */
+const origin = sealRecord<"SourceRef">(find("SourceRef"));
 const kept = claim("kept");
 const revoked = claim("revoked");
 const later = claim("later");
 const records: EvidenceRecord[] = [
+  origin,
   claim("versions", { statement: "First version." }),
   kept,
   decide(kept),
@@ -93,7 +105,7 @@ const records: EvidenceRecord[] = [
   decide(later),
   receipt("render", ["render one", "render two"]),
 ];
-const authenticator = hmacAuthenticator(Buffer.from("synthetic key for tests only"));
+const authenticator = hmacAuthenticator(Buffer.from("synthetic key for these tests only"));
 const active = (all: readonly EvidenceRecord[]) =>
   activeClaims(all, NOW)
     .map((c) => c.id)
@@ -493,6 +505,7 @@ describe("what may leave the machine", () => {
     const edited = claim("edited", { statement: "Current.", ...secret });
     const from = source({
       records: [
+        origin,
         old,
         decide(old),
         edited,
@@ -507,7 +520,7 @@ describe("what may leave the machine", () => {
     const target = fresh();
     const { withheld } = restore(remoteBackup(remote), target, options());
     assert.deepEqual(active(readBack(target)), []);
-    assert.equal(withheld, 8, "every record and both artifacts");
+    assert.equal(withheld, 8, "every record but the source, and both artifacts");
   });
 
   it("withholds what refers to a withheld record, however far away", () => {
@@ -516,12 +529,44 @@ describe("what may leave the machine", () => {
       provenance: { ...find("Claim").provenance, derivedFrom: [hidden.digest] },
     });
     const from = source({
-      records: [hidden, decide(hidden), quoting, decide(quoting), kept, decide(kept)],
+      records: [origin, hidden, decide(hidden), quoting, decide(quoting), kept, decide(kept)],
     });
     const { blobs } = plan(from);
-    assert.equal(blobs.length, 2);
+    assert.equal(blobs.length, 3);
     const leaked = blobs.map((b) => Buffer.from(b.bytes()).toString()).join();
     assert.ok(!leaked.includes(hidden.digest) && !leaked.includes(quoting.digest));
+  });
+
+  it("withholds a claim whose source is restricted or not here", () => {
+    const { digest: _, ...draft } = origin;
+    const closed = sealRecord<"SourceRef">({ ...draft, ...secret });
+    const citing = claim("citing", {
+      evidence: [{ sourceId: closed.id, sourceDigest: closed.digest }],
+    });
+    for (const all of [
+      [closed, citing, decide(citing)],
+      [kept, decide(kept)],
+    ]) {
+      assert.deepEqual(plan(source({ records: all })).blobs, []);
+    }
+  });
+
+  it("refuses to withdraw a record as if it were an artifact", () => {
+    for (const digest of [kept.digest, sha256(serializeJsonl([kept]))]) {
+      const withdrawn = new Set([digest]);
+      const { remote } = setup();
+      assert.throws(() => {
+        push(source({ withdrawn }), remote);
+      }, failsWith("not_an_artifact"));
+      sync(source(), remote);
+      const target = fresh();
+      const revocations = { decisions: [], withdrawn };
+      assert.throws(
+        () => restore(remoteBackup(remote), target, options({ revocations })),
+        failsWith("not_an_artifact"),
+      );
+      assert.equal(existsSync(join(target, "records.jsonl")), false);
+    }
   });
 
   it("keeps an artifact, and other decisions on it, with a withheld decision", () => {
@@ -618,10 +663,36 @@ describe("restoring", () => {
     assert.throws(() => sync(revokedLater, remote, head), failsWith("stale_backup"));
   });
 
+  it("leaves a directory with anything else in it alone", () => {
+    const { remote } = setup();
+    sync(source(), remote);
+    const other = fresh();
+    mkdirSync(other, { mode: 0o700 });
+    writeFileSync(join(other, "notes.txt"), "mine");
+    const used = fresh();
+    mkdirSync(used, { mode: 0o700 });
+    new DigestStore(join(used, "objects")).put(Buffer.from("unrelated"));
+    for (const target of [other, used]) {
+      assert.throws(
+        () => restore(remoteBackup(remote), target, options()),
+        failsWith("target_not_empty"),
+      );
+    }
+    assert.deepEqual(readdirSync(other), ["notes.txt"]);
+  });
+
+  it("needs a key of a useful length", () => {
+    for (const key of ["", "short"]) {
+      assert.throws(() => hmacAuthenticator(Buffer.from(key)), RangeError);
+    }
+  });
+
   it("rejects a checkpoint that is not ours", () => {
     const { remote } = setup();
     const head = sync(source(), remote);
-    const stranger = options({ authenticator: hmacAuthenticator(Buffer.from("other")) });
+    const stranger = options({
+      authenticator: hmacAuthenticator(Buffer.from("another synthetic key, 32 bytes or more")),
+    });
     assert.throws(
       () => restore(remoteBackup(remote), fresh(), stranger),
       failsWith("unauthenticated"),
@@ -807,8 +878,9 @@ describe("withdrawn artifacts", () => {
     const objects = new DigestStore(join(target, "objects"));
     const copied = objects.list();
     assert.ok(copied.length > 0);
-    const revocations = { decisions: [], withdrawn: new Set(copied) };
-    restore(remoteBackup(remote), target, options({ revocations }));
+    // The next checkpoint no longer lists them as artifacts.
+    sync(source({ withdrawn: new Set(copied) }), remote);
+    restore(remoteBackup(remote), target, options());
     assert.ok(copied.every((d) => !objects.verify(d)));
   });
 });
@@ -848,7 +920,7 @@ describe("a second local folder", () => {
 
   it("refuses an older folder than the one last written", () => {
     const folder = fresh();
-    mkdirSync(folder);
+    mkdirSync(folder, { mode: 0o700 });
     const trusted = { seq: 1, digest: sha256("x") };
     assert.throws(
       () => copyToFolder(source(), folder, authenticator, { trusted }, NOW),
@@ -861,7 +933,7 @@ describe("active claims", () => {
   it("needs a current, approved, unexpired and unrevoked version", () => {
     const one = claim("one", { statement: "One." });
     const two = claim("one", { statement: "Two." });
-    const ids = (...all: EvidenceRecord[]) => active(all).length;
+    const ids = (...all: EvidenceRecord[]) => active([origin, ...all]).length;
     assert.equal(ids(one), 0, "status alone is not approval");
     assert.equal(ids(one, decide(one)), 1);
     assert.equal(ids(one, decide(one), two), 0, "a new version needs a new decision");
@@ -876,6 +948,13 @@ describe("active claims", () => {
     assert.equal(ids(one, reject, again), 1);
     assert.equal(ids(one, decide(one, "approve", { createdAt: "2026-03-01T00:00:00.000Z" })), 0);
     assert.equal(ids(one, decide(one, "approve", { project: "another" })), 0);
+    const producer = one.provenance.producer;
+    const self = decide(one, "approve", { decidedBy: { id: producer, role: "owner" } });
+    assert.equal(ids(one, self), 0, "whatever author the decision names");
+    const { digest: _, ...draft } = origin;
+    const changed = sealRecord<"SourceRef">({ ...draft, createdAt: day(3) });
+    assert.equal(ids(one, decide(one), changed), 0, "its source changed");
+    assert.deepEqual(active([one, decide(one)]), [], "its source is missing");
     const received = claim("one", { status: "received" });
     assert.equal(ids(received, decide(received)), 0);
   });

@@ -12,7 +12,7 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 
 ## How it works
 
-1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, and every record that refers to one that stays. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does.
+1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, every record that refers to one that stays, and any claim whose source is not in the store. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does.
 2. `push` writes bytes, then a metadata row, then a message. Any interruption leaves something the next run recognises.
 3. `consume` checks the bytes against their digest and admits each blob at most once. A message it cannot satisfy becomes a dead letter.
 4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must trust exactly the last checkpoint or have every record in it, so nobody can undo a revocation they never saw.
@@ -37,6 +37,8 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 | Checkpoint damaged, lost or rolled back             | Refused until `rebuild` declares the local store right                        |
 | Artifact lost from the local store                  | `missing_locally`, instead of dropping it from the backup                     |
 | Withdrawal cut short before the next checkpoint     | Still restores, and lists the artifact under `withdrawnSince`                 |
+| Record digest on the withdrawal list                | `not_an_artifact`, because only a revocation withdraws a record               |
+| Restore into a directory that holds something else  | `target_not_empty`                                                            |
 | Restore interrupted                                 | No record log. Running it again continues                                     |
 | Artifact withdrawn during a push                    | Never admitted again. The next push with the withdrawal list removes any copy |
 
@@ -54,7 +56,9 @@ Two things prevent it, and both must be kept outside the backup: the head return
 - Bytes are not encrypted before upload. Whoever runs the remote could read them.
 - An artifact that a record names but the local store never had is not reported.
 - A sent record can still name the digest of a withheld artifact.
-- Restricting a record later keeps it out of the next checkpoint. Copies already sent stay where they are.
+- Restricting a record later keeps it out of the next checkpoint. Copies already sent stay where they are, and record blobs have no removal at all.
+- `activeClaims` compares the names in records. It cannot tell whether a decision was really made by the principal it names.
+- Only claims are held back for a missing source. A receipt or decision that names something the store lacks is sent.
 - `rebuild` skips the checks that protect against a stale writer. Use it only on the machine that holds the full store.
 - A folder rebuilt from an unreadable checkpoint no longer knows earlier withdrawals. Pass the full list.
 - Withdrawal deletes the live object only. Provider backups and database history are not modelled.
