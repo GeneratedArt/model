@@ -33,7 +33,7 @@ A queue is bound by name and is not resolved. That is a warning. So are mistakes
 
 `compare` looks at names, types and resources, not at the values of variables. A queue without an alias and any Durable Object binding is `unknown`, and then the two are not the same.
 
-`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. If the former text holds a secret or cannot be read, none of its lines is shown.
+`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. If the former text holds a secret or cannot be read, none of its lines is shown. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
 
 ## `inspect`
 
@@ -44,7 +44,7 @@ The export must be cleaned first, by one person, and reviewed by another. It is 
 | Terraform | `format_version`, `terraform_version`, `complete` (must be true), `errored`, `applyable`, `resource_drift`, `resource_changes` with `depends_on` added from the sources |
 | Pulumi    | `steps` with `op`, `urn`, `oldState`, `newState` (type, inputs, id, dependencies), and `changeSummary`, which must fit the steps                                        |
 
-The result names each resource, its kind, action, alias, the settings that change, those that are not known yet, and a risk. It never has a value or a provider ID. Deleting and replacing are `DESTRUCTIVE`. The plan is blocked by an unsupported type, a foreign account or zone, an ID the grant does not confirm, an account or zone that is not known yet, a secret, a binding or setting that leads to something not granted or that cannot be checked, a resource that is said to stay the same but differs, a new or changed Pulumi provider, a missing or circular dependency, drift, or another version of the tool or provider.
+The result names each resource, its kind, action, alias, the settings that change, those that are not known yet, and a risk. It never has a value or a provider ID. Deleting and replacing are `DESTRUCTIVE`. The plan is blocked by an unsupported type, a foreign account or zone, an ID the grant does not confirm, an account or zone that is not known yet or not given, a secret, a binding or setting that leads to something not granted or that cannot be checked, a resource that is said to stay the same but differs, a new or changed Pulumi provider, a missing or circular dependency, drift, or another version of the tool or provider.
 
 A review is never applicable. The change is planned again with the connector's own planner. `reviewRef(review)` goes into the intent as its reason, so the digest of that plan covers the review, and with it the source and the lockfile.
 
