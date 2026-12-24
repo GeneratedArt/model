@@ -235,18 +235,19 @@ export class PlanJournal {
     this.#db.prepare("UPDATE locks SET ref = ? WHERE ref = ?").run(to, ref);
   }
 
-  /** Marks a plan, and earlier attempts to undo it, as undone by another one. */
-  settle(ref: string, by: string, now: number): void {
+  /** Ends a plan, and earlier attempts to undo it, as undone by another one or by somebody else. */
+  settle(ref: string, by: string | null, now: number): void {
+    const reason = by === null ? "nothing of it is in place any more" : `undone by ${by}`;
     this.#transaction(() => {
       const stopped = this.#db
         .prepare(
-          `SELECT ref FROM plans WHERE ref = ?1 OR (ref <> ?2 AND status = 'recovery_required'
+          `SELECT ref FROM plans WHERE ref = ?1 OR (ref IS NOT ?2 AND status = 'recovery_required'
             AND json_extract(body, '$.recovers') = ?1)`,
         )
         .all(ref, by);
       for (const row of stopped) {
         const one = String(row["ref"]);
-        this.#append(one, now, { kind: "status", status: "failed", reason: `undone by ${by}` });
+        this.#append(one, now, { kind: "status", status: "failed", reason });
         this.#unlock(one);
       }
     });

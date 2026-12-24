@@ -225,10 +225,12 @@ export class PlanExecutor {
 
   /**
    * Finds out what became of a plan that was interrupted or stopped as `unknown`. It only
-   * reads. If nothing is in doubt any more, the plan ends or asks for recovery.
+   * reads. If nothing is in doubt any more, the plan ends or asks for recovery. One that asks
+   * for recovery ends if somebody already brought everything back.
    */
   async reconcile(context: Context, ref: string): Promise<AttemptReceipt> {
     const stored = this.#load(context, ref);
+    if (stored.status === "recovery_required") return this.#clear(context, stored);
     if (!["executing", "verifying", "unknown", "approved"].includes(stored.status)) {
       return receiptOf(stored);
     }
@@ -241,9 +243,34 @@ export class PlanExecutor {
         }
       }
       const { events } = this.#load(context, ref);
+      for (const step of plan.steps) this.#requireHealthy(plan, step, events);
       const isDone = plan.steps.every((step) => stepState(events, step.id) === "verified");
       if (!isDone) throw this.#stop(plan, events, "cancelled", "interrupted before the last step");
     });
+  }
+
+  /** Frees a stopped plan if every state it changed is the one from before it. */
+  async #clear(context: Context, stored: StoredPlan): Promise<AttemptReceipt> {
+    const { plan, events, ref } = stored;
+    // An attempt to undo another plan ends with that plan.
+    if (plan.recovers !== null) return receiptOf(stored);
+    const seen = new Set<string>();
+    for (const step of plan.steps) {
+      const at = `${step.observer} ${refKey(step.target)}`;
+      // Of several steps on one thing, the first one knows what was there before all of them.
+      if (step.recoverability === "inert" || seen.has(at)) continue;
+      if (stepState(events, step.id) !== "verified") continue;
+      seen.add(at);
+      const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
+      if (began?.kind !== "intent") throw new Error("the step was not started");
+      const { state } = await this.#look(context, step);
+      if (stateDigest(state) !== began.before) return receiptOf(stored);
+    }
+    const { journal, clock } = this.#ports;
+    const lease = this.#acquire(context, stored);
+    journal.settle(ref, null, clock.now());
+    journal.release(lease);
+    return receiptOf(this.#load(context, ref));
   }
 
   #load(context: Context, ref: string): StoredPlan {
@@ -320,6 +347,13 @@ export class PlanExecutor {
           : this.#stop(plan, events, known?.code ?? "internal_error", known?.reason ?? "fault");
       ({ status } = stop);
       reason = `${stop.code}: ${stop.reason}`;
+    }
+    if (status === "succeeded" && plan.recovers !== null) {
+      const { events } = this.#load(context, lease.ref);
+      const problems = events.flatMap((e) =>
+        e.kind === "verified" && e.problem !== null ? [`step ${e.step}: ${e.problem}`] : [],
+      );
+      if (problems.length > 0) reason = `restored, but not healthy: ${problems.join("; ")}`;
     }
     const original = plan.recovers === null ? null : this.#open(context, plan.recovers);
     const returnTo = status === "succeeded" || status === "unknown" ? null : original;
@@ -407,8 +441,12 @@ export class PlanExecutor {
     await this.#settle(context, lease, plan, step);
   }
 
-  /** Stops after a step whose effect is there but was found wanting. */
+  /**
+   * Stops after a step whose effect is there but was found wanting. A recovery goes on: stopping
+   * halfway back helps nobody, and what was there before may have been no healthier.
+   */
   #requireHealthy(plan: Plan, { id }: PlanStep, events: readonly JournalEvent[]): void {
+    if (plan.recovers !== null) return;
     const seen = events.findLast((event) => event.kind === "verified" && event.step === id);
     if (seen?.kind !== "verified" || seen.problem === null) return;
     throw this.#stop(plan, events, "recovery_required", `step ${id}: ${seen.problem}`);

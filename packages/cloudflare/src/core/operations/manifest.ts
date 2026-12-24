@@ -22,10 +22,27 @@ export interface Paging {
   readonly nextAt: string | null;
 }
 
+/**
+ * How a telemetry query is kept to its target. The provider answers for the whole account, so
+ * the transport puts these filters around whatever a caller asks for.
+ */
+export interface Confinement {
+  /** What a caller may set in `parameters`. */
+  readonly parameters: readonly string[];
+  readonly equals: Readonly<Record<string, string>>;
+  /** The field that names the resource, and the provider ID it must have. */
+  readonly targetKey: string;
+  readonly targetId: string;
+  readonly views: readonly string[];
+}
+
 export interface OperationBody {
   readonly contentType: string;
+  /** What a caller may set. */
   readonly fields: readonly string[];
+  /** What is always sent, whatever the caller sets. */
   readonly fixed: Readonly<Record<string, unknown>> | null;
+  readonly confine?: Confinement;
 }
 
 export interface ManifestEntry {
@@ -101,7 +118,7 @@ function build(
   revision: string,
   drifted: readonly string[] | undefined,
 ): ManifestEntry {
-  const { id, path, bodyFields, fixedBody } = selection;
+  const { id, path, bodyFields, fixedBody, confine } = selection;
   const properties: Record<string, Schema> = {};
   const required: string[] = [];
   for (const name of selection.query) {
@@ -124,7 +141,12 @@ function build(
     (field) => !upstream.bodyFields.includes(field),
   );
   if (unknown.length > 0) throw problem(id, `the provider has no field ${unknown.join(", ")}`);
-  if (fixedBody !== null && bodyFields.length > 0) throw problem(id, "a fixed body has no fields");
+  if (bodyFields.some((field) => Object.hasOwn(fixedBody ?? {}, field))) {
+    throw problem(id, "a fixed field cannot be set by a caller");
+  }
+  if (confine !== null && !["parameters", "view"].every((name) => bodyFields.includes(name))) {
+    throw problem(id, "there is nothing to confine");
+  }
   const sendsBody = fixedBody !== null || bodyFields.length > 0;
   if (sendsBody && upstream.contentType === null) throw problem(id, "the provider takes no body");
 
@@ -146,7 +168,7 @@ function build(
       ? `the provider schema changed: ${drifted.join(", ")}`
       : permissions.length === 0
         ? "the provider schema names no permission"
-        : null;
+        : selection.disabled;
   return {
     descriptor: parseDescriptor({
       ...{ id, version: selection.version, transport: "rest", method: selection.method, path },
@@ -165,7 +187,10 @@ function build(
     paging: pages.paging,
     itemsAt: selection.list ? upstream.itemsAt : "",
     body: sendsBody
-      ? { contentType: upstream.contentType ?? "", fields: bodyFields, fixed: fixedBody }
+      ? {
+          ...{ contentType: upstream.contentType ?? "", fields: bodyFields, fixed: fixedBody },
+          ...(confine === null ? {} : { confine }),
+        }
       : null,
     document: null,
   };

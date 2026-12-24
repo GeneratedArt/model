@@ -54,7 +54,7 @@ function world(
       { queue_id: hex(5), queue_name: "of-others", settings: { ...SETTINGS }, consumers: [] },
     ] as Item[],
     scripts: [{ id: "api", handlers: ["fetch", "queue"] }, { id: "web" }] as Item[],
-    isPublic: false,
+    isPublic: false as unknown,
     rules: [] as Item[],
     replication: "disabled",
   };
@@ -299,6 +299,14 @@ void test("a consumer is connected, changed and restored", async () => {
   assert.ok(!("dead_letter_queue" in now) && !("max_concurrency" in now.settings));
   assert.equal((await w.run(await w.recover(change.ref))).status, "succeeded");
   assert.deepEqual(w.find(hex(3)).consumers, [connected]);
+  // Undoing the addition of a dead letter queue loses messages again.
+  assert.equal((await w.run(await w.plan("queue.consumer", queue, spec))).status, "succeeded");
+  const safer = await w.plan("queue.consumer", queue, CONSUMER);
+  assert.equal(safer.plan.risk, "DEV_WRITE");
+  assert.equal((await w.run(safer)).status, "succeeded");
+  const back = await w.recover(safer.ref);
+  assert.equal(back.plan.risk, "HIGH");
+  assert.deepEqual(back.plan.impact.notes, ["a message is discarded after 5 retries"]);
 });
 
 void test("a consumer that would lose or misroute messages is refused", async () => {
@@ -397,7 +405,18 @@ void test("queue settings are changed and restored, and shorter retention is hig
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
   assert.deepEqual(w.find(hex(3)).settings, SETTINGS);
   const longer = { deliveryDelay: 0, paused: false, retentionSeconds: 5 * DAY };
-  assert.equal((await w.plan("queue.configure", queue, longer)).plan.risk, "DEV_WRITE");
+  const extend = await w.plan("queue.configure", queue, longer);
+  assert.equal(extend.plan.risk, "DEV_WRITE");
+  // The way back shortens it again.
+  assert.equal((await w.run(extend)).status, "succeeded");
+  const back = await w.recover(extend.ref);
+  assert.equal(back.plan.risk, "HIGH");
+  assert.deepEqual(back.plan.impact.notes, ["messages older than the new retention are deleted"]);
+  const paused = await w.plan("queue.configure", queue, { ...longer, paused: true });
+  assert.equal((await w.run(paused)).status, "succeeded");
+  assert.deepEqual((await w.recover(paused.ref)).plan.impact.notes, [
+    "the messages that waited are delivered",
+  ]);
 });
 
 void test("opening a bucket is high risk and closing it is reversible", async () => {
@@ -413,6 +432,20 @@ void test("opening a bucket is high risk and closing it is reversible", async ()
   assert.equal((await w.run(await w.recover(open.ref))).status, "succeeded");
   assert.equal(w.state.isPublic, false);
   await assert.rejects(w.plan("r2.public_access", r2, { enabled: false }), code("invalid_request"));
+
+  w.state.isPublic = true;
+  const shut = await w.plan("r2.public_access", r2, { enabled: false });
+  assert.equal((await w.run(shut)).status, "succeeded");
+  const reopen = await w.recover(shut.ref);
+  assert.equal(reopen.plan.risk, "HIGH");
+  assert.match(reopen.plan.impact.notes.join(), /readable by anybody/);
+  w.state.isPublic = undefined;
+  for (const enabled of [true, false]) {
+    await assert.rejects(
+      w.plan("r2.public_access", r2, { enabled }),
+      code("malformed_response", /whether it is public/),
+    );
+  }
 });
 
 const RULE = {
@@ -449,6 +482,16 @@ void test("lifecycle rules that delete are destructive, and present ones are res
   assert.deepEqual(w.state.rules, present);
   const off = { ...deleting, enabled: false };
   assert.equal((await w.plan("r2.lifecycle", r2, { rules: [off] })).plan.risk, "HIGH");
+  assert.equal(
+    (await w.run(await w.plan("r2.lifecycle", r2, { rules: [deleting] }))).status,
+    "succeeded",
+  );
+  const remove = await w.plan("r2.lifecycle", r2, { rules: [] });
+  assert.equal(remove.plan.risk, "HIGH");
+  assert.equal((await w.run(remove)).status, "succeeded");
+  const back = await w.recover(remove.ref);
+  assert.equal(back.plan.risk, "DESTRUCTIVE");
+  assert.match(back.plan.impact.notes.join(), /are deleted soon/);
   await assert.rejects(
     w.plan("r2.lifecycle", r2, { rules: [RULE, RULE] }),
     code("invalid_request", /same name/),

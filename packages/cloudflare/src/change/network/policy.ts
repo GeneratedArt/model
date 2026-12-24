@@ -1,17 +1,23 @@
 import { isIPv4, isIPv6 } from "node:net";
+import { structuredDigest } from "@generatedart/contracts";
 import {
   ConnectorError,
   parseResourceRef,
   refKey,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
-import type { Reader } from "../planner/index.ts";
+import type { Json, JsonObject, Plan, Reader } from "../planner/index.ts";
 
 /**
  * Everything a network change may refer to. A maintainer reviews it like code. A request only
  * picks aliases from it, so it cannot bring a hostname, an address, a person or an expression.
  */
 export interface NetworkPolicy {
+  /**
+   * Random text of at least 32 characters. It goes into the digests by which a plan names the
+   * entries it uses, so that nobody can find an address by trying all of them.
+   */
+  readonly salt: string;
   /** One DNS record each: a name relative to the zone, `@` for the zone itself, and a type. */
   readonly records: readonly {
     readonly ref: ResourceRef;
@@ -88,6 +94,62 @@ function isValue(type: RecordType, value: string): boolean {
   return /^[\x20-\x7e]{1,2000}$/.test(value);
 }
 
+/** What the provider returns for the same value may be written differently. */
+export function normal(type: RecordType, value: unknown): string {
+  const text = typeof value === "string" ? value : "";
+  if (type === "TXT") return text.replace(/^"([\s\S]*)"$/, "$1");
+  return text.toLowerCase().replace(/\.$/, "");
+}
+
+type Entry =
+  | { readonly use: "target"; readonly entry: NetworkPolicy["targets"][number] }
+  | { readonly use: "audience"; readonly entry: NetworkPolicy["audiences"][number] }
+  | { readonly use: "name"; readonly entry: { readonly label: string; readonly path?: string } };
+
+/**
+ * The name of an output that stands for a policy entry. It holds a digest of what the entry
+ * says, so an entry that was edited after the approval has another name, and nothing is sent.
+ */
+export function pinned({ salt }: NetworkPolicy, { use, entry }: Entry): string {
+  const said =
+    use === "name" ? { label: entry.label, path: entry.path ?? null } : { ...entry, use };
+  const digest = structuredDigest("network-policy-entry/v1", { salt, ...said });
+  return `${use}${use === "name" ? "" : `:${entry.alias}`}@${digest.slice(7, 23)}`;
+}
+
+/**
+ * What the aliases in a plan stand for, for the person who approves it. The values are private,
+ * so they are not in the plan. Refuses if an entry is not the one the plan was made with.
+ */
+export function valuesOf(
+  policy: NetworkPolicy,
+  plan: Pick<Plan, "steps">,
+): readonly { readonly alias: string; readonly type: string; readonly value: string }[] {
+  const entries = new Map(
+    [
+      ...policy.targets.map((entry) => ({ use: "target", entry }) as const),
+      ...policy.audiences.map((entry) => ({ use: "audience", entry }) as const),
+    ].map((one) => [pinned(policy, one), one.entry]),
+  );
+  const outputs = new Set<string>();
+  const visit = (value: Json): void => {
+    if (value === null || typeof value !== "object") return;
+    const { $see, output } = value as JsonObject;
+    if (typeof $see === "string" && typeof output === "string") outputs.add(output);
+    else Object.values(value as JsonObject).forEach(visit);
+  };
+  for (const step of plan.steps) visit(step.body);
+  return [...outputs]
+    .filter((output) => /^(target|audience):/.test(output))
+    .map((output) => {
+      const entry = entries.get(output);
+      if (entry === undefined) {
+        throw new ConnectorError("plan_mismatch", "the network policy changed since the plan");
+      }
+      return { alias: entry.alias, type: entry.type, value: entry.value };
+    });
+}
+
 /** Checks a policy once. A mistake in it is a mistake in the configuration, so it throws. */
 export function checkPolicy(policy: NetworkPolicy): NetworkPolicy {
   const need = (condition: boolean, what: string) => {
@@ -97,6 +159,7 @@ export function checkPolicy(policy: NetworkPolicy): NetworkPolicy {
     need(new Set(values).size === values.length, `${what} is listed twice`);
   };
   const { records, targets, routes, domains, audiences, wafRules } = policy;
+  need(typeof policy.salt === "string" && policy.salt.length >= 32, "the salt is too short");
   for (const { ref, label, type } of records) {
     need(parseResourceRef(ref).kind === "dns_record", "a record has another kind");
     need(LABEL.test(label), "a record has an unusable name");
@@ -135,6 +198,15 @@ export function checkPolicy(policy: NetworkPolicy): NetworkPolicy {
   unique(
     audiences.map(({ alias }) => alias),
     "an audience",
+  );
+  // Reading back could not tell two names for one value apart.
+  unique(
+    targets.map(({ type, value }) => `${type} ${normal(type, value)}`),
+    "the value of a target",
+  );
+  unique(
+    audiences.map(({ type, value }) => `${type} ${value.toLowerCase()}`),
+    "the value of an audience",
   );
   unique(
     wafRules.map(({ alias }) => alias),

@@ -26,14 +26,19 @@ This compares a newer document, read from a local file, with the pinned one. `cr
 
 ## Operations that are off
 
-| Operation                                 | Reason                                    |
-| ----------------------------------------- | ----------------------------------------- |
-| `accounts.list`                           | The provider's schema names no permission |
-| `containers.applications.list`            | The same                                  |
-| `r2.lifecycle.get`, `r2.lifecycle.update` | The same                                  |
-| `billing.usage.get`                       | The provider deprecated it                |
+| Operation                                    | Reason                                                                                                                        |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.list`                              | The provider's schema names no permission                                                                                     |
+| `containers.applications.list`               | The same                                                                                                                      |
+| `r2.lifecycle.get`, `r2.lifecycle.update`    | The same                                                                                                                      |
+| `billing.usage.get`                          | The provider deprecated it                                                                                                    |
+| `telemetry.events.query`, `workers.builds.*` | Issues #85 and #86 ask for it: the schema and the documentation name different permissions. A live check must settle it first |
 
 The provider's schema also names no permission for the two token checks. A token can always check itself, so they are marked `anyToken`.
+
+## Telemetry belongs to one Worker
+
+The provider answers a telemetry query for the whole account. Its target here is a Worker, so that a grant can name one, and `confine` says how the transport keeps the query to it: the filters on `dataset` and `$metadata.service` that [Cloudflare asks for](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/configuration/observability/) to keep tenants apart. Traces are refused, because they show other Workers too. `dry` is always sent, or the provider would store the results.
 
 ## Findings in the provider's schema
 

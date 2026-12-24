@@ -98,7 +98,13 @@ function decodeRest(entry: ManifestEntry, bytes: Uint8Array): Page {
     next: next === "" ? null : next,
     total: count(at(envelope, "result_info.total_count")),
     totalPages: count(at(envelope, "result_info.total_pages")),
-    incomplete: envelope["errors"].length === 0 ? null : "the provider reported errors",
+    incomplete:
+      envelope["errors"].length > 0
+        ? "the provider reported errors"
+        : // Such as a build log that was cut. While there is a next page, the rest may be there.
+          isList && (next === null || next === "") && at(result, "truncated") === true
+          ? "the provider cut the list"
+          : null,
   };
 }
 
@@ -109,8 +115,10 @@ function decodeGraphql(bytes: Uint8Array): Page {
   const data = envelope["data"] ?? null;
   if (data === null) {
     if (errors.length === 0) throw malformed("neither data nor errors");
-    const denied = errors.some((error) => at(error, "extensions.code") === "authz");
-    throw new ConnectorError(denied ? "forbidden" : "provider_rejected", "the query failed");
+    const has = (code: string) => errors.some((error) => at(error, "extensions.code") === code);
+    // The provider also says with a success status that the query budget is used up.
+    const code = has("authz") ? "forbidden" : has("budget") ? "rate_limited" : "provider_rejected";
+    throw new ConnectorError(code, "the query failed");
   }
   const incomplete = errors.length === 0 ? null : "the provider answered only part of the query";
   return { data, next: null, total: null, totalPages: null, incomplete };
