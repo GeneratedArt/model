@@ -38,14 +38,14 @@ Each admitted or refused call leaves one event with the digest of its arguments.
 
 ## Limits
 
-| What                         | Limit  | Then                                          |
-| ---------------------------- | ------ | --------------------------------------------- |
-| One message                  | 1 MiB  | The connection ends                           |
-| Arguments                    | 64 KiB | `invalid_input`                               |
-| Calls at the same time       | 8      | `too_many_calls`, not queued                  |
-| One call                     | 30 s   | `deadline_exceeded`, or `unknown` for a write |
-| Storing a receipt            | 1 s    | `audit_unavailable`                           |
-| Waiting for calls at the end | 2 s    | Exit code 1                                   |
+| What                         | Limit  | Then                                                                      |
+| ---------------------------- | ------ | ------------------------------------------------------------------------- |
+| One message                  | 1 MiB  | The connection ends                                                       |
+| Arguments                    | 64 KiB | `invalid_input`                                                           |
+| Calls at the same time       | 8      | `too_many_calls`, not queued. An adapter that ignores a stop still counts |
+| One call                     | 30 s   | `deadline_exceeded`, or `unknown` for a write                             |
+| Storing a receipt            | 1 s    | `audit_unavailable`                                                       |
+| Waiting for calls at the end | 2 s    | Exit code 1                                                               |
 
 A request whose ID is still in use is dropped, because an answer to it would settle the first one in the client's eyes. A cancelled request is not answered.
 
