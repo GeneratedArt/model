@@ -6,6 +6,7 @@ import {
 } from "../../core/contracts/index.ts";
 import type { OperationManifest } from "../../core/operations/index.ts";
 import { ActivityLog } from "../audit/log.ts";
+import { idsInQuery } from "../broker/read.ts";
 import { Broker, type Vault } from "../broker/broker.ts";
 import { KeyRing, type TrustedKey } from "../grants/envelope.ts";
 import { GrantRegistry } from "../grants/registry.ts";
@@ -41,8 +42,10 @@ export function createIdentity(options: IdentityOptions) {
   }
   const entries = new Map(manifest.list().map((entry) => [entry.descriptor.id, entry]));
   const namedInBody = (operationId: string) => {
-    const confine = entries.get(operationId)?.body?.confine;
-    return confine === undefined ? [] : [confine.targetId];
+    const entry = entries.get(operationId);
+    if (entry === undefined) return [];
+    if (entry.descriptor.transport === "graphql") return [...idsInQuery(entry).values()];
+    return entry.body?.confine === undefined ? [] : [entry.body.confine.targetId];
   };
   const keys = new KeyRing(options.keys);
   const store = new IdentityStore(path);

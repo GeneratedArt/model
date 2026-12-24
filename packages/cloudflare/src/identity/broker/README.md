@@ -22,7 +22,8 @@ There is no method that returns a token. The `Vault` port reads it for one signa
 2. that every ID in the path belongs to one resource the caller holds;
 3. that policy allows it now, see [policy](../policy/README.md);
 4. for a change, that the approved call gives exactly these bytes (`requireSignable`), that its digest is the next step of an approval that was used, and that its intent is stored;
-5. for a read, that its query, body and content type are those of the reviewed operation.
+5. for a read, that its query, body and content type are those of the reviewed operation;
+6. for GraphQL, that the query is the reviewed text word for word, and that the account, zone and resource in its variables belong to the caller.
 
 What the caller says about its approval is never used. It checks all of this again after the vault answered. So code that ignores every other answer still gets no signature for anything else.
 
@@ -42,7 +43,7 @@ What the caller says about its approval is never used. It checks all of this aga
 ## Limits
 
 - A telemetry query is over a whole account. The broker signs it only with the filters that keep it to one Worker the caller holds, and with the caller's own filters inside them. That the provider applies the outer filters to every view is an assumption. The operation is turned off in the manifest.
-- Only REST. Operations over GraphQL and S3 are refused with `transport_not_supported`. GraphQL names its account inside the body, and S3 needs another kind of signature.
+- Only REST and reads over GraphQL. S3 is refused with `transport_not_supported`, because it needs another kind of signature. So the folders of a bucket are not enforced here yet.
 - Only a fixture provider. A live `HttpPort` is refused with `live_not_enabled`.
 - Stopping running calls works inside one process. Another process notices at its next signature.
 - The agent cannot create, roll or delete a token.

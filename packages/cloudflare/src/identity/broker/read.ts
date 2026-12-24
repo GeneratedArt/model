@@ -44,6 +44,52 @@ export function readProblem(
   return isRight ? null : "body_differs";
 }
 
+/** The variables of a fixed GraphQL query that hold provider IDs: all that no caller may set. */
+export function idsInQuery({ document, query }: ManifestEntry): Map<string, string> {
+  const params = (query["properties"] ?? {}) as Record<string, unknown>;
+  const names = [...(document ?? "").matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)/g)].map(
+    (m) => m[1] ?? "",
+  );
+  const ids = names.filter((name) => !Object.hasOwn(params, name));
+  const placeholder = (name: string) =>
+    name === "accountTag"
+      ? "account_id"
+      : name === "zoneTag"
+        ? "zone_id"
+        : name.replaceAll(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  return new Map(ids.map((name) => [name, placeholder(name)]));
+}
+
+/**
+ * The provider IDs that a GraphQL request names, by placeholder. Null unless it is the reviewed
+ * query, word for word, limited to an account or a zone, with variables that fit its schema.
+ */
+export function graphqlIds(
+  manifest: OperationManifest,
+  entry: ManifestEntry,
+  { headers, body }: Pick<HttpRequest, "headers" | "body">,
+): Map<string, string> | null {
+  const type = Object.entries(headers).find(([name]) => name.toLowerCase() === "content-type");
+  const { query, variables, ...others } = plain(body) ?? {};
+  if (type?.[1] !== "application/json" || Object.keys(others).length > 0) return null;
+  if (entry.document === null || query !== entry.document || !isPlainObject(variables)) return null;
+  const ids = new Map<string, string>();
+  const reserved = idsInQuery(entry);
+  for (const [name, placeholder] of reserved) {
+    const id = variables[name];
+    if (typeof id !== "string") return null;
+    ids.set(placeholder, id);
+  }
+  if (!ids.has("account_id") && !ids.has("zone_id")) return null;
+  const params = Object.entries(variables).filter(([name]) => !reserved.has(name));
+  try {
+    manifest.checkQuery(entry.descriptor.id, Object.fromEntries(params));
+  } catch {
+    return null;
+  }
+  return ids;
+}
+
 /** A JSON object in the one spelling that says the same to every reader. */
 function plain(body: HttpRequest["body"]): Record<string, unknown> | null {
   if (typeof body !== "string") return null;

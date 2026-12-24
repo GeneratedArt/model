@@ -32,7 +32,7 @@ import {
 } from "../grants/shape.ts";
 import type { IdentityStore, Row } from "../grants/store.ts";
 import type { Policy } from "../policy/policy.ts";
-import { confinedTo, readProblem } from "./read.ts";
+import { confinedTo, graphqlIds, readProblem } from "./read.ts";
 import { type Json, redact } from "./redact.ts";
 
 /** Where tokens live. The broker reads one for a single signature and keeps no copy. */
@@ -399,7 +399,10 @@ export class Broker implements CredentialBroker {
   ) {
     const held = this.#p.grants.holdings(context);
     if ("reason" in held) throw denied(held.reason);
-    if (descriptor.transport !== "rest") throw denied("transport_not_supported");
+    const isGraphql = descriptor.transport === "graphql";
+    if (descriptor.transport !== "rest" && !isGraphql) throw denied("transport_not_supported");
+    // No change is made in GraphQL. What is approved is a REST call.
+    if (isGraphql && isMutation(descriptor.risk)) throw denied("transport_not_supported");
     if (request.method !== descriptor.method) throw denied("method_differs");
     const headers = Object.keys(request.headers).map((name) => name.toLowerCase());
     if (
@@ -409,7 +412,7 @@ export class Broker implements CredentialBroker {
       throw denied("header_not_allowed");
     }
     const [address = "", query = "", ...rest] = request.url.split("?");
-    const names = readPath(descriptor.path ?? "", address);
+    const names = readPath(isGraphql ? "/graphql" : (descriptor.path ?? ""), address);
     if (names === null || rest.length > 0 || !/^[\x21-\x7e]*$/.test(query) || query.includes("#")) {
       throw denied("address_differs");
     }
@@ -423,7 +426,12 @@ export class Broker implements CredentialBroker {
       if (id === null) throw denied("body_differs");
       names.set(confine.targetId, id);
     }
-    const inBody = confine === undefined ? [] : [confine.targetId];
+    if (isGraphql) {
+      const ids = query === "" ? graphqlIds(manifest, entry, request) : null;
+      if (ids === null) throw denied("body_differs");
+      for (const [name, id] of ids) names.set(name, id);
+    }
+    const inBody = isGraphql ? [...names.keys()] : confine === undefined ? [] : [confine.targetId];
     const targets = held.items
       .filter((item) => fits(descriptor, item, inBody))
       .filter((item) => [...names].every(([name, value]) => item.pathIds[name] === value))
@@ -431,7 +439,7 @@ export class Broker implements CredentialBroker {
     if (targets.length === 0) throw denied("not_granted");
     if (!isMutation(descriptor.risk)) {
       if (call !== null) throw denied("call_not_expected");
-      const problem = readProblem(manifest, entry, query, request);
+      const problem = isGraphql ? null : readProblem(manifest, entry, query, request);
       if (problem !== null) throw denied(problem);
       return { context, descriptor, targets, requestDigest: null };
     }

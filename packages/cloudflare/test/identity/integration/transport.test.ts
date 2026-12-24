@@ -4,9 +4,14 @@ import {
   type ApprovalUse,
   type HttpRequest,
   type MutationCall,
+  parseDescriptor,
   type ResourceRef,
 } from "@generatedart/cloudflare";
-import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
+import {
+  MANIFEST,
+  type ManifestEntry,
+  OperationManifest,
+} from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
 import { readProblem } from "../../../src/identity/broker/read.ts";
 import { createIdentity } from "@generatedart/cloudflare/identity/policy";
@@ -326,6 +331,115 @@ describe("with the real transport", () => {
     ] as [object, object?][]) {
       const label = JSON.stringify([changes, parameters]);
       await assert.rejects(sign(changes, parameters), /policy_denied/, label);
+    }
+  });
+
+  const metric = (document: string): ManifestEntry => ({
+    descriptor: parseDescriptor({
+      ...{ id: "metrics.worker", version: 1, transport: "graphql", method: "POST" },
+      ...{ path: "worker_requests", scope: "account", targetKind: "worker", risk: "READ" },
+      ...{ dataClass: "metadata", pagination: { mode: "single", maxPageSize: null } },
+      ...{ permissionCandidates: ["Account Analytics Read"], entitlement: null },
+      ...{ sourceRevision: "d".repeat(40), disabledReason: null },
+    }),
+    query: {
+      ...{ type: "object", additionalProperties: false, required: ["since"] },
+      properties: { since: { type: "string" } },
+    },
+    ...{ paging: null, itemsAt: "", body: null, document },
+  });
+  const measured = async (entry: ManifestEntry) => {
+    const world = await connected(new OperationManifest([...MANIFEST.list(), entry]));
+    const { broker } = world.identity;
+    const allowedOperationIds = [entry.descriptor.id];
+    world.load(grant({ revision: 2, allowedOperationIds, resourceAliases: ["api-dev"] }));
+    broker.revoke("alpha-read");
+    const permissions = [...entry.descriptor.permissionCandidates];
+    await world.credential("alpha-metrics", "read", { permissions });
+    world.http.requests.length = 0;
+    const ask = (target: ResourceRef) =>
+      world.clock.drive(
+        world.client.read(world.context(), {
+          ...{ operationId: entry.descriptor.id, target, params: { since: "today" } },
+        }),
+      );
+    return { world, broker, ask };
+  };
+
+  it("signs a GraphQL query only word for word, for what the caller holds", async () => {
+    const document =
+      "query ($accountTag: string, $scriptName: string, $since: Time) { viewer(a: $accountTag) }";
+    const entry = metric(document);
+    const { world, broker, ask } = await measured(entry);
+    let built: HttpRequest | undefined;
+    world.http.respond = (request) => {
+      built = request;
+      return Promise.resolve(answer({ data: { viewer: 1 }, errors: null }));
+    };
+    for (const alias of ["beta-only", "jobs-dev"]) {
+      assert.equal((await ask(ref({ alias }))).data, null);
+    }
+    assert.equal(world.sent, 0);
+    assert.equal((await ask(ref())).error, null);
+    assert.equal(world.sent, 1);
+    const { headers, ...rest } = built as HttpRequest;
+    const { authorization: _secret, ...own } = headers;
+    const { variables } = JSON.parse(String(rest.body)) as { variables: object };
+    const lease = await broker.acquire(world.context(), entry.descriptor);
+    const sign = (content: object, over: Partial<HttpRequest> = {}) =>
+      lease.sign(
+        {
+          ...rest,
+          headers: own,
+          body: JSON.stringify({ query: document, variables, ...content }),
+          ...over,
+        },
+        null,
+      );
+    assert.ok(await sign({}));
+    for (const change of [
+      { scriptName: "beta-only" },
+      { scriptName: "alpha-jobs-development" },
+      { scriptName: null },
+      { scriptName: undefined },
+      { accountTag: id("account own") },
+      { accountTag: undefined },
+      { since: 5 },
+      { since: undefined },
+      { zoneTag: id("zone main") },
+    ]) {
+      const changed = { variables: { ...variables, ...change } };
+      await assert.rejects(sign(changed), /policy_denied/, JSON.stringify(change));
+    }
+    for (const change of [
+      { query: `${document} ` },
+      { query: "{ viewer { accounts { accountTag } } }" },
+      { variables: [] },
+      { variables: undefined },
+      { operationName: "other" },
+    ]) {
+      await assert.rejects(sign(change), /policy_denied/, JSON.stringify(change));
+    }
+    for (const over of [
+      { url: `${rest.url}?x=1` },
+      { url: `${rest.url}/` },
+      { headers: { accept: "application/json" } },
+      { body: null },
+      { body: String(rest.body).replace("{", '{"query":"{ all }",') },
+    ]) {
+      await assert.rejects(sign({}, over), /policy_denied/, JSON.stringify(over));
+    }
+  });
+
+  it("refuses a GraphQL query that is about more than its target", async () => {
+    for (const document of [
+      "query ($scriptName: string, $since: Time) { viewer }",
+      "query ($accountTag: string, $since: Time) { viewer }",
+      "query ($accountTag: string, $scriptName: string, $since: Time, $queueId: string) { viewer }",
+    ]) {
+      const { world, ask } = await measured(metric(document));
+      assert.equal((await ask(ref())).data, null, document);
+      assert.equal(world.sent, 0);
     }
   });
 

@@ -408,11 +408,12 @@ describe("what gets signed", () => {
 
   it("does not sign object storage requests, which need another kind of key", async () => {
     const world = await ready();
-    const lease = await world.identity.broker.acquire(world.context(), {
-      ...ops.settings,
-      transport: "s3",
-    });
+    const { broker } = world.identity;
+    const lease = await broker.acquire(world.context(), { ...ops.settings, transport: "s3" });
     await assert.rejects(lease.sign(good, null), /transport_not_supported/);
+    // Nor a change in GraphQL, whatever it says.
+    const other = await broker.acquire(world.context(), { ...ops.update, transport: "graphql" });
+    await assert.rejects(other.sign({ ...good, method: "PATCH" }, null), /transport_not_supported/);
   });
 
   it("reads placeholders only from an address of the right form", () => {
