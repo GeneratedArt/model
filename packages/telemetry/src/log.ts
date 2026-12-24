@@ -1,4 +1,13 @@
-import { closeSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "@generatedart/contracts";
 import { openDataDir, openPrivateFile } from "@generatedart/evidence-store";
@@ -14,10 +23,23 @@ export interface Retention {
   readonly maxBytes: number;
 }
 
+/** Whether a file is missing its final newline. Reads one byte, because files grow all day. */
+function isTorn(path: string): boolean {
+  const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  if (size === 0) return false;
+  const fd = openSync(path, "r");
+  try {
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Starts a new line first if the last write was cut short, so it cannot spoil this one. */
 function appendPrivate(path: string, line: string): void {
-  const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
-  const torn = size > 0 && readFileSync(path).at(-1) !== 0x0a;
+  const torn = isTorn(path);
   const fd = openPrivateFile(path, "a");
   try {
     writeFileSync(fd, torn ? `\n${line}` : line);
@@ -97,13 +119,14 @@ export class TelemetryLog {
   }
 
   /**
-   * Everything still kept, and the period it covers. Pass both to `report`. A line cut short
-   * by an interrupted write counts as a missing sample.
+   * Everything still kept, and the period it covers. Pass both to `report`. A line that is not
+   * a valid sample counts as missing: one cut short, or one whose workload, device, model or
+   * reason is no longer declared.
    */
   read(): { samples: Sample[]; period: Period } {
     const from = this.#prune();
     const files = this.#files();
-    let torn = 0;
+    let unreadable = 0;
     const samples = files
       .filter((name) => name.endsWith(".jsonl"))
       .flatMap((name) =>
@@ -111,19 +134,18 @@ export class TelemetryLog {
           .split("\n")
           .filter(Boolean)
           .flatMap((line) => {
-            let value: unknown;
             try {
-              value = JSON.parse(line);
-            } catch {
-              torn++;
+              return [validateSample(JSON.parse(line), this.#allowed)];
+            } catch (error) {
+              if (!(error instanceof SyntaxError || error instanceof TelemetryError)) throw error;
+              unreadable++;
               return [];
             }
-            return [validateSample(value, this.#allowed)];
           }),
       );
     const dropped = files
       .filter((name) => name.endsWith(".dropped"))
       .reduce((n, name) => n + statSync(join(this.#dir, name)).size, 0);
-    return { samples, period: { from, missingSamples: dropped + torn } };
+    return { samples, period: { from, missingSamples: dropped + unreadable } };
   }
 }

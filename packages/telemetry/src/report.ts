@@ -125,7 +125,7 @@ export function countReviews(
   });
   const jobs = new Map<string, (typeof counted)[number]>();
   for (const item of counted) {
-    if (item.target.job === "") throw new TelemetryError("reviews", "a review needs its job");
+    if (!item.target.job) throw new TelemetryError("reviews", "a review needs its job");
     const key = JSON.stringify([item.target.job, item.target.evidenceClass]);
     if (jobs.get(key)?.accepted !== true) jobs.set(key, item);
   }
