@@ -465,6 +465,7 @@ test("the draft posts nothing and holds no live text", async () => {
   assert.match(body, /^\*\*Draft\. Nobody has posted/);
   assert.doesNotMatch(body, /@everyone|evil\.test|<img|closes #|\]\(|\u202e|\n## Approved/);
   assert.equal(inert("a\n\nb"), "a b");
+  assert.doesNotMatch(inert("\uff20everyone \uff1cimg\uff1e"), /[@<>\uff20\uff1c]/);
   const methods = Object.getOwnPropertyNames(Workflow.prototype).join(" ");
   assert.doesNotMatch(methods, /push|merge|deploy/i);
 });
@@ -541,6 +542,52 @@ test("a branch comes from the orchestrator, with its lease and its patch digest"
     orchestrator.close();
     bench.close();
   }
+});
+
+test("a receipt from the future and an executor that is not simulated are refused", async () => {
+  const { flow, clock } = setUp();
+  const early = syntheticIncident(clock.now() + 120_000);
+  await rejects(flow.open(as("observer"), early), "stale_state");
+  const { executor } = setUp();
+  Object.assign(executor, { synthetic: false });
+  const live = setUp({ executor });
+  await rejects((await live.to.approved()).run(), "operation_disabled");
+  assert.equal(executor.ran.length, 0);
+});
+
+test("a reviewer cannot carry the change out, also with a new role", async () => {
+  let role = "reviewer";
+  const { to, flow, executor } = setUp({
+    roleOf: ({ principalId }) =>
+      (principalId === "agent:reviewer" ? role : principalId.slice(6)) as "executor",
+  });
+  const { id, approval } = await to.approved();
+  role = "executor";
+  await rejects(flow.execute(as("reviewer"), id, approval), "policy_denied", /reviewer/);
+  assert.equal(executor.ran.length, 0);
+});
+
+test("a running simulation cannot be settled, and an interrupted recovery needs a person", async () => {
+  const { to, executor, flow } = setUp();
+  executor.faults.set("preview.version.select", "hang");
+  const { id, run } = await to.approved();
+  const running = run();
+  while (executor.ran.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  await rejects(flow.settle(as("executor"), id), "conflict", /still running/);
+  flow.stop(as("observer"), id);
+  await running;
+
+  const back = setUp();
+  back.executor.checks.set("steps:smoke", "failed");
+  const second = await back.to.approved();
+  // Both steps, the check and the first step of the recovery are stored. Then the process ends.
+  back.log.full = back.log.events.length + 8;
+  await rejects(second.run(), "audit_unavailable");
+  back.log.full = Infinity;
+  back.executor.checks.clear();
+  const restarted = new Workflow(back.ports, back.log.events);
+  const end = await restarted.settle(as("executor"), second.id);
+  assert.deepEqual([end.state, end.reason], ["needs_person", "interrupted"]);
 });
 
 test("agents reach two steps through the connector, and unknown stays unknown", async () => {
