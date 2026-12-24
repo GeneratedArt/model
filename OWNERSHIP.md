@@ -27,6 +27,11 @@ One issue owns each path. The issue's assignee is the only writer. Paths come fr
 | `packages/artwork-manifest`                                       | [#21](https://github.com/GeneratedArt/model/issues/21) |
 | `packages/artwork-sandbox`                                        | [#23](https://github.com/GeneratedArt/model/issues/23) |
 | `bench/visual`                                                    | [#27](https://github.com/GeneratedArt/model/issues/27) |
+| `packages/github-release`                                         | [#28](https://github.com/GeneratedArt/model/issues/28) |
+| `packages/ipfs-provenance`                                        | [#29](https://github.com/GeneratedArt/model/issues/29) |
+| `bench/contracts`                                                 | [#31](https://github.com/GeneratedArt/model/issues/31) |
+| `bench/indexer`                                                   | [#32](https://github.com/GeneratedArt/model/issues/32) |
+| `bench/marketplace`                                               | [#33](https://github.com/GeneratedArt/model/issues/33) |
 | `research/artist-tools`                                           | [#35](https://github.com/GeneratedArt/model/issues/35) |
 | `research/physical-editions`                                      | [#36](https://github.com/GeneratedArt/model/issues/36) |
 | `evaluation/qualification`                                        | [#37](https://github.com/GeneratedArt/model/issues/37) |

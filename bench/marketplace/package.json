@@ -1,0 +1,16 @@
+{
+  "name": "@generatedart/bench-marketplace",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/bench-contracts": "workspace:*",
+    "@generatedart/bench-indexer": "workspace:*",
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/github-release": "workspace:*",
+    "@generatedart/ipfs-provenance": "workspace:*"
+  }
+}

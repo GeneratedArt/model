@@ -49,6 +49,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/orchestrator
 
+  bench/contracts:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
+  bench/indexer:
+    dependencies:
+      '@generatedart/bench-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   bench/inference:
     dependencies:
       '@generatedart/contracts':
@@ -60,6 +75,24 @@ importers:
       '@generatedart/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
+
+  bench/marketplace:
+    dependencies:
+      '@generatedart/bench-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/bench-indexer':
+        specifier: workspace:*
+        version: link:../indexer
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/github-release':
+        specifier: workspace:*
+        version: link:../../packages/github-release
+      '@generatedart/ipfs-provenance':
+        specifier: workspace:*
+        version: link:../../packages/ipfs-provenance
 
   bench/visual:
     dependencies:
@@ -145,7 +178,22 @@ importers:
         specifier: 8.20.0
         version: 8.20.0
 
+  packages/github-release:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/ipfs-provenance':
+        specifier: workspace:*
+        version: link:../ipfs-provenance
+
   packages/ingest-drive:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/ipfs-provenance:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*

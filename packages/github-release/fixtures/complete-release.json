@@ -1,0 +1,271 @@
+[
+  {
+    "id": "s-01",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T01:00:00.000Z",
+    "observation": {
+      "kind": "application",
+      "artist": "artist-a",
+      "label": "approved"
+    }
+  },
+  {
+    "id": "s-02",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T02:00:00.000Z",
+    "observation": {
+      "kind": "repository",
+      "origin": "template"
+    }
+  },
+  {
+    "id": "s-03",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T03:00:00.000Z",
+    "observation": {
+      "kind": "codeowners",
+      "curatorsOwnWorkflows": true
+    }
+  },
+  {
+    "id": "s-04",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T04:00:00.000Z",
+    "observation": {
+      "kind": "protection",
+      "requiredChecks": [
+        "validate-bundle"
+      ],
+      "requiredApprovals": 1,
+      "codeOwnerReviews": true
+    }
+  },
+  {
+    "id": "d-05",
+    "channel": "webhook",
+    "signature": "valid",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T05:00:00.000Z",
+    "observation": {
+      "kind": "pull_request",
+      "number": 7,
+      "author": "artist-a",
+      "head": "1a954628a960aaef81d7b2d4521929579f3541e6",
+      "mergeCommit": null
+    }
+  },
+  {
+    "id": "d-06",
+    "channel": "webhook",
+    "signature": "valid",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T06:00:00.000Z",
+    "observation": {
+      "kind": "check",
+      "workflow": "validate-bundle",
+      "name": "validate-bundle",
+      "head": "1a954628a960aaef81d7b2d4521929579f3541e6",
+      "conclusion": "success"
+    }
+  },
+  {
+    "id": "d-07",
+    "channel": "webhook",
+    "signature": "valid",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T07:00:00.000Z",
+    "observation": {
+      "kind": "review",
+      "number": 7,
+      "reviewer": "curator-1",
+      "state": "approved",
+      "commit": "1a954628a960aaef81d7b2d4521929579f3541e6"
+    }
+  },
+  {
+    "id": "d-08",
+    "channel": "webhook",
+    "signature": "valid",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T08:00:00.000Z",
+    "observation": {
+      "kind": "review",
+      "number": 7,
+      "reviewer": "curator-2",
+      "state": "approved",
+      "commit": "1a954628a960aaef81d7b2d4521929579f3541e6"
+    }
+  },
+  {
+    "id": "d-09",
+    "channel": "webhook",
+    "signature": "valid",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T09:00:00.000Z",
+    "observation": {
+      "kind": "pull_request",
+      "number": 7,
+      "author": "artist-a",
+      "head": "1a954628a960aaef81d7b2d4521929579f3541e6",
+      "mergeCommit": "14091a9f2461267ee7e02525b4f1f2923f1c9849"
+    }
+  },
+  {
+    "id": "s-10",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T10:00:00.000Z",
+    "observation": {
+      "kind": "tree",
+      "commit": "1a954628a960aaef81d7b2d4521929579f3541e6",
+      "tree": "80655da8d80aaaf92ce5357e7828dc09adb00993"
+    }
+  },
+  {
+    "id": "s-11",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T11:00:00.000Z",
+    "observation": {
+      "kind": "tree",
+      "commit": "14091a9f2461267ee7e02525b4f1f2923f1c9849",
+      "tree": "80655da8d80aaaf92ce5357e7828dc09adb00993"
+    }
+  },
+  {
+    "id": "s-12",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T12:00:00.000Z",
+    "observation": {
+      "kind": "tag",
+      "tag": "v1.0.0",
+      "commit": "14091a9f2461267ee7e02525b4f1f2923f1c9849"
+    }
+  },
+  {
+    "id": "d-13",
+    "channel": "webhook",
+    "signature": "valid",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T13:00:00.000Z",
+    "observation": {
+      "kind": "release",
+      "tag": "v1.0.0",
+      "bundleCid": "bafybeia6n3lf256wgzhov3k2orn2lreyllrloag5qxl467ycpppsssrt7q",
+      "metadataCid": "bafybeicfir5xv66v4vcppuhr34h4zutactmykajqvpj7aifyt74wxaqht4"
+    }
+  },
+  {
+    "id": "s-14",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T14:00:00.000Z",
+    "observation": {
+      "kind": "pin",
+      "cid": "bafybeia6n3lf256wgzhov3k2orn2lreyllrloag5qxl467ycpppsssrt7q",
+      "retrieval": "verified"
+    }
+  },
+  {
+    "id": "s-15",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T15:00:00.000Z",
+    "observation": {
+      "kind": "pin",
+      "cid": "bafybeicfir5xv66v4vcppuhr34h4zutactmykajqvpj7aifyt74wxaqht4",
+      "retrieval": "verified"
+    }
+  },
+  {
+    "id": "s-16",
+    "channel": "snapshot",
+    "signature": "not_applicable",
+    "evidenceClass": "synthetic",
+    "repository": {
+      "id": 4242,
+      "fullName": "SyntheticOrg/art-waves"
+    },
+    "at": "2026-01-01T16:00:00.000Z",
+    "observation": {
+      "kind": "publish",
+      "tag": "v1.0.0",
+      "bundleCid": "bafybeia6n3lf256wgzhov3k2orn2lreyllrloag5qxl467ycpppsssrt7q",
+      "accepted": true
+    }
+  }
+]
