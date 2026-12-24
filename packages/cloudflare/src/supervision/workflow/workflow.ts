@@ -12,7 +12,7 @@ import {
   refKey,
   requireContext,
 } from "../../core/contracts/index.ts";
-import { draftIssue, type IssueDraft } from "./draft.ts";
+import { draftDigestOf, draftIssue, type IssueDraft } from "./draft.ts";
 import {
   checkChain,
   type End,
@@ -20,6 +20,7 @@ import {
   type Happened,
   sealEvent,
   type StepResult,
+  WORKFLOW_LOG,
   type WorkflowEvent,
 } from "./log.ts";
 import {
@@ -49,6 +50,7 @@ export const ACTIONS = {
   "branch.write": "executor",
   "change.review": "reviewer",
   "change.execute": "executor",
+  "issue.publish": "planner",
 } as const satisfies Record<string, Role>;
 export type Action = keyof typeof ACTIONS;
 
@@ -65,6 +67,16 @@ export interface BranchPort {
   ): Promise<{ readonly leaseRef: string } | null>;
   /** What the branch holds now. Null if the lease is over. */
   read(context: Context, leaseRef: string): Promise<Patch | null>;
+}
+
+/**
+ * Posting on GitHub. It has its own permission and approval, and an approval of a cloud change
+ * is worth nothing here. There is no implementation that reaches GitHub.
+ */
+export interface IssuePort {
+  /** Whether a person approved exactly this text. Anything but `true` is a no. */
+  approved(context: Context, draftDigest: Sha256): Promise<boolean>;
+  open(context: Context, draft: IssueDraft): Promise<number>;
 }
 
 /** Carries out steps against fixtures. There is no other kind. */
@@ -93,6 +105,8 @@ export interface WorkflowPorts {
   readonly branches: BranchPort;
   readonly approvals: ApprovalGate;
   readonly executor: SimulatedExecutor;
+  /** Null, the usual case, means that drafts stay drafts. */
+  readonly issues: IssuePort | null;
   readonly policyRevision: () => string;
   readonly grantRevision: () => string;
 }
@@ -108,6 +122,8 @@ interface Item {
   reason: string | null;
   sightings: number;
   existingIssue: number | null;
+  /** An issue was requested. Unless there is a number too, nobody knows if it exists. */
+  issueRequested: boolean;
   /** Everybody who shaped the change. None of them may review it. */
   readonly makers: Set<string>;
   diagnosis: Diagnosis | null;
@@ -148,7 +164,7 @@ export const proposalRefOf = (digest: Sha256) => `prop_${short(digest)}`;
 /**
  * Takes one incident from the first receipt to a simulated repair, with a different principal
  * for each part. Every step is stored before it counts, so the state can be rebuilt from the
- * log. It cannot post, push, merge or change a provider.
+ * log. It has no way to push, merge or change a provider.
  */
 export class Workflow {
   readonly #ports: WorkflowPorts;
@@ -160,7 +176,7 @@ export class Workflow {
 
   constructor(ports: WorkflowPorts, events: readonly WorkflowEvent[] = []) {
     this.#ports = ports;
-    checkChain(events, ports.projectKey);
+    checkChain(WORKFLOW_LOG, events, ports.projectKey);
     for (const event of events) this.#apply(event);
   }
 
@@ -253,6 +269,28 @@ export class Workflow {
     const item = this.#item(id);
     const { incident, sightings, diagnosis, plan, existingIssue } = item;
     return draftIssue(id, incident, sightings, diagnosis, plan, existingIssue);
+  }
+
+  /** Posts the draft that a person approved, at most once. Without an issue port it refuses. */
+  publishDraft(context: Context, id: string): Promise<ItemView> {
+    return this.#one(async () => {
+      await this.#may(context, "issue.publish", id);
+      const { issues } = this.#ports;
+      if (issues === null) throw refuse("operation_disabled", "drafts are not posted from here");
+      const item = this.#item(id);
+      if (item.existingIssue !== null) throw refuse("conflict", "there is an issue already");
+      if (item.issueRequested)
+        throw refuse("mutation_uncertain", "an earlier request may have opened an issue");
+      const draft = this.draft(context, id);
+      const draftDigest = draftDigestOf(draft);
+      const approved: unknown = await issues.approved(context, draftDigest).catch(() => false);
+      if (approved !== true) throw refuse("approval_invalid", "nobody approved this text");
+      await this.#record(context, id, { kind: "issue_requested", draftDigest });
+      const issue = await issues.open(context, draft).catch(() => null);
+      if (!Number.isSafeInteger(issue) || issue === null || issue < 1)
+        throw refuse("mutation_uncertain", "GitHub gave no usable answer");
+      return this.#record(context, id, { kind: "issue_opened", issue });
+    });
   }
 
   takeBranch(context: Context, id: string): Promise<ItemView> {
@@ -449,11 +487,15 @@ export class Workflow {
 
   /** Undoes the steps up to `last`, the latest first. */
   async #recover(context: Context, item: Item, last: number, signal: AbortSignal) {
+    // A stop is a stop. Whether to go back is then for a person to say.
+    const stopped = () => signal.aborted;
+    if (stopped()) return this.#stopFor(context, item.id, "stopped");
     for (let index = last; index >= 0; index--) {
       const step = item.plan?.recovery[index];
       if (!step) return this.#stopFor(context, item.id, "recovery_failed");
       const result = await this.#step(context, item, "recovery", index, step, signal);
       if (result !== "done") return this.#stopFor(context, item.id, "recovery_failed");
+      if (index > 0 && stopped()) return this.#stopFor(context, item.id, "stopped");
     }
     return this.#verify(context, item, "recovery", signal);
   }
@@ -574,7 +616,7 @@ export class Workflow {
   }
 
   async #record(context: Context, incidentId: string, happened: Happened): Promise<ItemView> {
-    const event = sealEvent({
+    const event: WorkflowEvent = sealEvent<WorkflowEvent>(WORKFLOW_LOG, {
       sequence: this.#sequence,
       projectKey: this.#ports.projectKey,
       incidentId,
@@ -598,7 +640,7 @@ export class Workflow {
     if (h.kind === "opened") {
       this.#items.set(id, {
         ...{ id, incident: h.incident, follows: h.follows, state: "open", reason: null },
-        ...{ sightings: 1, existingIssue: h.incident.existingIssue },
+        ...{ sightings: 1, existingIssue: h.incident.existingIssue, issueRequested: false },
         ...{ makers: new Set([principalId]), diagnosis: null, plan: null, planDigest: null },
         ...{ plannedBy: null, leaseRef: null, patch: null, changeDigest: null },
         ...{ reviewedBy: null, attemptRef: null, ran: [] },
@@ -610,6 +652,12 @@ export class Workflow {
       case "seen_again":
         item.sightings += 1;
         item.existingIssue ??= h.existingIssue;
+        break;
+      case "issue_requested":
+        item.issueRequested = true;
+        break;
+      case "issue_opened":
+        item.existingIssue = h.issue;
         break;
       case "diagnosed":
         Object.assign(item, { state: "diagnosed", diagnosis: h.diagnosis });

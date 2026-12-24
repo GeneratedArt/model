@@ -9,6 +9,9 @@ export type End = "resolved" | "recovered" | "needs_person";
 export type Happened =
   | { readonly kind: "opened"; readonly incident: IncidentInput; readonly follows: string | null }
   | { readonly kind: "seen_again"; readonly existingIssue: number | null }
+  /** Stored before the request, so that a lost answer never leads to a second issue. */
+  | { readonly kind: "issue_requested"; readonly draftDigest: Sha256 }
+  | { readonly kind: "issue_opened"; readonly issue: number }
   | { readonly kind: "diagnosed"; readonly diagnosis: Diagnosis }
   | { readonly kind: "planned"; readonly plan: PlanInput; readonly planDigest: Sha256 }
   | { readonly kind: "branch_taken"; readonly leaseRef: string }
@@ -33,29 +36,39 @@ export type Happened =
     }
   | { readonly kind: "ended"; readonly end: End; readonly reason: string };
 
-/** Private: it holds the hypotheses and plans as they were written. */
-export interface WorkflowEvent {
+/** One entry of a hash chain. */
+export interface Chained {
   readonly sequence: number;
   readonly projectKey: string;
-  readonly incidentId: string;
   readonly at: string;
   readonly principalId: string;
-  readonly happened: Happened;
   readonly previous: Sha256 | null;
   readonly digest: Sha256;
 }
 
+/** Private: it holds the hypotheses and plans as they were written. */
+export interface WorkflowEvent extends Chained {
+  readonly incidentId: string;
+  readonly happened: Happened;
+}
+
 /** Resolves once the event is durable. If it throws, the step has not happened. */
-export interface EventLog {
-  append(event: WorkflowEvent): Promise<void>;
+export interface EventLog<E extends Chained = WorkflowEvent> {
+  append(event: E): Promise<void>;
 }
 
-export function sealEvent(event: Omit<WorkflowEvent, "digest">): WorkflowEvent {
-  return { ...event, digest: structuredDigest("cloudflare/workflow-event/v1", event) };
+export const WORKFLOW_LOG = "cloudflare/workflow-event/v1";
+
+/** `domain` keeps the events of one kind of log out of another. */
+export function sealEvent<E extends Chained>(
+  domain: string,
+  event: Omit<E, "digest">,
+): Omit<E, "digest"> & { readonly digest: Sha256 } {
+  return { ...event, digest: structuredDigest(domain, event) };
 }
 
-/** Fails if an event is missing, changed, repeated or of another project. */
-export function checkChain(events: readonly WorkflowEvent[], projectKey: string): void {
+/** Fails if an event is missing, changed, repeated or of another project or kind. */
+export function checkChain(domain: string, events: readonly Chained[], projectKey: string): void {
   let previous: Sha256 | null = null;
   events.forEach((event, index) => {
     const { digest, ...rest } = event;
@@ -63,7 +76,7 @@ export function checkChain(events: readonly WorkflowEvent[], projectKey: string)
       event.sequence !== index ||
       event.previous !== previous ||
       event.projectKey !== projectKey ||
-      sealEvent(rest).digest !== digest
+      structuredDigest(domain, rest) !== digest
     ) {
       throw new ConnectorError("conflict", "the event log is not intact");
     }

@@ -175,7 +175,7 @@ export function syntheticPorts(clock: Pick<Clock, "now">) {
   const approvals = new MemoryApprovals();
   const executor = new PreviewSimulation();
   const ports: WorkflowPorts = {
-    ...{ projectKey: "atlas", clock, log, branches, approvals, executor },
+    ...{ projectKey: "atlas", clock, log, branches, approvals, executor, issues: null },
     roleOf: ({ principalId }) =>
       Object.hasOwn(TEAM, principalId) ? (TEAM[principalId] ?? null) : null,
     allows: () => Promise.resolve(true),

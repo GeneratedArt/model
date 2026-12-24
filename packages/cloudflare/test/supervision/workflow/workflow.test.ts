@@ -4,7 +4,11 @@ import { sha256 } from "@generatedart/contracts";
 import { ConnectorError, type Context } from "../../../src/core/contracts/index.ts";
 import { fixtureContext, VirtualClock } from "../../../src/core/fixtures/index.ts";
 import {
+  changeDigestOf,
+  draftDigestOf,
   evidenceRefOf,
+  type IssuePort,
+  orchestratorBranches,
   inert,
   planRefOf,
   type Review,
@@ -19,6 +23,7 @@ import {
   syntheticPlan,
   syntheticPorts,
 } from "../../../src/supervision/workflow/synthetic.ts";
+import { Bench, PASS, write } from "../../../../orchestrator/test/support.ts";
 import type { AdmittedCall } from "../../../src/mcp/registry/index.ts";
 
 const EXPIRES = "2026-01-01T00:30:00.000Z";
@@ -297,9 +302,19 @@ test("anybody in the project can stop a running simulation", async () => {
   const running = run();
   while (executor.ran.length === 0) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(flow.stop(as("observer"), id), true);
-  // Reading back shows that the step had no effect, and nothing was done before it.
-  assert.equal((await running).state, "recovered");
+  const end = await running;
+  assert.deepEqual([end.state, end.reason], ["needs_person", "stopped"]);
   assert.equal(executor.ran.length, 1);
+
+  // Neither does a stop during the recovery let it go on.
+  const back = setUp();
+  back.executor.checks.set("steps:smoke", "failed");
+  const { id: other, run: runOther } = await back.to.approved();
+  back.executor.before = ({ operationId }) => {
+    if (operationId === "preview.settings.restore") back.flow.stop(as("observer"), other);
+  };
+  assert.equal((await runOther()).reason, "stopped");
+  assert.equal(back.executor.ran.length, 3);
 });
 
 test("a plan stays with its resource, its files, preview and an open repository", async () => {
@@ -451,7 +466,81 @@ test("the draft posts nothing and holds no live text", async () => {
   assert.doesNotMatch(body, /@everyone|evil\.test|<img|closes #|\]\(|\u202e|\n## Approved/);
   assert.equal(inert("a\n\nb"), "a b");
   const methods = Object.getOwnPropertyNames(Workflow.prototype).join(" ");
-  assert.doesNotMatch(methods, /post|push|merge|deploy/i);
+  assert.doesNotMatch(methods, /push|merge|deploy/i);
+});
+
+test("a draft is posted only with its own approval, and at most once", async () => {
+  const off = setUp();
+  const first = await off.to.planned();
+  await rejects(off.flow.publishDraft(as("planner"), first.id), "operation_disabled");
+
+  const approved = new Set<string>();
+  let answer: () => Promise<number> = () => Promise.resolve(41);
+  let opened = 0;
+  const issues: IssuePort = {
+    approved: (_, digest) => Promise.resolve(approved.has(digest)),
+    open: () => {
+      opened++;
+      return answer();
+    },
+  };
+  for (const lost of [false, true]) {
+    const { flow, to, ports, log, clock } = setUp({ issues });
+    const { id, planDigest } = await to.planned();
+    const publish = () => flow.publishDraft(as("planner"), id);
+    await rejects(flow.publishDraft(as("executor"), id), "policy_denied");
+    approved.clear();
+    approved.add(planDigest!);
+    await rejects(publish(), "approval_invalid");
+    approved.add(draftDigestOf(flow.draft(as("planner"), id)));
+    opened = 0;
+    if (lost) answer = () => Promise.reject(new Error("timeout"));
+    if (lost) {
+      await rejects(publish(), "mutation_uncertain");
+      await rejects(publish(), "mutation_uncertain", /may have/);
+      const again = new Workflow(ports, log.events);
+      await rejects(again.publishDraft(as("planner"), id), "mutation_uncertain");
+      const seen = { ...syntheticIncident(clock.now()), existingIssue: 41 };
+      assert.equal((await flow.open(as("observer"), seen)).existingIssue, 41);
+    } else assert.equal((await publish()).existingIssue, 41);
+    await rejects(publish(), "conflict");
+    assert.equal(opened, 1);
+  }
+});
+
+test("a branch comes from the orchestrator, with its lease and its patch digest", async () => {
+  const bench = new Bench();
+  const orchestrator = await bench.open();
+  try {
+    const scope = { fileScopes: ["src/a.txt"] };
+    await orchestrator.addTasks([bench.task("repair", scope), bench.task("other", scope)]);
+    let taskId: string | null = "tsk_repair";
+    const branches = orchestratorBranches(orchestrator, {
+      repository: "synthetic/example",
+      taskFor: () => taskId,
+      principalFor: ({ principalId }) => (principalId === "agent:executor" ? "writer-1" : null),
+    });
+    const { flow, to, ports } = setUp({ branches, repositories: new Set(["synthetic/example"]) });
+    const plan = { repository: "synthetic/example", files: ["src/a.txt"] };
+    const { id } = await to.planned(syntheticPlan(plan));
+    await flow.takeBranch(as("executor"), id);
+    await rejects(flow.submit(as("executor"), id), "conflict", /no longer held/);
+    taskId = "tsk_other";
+    assert.equal(await ports.branches.take(as("executor"), plan), null, "the file is taken");
+    assert.equal(await ports.branches.take(as("observer"), plan), null, "nobody over there");
+
+    const [lease] = orchestrator.liveLeases();
+    write(lease!.worktree, { "src/a.txt": "repaired\n" });
+    const { submission } = await orchestrator.submit(lease!, PASS);
+    const sent = await flow.submit(as("executor"), id);
+    assert.equal(sent.state, "in_review");
+    const patch = await ports.branches.read(as("executor"), "tsk_repair");
+    assert.equal(patch?.patchDigest, submission?.digest);
+    assert.equal(sent.changeDigest, changeDigestOf(sent.planDigest!, patch!));
+  } finally {
+    orchestrator.close();
+    bench.close();
+  }
 });
 
 test("agents reach two steps through the connector, and unknown stays unknown", async () => {

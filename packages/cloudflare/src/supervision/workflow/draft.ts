@@ -1,3 +1,4 @@
+import { type Sha256, structuredDigest } from "@generatedart/contracts";
 import type { Diagnosis, IncidentInput, PlanInput } from "./records.ts";
 
 /**
@@ -20,6 +21,10 @@ export interface IssueDraft {
   /** The issue that this belongs to. Null means that a person may open a new one. */
   readonly existingIssue: number | null;
 }
+
+/** What a person approves for posting. It is another kind of digest than that of a change. */
+export const draftDigestOf = ({ title, body }: IssueDraft): Sha256 =>
+  structuredDigest("github/issue-draft/v1", { title, body });
 
 /** The issue a person could post. Nothing here can post it. */
 export function draftIssue(
