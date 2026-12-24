@@ -39,7 +39,7 @@ import {
   type Granularity,
 } from "./queries.ts";
 
-export { SETTLING_MS } from "./dataset.ts";
+export { SETTLING_MS } from "../contracts/index.ts";
 export { GRAPHQL_QUERIES, METRIC_ENTRIES, METRIC_OPERATIONS, type Granularity } from "./queries.ts";
 
 const MAX_CALLS = 12;
@@ -117,6 +117,14 @@ const countWhere = (rows: readonly Row[], keep: (d: Row["dimensions"]) => boolea
 const isDelete = (outcome: string) => (d: Row["dimensions"]) =>
   d.actionType === "DeleteMessage" && d.outcome === outcome;
 
+const ACTIONS = new Set(["WriteMessage", "ReadMessage", "DeleteMessage"]);
+const DELETE_OUTCOMES = new Set(["success", "dlq", "fail"]);
+/** A name nobody here knows could be any of the counts, so none of them can be trusted. */
+const isFamiliar = ({ dimensions: { actionType, outcome } }: Row): boolean =>
+  actionType === undefined ||
+  (ACTIONS.has(actionType) &&
+    (actionType !== "DeleteMessage" || DELETE_OUTCOMES.has(outcome ?? "")));
+
 /** How a bucket's rows become one value. The rows exist, so a count of none is a real zero. */
 const MEASURE: Partial<Record<MetricKind, (rows: readonly Row[]) => number | null>> = {
   "worker.requests": ([row]) => row?.sum?.requests ?? null,
@@ -162,8 +170,10 @@ async function datasetSignals(
   granularity: Granularity,
 ): Promise<Signal[]> {
   const buckets = await readDataset(reader, name, target, window, granularity);
-  return buckets.flatMap(({ window: one, rows, gap, source }) =>
-    kinds.map((kind) => {
+  return buckets.flatMap(({ window: one, rows: found, gap: missing, source }) => {
+    const drifted = found !== null && !found.every(isFamiliar);
+    const [rows, gap] = drifted ? [null, "schema_drift" as const] : [found, missing];
+    return kinds.map((kind) => {
       const interval = rows?.[0]?.avg?.sampleInterval;
       const sampling =
         interval === undefined ? unknownRate : ({ method: "adaptive", interval } as const);
@@ -176,8 +186,8 @@ async function datasetSignals(
         { value, gap, sampling },
         source,
       );
-    }),
-  );
+    });
+  });
 }
 
 async function readAll(
@@ -402,33 +412,67 @@ export const MIN_EVENTS = 20;
 
 const HEALTH_METRICS = {
   worker: ["worker.requests", "worker.errors"],
-  queue: ["queue.written", "queue.consumed", "queue.dead_lettered"],
+  queue: ["queue.written", "queue.consumed", "queue.dead_lettered", "queue.delivery_failed"],
   zone: ["zone.requests", "zone.http_5xx"],
 } as const satisfies Record<HealthQuery["resourceKind"], readonly MetricKind[]>;
 
 const sumOf = (signals: readonly Signal[], kind: MetricKind): number =>
   signals.reduce((sum, s) => sum + (s.kind === kind ? (s.value ?? 0) : 0), 0);
 
+interface Share {
+  readonly bad: number;
+  readonly all: number;
+}
+/** Null when there are too few events to tell. */
+const isProblem = ({ bad, all }: Share): boolean | null =>
+  all < MIN_EVENTS ? (bad > 0 ? null : false) : bad / all >= PROBLEM_RATIO;
+
+/**
+ * Judges every hour and the whole window. An average over the window alone would hide an outage
+ * that has just begun.
+ */
 function assess(signals: readonly Signal[]): Pick<ServiceHealth, "assessment" | "problems"> {
-  const problems: MetricKind[] = [];
-  for (const [failed, all] of [
-    ["worker.errors", "worker.requests"],
-    ["zone.http_5xx", "zone.requests"],
-  ] as const) {
-    const events = sumOf(signals, all);
-    if (events >= MIN_EVENTS && sumOf(signals, failed) / events >= PROBLEM_RATIO) {
-      problems.push(failed);
+  const hours = new Map<string, Signal[]>();
+  for (const signal of signals) {
+    const list = hours.get(signal.windowStart);
+    if (list === undefined) hours.set(signal.windowStart, [signal]);
+    else list.push(signal);
+  }
+  const spans = [...hours.values(), signals];
+  const problems = new Set<MetricKind>();
+  let unsure = false;
+  const judge = (kind: MetricKind, share: (sum: (kind: MetricKind) => number) => Share) => {
+    for (const span of spans) {
+      const verdict = isProblem(share((one) => sumOf(span, one)));
+      if (verdict === true) problems.add(kind);
+      if (verdict === null) unsure = true;
     }
-  }
+  };
+  judge("worker.errors", (sum) => ({ bad: sum("worker.errors"), all: sum("worker.requests") }));
+  judge("zone.http_5xx", (sum) => ({ bad: sum("zone.http_5xx"), all: sum("zone.requests") }));
+  judge("queue.delivery_failed", (sum) => {
+    const bad = sum("queue.delivery_failed");
+    return { bad, all: bad + sum("queue.consumed") + sum("queue.dead_lettered") };
+  });
   for (const kind of ["queue.dead_lettered", "health.checks_unhealthy"] as const) {
-    if (sumOf(signals, kind) > 0) problems.push(kind);
+    if (sumOf(signals, kind) > 0) problems.add(kind);
   }
-  if (problems.length > 0) return { assessment: "problem_observed", problems };
+  for (const span of spans) {
+    const written = sumOf(span, "queue.written");
+    const settled = sumOf(span, "queue.consumed") + sumOf(span, "queue.dead_lettered");
+    // Some messages settle in the next hour, so a small difference is no finding by itself.
+    if (written >= MIN_EVENTS && settled < written / 2) problems.add("queue.consumed");
+    else if (settled < written * (1 - PROBLEM_RATIO)) unsure = true;
+  }
+  if (problems.size > 0) return { assessment: "problem_observed", problems: [...problems] };
   const complete = signals.every(({ coverage }) => coverage.state === "complete");
-  const quiet = signals.some(({ kind }) => kind === "worker.requests" || kind === "zone.requests");
-  const events = sumOf(signals, "worker.requests") + sumOf(signals, "zone.requests");
-  const enough = !quiet || events >= MIN_EVENTS;
-  return { assessment: complete && enough ? "no_problem_observed" : "unknown", problems };
+  const events = Math.max(
+    ...(["worker.requests", "zone.requests", "queue.consumed"] as const).map((kind) =>
+      sumOf(signals, kind),
+    ),
+  );
+  const good = complete && !unsure && events >= MIN_EVENTS;
+  return { assessment: good ? "no_problem_observed" : "unknown", problems: [] };
 }
 
 /** What was seen of one resource, hour by hour, and whether any of it is a problem. */

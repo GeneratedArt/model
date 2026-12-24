@@ -12,6 +12,7 @@ import {
   LOG_OPERATIONS,
   LOG_PAGE_OUTCOME_SCHEMA,
   LOG_RETENTION_MS,
+  perMinute,
   queryLogs,
   querySecurityEvents,
   SECURITY_EVENTS_OUTCOME_SCHEMA,
@@ -458,4 +459,56 @@ void test("a good build is a success with its start and end", async () => {
     buildQuery,
   );
   assert.equal(queued.data?.startedAt, null);
+});
+
+// Found in review
+
+void test("a category needs a line that says it happened", () => {
+  for (const line of [
+    "render started, timeout limit 25000 ms",
+    "GET /page/timeout-tips 200",
+    "page rendered, not timed out",
+    "Navigation timeout set to 30000 ms",
+    "r2 upload done, 0 failed",
+    "object write path has a fail-safe",
+  ]) {
+    assert.equal(categorize(line), "other", line);
+  }
+  for (const line of [
+    "TimeoutError: Navigation timeout of 30000 ms exceeded",
+    "page render timed out",
+    "Navigation timed-out",
+  ]) {
+    assert.equal(categorize(line), "render_timeout", line);
+  }
+  assert.equal(categorize("R2 upload failed"), "storage_write_failed");
+});
+
+void test("the newest lines and events are still arriving", async () => {
+  const window = windowOf(NOW - 30 * MIN, NOW);
+  const logs = await queryLogs(
+    telemetry(() => events(event())),
+    context(),
+    query({ window }),
+  );
+  assert.equal(logs.data?.signals[0]?.coverage.reason, "settling");
+  const list = await querySecurityEvents(security([]), context(), { ...zoneQuery, window });
+  assert.equal(list.data?.signals[0]?.coverage.reason, "settling");
+});
+
+void test("counts per minute add up to the page and settle one by one", async () => {
+  const window = windowOf(NOW - 30 * MIN, NOW);
+  const { data } = await queryLogs(
+    telemetry(() => events(event())),
+    context(),
+    query({ window }),
+  );
+  assert.ok(data);
+  const minutes = perMinute(data).filter((s) => s.kind === "log.events");
+  assert.equal(minutes.length, 30);
+  assert.deepEqual(
+    minutes.filter((s) => s.value !== 0).map((s) => [s.windowStart, s.value]),
+    [[toIso(at), 1]],
+  );
+  assert.equal(minutes.filter((s) => s.coverage.reason === "settling").length, 5);
 });

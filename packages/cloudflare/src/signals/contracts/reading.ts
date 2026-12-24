@@ -193,11 +193,18 @@ export class Reader {
   /** `measured` is false when nothing at all was learned. Then the first error is the answer. */
   finish<T>(
     data: T,
-    result: { gaps: readonly string[]; items: number; measured: boolean; cursor?: string | null },
+    result: {
+      readonly gaps: readonly string[];
+      readonly items: number;
+      readonly measured: boolean;
+      readonly cursor?: string | null;
+      /** For an earlier result that is shown again: when and from what it was made. */
+      readonly from?: Pick<Provenance, "observedAt" | "evidenceClass">;
+    },
   ): Outcome<T> {
     const missing = [...new Set(result.gaps)].sort().slice(0, 100);
     if (!result.measured && this.#firstError !== null) return this.fail(this.#firstError);
-    const provenance = this.#provenance(missing, result.items);
+    const provenance = { ...this.#provenance(missing, result.items), ...result.from };
     return missing.length === 0
       ? succeed(data, provenance, result.cursor ?? null)
       : partial(data, provenance, "some of it could not be measured", result.cursor ?? null);

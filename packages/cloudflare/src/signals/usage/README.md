@@ -16,6 +16,7 @@ Windows are whole UTC days, up to 31. The host supplies two more ports: `ownsAcc
 
 ## Amounts
 
+- A unit that is not a plain word is `unrecognized`, and its quantity is null.
 - Whole billionths of the currency, so that totals add up exactly. Currencies are never added to each other.
 - A row without a price counts in `unpriced`, and its day is partial or has no value. It is never free.
 - Corrections are separate lines and can be negative.

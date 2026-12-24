@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileSchema } from "@generatedart/cloudflare";
-import type { Signal } from "@generatedart/cloudflare/signals/contracts";
+import { windowOf, type Signal } from "@generatedart/cloudflare/signals/contracts";
 import {
   buildReport,
   CANDIDATES,
@@ -209,7 +209,7 @@ void test("no incident and no data are different answers", async () => {
 // The detector by itself
 
 const rule: DetectionRule = {
-  ...{ id: "test_rule", kind: "queue.dead_lettered", per: null, minEvents: 0 },
+  ...{ id: "test_rule", kind: "queue.dead_lettered", per: null, activity: null, minEvents: 0 },
   ...{ open: 5, close: 2, openAfter: 2, closeAfter: 2, maxAgeMs: 60 * MIN, contiguous: true },
 };
 const seen = (signals: Signal[], one: Partial<DetectionRule> = {}, now = NOW) =>
@@ -469,4 +469,92 @@ void test("a long timeline is cut and says so", async () => {
   // Three more samples show the recovery.
   assert.deepEqual(await lines(57), [60, []]);
   assert.deepEqual(await lines(58), [60, ["timeline: 1 more"]]);
+});
+
+// Found in review
+
+void test("no dead letters from a consumer that is down is not a recovery", async () => {
+  const minute = (n: number) => {
+    if (n < 60) return {};
+    return n < 65 ? { deadLettered: 1 } : { consumed: 0 };
+  };
+  const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+  const { incident } = find(packets, "queue_dead_letters").report;
+  assert.equal(incident.status, "unverified");
+});
+
+void test("a timeout long after an incident does not explain it", async () => {
+  // Both are in the same hour, which is as finely as the logs are read.
+  const minute = (n: number) => {
+    if (n >= 12 && n < 16) return { deadLettered: 1, failed: 3, logs: ["stored"] };
+    return { logs: [n === 64 ? TIMEOUT : "stored"] };
+  };
+  const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+  const h = hypothesis(find(packets, "queue_dead_letters"), "capture_exceeds_time_limit");
+  assert.deepEqual([h.confidence, h.contradicting.length], ["low", 1]);
+});
+
+/** Asks for several windows of one scenario, one after the other, with one memory. */
+async function follow(scenario: Scenario, ...windows: (readonly [from: number, to: number])[]) {
+  const p = stage(scenario);
+  const start = Date.parse(WINDOW.start);
+  const seenBy = [];
+  for (const [from, to] of windows) {
+    const window = windowOf(start + from * MIN, start + to * MIN);
+    const outcome = await createIncidentReport(p, context(), { scopeAlias: "main", window });
+    assert.ok(outcome.data, outcome.error?.reason);
+    seenBy.push(incidentsOf(outcome.data.packets));
+  }
+  return seenBy;
+}
+
+void test("an incident keeps its name while the window moves over it", async () => {
+  const minute = (n: number) => (n >= 30 && n < 100 ? { deadLettered: 1 } : {});
+  const scenario = { ...SCENARIOS.revived, minute };
+  const seenBy = await follow(scenario, [0, 60], [40, 80], [85, 95], [105, 120], [110, 120]);
+  const [first, second, afterHole, over, later] = seenBy.map((list) => list[0]);
+  assert.ok(first);
+  for (const one of [second, afterHole, over]) {
+    assert.equal(one?.fingerprint, first.fingerprint);
+    assert.equal(one.firstSeen, first.firstSeen);
+  }
+  assert.deepEqual([first.status, over?.status], ["unverified", "recovered"]);
+  // Once it is known to be over, a quiet window has nothing to report.
+  assert.equal(later, undefined);
+  assert.equal(
+    seenBy.every((list) => list.length <= 1),
+    true,
+  );
+});
+
+void test("asking twice changes nothing, and a return names the incident before it", async () => {
+  const [once, twice] = await follow(SCENARIOS.revived, [0, 120], [0, 120]);
+  assert.deepEqual(
+    twice?.map((i) => [i.fingerprint, i.status, i.lastSeen, i.revivedFrom]),
+    once?.map((i) => [i.fingerprint, i.status, i.lastSeen, i.revivedFrom]),
+  );
+  const [first, second] = await follow(SCENARIOS.revived, [0, 60], [80, 120]);
+  assert.equal(second?.[0]?.revivedFrom, first?.[0]?.fingerprint);
+  assert.notEqual(second?.[0]?.fingerprint, first?.[0]?.fingerprint);
+});
+
+void test("a stored report stays as old and as incomplete as it was", async () => {
+  const { p, packets, outcome } = await investigate(SCENARIOS.logsDenied);
+  const incidentRef = packets[0]?.report.incident.fingerprint;
+  p.clock.advance(12 * 60 * MIN);
+  const who = context({ deadline: "2026-01-11T12:00:00.000Z" });
+  const later = await inspectIncident(p, who, { incidentRef });
+  assert.equal(later.status, "partial");
+  assert.equal(later.provenance.observedAt, outcome.provenance.observedAt);
+  assert.deepEqual(later.provenance.coverage.missing, outcome.provenance.coverage.missing);
+});
+
+void test("a system without parts is not a quiet one", async () => {
+  const p = {
+    ...stage(SCENARIOS.healthy),
+    system: () => ({ workers: [], queues: [], receipts: [] }),
+  };
+  const outcome = await createIncidentReport(p, context(), query);
+  assert.equal(outcome.status, "partial");
+  assert.deepEqual(outcome.provenance.coverage.missing, ["system: nothing is listed"]);
 });

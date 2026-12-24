@@ -11,11 +11,12 @@ The host lists the Workers, queues and CI receipts of a scope in a `SystemMap`. 
 
 ## Detection
 
-`detect` replays the samples from the start. It keeps no state, so the same signals and time give the same incidents, and repeated alerts are one incident.
+`detect` replays the samples from the start. It keeps no state, so the same input gives the same incidents, and repeated alerts are one incident. Earlier incidents are an input too: one that goes on keeps its fingerprint when the window moves.
 
 - A rule opens at one level and closes at a lower one, each after several windows in a row.
 - A rate needs a minimum number of events.
 - A gap breaks both counts. A partial count can open an incident and never close one.
+- Queue rules need proof of work. A window in which nothing was consumed cannot show a recovery.
 - An incident is `recovered` after enough complete samples below the lower level. If the newest sample is missing or old, it is `unverified`.
 - When a condition returns, it is a new incident with `revivedFrom`.
 
@@ -47,6 +48,9 @@ A report has a timeline, changes near the onset, other incidents at the same tim
 
 - The scenarios are synthetic. They show that the logic does what it says, not that it finds real incidents.
 - `IncidentStore` is in memory. Durable private storage belongs to [#75](https://github.com/GeneratedArt/model/issues/75).
+- A window that reaches further back than the first one finds an earlier start, and so a new fingerprint.
+- No rule fires for a queue that only stops being consumed. `inspectServiceHealth` reports that.
+- `IncidentStore` keeps the time and the gaps of a report, and `inspectIncident` repeats them.
 - Storage trouble is seen through log categories. Bucket state itself is not read yet.
 - Cost spikes are found in [usage](../usage/README.md) and do not open incidents.
 - CI and deployment receipts are the shared `Receipt`. The host says what each one is about. No producer of CI receipts is merged yet.

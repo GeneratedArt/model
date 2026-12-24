@@ -22,6 +22,7 @@ There is no text search, live tail, Logpush or export. Telemetry is queried with
 
 - No events is `no_rows`, not zero, because logging may be off or sampled.
 - One page, one level or a later page makes the counts a lower bound, `truncated`.
+- The newest 5 minutes are `settling`, for logs and security events.
 - Worker logs are kept for up to 7 days, less on some plans. Older windows send no request and are `retention`.
 - Events of another Worker or another time are withheld and counted in `withheld`.
 - A build without a readable log still has its result and commit. `log.gap` says why the log is missing.

@@ -11,13 +11,16 @@ import {
   CHANGE_SCHEMA,
   DAY,
   listOf,
+  MINUTE,
   parseChange,
   parseWindow,
   pick,
   responseSchema,
   runTool,
+  SETTLING_MS,
   SIGNAL_SCHEMA,
   signalGaps,
+  splitWindow,
   toIso,
   toMs,
   toSignal,
@@ -172,6 +175,32 @@ const LOG_SIGNALS = {
   "log.storage_write_failed": (r) => r.category === "storage_write_failed",
 } as const satisfies Partial<Record<MetricKind, (record: LogRecord) => boolean>>;
 
+/**
+ * The counts of one page again, minute by minute, so that a line counts for the time it was
+ * written. A page without lines stays as it is.
+ */
+export function perMinute({ records, signals }: LogPage): Signal[] {
+  return signals.flatMap((signal): Signal[] => {
+    const settled = toMs(signal.observedAt) - SETTLING_MS;
+    const keep = LOG_SIGNALS[signal.kind as keyof typeof LOG_SIGNALS];
+    if (signal.value === null) return [signal];
+    const counts = new Map<number, number>();
+    for (const record of records.filter(keep)) {
+      const minute = Math.floor(toMs(record.at) / MINUTE);
+      counts.set(minute, (counts.get(minute) ?? 0) + 1);
+    }
+    return splitWindow({ start: signal.windowStart, end: signal.windowEnd }, MINUTE).map((one) => ({
+      ...signal,
+      ...{ windowStart: one.start, windowEnd: one.end },
+      value: counts.get(Math.floor(toMs(one.start) / MINUTE)) ?? 0,
+      coverage:
+        signal.coverage.reason === "settling" && toMs(one.end) <= settled
+          ? { state: "complete", reason: null }
+          : signal.coverage,
+    }));
+  });
+}
+
 const logTool = (
   ports: LogPorts,
   context: unknown,
@@ -277,7 +306,9 @@ const logTool = (
           ? "truncated"
           : from > toMs(window.start)
             ? "retention"
-            : null;
+            : toMs(window.end) > reader.now - SETTLING_MS
+              ? "settling"
+              : null;
     // No events can also mean that logging is off, so it is a gap and not a zero.
     const signals = summarize(records.length === 0 ? null : records, gap, answer.source);
     return reader.finish<LogPage>(
@@ -571,7 +602,9 @@ const securityTool = (
           ? "retention"
           : from > start
             ? "unsupported"
-            : null;
+            : end > reader.now - SETTLING_MS
+              ? "settling"
+              : null;
     // This dataset was readable, so an empty answer is a count of none, as far as sampled.
     return report(rows, gap, answer.source);
   });

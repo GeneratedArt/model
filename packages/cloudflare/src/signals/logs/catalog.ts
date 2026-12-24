@@ -7,10 +7,14 @@
  * a string can make a line fit.
  */
 const RULES = [
-  ["render_timeout", /\b(?:navigation|render|preview|page)\b.{0,60}\btime(?:d[ -]?out|out)\b/i],
+  // "timeout" alone is also a setting or part of an address, so it has to have happened.
+  [
+    "render_timeout",
+    /\b(?:navigation|render(?:ing)?|preview|page)\b.{0,60}(?<!\b(?:not|never|without) )\b(?:timed[ -]out\b|time-?out\b.{0,30}\b(?:exceeded|expired|reached)\b)/i,
+  ],
   [
     "storage_write_failed",
-    /\b(?:r2|bucket|object|storage)\b.{0,60}\b(?:put|write|upload)\b.{0,40}\bfail/i,
+    /\b(?:r2|bucket|object|storage)\b.{0,60}\b(?:put|write|upload)\b.{0,40}(?<!\b(?:0|no|not|never) )\bfail(?:ed|ure|s)?\b(?!-)/i,
   ],
   ["queue_retry", /\b(?:retry|retrying|redeliver(?:y|ed)?)\b/i],
   ["memory_limit", /\bmemory limit\b|\bout of memory\b|\bheap\b/i],

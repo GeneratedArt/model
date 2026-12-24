@@ -1,8 +1,8 @@
 import { canonicalize } from "@generatedart/contracts";
 import type { ResourceRef } from "../../core/contracts/index.ts";
 import {
-  MINUTE,
   responseSchema,
+  SETTLING_MS,
   splitWindow,
   toMs,
   windowOf,
@@ -21,8 +21,6 @@ import {
   type Granularity,
 } from "./queries.ts";
 
-/** Data younger than this may still change. The docs give no figure, so this is our margin. */
-export const SETTLING_MS = 5 * MINUTE;
 /** Rows asked for at once, whatever the plan would allow. */
 const MAX_ROWS = 1000;
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileSchema } from "@generatedart/cloudflare";
+import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
 import { total, windowOf } from "@generatedart/cloudflare/signals/contracts";
 import {
   compareBudget,
@@ -313,4 +314,33 @@ void test("a spike in one metric is not looked for in another", () => {
   assert.deepEqual(findSpikes(list, "queue.written", rule), []);
   assert.equal(findSpikes(run([10, 10, 10, 30]), "queue.dead_lettered", rule).length, 1);
   assert.equal(findSpikes(run([10, 10, 10, 29]), "queue.dead_lettered", rule).length, 0);
+});
+
+// Found in review
+
+void test("missing days of one zone are not hidden by another", async () => {
+  const p = usagePorts(() => [
+    ...[0, 1, 2].map((n) => row(n, { x_ZoneId: IDS.zone })),
+    row(0, { x_ZoneId: IDS.otherZone }),
+  ]);
+  p.directory.add("atlas", fixtureRef({ kind: "zone", alias: "second" }), "zone_id", IDS.otherZone);
+  const outcome = await inspectUsage(p, context(), query);
+  assert.equal(outcome.data?.lines.length, 4);
+  assert.deepEqual(outcome.provenance.coverage.missing, ["workers_requests: days without a row"]);
+});
+
+void test("a unit is a word, and anything else is not repeated", async () => {
+  for (const unit of [IDS.zone, "Requests for person@example.test", "x".repeat(40)]) {
+    const p = usagePorts(() => [row(0, { ConsumedUnit: unit })], { owned: true });
+    const outcome = await inspectUsage(p, context(), query);
+    assert.deepEqual(
+      outcome.data?.lines.map((l) => [l.unit, l.quantity]),
+      [["unrecognized", null]],
+    );
+    assert.ok(!JSON.stringify(outcome).includes(unit));
+  }
+  const kept = usagePorts(() => [row(0, { ConsumedUnit: "GB-seconds" })], { owned: true });
+  assert.equal((await inspectUsage(kept, context(), query)).data?.lines[0]?.unit, "GB-seconds");
+  const p = usagePorts(() => [priced(0, 1, { x_BillableMetricId: IDS.zone })], { owned: true });
+  assert.equal((await inspectBilling(p, context(), cost)).error?.code, "malformed_response");
 });

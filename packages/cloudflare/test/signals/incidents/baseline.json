@@ -7,12 +7,12 @@
   "previewTimeout": {
     "requests": 12,
     "incidents": 3,
-    "digest": "sha256:8777541df23d4a3a97d8e53f871d46736a989a077118183070ec36fb666c1601"
+    "digest": "sha256:3b6635cab464d9ef1d367df93140fac23b03385c1f500d4e1b113316ee2721ff"
   },
   "afterDeployment": {
     "requests": 12,
     "incidents": 3,
-    "digest": "sha256:d7c8536ed43af6da418e04d4edf22f2eabf320b900c2551110587ccc5cddc92e"
+    "digest": "sha256:3f74c9c1a85c6fdc96cc3838776b34faf967a43b7e57fd88656d3b9628dca916"
   },
   "pagesBuild": {
     "requests": 12,
@@ -32,12 +32,12 @@
   "both": {
     "requests": 12,
     "incidents": 4,
-    "digest": "sha256:9f3062abb19a5130d924281d75972a79a9af51964bc6a1eb9422363caf98ffc5"
+    "digest": "sha256:79535a812b24b80c91416b1caca44a125b49e4a9c77d4d9507e680e8b551f8bc"
   },
   "storage": {
     "requests": 12,
     "incidents": 2,
-    "digest": "sha256:973bd6357d1bbf9ddf7b5663e90897342c7a6de242d0cef15eb33c6d08cea83a"
+    "digest": "sha256:f74e568ec3e3ade66e584201af25daba5c0133371dcfafed5f0ad72d30834496"
   },
   "burst": {
     "requests": 12,
@@ -77,6 +77,6 @@
   "queueDenied": {
     "requests": 8,
     "incidents": 1,
-    "digest": "sha256:89e28de50c93fa0f415037f8ddefd606a23159628f4e3ebffea2e32f64f5302a"
+    "digest": "sha256:11db93a51644d1e278eb23c36046536a85a55d05a6baa29915f3333c565e7397"
   }
 }

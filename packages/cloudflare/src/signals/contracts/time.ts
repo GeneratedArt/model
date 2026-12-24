@@ -2,6 +2,8 @@ import { isTimestamp } from "@generatedart/contracts";
 import { compileSchema, ConnectorError, type Schema } from "../../core/contracts/index.ts";
 
 export const MINUTE = 60_000;
+/** Data younger than this may still change. The docs give no figure, so this is our margin. */
+export const SETTLING_MS = 5 * MINUTE;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 

@@ -575,3 +575,63 @@ void test("every operation names the kind of its target and its permission", () 
     ],
   );
 });
+
+// Found in review
+
+const day = windowOf(NOW - 25 * HOUR, NOW - HOUR);
+
+void test("an outage in the last hour is not averaged away", async () => {
+  const query = {
+    resourceKind: "worker",
+    resourceAlias: "render",
+    scopeAlias: "main",
+    window: day,
+  };
+  const health = async (requests: number, errors: number) => {
+    const p = workerPorts((call) =>
+      bucketsOf(call, HOUR).map((at, i) =>
+        i === 23 ? workerRow(at, requests, errors) : workerRow(at, 1000, 0),
+      ),
+    );
+    return (await inspectServiceHealth(p, context(), query)).data?.assessment;
+  };
+  assert.equal(await health(1000, 1000), "problem_observed");
+  assert.equal(await health(1000, 0), "no_problem_observed");
+  // Too few to call it a problem, and too bad to call it none.
+  assert.equal(await health(10, 10), "unknown");
+});
+
+void test("a queue is judged by what is finished and not only by dead letters", async () => {
+  const health = async (
+    written: number,
+    consumed: number,
+    failed: number,
+    extra: object[] = [],
+  ) => {
+    const p = ports({
+      "signals.queue_operations.settings": () => settingsData(accountData),
+      "signals.queue_operations.by_hour": (call) =>
+        accountData({
+          rows: bucketsOf(call, HOUR).flatMap((at) => [
+            queueRow(at, "WriteMessage", "", written),
+            queueRow(at, "DeleteMessage", "success", consumed),
+            queueRow(at, "DeleteMessage", "fail", failed),
+            ...extra.map((fields) => ({ ...queueRow(at, "DeleteMessage", "later", 1), ...fields })),
+          ]),
+        }),
+    });
+    const query = { resourceKind: "queue", resourceAlias: "previews", scopeAlias: "main" };
+    return (await inspectServiceHealth(p, context(), { ...query, window: day })).data;
+  };
+  assert.deepEqual((await health(100, 0, 300))?.problems, [
+    "queue.delivery_failed",
+    "queue.consumed",
+  ]);
+  assert.deepEqual((await health(100, 0, 0))?.problems, ["queue.consumed"]);
+  assert.equal((await health(100, 80, 0))?.assessment, "unknown");
+  assert.equal((await health(100, 100, 1))?.assessment, "no_problem_observed");
+  // An outcome that nobody here knows could be a failure.
+  const odd = await health(100, 100, 0, [{}]);
+  assert.equal(odd?.assessment, "unknown");
+  assert.ok(odd.signals.every((s) => s.value === null && s.coverage.reason === "schema_drift"));
+});

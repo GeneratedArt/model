@@ -19,6 +19,7 @@ import {
   runTool,
   signalGaps,
   splitWindow,
+  toIso,
   WINDOW_SCHEMA,
   type Change,
   type CorrelationRules,
@@ -27,9 +28,9 @@ import {
   type Signal,
   type Window,
 } from "../contracts/index.ts";
-import { getWorkerLogs, type LogPorts } from "../logs/index.ts";
+import { getWorkerLogs, perMinute, type LogPorts } from "../logs/index.ts";
 import { queryQueueMetrics, queryWorkerAnalytics } from "../metrics/index.ts";
-import { DEFAULT_RULES, detect, type DetectionRule } from "./detect.ts";
+import { DEFAULT_RULES, detect, type Detected, type DetectionRule } from "./detect.ts";
 import {
   buildReport,
   DEFAULT_CORRELATION,
@@ -67,20 +68,36 @@ export interface IncidentPacket {
   readonly draft: IssueDraft;
 }
 
+export interface StoredIncident {
+  readonly detected: Detected;
+  readonly packet: IncidentPacket;
+  /** What the report could not see, and when it was made. */
+  readonly gaps: readonly string[];
+  readonly observedAt: string;
+}
+
 /** Reports of this process, kept apart by project and environment. */
 export class IncidentStore {
-  readonly #reports = new Map<string, IncidentPacket>();
+  readonly #reports = new Map<string, StoredIncident>();
 
   #key({ projectKey, environment }: Context, ref: string): string {
     return `${projectKey}/${environment}/${ref}`;
   }
 
-  save(context: Context, packet: IncidentPacket): void {
-    this.#reports.set(this.#key(context, packet.report.incident.fingerprint), packet);
+  save(context: Context, stored: StoredIncident): void {
+    this.#reports.set(this.#key(context, stored.detected.incident.fingerprint), stored);
+  }
+
+  /** What this project already knows, for the next detection. */
+  known(context: Context): Detected[] {
+    const prefix = this.#key(context, "");
+    return [...this.#reports]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([, { detected }]) => detected);
   }
 
   /** An incident of another project looks the same as one that does not exist. */
-  find(context: Context, ref: Sha256): IncidentPacket | null {
+  find(context: Context, ref: Sha256): StoredIncident | null {
     return this.#reports.get(this.#key(context, ref)) ?? null;
   }
 }
@@ -106,10 +123,18 @@ export async function collect(
   const signals: Signal[] = [];
   const changes: Change[] = [];
   const unread: string[] = [];
-  const add = (source: string, outcome: Outcome<{ readonly signals: readonly Signal[] }>) => {
+  if (system.queues.length + system.workers.length + system.receipts.length === 0) {
+    unread.push("system: nothing is listed");
+  }
+  const add = <T extends { readonly signals: readonly Signal[] }>(
+    source: string,
+    outcome: Outcome<T>,
+    read: (data: T) => readonly Signal[] = (data) => data.signals,
+  ) => {
     reader.absorb(outcome);
-    if (outcome.data === null) unread.push(`${source}: ${outcome.error.code}`);
-    else signals.push(...outcome.data.signals);
+    const { data } = outcome;
+    if (data === null) unread.push(`${source}: ${outcome.error?.code ?? "unknown"}`);
+    else signals.push(...read(data));
   };
   const query = { scopeAlias, window, granularity: "minute" } as const;
   for (const queueAlias of system.queues) {
@@ -134,7 +159,7 @@ export async function collect(
       const logs = await getWorkerLogs(ports, context, {
         ...{ resourceAlias: workerAlias, scopeAlias, window: hour, level: null },
       });
-      add(`logs ${workerAlias}`, logs);
+      add(`logs ${workerAlias}`, logs, perMinute);
     }
   }
   for (const { receipt, alias, kind } of system.receipts) {
@@ -238,17 +263,27 @@ export const createIncidentReport = (
       const system = ports.system(reader.context, scopeAlias);
       if (system === null) throw new ConnectorError("policy_denied", "no system in this scope");
       const { signals, changes, unread } = await collect(ports, reader, scopeAlias, system, window);
-      const all = detect(signals, reader.now, ports.rules ?? DEFAULT_RULES);
-      const packets = all.slice(-MAX_PACKETS).map((detected): IncidentPacket => {
+      const all = detect(
+        signals,
+        reader.now,
+        ports.rules ?? DEFAULT_RULES,
+        ports.incidents.known(reader.context),
+      );
+      const newest = all.slice(-MAX_PACKETS);
+      const packets = newest.map((detected): IncidentPacket => {
         const report = buildReport({
           ...{ detected, all, signals, changes, unread },
           correlation: ports.correlation ?? DEFAULT_CORRELATION,
         });
         return { report, draft: draftIssue(report) };
       });
-      for (const packet of packets) ports.incidents.save(reader.context, packet);
       const gaps = new Set([...unread, ...signalGaps(signals)]);
       if (all.length > packets.length) gaps.add("older incidents: left out");
+      const observedAt = toIso(reader.now);
+      newest.forEach((detected, i) => {
+        const packet = packets[i] as IncidentPacket;
+        ports.incidents.save(reader.context, { detected, packet, gaps: [...gaps], observedAt });
+      });
       return reader.finish(
         { packets },
         { gaps: [...gaps], items: packets.length, measured: signals.some((s) => s.value !== null) },
@@ -268,8 +303,16 @@ export const inspectIncident = (
     { operationId: "signals.inspect_incident", maxCalls: 0, check: checkIncidentQuery },
     args,
     (reader, { incidentRef }) => {
-      const packet = ports.incidents.find(reader.context, incidentRef);
-      if (packet === null) throw new ConnectorError("not_found", "no such incident");
-      return Promise.resolve(reader.finish(packet, { gaps: [], items: 1, measured: true }));
+      const stored = ports.incidents.find(reader.context, incidentRef);
+      if (stored === null) throw new ConnectorError("not_found", "no such incident");
+      const { packet, gaps, observedAt } = stored;
+      const { evidenceClass } = packet.report.incident;
+      // Nothing was read again, so the answer is as old and as incomplete as the report.
+      return Promise.resolve(
+        reader.finish(packet, {
+          ...{ gaps, items: 1, measured: true },
+          from: { observedAt, evidenceClass },
+        }),
+      );
     },
   );

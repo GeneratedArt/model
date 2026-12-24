@@ -21,7 +21,7 @@ GraphQL is sent only as one of the texts in `GRAPHQL_QUERIES`. No argument becom
 
 A bucket without a row is `no_rows`, never zero. Zero comes from a row, or for one kind of queue operation from other rows of the same bucket. The error query of a zone returns nothing for a good hour, so there zero needs a measured request count for that hour.
 
-`inspectServiceHealth` answers `no_problem_observed` only when every signal is complete, there were at least 20 requests, and, for a zone, a granted health check is active. Anything less is `unknown`. A queue that reports nothing is `unknown`.
+`inspectServiceHealth` judges each hour and the whole window, so a fresh outage is not averaged away. For a queue it compares failed deliveries and finished messages with what was written. It answers `no_problem_observed` only when every signal is complete, there were at least 20 requests or finished messages, no hour is doubtful, and, for a zone, a granted health check is active. Anything less is `unknown`. A queue that reports nothing is `unknown`.
 
 ## Permission evidence
 

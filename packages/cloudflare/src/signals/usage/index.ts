@@ -53,7 +53,14 @@ const NANO = 1e9;
 
 const text = { type: "string", minLength: 1, maxLength: 200 } as const;
 const numberOrNull = { type: ["number", "null"] } as const;
-const METRIC_KEY = { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$" } as const;
+// Neither may be something that looks like a provider ID.
+const METRIC_KEY = {
+  type: "string",
+  pattern:
+    "^(?!.*[0-9a-fA-F]{32})(?!.*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$",
+} as const;
+const UNIT = /^[A-Za-z]{1,20}(?:[ /-][A-Za-z]{1,20}){0,4}$/;
+const UNKNOWN_UNIT = "unrecognized";
 const day = { type: "string", pattern: "^\\d{4}-\\d\\d-\\d\\dT00:00:00(\\.0+)?Z$" } as const;
 
 const object = (
@@ -215,13 +222,17 @@ export const inspectUsage = (
         const metric = row.x_BillableMetricId;
         if (!metricKeys.includes(metric)) continue;
         const at = toIso(toMs(row.ChargePeriodStart));
-        const quantity = row.ConsumedQuantity ?? null;
-        const key = [metric, at, attributedTo, row.ConsumedUnit].join("|");
+        const isUnit = UNIT.test(row.ConsumedUnit);
+        const unit = isUnit ? row.ConsumedUnit : UNKNOWN_UNIT;
+        // A number means nothing without its unit.
+        const quantity = isUnit ? (row.ConsumedQuantity ?? null) : null;
+        if (!isUnit) gaps.add(`${metric}: malformed`);
+        const key = [metric, at, attributedTo, unit].join("|");
         const earlier = lines.get(key);
         if (quantity === null) gaps.add(`${metric}: no_rows`);
         if (open.has(at)) gaps.add(`${metric}: settling`);
         lines.set(key, {
-          ...{ metric, day: at, unit: row.ConsumedUnit, attributedTo },
+          ...{ metric, day: at, unit, attributedTo },
           // Rows of one day add up. An unknown part makes the sum unknown.
           quantity:
             earlier === undefined
@@ -235,10 +246,14 @@ export const inspectUsage = (
       const reported = new Set([...lines.values()].map(({ metric }) => metric));
       const notReported = metricKeys.filter((key) => !reported.has(key));
       for (const metric of reported) {
-        const days = new Set(
-          [...lines.values()].filter((l) => l.metric === metric).map((l) => l.day),
-        );
-        if (days.size < splitWindow(window, DAY).length) gaps.add(`${metric}: days without a row`);
+        const own = [...lines.values()].filter((l) => l.metric === metric);
+        // Per owner, or one zone would hide the missing days of another.
+        for (const owner of new Set(own.map((l) => l.attributedTo))) {
+          const days = new Set(own.filter((l) => l.attributedTo === owner).map((l) => l.day));
+          if (days.size < splitWindow(window, DAY).length) {
+            gaps.add(`${metric}: days without a row`);
+          }
+        }
       }
       for (const key of notReported) gaps.add(`${key}: no_rows`);
       if (lines.size > MAX_LINES) {
