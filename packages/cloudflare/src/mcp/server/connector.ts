@@ -57,6 +57,8 @@ export class Connector {
   readonly #ports: ConnectorPorts;
   readonly #limits: ConnectorLimits;
   readonly #running = new Set<{ stop: AbortController; settled: Promise<unknown> }>();
+  /** Adapters that still work although their call has ended. They keep their place. */
+  #abandoned = 0;
   #closing = false;
 
   constructor(ports: ConnectorPorts, limits: ConnectorLimits = DEFAULT_LIMITS) {
@@ -94,7 +96,7 @@ export class Connector {
       return this.#turnAway("no_context", tool);
     }
     if (this.#closing) return this.#turnAway("shutting_down", tool);
-    if (this.#running.size >= this.#limits.concurrentCalls)
+    if (this.#running.size + this.#abandoned >= this.#limits.concurrentCalls)
       return this.#turnAway("too_many_calls", tool);
 
     const stop = new AbortController();
@@ -142,16 +144,25 @@ export class Connector {
     const startedAt = ports.clock.now();
     const known = ports.registry.get(tool)?.descriptor;
     let ran = false as boolean;
+    let working = false as boolean;
+    let ended = false as boolean;
     const adapterFor = (id: string): Adapter | undefined => {
       const adapter = ports.adapterFor(id);
       if (!adapter) return undefined;
-      const noted: Adapter = (call, s) => {
-        ran = true;
-        return adapter(call, s);
+      const noted: Adapter = async (call, s) => {
+        ran = working = true;
+        try {
+          return await adapter(call, s);
+        } finally {
+          working = false;
+          if (ended) this.#abandoned--;
+        }
       };
       return (call, s) => this.#withIntent(noted, call, s, startedAt);
     };
     const result = await dispatch({ ...ports, adapterFor }, context, { tool, input }, signal);
+    ended = true;
+    if (working) this.#abandoned++;
     const { outcome, reachedAdapter, inputDigest } = result;
     if (result.hidden > 0) ports.log("provider_ids_hidden", { count: result.hidden });
     try {

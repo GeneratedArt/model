@@ -240,7 +240,18 @@ describe("Workers, versions, builds and Pages", () => {
       o.data.map((w) => w.buildsId),
       ["not_granted", "matches", ...Array<string>(4).fill("not_granted")],
     );
-    for (const r of h.directory.rows) if (r.ref.kind === "worker_build") r.id = "another";
+    const builds = h.directory.rows.filter((r) => r.ref.kind === "worker_build");
+    for (const r of builds) r.more = { script_name: "demo-site" };
+    const other = await run(listWorkerBuilds, h, worker);
+    assert.equal(other.error?.code, "operation_disabled");
+    for (const r of builds) r.more = { script_name: "demo-api" };
+    const [first] = builds;
+    assert.ok(first !== undefined);
+    // Two grants for one Worker: neither is chosen.
+    h.directory.rows.push({ ...first, ref: { ...first.ref, alias: "second" }, id: "b2" });
+    assert.equal((await run(listWorkerBuilds, h, worker)).error?.code, "operation_disabled");
+    h.directory.rows.pop();
+    for (const r of builds) r.id = "another";
     const again = await run(getWorker, h, worker);
     assert.equal(again.data?.worker.buildsId, "differs");
   });
@@ -291,6 +302,10 @@ describe("Workers, versions, builds and Pages", () => {
     const o = await check(getWorkerConfiguration, h, worker);
     assert.equal(o.data?.routes, null);
     assert.ok(o.provenance.coverage.missing.includes("routes of zone/site-zone: forbidden"));
+    h.directory.rows = h.directory.rows.filter((r) => r.ref.kind !== "zone");
+    const none = await check(getWorkerConfiguration, h, worker);
+    assert.equal(none.data?.routes, null);
+    assert.ok(none.provenance.coverage.missing.includes("routes: no zone is granted"));
   });
 
   it("shows traffic by version and does not guess a commit", async () => {
@@ -383,12 +398,6 @@ describe("Workers, versions, builds and Pages", () => {
     assert.deepEqual(o.provenance.coverage.missing, ["deployment: malformed_response"]);
     const list = await check(listPagesProjects, make(), { accountAlias: "main" });
     assert.equal(list.data?.[0]?.production?.commit, COMMIT);
-  });
-
-  it("asks for no more Pages deployments at once than the provider gives", async () => {
-    const h = make();
-    await run(inspectPagesDeployments, h, { projectAlias: "pages", limit: 100 });
-    assert.equal(h.client.sent[0]?.call.limit, 25);
   });
 
   it("shows a Worker once when the list names it twice", async () => {

@@ -46,7 +46,7 @@ export function lister<F extends Record<string, Field<unknown>>>(options: {
     kind,
     scopeAlias,
     rows,
-    match: (item) => refOf(session, kind, scopeAlias, dig(item, options.idPath)),
+    idPath: options.idPath,
     read: (item, ref) => ({
       ...shape(fields).read(item),
       ...Object.fromEntries(

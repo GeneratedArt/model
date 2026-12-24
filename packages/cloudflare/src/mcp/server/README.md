@@ -8,6 +8,17 @@ node packages/cloudflare/src/mcp/server/synthetic.ts atlas
 
 This starts a complete server over made-up data. `atlas` and `borealis` are its two projects. It reads no credential and no environment variable. There is no live server yet: that needs the transport (#76), grants (#67), policy (#74), receipts (#75) and the review in #105.
 
+## Connected to the other parts
+
+`connectorPorts({ identity, http, clock, log })` puts the connector on the [grants, policy, broker and receipts](../../identity/policy/README.md), the [transport](../../core/transport/README.md) and the [inventory](../../inventory/graph/README.md). It has no parameter for a credential. The vault is given to `createIdentity` and never to this package.
+
+- An inventory tool brings its own schemas and operations. Its risk, scope and approval stay as the catalogue has them. A list is returned as `items`, because MCP wants an object.
+- Policy is asked for the tool, then for each operation, then again by the broker before it signs. A grant names tools and operations separately, and both are needed.
+- The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
+- A tool is not offered while all its operations are missing from the manifest or disabled.
+- Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
+- Tools for metrics, logs, plans and changes have no adapter here yet and are not offered.
+
 ## In an application
 
 ```ts
@@ -38,14 +49,14 @@ Each admitted or refused call leaves one event with the digest of its arguments.
 
 ## Limits
 
-| What                         | Limit  | Then                                          |
-| ---------------------------- | ------ | --------------------------------------------- |
-| One message                  | 1 MiB  | The connection ends                           |
-| Arguments                    | 64 KiB | `invalid_input`                               |
-| Calls at the same time       | 8      | `too_many_calls`, not queued                  |
-| One call                     | 30 s   | `deadline_exceeded`, or `unknown` for a write |
-| Storing a receipt            | 1 s    | `audit_unavailable`                           |
-| Waiting for calls at the end | 2 s    | Exit code 1                                   |
+| What                         | Limit  | Then                                                                      |
+| ---------------------------- | ------ | ------------------------------------------------------------------------- |
+| One message                  | 1 MiB  | The connection ends                                                       |
+| Arguments                    | 64 KiB | `invalid_input`                                                           |
+| Calls at the same time       | 8      | `too_many_calls`, not queued. An adapter that ignores a stop still counts |
+| One call                     | 30 s   | `deadline_exceeded`, or `unknown` for a write                             |
+| Storing a receipt            | 1 s    | `audit_unavailable`                                                       |
+| Waiting for calls at the end | 2 s    | Exit code 1                                                               |
 
 A request whose ID is still in use is dropped, because an answer to it would settle the first one in the client's eyes. A cancelled request is not answered.
 

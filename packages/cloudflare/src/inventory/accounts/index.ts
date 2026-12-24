@@ -16,9 +16,7 @@ import {
   oneOf,
   optional,
   manifestReads,
-  proposedRead,
   reference,
-  refOf,
   requireSame,
   rows,
   type Session,
@@ -28,10 +26,7 @@ import {
 } from "../graph/index.ts";
 import { ConnectorError, type ResourceRef } from "../../index.ts";
 
-export const ACCOUNT_OPERATIONS = [
-  ...manifestReads("zones.list", "zones.get"),
-  proposedRead("accounts.get", "/accounts/{account_id}", "account", "Account Settings Read"),
-];
+export const ACCOUNT_OPERATIONS = [...manifestReads("accounts.get", "zones.list", "zones.get")];
 
 const accountFields = {
   type: optional(oneOf("standard", "enterprise")),
@@ -129,7 +124,7 @@ export const listZones = defineTool<ListInput & { accountAlias: string }, ZoneSu
         kind: "zone",
         scopeAlias: accountAlias,
         rows,
-        match: (item) => refOf(session, "zone", accountAlias, dig(item, "id")),
+        idPath: "id",
         read: (item, ref) => readZone(session, item, ref),
       },
       asked,

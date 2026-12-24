@@ -54,7 +54,9 @@ const make = (): TestHost => {
     row("dns_record", "api-host", id(1), { scope: "site-zone" }),
     row("dns_record", "mail-policy", id(2), { scope: "site-zone" }),
     row("access_app", "admin", id(3)),
-    ...Object.keys(SETTINGS).map((name) => row("zone_setting", name, name, { scope: "site-zone" })),
+    ...Object.keys(SETTINGS).map((name) =>
+      row("zone_setting", `site-${name}`, name, { scope: "site-zone" }),
+    ),
     row("ruleset", "custom", id(21), { scope: "site-zone" }),
     row("ruleset", "limits", id(22), { scope: "site-zone" }),
     row("ruleset", "managed", id(30)),
@@ -209,6 +211,14 @@ describe("DNS, TLS, WAF, Access, API Shield and Zero Trust", () => {
       const o = await run(inspectDnsRecord, h, { recordAlias: "api-host" });
       assert.equal(o.error?.code, "malformed_response", JSON.stringify(over));
     }
+  });
+
+  it("asks for no setting that is not granted", async () => {
+    const h = make();
+    h.directory.rows = h.directory.rows.filter((r) => r.id !== "ssl");
+    const o = await check(inspectTlsConfiguration, h, { zoneAlias: "site-zone" });
+    assert.ok(o.provenance.coverage.missing.includes("setting ssl: policy_denied"));
+    assert.equal(h.client.sent.length, Object.keys(SETTINGS).length - 1);
   });
 
   it("reads the listed TLS settings and names each one it could not", async () => {

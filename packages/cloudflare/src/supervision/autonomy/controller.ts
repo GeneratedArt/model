@@ -12,7 +12,7 @@ import {
 import { instant, object, oneOf } from "../../mcp/registry/catalogue/build.ts";
 import { type Chained, checkChain, type EventLog, sealEvent } from "../workflow/log.ts";
 import { type Allowlist, allowlistDigest, parseAllowlist, type Rule } from "./allowlist.ts";
-import type { OwnerApproval, Revisions } from "./gates.ts";
+import { holds, type PersonDecision, type Revisions } from "./gates.ts";
 
 /** One reading. It has no text, so nothing in it can speak to anybody. */
 export interface Signal {
@@ -62,7 +62,8 @@ export interface Proposal {
 }
 
 export type AutonomyFact =
-  | { readonly kind: "looked"; readonly readings: number; readonly unknown: number }
+  /** `decided` counts the rules that had one usable reading, `unknown` the others. */
+  | { readonly kind: "looked"; readonly decided: number; readonly unknown: number }
   | { readonly kind: "proposed"; readonly proposal: Proposal }
   | { readonly kind: "rehearsal_started"; readonly proposalId: string }
   | {
@@ -84,13 +85,15 @@ export interface AutonomyPorts {
   readonly projectKey: string;
   readonly clock: Clock;
   readonly log: EventLog<AutonomyEvent>;
+  /** Whether the readings are real. Each event says so. */
+  readonly evidenceClass: "synthetic" | "observed";
   /** The controller's own identity. */
   readonly context: Context;
   readonly riskOf: (operationId: string) => string | null;
   readonly revisions: () => Revisions;
   readonly signals: (rules: readonly Rule[], signal: AbortSignal) => Promise<readonly unknown[]>;
   /** The owner's approval of exactly this digest, or null. Asked again before each action. */
-  readonly approvalOf: (digest: Sha256) => Promise<OwnerApproval | null>;
+  readonly approvalOf: (digest: Sha256) => Promise<PersonDecision | null>;
   /** Whether the principal may restart the controller. */
   readonly isOwner: (context: Context) => boolean;
   /** Policy. Anything but `true` is a denial. */
@@ -113,6 +116,8 @@ export interface AutonomyStatus {
   /** The digest a restart has to name, so that nobody restarts what they have not seen. */
   readonly stopRef: string | null;
   readonly uncertain: readonly string[];
+  /** Rehearsals that took effect and were not checked afterwards. */
+  readonly unchecked: readonly string[];
   readonly revokedRules: readonly string[];
 }
 
@@ -121,6 +126,51 @@ export interface Look {
   readonly stopped: StopReason | null;
   /** Readings without a value and rules without a reading. */
   readonly unknown: number;
+}
+
+/** How long the controller waits for one answer of a port. */
+export const ANSWER_MS = 30_000;
+
+/**
+ * A port that never answers would hold up every later call, also a restart. Too late is a
+ * failure, which the callers treat like any other: no approval, no lease, an uncertain action.
+ */
+function withLimits(ports: AutonomyPorts): AutonomyPorts {
+  const { clock, signals, approvalOf, allows, lease, rehearsal } = ports;
+  const limited = <T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const late = new AbortController();
+      const cancel = clock.after(ANSWER_MS, () => {
+        late.abort();
+        reject(new ConnectorError("deadline_exceeded", "a port did not answer in time"));
+      });
+      Promise.resolve()
+        .then(() => call(late.signal))
+        .finally(cancel)
+        .then(resolve, reject);
+    });
+  return {
+    ...ports,
+    signals: (rules, signal) => limited((late) => signals(rules, AbortSignal.any([signal, late]))),
+    approvalOf: (digest) => limited(() => approvalOf(digest)),
+    allows: (context, rule) => limited(() => allows(context, rule)),
+    lease: async (target) => {
+      const got = await limited(async (late) => {
+        const taken = await lease(target);
+        // Nobody waits for it any more, so nobody would give it back.
+        if (late.aborted) await taken?.release();
+        return taken;
+      });
+      return got && { release: () => limited(() => got.release()) };
+    },
+    rehearsal: {
+      synthetic: rehearsal.synthetic,
+      run: (proposal, signal) =>
+        limited((late) => rehearsal.run(proposal, AbortSignal.any([signal, late]))),
+      look: (proposal) => limited(() => rehearsal.look(proposal)),
+      check: (name, proposal) => limited(() => rehearsal.check(name, proposal)),
+    },
+  };
 }
 
 /**
@@ -136,6 +186,8 @@ export class ShadowController {
   readonly #proposals = new Map<string, { proposal: Proposal; at: number; used: boolean }>();
   /** Rehearsals that began and have no known result. */
   readonly #open = new Map<string, Proposal>();
+  /** Rehearsals that took effect and whose check has no stored answer. */
+  readonly #unchecked = new Map<string, Proposal>();
   #leases = new Map<string, () => Promise<void>>();
   #stopped: StopReason | null = "not_started";
   #stopRef: string;
@@ -146,7 +198,7 @@ export class ShadowController {
   #writes: Promise<unknown> = Promise.resolve();
 
   constructor(ports: AutonomyPorts, allowlist: unknown, events: readonly AutonomyEvent[] = []) {
-    this.#ports = Object.freeze({ ...ports });
+    this.#ports = Object.freeze(withLimits(ports));
     this.#allowlist = parseAllowlist(allowlist, ports.riskOf);
     this.#digest = allowlistDigest(this.#allowlist);
     this.#own(ports.context);
@@ -167,6 +219,7 @@ export class ShadowController {
       stopped: this.#stopped,
       stopRef: this.#stopped === null ? null : this.#stopRef,
       uncertain: [...this.#open.keys()],
+      unchecked: [...this.#unchecked.keys()],
       revokedRules: [...this.#revoked],
     };
   }
@@ -200,11 +253,15 @@ export class ShadowController {
         throw refuse("conflict", "this is not the present stop");
       if (this.#open.size > 0)
         throw refuse("conflict", "a rehearsal has no known result. Reconcile it first");
+      if (this.#unchecked.size > 0)
+        throw refuse("conflict", "a rehearsal was not checked. Reconcile it first");
       const approval = await this.#approval();
       if (!approval) throw refuse("policy_denied", "the list has no valid approval");
       if (this.#drifted()) throw refuse("conflict", "tools, policy or adapters have changed");
       const allowlist = this.#digest;
-      await this.#store({ kind: "restored", allowlist, approvedBy: approval.by }, context);
+      const fact = { kind: "restored", allowlist, approvedBy: approval.by } as const;
+      if (!(await this.#store(fact, context)))
+        throw new ConnectorError("audit_unavailable", "the start could not be stored");
       // An emergency stop during the lines above must win.
       if (stopRef !== this.#stopRef) throw refuse("conflict", "it was stopped again");
       this.#halt = new AbortController();
@@ -236,7 +293,7 @@ export class ShadowController {
 
       const now = this.#ports.clock.now();
       const proposals: Proposal[] = [];
-      let unknown = 0;
+      let [decided, unknown] = [0, 0];
       for (const rule of rules) {
         if (this.#revoked.has(rule.id)) continue;
         if (!(now < Date.parse(rule.expiresAt))) return end("stale_approval");
@@ -250,6 +307,7 @@ export class ShadowController {
           continue;
         }
         if (!this.#isFresh(rule, reading.observedAt, now)) return end("stale_metric");
+        decided++;
         const { value, observedAt } = reading;
         const crossed =
           rule.direction === "above" ? value > rule.threshold : value < rule.threshold;
@@ -268,7 +326,7 @@ export class ShadowController {
           return { ...nothing, stopped: this.#stopped };
         proposals.push(proposal);
       }
-      await this.#store({ kind: "looked", readings: readings.length, unknown });
+      await this.#store({ kind: "looked", decided, unknown });
       return { proposals, unknown, stopped: this.#stopped };
     });
   }
@@ -317,10 +375,10 @@ export class ShadowController {
         await this.#release(proposalId);
         return "log_unavailable";
       }
-      if (this.#isStopped()) {
-        // Stopped while that was stored. It never ran, and the log should say so.
+      if (this.#isStopped() || this.#revoked.has(rule.id)) {
+        // Stopped or revoked while that was stored. It never ran, and the log should say so.
         await this.#settle(proposalId, "not_applied");
-        return "emergency";
+        return this.#status() ?? this.#end("denied");
       }
       const { rehearsal } = this.#ports;
       const halt = this.#halt.signal;
@@ -335,7 +393,11 @@ export class ShadowController {
     });
   }
 
-  /** Reads what rehearsals without a known result did. Repeats none. True once all are known. */
+  /**
+   * Reads what rehearsals without a known result did, and checks those that took effect. Repeats
+   * none. True once all are known and checked. A check that fails is a new stop, so nobody can
+   * restart on the strength of the one they looked at before.
+   */
   reconcile(context: Context): Promise<boolean> {
     return this.#one(async () => {
       this.#own(context);
@@ -343,18 +405,28 @@ export class ShadowController {
         const seen = await this.#ports.rehearsal.look(proposal).catch(() => "unknown" as const);
         if (seen === "applied" || seen === "not_applied") await this.#settle(id, seen);
       }
-      return this.#open.size === 0;
+      for (const [id, proposal] of [...this.#unchecked]) {
+        const rule = this.#allowlist.rules.find((r) => r.id === proposal.ruleId);
+        const passed = rule !== undefined && (await this.#passes(rule, proposal));
+        if (!(await this.#store({ kind: "postcheck", proposalId: id, passed }))) break;
+        if (!passed) await this.#stop("postcheck_failed", context, true);
+      }
+      return this.#open.size === 0 && this.#unchecked.size === 0;
     });
   }
 
   async #check(rule: Rule, proposal: Proposal): Promise<"applied" | StopReason> {
-    const { rehearsal } = this.#ports;
-    const answer = await rehearsal.check(rule.postcheck, proposal).catch(() => null);
-    // No answer is not a pass.
-    const passed = answer === true;
-    await this.#store({ kind: "postcheck", proposalId: proposal.id, passed });
+    const passed = await this.#passes(rule, proposal);
+    if (!(await this.#store({ kind: "postcheck", proposalId: proposal.id, passed })))
+      return this.#stopped ?? "log_unavailable";
     if (!passed) return this.#end("postcheck_failed");
     return this.#stopped ?? "applied";
+  }
+
+  /** No answer is not a pass. */
+  async #passes(rule: Rule, proposal: Proposal): Promise<boolean> {
+    const { rehearsal } = this.#ports;
+    return (await rehearsal.check(rule.postcheck, proposal).catch(() => null)) === true;
   }
 
   /** Everything that may have changed since the proposal was made. */
@@ -381,12 +453,12 @@ export class ShadowController {
   }
 
   /** Valid only from an owner who neither wrote the list nor is the controller. */
-  async #approval(): Promise<OwnerApproval | null> {
+  async #approval(): Promise<PersonDecision | null> {
     const { approvalOf, clock, context } = this.#ports;
     const found = await approvalOf(this.#digest).catch(() => null);
     if (!found || found.by === this.#allowlist.author || found.by === context.principalId)
       return null;
-    return clock.now() < Date.parse(found.expiresAt) ? found : null;
+    return holds(found, this.#digest, clock.now()) ? found : null;
   }
 
   #drifted(): boolean {
@@ -418,9 +490,13 @@ export class ShadowController {
     return this.#stopped ?? reason;
   }
 
-  /** The first reason stays, except that an emergency stop replaces any other. */
-  async #stop(reason: StopReason, context = this.#ports.context): Promise<boolean> {
-    if (this.#stopped === null || reason === "emergency") {
+  /** The first reason stays, except that an emergency stop or a later finding replaces it. */
+  async #stop(
+    reason: StopReason,
+    context = this.#ports.context,
+    replaces = reason === "emergency",
+  ): Promise<boolean> {
+    if (this.#stopped === null || replaces) {
       this.#stopped = reason;
       this.#stopRef = this.#refFor(reason);
     }
@@ -434,6 +510,10 @@ export class ShadowController {
     return `stop_${structuredDigest("cloudflare/autonomy-stop/v1", facts).slice(7, 31)}`;
   }
 
+  /** Read again after each wait, because a stop does not queue. */
+  #status(): StopReason | null {
+    return this.#stopped;
+  }
   #isStopped(): boolean {
     return this.#stopped !== null;
   }
@@ -460,6 +540,7 @@ export class ShadowController {
         principalId: context.principalId,
         happened,
         previous: this.#last,
+        evidenceClass: this.#ports.evidenceClass,
       });
       try {
         await this.#ports.log.append(structuredClone(event));
@@ -491,6 +572,10 @@ export class ShadowController {
       if (!entry) return;
       entry.used = true;
       this.#open.set(h.proposalId, entry.proposal);
-    } else if (h.kind === "rehearsal_ended") this.#open.delete(h.proposalId);
+    } else if (h.kind === "rehearsal_ended") {
+      const proposal = this.#open.get(h.proposalId);
+      this.#open.delete(h.proposalId);
+      if (proposal && h.result === "applied") this.#unchecked.set(h.proposalId, proposal);
+    } else if (h.kind === "postcheck") this.#unchecked.delete(h.proposalId);
   }
 }

@@ -26,6 +26,7 @@ const filled = async (n = 5, path?: string) => {
   return { world, log: world.identity.log, ids };
 };
 const intent = { kind: "intent", status: "pending", finishedAt: null } as const;
+const reading = { kind: "reconciliation", status: "ok" } as const;
 
 describe("activity receipts", () => {
   it("records a change as intent and result, and tells synthetic from observed", async () => {
@@ -91,7 +92,7 @@ describe("activity receipts", () => {
       ],
       moved: ["UPDATE events SET project = 'beta'", /broken_link_at_1/],
       invented: [
-        "INSERT INTO changes SELECT id, 'alpha', 'request-9', 'x', 'y', 'z', NULL, NULL FROM events WHERE seq = 1",
+        "INSERT INTO changes SELECT id, 'alpha', 'request-9', 'p', 'x', 'y', 'z', NULL, NULL FROM events WHERE seq = 1",
         /changes_differ/,
       ],
     };
@@ -189,8 +190,8 @@ describe("changes in the log", () => {
     const wish: Wish = { ...configure, use: world.approve(configure) };
     const event = (over: Partial<ActivityEvent> = {}) =>
       log.append(world.event(world.context(), wish, over));
-    await assert.rejects(event(), /no open change/);
-    await assert.rejects(event({ kind: "reconciliation" }), /no open change/);
+    await assert.rejects(event(), /no change fits/);
+    await assert.rejects(event({ kind: "reconciliation" }), /no change fits/);
     await assert.rejects(event({ ...intent, status: "ok" }), /does not fit the kind/);
     await assert.rejects(event({ status: "pending" }), /does not fit the kind/);
     await assert.rejects(event({ ...intent, approvalRef: null }), /names its plan/);
@@ -200,13 +201,84 @@ describe("changes in the log", () => {
     await event(intent);
     await assert.rejects(event(intent), /was not written/, "the same intent twice");
     const other = world.event(world.context({ requestId: "request-2" }), wish);
-    await assert.rejects(log.append(other), /no open change/, "another request");
+    await assert.rejects(log.append(other), /no change fits/, "another request");
     await event({ status: "unknown", errorCode: "mutation_uncertain" });
     assert.equal(log.open("alpha").length, 1);
     await event();
-    await assert.rejects(event(), /no open change/);
+    await assert.rejects(event(), /no change fits/);
     const report = log.verify("alpha");
     assert.deepEqual([report.problems, report.receipts], [[], 4], "nothing refused was kept");
+  });
+
+  it("lets a reading confirm or correct the answer to the last step", async () => {
+    for (const status of ["ok", "failed"] as const) {
+      const world = await ready();
+      const { log } = world.identity;
+      const use = world.approve(configure);
+      const wish: Wish = { ...configure, use };
+      await world.run(world.context(), wish);
+      assert.equal(log.done(use.approvalRef), 1, "the provider said so");
+      const reading = { kind: "reconciliation", status } as const;
+      const errorCode = status === "ok" ? null : "network_failure";
+      await log.append(world.event(world.ops(), wish, { ...reading, errorCode }));
+      assert.equal(log.done(use.approvalRef), status === "ok" ? 1 : 0);
+      assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
+    }
+  });
+
+  it("does not let a late reading touch another approval's change or an earlier step", async () => {
+    const world = await ready();
+    const { log } = world.identity;
+    const jobs: Wish = { ...configure, target: { ...configure.target, alias: "jobs-dev" } };
+    const first = world.approve(configure);
+    await world.run(world.context(), { ...configure, use: first });
+    // Somebody else now changes the same target, and nobody knows how that ended.
+    const second = world.approve(configure);
+    const context = world.context({ requestId: "request-2" });
+    await log.append(world.event(context, { ...configure, use: second }, intent));
+    await log.append(world.event(world.ops(), { ...configure, use: first }, reading));
+    assert.equal(log.open("alpha").length, 1);
+    await log.append(world.event(world.ops(), { ...configure, use: second }, reading));
+    assert.deepEqual(log.open("alpha"), []);
+    // A second step under the first approval makes the first one history.
+    const step = { ...jobs, use: first };
+    await log.append(world.event(world.context(), step, intent));
+    const late = log.append(world.event(world.ops(), { ...configure, use: first }, reading));
+    await assert.rejects(late, /no change fits/);
+    const nameless = world.event(world.ops(), step, { ...reading, approvalRef: null });
+    await assert.rejects(log.append(nameless), /no change fits/);
+    assert.equal(log.open("alpha").length, 1);
+    assert.deepEqual(log.verify("alpha").problems, []);
+  });
+
+  it("does not count a step that was only partly applied", async () => {
+    const world = await ready();
+    const { log } = world.identity;
+    const use = world.approve(configure);
+    const event = (over: Partial<ActivityEvent>) =>
+      log.append(world.event(world.context(), { ...configure, use }, over));
+    await event(intent);
+    for (const kind of ["result", "reconciliation"] as const) {
+      await event({ kind, status: "partial" });
+      assert.deepEqual([log.open("alpha").length, log.done(use.approvalRef)], [1, 0]);
+    }
+    await event(reading);
+    assert.deepEqual([log.open("alpha").length, log.done(use.approvalRef)], [0, 1]);
+    assert.deepEqual(log.verify("alpha").problems, []);
+  });
+
+  it("does not let another principal settle a change with the same request ID", async () => {
+    const world = await ready();
+    const { log } = world.identity;
+    const wish: Wish = { ...configure, use: world.approve(configure) };
+    await log.append(world.event(world.context(), wish, intent));
+    // `ops` uses the same request ID.
+    assert.equal(world.ops().requestId, world.context().requestId);
+    const early = { status: "denied", errorCode: "policy_denied", attempt: 0 } as const;
+    await log.append(world.event(world.ops(), wish, early));
+    await assert.rejects(log.append(world.event(world.ops(), wish)), /no change fits/);
+    assert.equal(log.open("alpha").length, 1);
+    assert.deepEqual(log.verify("alpha").problems, []);
   });
 
   it("sends no change when its intent cannot be written", async () => {

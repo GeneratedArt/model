@@ -623,3 +623,113 @@ test("agents reach two steps through the connector, and unknown stays unknown", 
   const end = await call("execute_remediation", { planRef, approvalRef });
   assert.deepEqual([end.status, end.error?.retry], ["unknown", "after_reading"]);
 });
+
+/** A run whose steps and check are stored, and whose process then ends before the recovery. */
+async function crashedBeforeCheck() {
+  const parts = setUp();
+  const { id, approval, run } = await parts.to.approved();
+  parts.log.full = parts.log.events.length + 5;
+  await rejects(run(), "audit_unavailable");
+  parts.log.full = Infinity;
+  parts.executor.checks.set("steps:smoke", "failed");
+  const flow = new Workflow(parts.ports, structuredClone(parts.log.events));
+  return { ...parts, id, approval, flow, settle: () => flow.settle(as("executor"), id) };
+}
+
+test("a stop and a withdrawn approval also end the way back after a restart", async () => {
+  const { settle, executor } = await crashedBeforeCheck();
+  assert.equal((await settle()).state, "recovered");
+  assert.equal(executor.ran.length, 4);
+
+  const stopped = await crashedBeforeCheck();
+  stopped.executor.before = () => void stopped.flow.stop(as("observer"), stopped.id);
+  assert.equal((await stopped.settle()).reason, "stopped");
+  assert.equal(stopped.executor.ran.length, 3, "one step of the recovery, and no more");
+
+  const early = await crashedBeforeCheck();
+  const { check } = early.executor;
+  early.executor.check = (...args) => {
+    early.flow.stop(as("observer"), early.id);
+    return check.apply(early.executor, args);
+  };
+  assert.equal((await early.settle()).reason, "stopped");
+  assert.equal(early.executor.ran.length, 2);
+
+  const withdrawn = await crashedBeforeCheck();
+  withdrawn.approvals.revoked.add(withdrawn.approval.approvalRef);
+  assert.equal((await withdrawn.settle()).reason, "approval_withdrawn");
+  assert.equal(withdrawn.executor.ran.length, 2);
+});
+
+test("an approval withdrawn during the recovery stops the rest of it", async () => {
+  const { to, executor, approvals } = setUp();
+  executor.checks.set("steps:smoke", "failed");
+  const { approval, run } = await to.approved();
+  executor.before = ({ operationId }) => {
+    if (operationId === "preview.settings.restore") approvals.revoked.add(approval.approvalRef);
+  };
+  const end = await run();
+  assert.deepEqual([end.state, end.reason], ["needs_person", "approval_withdrawn"]);
+  assert.equal(executor.ran.length, 3);
+});
+
+test("the manifest says how risky a step is, and the planner cannot play it down", async () => {
+  const { flow, to } = setUp();
+  const { id } = await to.diagnosed();
+  const good = syntheticPlan();
+  const remove = { operationId: "worker.delete", target: RESOURCE };
+  const plan = (fields: Parameters<typeof syntheticPlan>[0]) =>
+    flow.plan(as("planner"), id, syntheticPlan(fields));
+  const steps = [remove, good.steps[1]!];
+  await rejects(plan({ steps }), "policy_denied", /understates/);
+  await rejects(plan({ steps, risk: "HIGH" }), "policy_denied", /understates/);
+  await rejects(plan({ recovery: steps }), "policy_denied", /understates/);
+  const unknown = { operationId: "worker.unlisted", target: RESOURCE };
+  await rejects(plan({ steps: [unknown, unknown] }), "operation_disabled", /manifest/);
+  assert.equal((await plan({ steps, risk: "DESTRUCTIVE" })).state, "planned");
+  assert.equal((await plan({ risk: "HIGH" })).state, "planned", "more careful is fine");
+});
+
+test("everything that leaves the workflow says that it is synthetic", async () => {
+  const { flow, to, log } = setUp();
+  const { id, run } = await to.approved();
+  assert.equal((await run()).evidenceClass, "synthetic");
+  assert.ok(
+    flow
+      .list(as("observer"))
+      .every((i) => JSON.stringify(i).includes('"evidenceClass":"synthetic"')),
+  );
+  assert.ok(log.events.every((e) => e.evidenceClass === "synthetic"));
+  assert.match(flow.draft(as("planner"), id).body, /\*\*Simulated\./);
+});
+
+test("a new sighting renews the evidence, and an old diagnosis does not outlive its own", async () => {
+  const { flow, to, clock } = setUp();
+  const { id } = await to.planned();
+  clock.advance(3_600_000);
+  await rejects(flow.plan(as("planner"), id, syntheticPlan()), "stale_state");
+  const now = clock.now();
+  const [one, two] = syntheticIncident(now).evidence;
+  const fresh = { ...one!, digest: sha256("a later receipt") };
+  const see = (evidence: (typeof fresh)[]) =>
+    flow.open(as("observer"), { ...syntheticIncident(now), evidence });
+  await see([fresh]);
+  assert.deepEqual(flow.evidence(as("observer"), id), [fresh.digest]);
+  await rejects(flow.plan(as("planner"), id, syntheticPlan()), "stale_state", /Diagnose again/);
+  const again = await flow.diagnose(as("observer"), id, syntheticDiagnosis([fresh.digest]));
+  assert.deepEqual([again.state, again.planDigest], ["diagnosed", null]);
+  assert.equal((await flow.plan(as("planner"), id, syntheticPlan())).state, "planned");
+  // More evidence takes nothing away from a diagnosis that still has its own.
+  await see([two!]);
+  assert.deepEqual(
+    new Set(flow.evidence(as("observer"), id)),
+    new Set([fresh.digest, two!.digest]),
+  );
+  assert.equal((await flow.plan(as("planner"), id, syntheticPlan())).state, "planned");
+  const other = { ...RESOURCE, alias: "other" };
+  await rejects(
+    flow.open(as("observer"), { ...syntheticIncident(now), resource: other }),
+    "conflict",
+    /another resource/,
+  );
+});

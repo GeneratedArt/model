@@ -11,6 +11,11 @@ const SECRET_NAME =
   /(token|secret|passw|credential|apikey|authorization|bearer|cookie|privatekey|vault|session)/;
 /** An `...Id` names a provider object. Callers use aliases, and answers do too. */
 const PROVIDER_ID = /[a-z0-9](Id|ID|_id)$/;
+/**
+ * Output names that sound like a secret or an ID and were reviewed. `secrets` is a count,
+ * `sessionIdentifiers` says where an API looks for one, and `buildsId` is a word such as `matches`.
+ */
+const REVIEWED_OUTPUT = new Set(["secrets", "sessionIdentifiers", "buildsId"]);
 
 const isSchema = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,18 +45,22 @@ export function schemaProblems(schema: unknown, side: "input" | "output"): strin
         if (key !== "const" && !COMMON.includes(key)) out.push(`${at}: ${key} beside const`);
       return;
     }
-    if ("oneOf" in node) {
-      const options = node["oneOf"];
+    const choice = ["oneOf", "anyOf"].find((key) => key in node);
+    if (choice) {
+      const options = node[choice];
       for (const key of Object.keys(node))
-        if (key !== "oneOf" && !COMMON.includes(key)) out.push(`${at}: ${key} beside oneOf`);
-      if (!Array.isArray(options) || options.length === 0) out.push(`${at}: oneOf has no options`);
+        if (key !== choice && !COMMON.includes(key)) out.push(`${at}: ${key} beside ${choice}`);
+      if (!Array.isArray(options) || options.length === 0)
+        out.push(`${at}: ${choice} has no options`);
       else
         options.forEach((option, i) => {
-          visit(option, `${at}/oneOf/${i}`, depth + 1);
+          visit(option, `${at}/${choice}/${i}`, depth + 1);
         });
       return;
     }
-    const type = node["type"];
+    const values = node["enum"];
+    const words = Array.isArray(values) && values.every((value) => typeof value === "string");
+    const type = node["type"] ?? (words ? "string" : undefined);
     const allowed = typeof type === "string" ? KEYWORDS[type] : undefined;
     if (!allowed) return void out.push(`${at}: needs one known type`);
     for (const key of Object.keys(node))
@@ -73,7 +82,9 @@ export function schemaProblems(schema: unknown, side: "input" | "output"): strin
       if (!Number.isInteger(node["maxItems"])) out.push(`${at}: list has no maxItems`);
       visit(node["items"], `${at}/items`, depth + 1);
     } else if (type === "string") {
-      if (!("enum" in node) && !Number.isInteger(node["maxLength"]))
+      // The alias pattern has its own limit of 63 characters.
+      const bounded = "enum" in node || node["pattern"] === ALIAS_PATTERN;
+      if (!bounded && !Number.isInteger(node["maxLength"]))
         out.push(`${at}: text has no maxLength`);
     } else if ((type === "integer" || type === "number") && side === "input") {
       if (!("enum" in node) && (node["minimum"] === undefined || node["maximum"] === undefined))
@@ -93,6 +104,7 @@ function nameProblem(
   out: string[],
 ): void {
   if (!/^[a-z][A-Za-z0-9]{0,39}$/.test(name)) return void out.push(`${at}: name is not camelCase`);
+  if (side === "output" && REVIEWED_OUTPUT.has(name)) return;
   const plain = name.toLowerCase();
   if (SECRET_NAME.test(plain)) out.push(`${at}: names a secret`);
   if (PROVIDER_ID.test(name)) out.push(`${at}: names a provider identifier; use an alias`);

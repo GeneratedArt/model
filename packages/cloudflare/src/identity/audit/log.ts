@@ -127,6 +127,37 @@ export interface OpenChange {
   readonly signed: boolean;
 }
 
+interface Change extends OpenChange {
+  readonly principalId: string;
+  readonly isOpen: boolean;
+}
+
+/**
+ * The change that a result or a reading is about, given all of them, oldest first.
+ *
+ * A result belongs to the request and principal that sent it. One that sent nothing says nothing
+ * about a change that was signed before. A reading comes later, perhaps from somebody else. It
+ * names the approval and is about its last step: it may confirm or correct the answer, but not
+ * rewrite a step that others were built on.
+ */
+function changeOf<C extends Change>(
+  receipt: ActivityReceipt,
+  changes: readonly C[],
+): C | undefined {
+  const { kind, operationId, target, requestId, principalId, approvalRef, attempt } = receipt;
+  if (target === null) return undefined;
+  const isIt = (c: C) => c.operationId === operationId && c.target === refKey(target);
+  if (kind === "reconciliation") {
+    const last = changes.findLast((c) => c.approvalRef === approvalRef);
+    return last !== undefined && isIt(last) ? last : undefined;
+  }
+  const isOwn = (c: C) => c.requestId === requestId && c.principalId === principalId;
+  return changes.find((c) => c.isOpen && isIt(c) && isOwn(c) && (!c.signed || attempt > 0));
+}
+/** After `unknown` and `partial` nobody can say yet that the step is done, or that it is not. */
+const settles = ({ kind, status }: ActivityReceipt) =>
+  kind !== "decision" && status !== "unknown" && status !== "partial";
+
 const LIST = "activity.receipts.list";
 const start = (project: string) => structuredDigest("cloudflare-activity-start/v1", project);
 const link = (project: string, seq: number, prior: string, body: string): Sha256 =>
@@ -195,7 +226,7 @@ export class ActivityLog implements AuditSink {
   /** How many steps of an approved plan are done. */
   done(approvalRef: string): number {
     const row = this.#store.get(
-      "SELECT count(*) AS n FROM changes WHERE approvalRef = ? AND outcome IN ('ok', 'partial')",
+      "SELECT count(*) AS n FROM changes WHERE approvalRef = ? AND outcome = 'ok'",
       approvalRef,
     );
     return Number(row?.["n"]);
@@ -383,32 +414,41 @@ export class ActivityLog implements AuditSink {
         throw refuse("an intent names its plan, approval and target");
       }
       this.#store.run(
-        "INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)",
-        ...[receipt.id, project, requestId, approvalRef, operationId, refKey(receipt.target)],
+        "INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+        ...[receipt.id, project, requestId, receipt.principalId, approvalRef, operationId],
+        refKey(receipt.target),
       );
       return;
     }
-    const settled = this.#settle(receipt);
+    const isKnown = this.#settle(receipt);
     // A change that was refused early has a result and no intent. One that was sent has both.
     const wasSent = approvalRef !== null && ["ok", "partial", "unknown"].includes(status);
-    if ((kind === "reconciliation" || (kind === "result" && wasSent)) && settled === 0)
-      throw refuse("no open change fits this receipt");
+    if ((kind === "reconciliation" || (kind === "result" && wasSent)) && !isKnown) {
+      throw refuse("no change fits this receipt");
+    }
   }
 
-  /** Returns how many open changes this receipt is about. */
-  #settle(receipt: ActivityReceipt): number {
-    const { kind, projectKey: project, operationId, target, requestId, attempt, status } = receipt;
-    if (target === null || (kind !== "result" && kind !== "reconciliation")) return 0;
-    // A reading comes later, perhaps from another request. There is one open change per target.
-    // A result without a request says nothing about a change that was signed before.
-    const exact = kind === "result" ? "AND requestId = ? AND (signedAt IS NULL OR ? > 0)" : "";
-    return this.#store.run(
-      `UPDATE changes SET outcome = ? WHERE project = ? AND operationId = ? AND target = ?
-         AND outcome IS NULL ${exact}`,
-      // An unsure result settles nothing.
-      ...[status === "unknown" ? null : status, project, operationId, refKey(target)],
-      ...(kind === "result" ? [requestId, attempt] : []),
+  /** Returns whether the receipt is about a change that is known. */
+  #settle(receipt: ActivityReceipt): boolean {
+    if (receipt.kind !== "result" && receipt.kind !== "reconciliation") return false;
+    const rows = this.#store.all(
+      `SELECT * FROM changes WHERE project = ? AND (outcome IS NULL OR approvalRef = ?)
+         ORDER BY rowid`,
+      ...[receipt.projectKey, receipt.approvalRef],
     );
+    const known = rows.map((row): Change => ({
+      ...{ id: String(row["id"]), requestId: String(row["requestId"]) },
+      ...{ principalId: String(row["principalId"]), approvalRef: String(row["approvalRef"]) },
+      ...{ operationId: String(row["operationId"]), target: String(row["target"]) },
+      ...{ signed: row["signedAt"] !== null, isOpen: row["outcome"] === null },
+    }));
+    const change = changeOf(receipt, known);
+    if (change === undefined) return false;
+    if (settles(receipt)) {
+      const sql = "UPDATE changes SET outcome = ? WHERE id = ?";
+      this.#store.run(sql, receipt.status, change.id);
+    }
+    return true;
   }
 
   /** Replays the receipts that are left and compares them with the table of changes. */
@@ -419,28 +459,29 @@ export class ActivityLog implements AuditSink {
   ): boolean {
     const rows = this.#store.all("SELECT * FROM changes WHERE project = ?", project);
     const signed = new Set(rows.filter((r) => r["signedAt"] !== null).map((r) => String(r["id"])));
-    const expected = new Map<string, { key: string; request: string; outcome: string | null }>();
-    const keyOf = (r: ActivityReceipt) =>
-      `${r.operationId} ${r.target === null ? "" : refKey(r.target)}`;
+    const expected: (Change & { outcome: string | null })[] = [];
     const complete = removed.size === 0;
     for (const r of receipts) {
-      const request = r.requestId;
-      if (r.kind === "intent") expected.set(r.id, { key: keyOf(r), request, outcome: null });
-      else if (r.kind !== "decision" && r.status !== "unknown") {
-        for (const [id, change] of expected) {
-          if (change.outcome !== null || change.key !== keyOf(r)) continue;
-          const isIts = change.request === request && (r.attempt > 0 || !signed.has(id));
-          if (r.kind === "reconciliation" || isIts) change.outcome = r.status;
-        }
+      if (r.kind === "intent") {
+        expected.push({
+          ...{ id: r.id, requestId: r.requestId, principalId: r.principalId },
+          ...{ approvalRef: r.approvalRef ?? "", operationId: r.operationId },
+          ...{ target: r.target === null ? "" : refKey(r.target) },
+          ...{ signed: signed.has(r.id), isOpen: true, outcome: null },
+        });
+      } else if (settles(r)) {
+        const change = changeOf(r, expected);
+        if (change !== undefined) Object.assign(change, { isOpen: false, outcome: r.status });
       }
     }
     const known = new Map(rows.map((row) => [String(row["id"]), row["outcome"]]));
+    const ids = new Set(expected.map((change) => change.id));
     // A withdrawn receipt took its part of the story with it, and it was settled by then.
     return (
-      [...expected].every(
-        ([id, { outcome }]) =>
-          known.get(id) === outcome || (!complete && outcome === null && known.get(id) !== null),
-      ) && [...known.keys()].every((id) => expected.has(id) || removed.has(id))
+      expected.every(({ id, outcome }) => {
+        const is = known.get(id);
+        return is === outcome || (!complete && is !== null && is !== undefined);
+      }) && [...known.keys()].every((id) => ids.has(id) || removed.has(id))
     );
   }
 

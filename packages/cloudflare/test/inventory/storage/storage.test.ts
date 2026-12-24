@@ -22,6 +22,7 @@ import {
   row,
   SESSIONS,
   single,
+  type Page,
   STATE,
   type TestHost,
   testHost,
@@ -39,7 +40,9 @@ const schemaRow = (object: string, column_name: string | null, more: object = {}
 
 const make = (operations = enabled): TestHost => {
   const rows = baseRows().map((r) =>
-    r.ref.alias === "assets" ? { ...r, more: { object_prefixes: "captures/ previews/small/" } } : r,
+    r.ref.alias === "assets"
+      ? { ...r, more: { object_prefix: "captures", object_prefix_two: "previews/small/" } }
+      : r,
   );
   const h = testHost(operations, [
     ...rows,
@@ -224,6 +227,36 @@ describe("storage and queues", () => {
     assert.deepEqual(torn.provenance.coverage.missing, ["consumers: conflict"]);
   });
 
+  it("does not read a cut-off empty list, or a consumer without a name, as no consumer", async () => {
+    for (const page of [
+      { result: [], cut: true },
+      { result: [{ type: "worker", settings: {} }] },
+    ]) {
+      const h = make();
+      h.client.answers.set(`${A}/queues/${DEAD}`, single({ queue_id: DEAD, producers: [] }));
+      h.client.answers.set(`${A}/queues/${DEAD}/consumers`, [page]);
+      const o = await check(inspectQueue, h, { queueAlias: "render-dlq" });
+      assert.equal(o.status, "partial");
+      assert.deepEqual([o.data.consumers, o.data.consumerState], [null, "unknown"]);
+    }
+  });
+
+  it("tells a namespace that is gone from one it could not read", async () => {
+    const h = make();
+    const answer = async (page: Page) => {
+      h.client.answers.set(`${A}/workers/durable_objects/namespaces`, [page]);
+      return (await check(inspectDurableObject, h, { namespaceAlias: "locks" })).error?.code;
+    };
+    const path = `${A}/workers/durable_objects/namespaces`;
+    const [page] = h.client.answers.get(path) as { result: Record<string, unknown>[] }[];
+    const mine = page?.result.find((n) => n["class"] === "Locks");
+    assert.ok(mine !== undefined);
+    assert.equal(await answer({ result: [] }), "not_found");
+    assert.equal(await answer({ result: [], cut: true }), "provider_unavailable");
+    assert.equal(await answer({ result: [{ ...mine, use_sqlite: "yes" }] }), "malformed_response");
+    assert.equal(await answer({ result: [{ class: "Lock" }] }), "malformed_response");
+  });
+
   it("keeps the rest of a queue whose producers the provider left out", async () => {
     const h = make();
     h.client.answers.set(`${A}/queues/${DEAD}`, single({ queue_id: DEAD }));
@@ -270,6 +303,7 @@ describe("storage and queues", () => {
     for (const [prefix, code] of [
       ["secret/", "policy_denied"],
       ["previews/", "policy_denied"],
+      ["captures-private/", "policy_denied"],
       ["captures", "invalid_request"],
       ["captures/../secret/", "invalid_request"],
       ["/captures/", "invalid_request"],

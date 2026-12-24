@@ -2,9 +2,9 @@
 
 <!-- Written by test/guide/reference/write.ts from the tool descriptors. Do not edit. -->
 
-60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:2a277c58ab339d49b0bee8dfea6ec6fe5cc601b00e679d9d4b0c8fe01b198b9d`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
+60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:59c8da3ee440f2af3af0cfc323477209212f16fb5b1fc642bda304e650b0e803`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
 
-**None of them runs against Cloudflare.** 10 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
+**None of them runs against Cloudflare.** 9 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
 
 Try one offline:
 
@@ -64,7 +64,7 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 | [list_vectorize_indexes](#list_vectorize_indexes)             | `READ`      | no adapter or grant yet                                                                     |
 | [list_worker_builds](#list_worker_builds)                     | `READ`      | no adapter or grant yet                                                                     |
 | [list_workers](#list_workers)                                 | `READ`      | no adapter or grant yet                                                                     |
-| [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | unavailable: `ai.models.search` is not in the manifest                                      |
+| [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | no adapter or grant yet                                                                     |
 | [list_workflows](#list_workflows)                             | `READ`      | no adapter or grant yet                                                                     |
 | [list_zones](#list_zones)                                     | `READ`      | no adapter or grant yet                                                                     |
 | [query_logs](#query_logs)                                     | `READ`      | no adapter or grant yet                                                                     |
@@ -792,9 +792,9 @@ List the deployments of one Pages project.
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation                   | Request                                                                | Permission                                       | Paging | State |
-| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------ | ------ | ----- |
-| `pages.deployments.list` v1 | `GET /accounts/{account_id}/pages/projects/{project_name}/deployments` | Pages Metadata Read or Pages Read or Pages Write | page   | on    |
+| Operation                   | Request                                                                | Permission                                       | Paging         | State |
+| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------ | -------------- | ----- |
+| `pages.deployments.list` v1 | `GET /accounts/{account_id}/pages/projects/{project_name}/deployments` | Pages Metadata Read or Pages Read or Pages Write | page, up to 25 | on    |
 
 | Input        | Required |
 | ------------ | -------- |
@@ -1558,14 +1558,14 @@ List the Workers AI model catalogue. Nothing is run.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `ai.models.search` is not in the manifest                     |
+| Live     | no adapter or grant yet                                                    |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation          | Request | Permission | Paging  | State               |
-| ------------------ | ------- | ---------- | ------- | ------------------- |
-| `ai.models.search` | unknown | unknown    | unknown | not in the manifest |
+| Operation             | Request                                       | Permission                                                                                                             | Paging | State |
+| --------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
+| `ai.models.search` v1 | `GET /accounts/{account_id}/ai/models/search` | Workers AI Metadata Read or AI Search Index Engine or Auto Rag Write Run Engine or Workers AI Write or Workers AI Read | page   | on    |
 
 | Input          | Required |
 | -------------- | -------- |
@@ -1625,9 +1625,9 @@ List the zones assigned to this project in one account.
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation       | Request      | Permission     | Paging         | State |
-| --------------- | ------------ | -------------- | -------------- | ----- |
-| `zones.list` v1 | `GET /zones` | Zone Zone Read | page, up to 50 | on    |
+| Operation       | Request      | Permission | Paging         | State |
+| --------------- | ------------ | ---------- | -------------- | ----- |
+| `zones.list` v1 | `GET /zones` | Zone Read  | page, up to 50 | on    |
 
 | Input          | Required |
 | -------------- | -------- |

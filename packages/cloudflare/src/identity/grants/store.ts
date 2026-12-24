@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS events (
 -- chain, and compared with it by verify(). "signedAt" is set when its one request was signed.
 CREATE TABLE IF NOT EXISTS changes (
   id TEXT PRIMARY KEY REFERENCES events(id), project TEXT NOT NULL, requestId TEXT NOT NULL,
-  approvalRef TEXT NOT NULL, operationId TEXT NOT NULL, target TEXT NOT NULL,
+  principalId TEXT NOT NULL, approvalRef TEXT NOT NULL, operationId TEXT NOT NULL, target TEXT NOT NULL,
   signedAt TEXT, outcome TEXT
 ) STRICT;
 -- While nobody knows how a change ended, nothing else may be started on the same target.

@@ -24,7 +24,7 @@ import {
   succeed,
 } from "../../index.ts";
 import { MANIFEST, UPSTREAM } from "../../core/operations/index.ts";
-import { type Field, text } from "./fields.ts";
+import { dig, type Field, text } from "./fields.ts";
 
 /** What an inventory needs to know about a grant beyond single lookups. */
 export interface InventoryDirectory extends AliasDirectory {
@@ -240,8 +240,8 @@ export class Session {
     this.#missing.push(`${part}: ${why}`.slice(0, 200));
   }
 
-  isMissing(part: string): boolean {
-    return this.#missing.some((missing) => missing.startsWith(`${part}: `));
+  isMissing(part: string, why = ""): boolean {
+    return this.#missing.some((missing) => missing.startsWith(`${part}: ${why}`));
   }
 
   /** Runs one of several independent parts. A failure costs that part and not the rest. */
@@ -303,8 +303,8 @@ export interface ListSpec<T> {
   params?: Params;
   /** The items of one provider page. */
   rows: (data: unknown) => unknown[];
-  /** The granted resource an item is, or null. Items without one are dropped unread. */
-  match: (item: unknown) => ResourceRef | null;
+  /** Where an item has the ID that the grant knows. Items that are not granted are dropped unread. */
+  idPath: string;
   read: (item: unknown, ref: ResourceRef) => T;
   /** Looks for this one alone. */
   only?: ResourceRef;
@@ -345,17 +345,20 @@ export async function listGranted<T>(
     revision: session.revision,
   };
   let page: string | null = null;
+  // Whether some item had no ID. It could be any of those that are not found.
+  let nameless = false;
   let left = new Map(wanted.map((ref) => [refKey(ref), ref]));
   if (asked.cursor !== undefined) {
     const state = host.cursors.open(binding, asked.cursor, host.clock.now());
-    const [from, found] = JSON.parse(state) as [string | null, number[]];
+    const [from, found, unread] = JSON.parse(state) as [string | null, number[], boolean];
     page = from;
+    nameless = unread;
     const done = new Set(found);
     left = new Map(wanted.filter((_, i) => !done.has(i)).map((ref) => [refKey(ref), ref]));
   }
   const seal = (from: string | null): string => {
     const done = wanted.flatMap((ref, i) => (left.has(refKey(ref)) ? [] : [i]));
-    return host.cursors.seal(binding, JSON.stringify([from, done]), host.clock.now());
+    return host.cursors.seal(binding, JSON.stringify([from, done, nameless]), host.clock.now());
   };
   const limit = asked.limit ?? DEFAULT_LIMIT;
   const found: T[] = [];
@@ -381,7 +384,9 @@ export async function listGranted<T>(
       return answer(seal(page));
     }
     for (const item of items) {
-      const ref = spec.match(item);
+      const id = dig(item, spec.idPath);
+      if (typeof id !== "string" || id === "") nameless = true;
+      const ref = refOf(session, spec.kind, spec.scopeAlias, id);
       if (ref === null || !left.has(refKey(ref))) continue;
       if (found.length === limit) return answer(seal(page));
       left.delete(refKey(ref));
@@ -395,7 +400,7 @@ export async function listGranted<T>(
     if (reply.next === null) {
       // Only now is it certain that the provider did not list the rest.
       for (const ref of left.values()) {
-        session.miss(`${ref.kind}/${ref.alias}`, "not in the provider's list");
+        session.miss(`${ref.kind}/${ref.alias}`, nameless ? "malformed_response" : NOT_LISTED);
       }
       return answer(null);
     }
@@ -407,19 +412,23 @@ export async function listGranted<T>(
   return answer(null);
 }
 
+/** What `coverage.missing` says of a granted resource that a complete list does not have. */
+export const NOT_LISTED = "not in the provider's list";
+
 /** One granted resource that the provider offers only through a list. */
 export async function findOne<T>(
   session: Session,
   spec: Omit<ListSpec<T>, "only">,
   only: ResourceRef,
 ): Promise<T> {
-  const { data, next } = await listGranted(session, { ...spec, only }, { limit: 1 });
-  const complete = !session.isMissing(spec.operationId);
+  const { data } = await listGranted(session, { ...spec, only }, { limit: 1 });
   const [found] = data;
   if (found !== undefined) return found;
-  throw complete && next == null
-    ? new ConnectorError("not_found", `${only.kind}/${only.alias}`)
-    : new ConnectorError("provider_unavailable", "the list could not be read to its end");
+  const about = `${only.kind}/${only.alias}`;
+  if (session.isMissing(about, NOT_LISTED)) throw new ConnectorError("not_found", about);
+  // It was listed and could not be read, or an item without an ID may have been it.
+  if (session.isMissing(about)) throw new ConnectorError("malformed_response", about);
+  throw new ConnectorError("provider_unavailable", "the list could not be read to its end");
 }
 
 export interface RowsSpec<T> {
@@ -430,8 +439,6 @@ export interface RowsSpec<T> {
   read: (item: unknown, position: number) => T;
   /** What one item is called when it cannot be used. */
   noun: string;
-  /** The provider's page limit, where its schema leaves it out and it refuses more. */
-  maxPage?: number;
 }
 
 /** Lists what belongs to one granted resource, such as its deployments. One provider page a call. */
@@ -442,7 +449,7 @@ export async function listRows<T>(
 ): Promise<Answer<T[]>> {
   const { host, context } = session;
   session.require(spec.target);
-  const limit = Math.min(asked.limit ?? DEFAULT_LIMIT, spec.maxPage ?? MAX_LIMIT);
+  const limit = asked.limit ?? DEFAULT_LIMIT;
   const binding = {
     context,
     operationId: spec.operationId,
