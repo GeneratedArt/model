@@ -2,7 +2,7 @@
  * Runs in the page before any of the artwork's code. It is passed to the browser as text,
  * so it must not refer to anything outside itself.
  *
- * It always counts uses of unseeded randomness and the wall clock. It replaces time only
+ * It always counts uses of unseeded randomness, `crypto` included, and the wall clock. It replaces time only
  * in the "controlled" mode, which the caller chooses and the report states. It never
  * replaces Math.random: hiding unseeded randomness would change the work.
  */
@@ -73,6 +73,23 @@ export function installLab(options: {
     return realRandom();
   };
 
+  const { crypto, SubtleCrypto } = globalThis as unknown as Record<string, object | undefined>;
+  const secrets: [object | undefined, string[]][] = [
+    [crypto && (Object.getPrototypeOf(crypto) as object), ["getRandomValues", "randomUUID"]],
+    [(SubtleCrypto as { prototype: object } | undefined)?.prototype, ["generateKey"]],
+  ];
+  for (const [owner, names] of secrets) {
+    for (const name of names) {
+      if (!owner) continue;
+      const real = Reflect.get(owner, name) as unknown;
+      if (typeof real !== "function") continue;
+      Reflect.set(owner, name, function (this: unknown, ...args: unknown[]): unknown {
+        count("mathRandom");
+        return Reflect.apply(real as (...a: unknown[]) => unknown, this, args);
+      });
+    }
+  }
+
   // 2026-01-01T00:00:00Z plus controlled time, so a date is plausible but fixed.
   const EPOCH = 1767225600000;
   let now = 0;
@@ -99,6 +116,29 @@ export function installLab(options: {
       };
     },
   });
+
+  const getter = (owner: object, name: string, wrapped: (real: () => number) => number) => {
+    const found = Object.getOwnPropertyDescriptor(owner, name);
+    const real: unknown = found && Reflect.get(found, "get");
+    if (typeof real !== "function") throw new Error(`cannot watch ${name}`);
+    Object.defineProperty(owner, name, {
+      ...found,
+      get(this: object) {
+        return wrapped(() => Reflect.apply(real, this, []) as number);
+      },
+    });
+  };
+  const { Performance, Event: PageEvent } = globalThis as unknown as Record<
+    string,
+    { prototype: object }
+  >;
+  if (!Performance || !PageEvent) throw new Error("this page has no clock to watch");
+  getter(Performance.prototype, "timeOrigin", (real) => {
+    count("wallClock");
+    return controlled ? EPOCH : real();
+  });
+  // Like performance.now, this is time since the page opened, so it follows the chosen clock.
+  getter(PageEvent.prototype, "timeStamp", (real) => (controlled ? now : real()));
 
   let step = async (): Promise<void> => {
     throw new Error("frames can only be stepped with a controlled clock");

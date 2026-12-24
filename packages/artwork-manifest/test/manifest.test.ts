@@ -335,6 +335,7 @@ describe("replay", () => {
     assert.equal(judge(m, { frames: wrong }), "pass:");
     assert.equal(judge(m, { states: [] }), "inconclusive:state_missing");
     assert.equal(judge(m, { traceDigest: "sha256:x" }), "fail:trace_differs");
+    assert.equal(judge(m, { traceDigest: null }), "inconclusive:trace_not_measured");
     assert.equal(
       judge(m, {
         states: [
@@ -357,7 +358,12 @@ describe("replay", () => {
       judge(m, { variation: { samples: 32, distinct: 1 } }),
       "fail:too_little_variation",
     );
-    for (const variation of [null, { samples: NaN, distinct: 32 }, { samples: 32, distinct: NaN }])
+    for (const variation of [
+      null,
+      { samples: NaN, distinct: 32 },
+      { samples: 32, distinct: NaN },
+      { samples: 31, distinct: 31 },
+    ])
       assert.equal(judge(m, { variation }), "inconclusive:variation_not_measured");
   });
   it("measures raster differences", () => {

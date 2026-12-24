@@ -6,18 +6,27 @@ import { Checks } from "./task.ts";
 import type { AlgorithmTask } from "./task.ts";
 
 export interface WorkerInput {
+  nonce: string;
   task: string;
   candidate: Candidate;
   seeds: readonly number[];
   intent: "varies" | "fixed";
 }
 
+export type WorkerOutput = Pick<TaskReport, "outcome" | "checks" | "variation"> & { nonce: string };
+
 const {
+  nonce,
   task: id,
   candidate,
   seeds,
   intent,
 } = ((await once(process, "message")) as [WorkerInput])[0];
+
+// Taken away before the candidate loads, so that only this file can report.
+const send = process.send?.bind(process);
+const disconnect = process.disconnect.bind(process);
+delete process.send;
 
 async function load(task: AlgorithmTask<unknown>): Promise<unknown> {
   if (candidate.kind === "reference") return task.reference;
@@ -64,9 +73,10 @@ if (task.sample && crash === null) {
   };
 }
 checks.ok("does-not-throw", crash === null, () => crash ?? "");
-process.send?.({
+send?.({
+  nonce,
   outcome: checks.results.every((r) => r.ok) ? "pass" : "fail",
   checks: checks.results,
   variation,
-} satisfies Pick<TaskReport, "outcome" | "checks" | "variation">);
-process.disconnect();
+} satisfies WorkerOutput);
+disconnect();

@@ -13,7 +13,7 @@ const load = (name: string) =>
     JSON.parse(readFileSync(new URL(`../schemas/${name}`, import.meta.url), "utf8")) as object,
   );
 const graphShape = load("rights-graph.v1.schema.json");
-const decisionShape = load("eligibility-decision.v1.schema.json");
+const decisionShape = load("eligibility-decision.v2.schema.json");
 
 /** Problems name a location and a rule, never a value. */
 const problemsFrom = (validate: typeof graphShape, value: unknown): string[] =>

@@ -6,6 +6,7 @@ import {
   mulberry32,
   poissonDisk,
 } from "./library/index.ts";
+import { gradientNoiseValue, mulberry32Outputs } from "./independent.ts";
 import type { AffineMap, Random, Vec2 } from "./library/index.ts";
 import { defineTask } from "./task.ts";
 import { vectors } from "./vectors.ts";
@@ -33,6 +34,11 @@ const prng = defineTask<(seed: number) => Random>({
       const [a, b] = [make(seed), make(seed)];
       const first = take(a, 256);
       c.equal("same-seed-same-stream", take(b, 256), first);
+      c.equal(
+        "matches-exact-arithmetic",
+        first.map((v) => v * 2 ** 32),
+        mulberry32Outputs(seed, 256),
+      );
       for (const v of first) {
         c.ok("range", v >= 0 && v < 1, () => String(v));
         const bin = Math.floor(v * 16);
@@ -55,6 +61,12 @@ const prng = defineTask<(seed: number) => Random>({
       return (seed: number) => (shared ??= mulberry32(seed));
     })(),
     "ignores-seed": () => mulberry32(1),
+    // Right for the seeds that have published vectors, and another sound generator otherwise.
+    "fitted-to-the-vectors": (seed) => {
+      if (seed < 0 || vectors.mulberry32.some((v) => v.seed === seed)) return mulberry32(seed);
+      const other = mulberry32(seed ^ 0x5bd1e995);
+      return seed === 0xffffffff ? mulberry32(seed) : other;
+    },
     "low-bits-only": (seed) => {
       const r = mulberry32(seed);
       return () => r() / 2;
@@ -144,6 +156,9 @@ const noise = defineTask<(seed: number) => (x: number, y: number) => number>({
         const x = random() * 40 - 20;
         const y = random() * 40 - 20;
         const i = Math.round(x);
+        c.near("matches-exact-arithmetic", f(x, y), gradientNoiseValue(seed, x, y), 1e-9);
+        const [far, off] = [x * 1000, y * 1000];
+        c.near("matches-exact-arithmetic", f(far, off), gradientNoiseValue(seed, far, off), 1e-9);
         c.ok("same-seed-same-field", f(x, y) === g(x, y));
         c.ok("bounded", Math.abs(f(x, y)) <= 1 + 1e-12, () => String(f(x, y)));
         c.near("zero-on-lattice", f(i, Math.round(y)), 0, 1e-12);
@@ -175,6 +190,9 @@ const noise = defineTask<(seed: number) => (x: number, y: number) => number>({
       return sum;
     },
     "ignores-seed": () => gradientNoise(1),
+    // The same noise with another seed, except where a published vector would show it.
+    "fitted-to-the-vectors": (seed) =>
+      gradientNoise(vectors.gradientNoise.some((v) => v.seed === seed) ? seed : seed ^ 1),
     "repeats-after-4096-cells": (seed) => (x, y) =>
       gradientNoise(seed)(x - 4096 * Math.floor(x / 4096), y),
     constant: () => () => 0,
@@ -233,6 +251,14 @@ const GASKET: AffineMap[] = [
   [0.5, 0, 0, 0.5, 0.5, 0],
   [0.5, 0, 0, 0.5, 0, 0.5],
 ];
+/**
+ * Compares 30 binary digits. Rounding a long run of ones upwards can carry into them, so a
+ * neighbour far closer than the last digit compared counts too.
+ */
+const onGasket = (x: number, y: number) => {
+  const digits = (v: number) => [0, -(2 ** -45)].map((e) => Math.floor((v + e) * 2 ** 30));
+  return digits(x).some((u) => u >= 0 && digits(y).some((v) => v >= 0 && (u & v) === 0));
+};
 /** No two entries agree and no fixed point is the origin, so mixed-up entries show. */
 const FIRST: AffineMap = [0.5, 0.1, -0.2, 0.3, 1, 2];
 const SKEW: AffineMap[] = [FIRST, [0.2, -0.3, 0.4, 0.6, -1, 0.5]];
@@ -262,11 +288,9 @@ const ifs = defineTask<
       c.equal("count", points.length, 2000);
       const hits = [0, 0, 0];
       for (const [x, y] of points) {
-        // The first 30 binary digits are exact in doubles.
-        const [u, v] = [Math.floor(x * 2 ** 30), Math.floor(y * 2 ** 30)];
         c.ok(
           "on-attractor",
-          x >= 0 && y >= 0 && x <= 1 && y <= 1 && (u & v) === 0,
+          x >= 0 && y >= 0 && x <= 1 && y <= 1 && onGasket(x, y),
           () => `(${x}, ${y})`,
         );
         const map = x >= 0.5 ? 1 : y >= 0.5 ? 2 : 0;

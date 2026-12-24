@@ -80,13 +80,16 @@ def decide(graph, r):
     needed = closure(graph, r["subject"])
     seen = {node_outcome(graph, n, r["purpose"], at, ctx) for n in needed}
     # Consent to train travels with the model, whatever the model's output is used for.
+    kind = {n["id"]: n["kind"] for n in graph["nodes"]}
+    tools, made = {"platform-software", "dependency"}, {"output", "derivative", "model-weights"}
     for edge in graph["edges"]:
-        if edge["relation"] == "trained-on" and edge["from"] in needed:
-            seen |= {node_outcome(graph, n, "training", at, ctx) for n in closure(graph, edge["to"])}
-    sources = {e["from"] for e in graph["edges"]}
-    made = {n["id"] for n in graph["nodes"] if n["kind"] in {"output", "derivative", "model-weights"}}
-    if (needed & made) - sources:
-        seen.add("pending_review")
+        source, target = edge["from"], edge["to"]
+        teaches = kind[source] == "model-weights" and kind[target] not in tools | {"model-weights"}
+        if source in needed and (teaches or edge["relation"] == "trained-on"):
+            seen |= {node_outcome(graph, n, "training", at, ctx) for n in closure(graph, target)}
+    for n in needed:
+        if kind[n] in made and {kind[x] for x in closure(graph, n)} <= tools | made:
+            seen.add("pending_review")
     return "denied" if "denied" in seen else "pending_review" if "pending_review" in seen else "eligible"
 
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:generatedart:eligibility-decision:1",
-  "title": "EligibilityDecision v1",
+  "$id": "urn:generatedart:eligibility-decision:2",
+  "title": "EligibilityDecision v2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,6 +10,7 @@
     "graphDigest",
     "subject",
     "purpose",
+    "context",
     "evaluatedAt",
     "validUntil",
     "outcome",
@@ -18,7 +19,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": "eligibility-decision/1"
+      "const": "eligibility-decision/2"
     },
     "policyVersion": {
       "type": "string",
@@ -39,6 +40,17 @@
     },
     "purpose": {
       "type": "string"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["territory", "venue", "copies"],
+      "description": "The place and number that were asked about. Null means not stated.",
+      "properties": {
+        "territory": { "type": ["string", "null"] },
+        "venue": { "type": ["string", "null"] },
+        "copies": { "type": ["number", "null"] }
+      }
     },
     "evaluatedAt": {
       "type": "string"

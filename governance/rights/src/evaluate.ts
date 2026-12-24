@@ -12,16 +12,19 @@ import type {
   RequestContext,
   RightsEvent,
   RightsGraph,
+  StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.1.0";
+export const POLICY_VERSION = "rights-policy/1.2.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
 /** General terms that say nothing specific about training. */
 const NOT_TRAINING_CONSENT = new Set(["license", "public-domain"]);
-/** Things made from something else. With no inputs declared, nobody has said what. */
+/** Things made from something else. */
 const MADE_FROM_INPUTS = new Set(["output", "derivative", "model-weights"]);
+/** What does the making. It needs rights too, but it is not what a work is made of. */
+const TOOLS = new Set(["platform-software", "dependency"]);
 const RANK: Record<Outcome, number> = { eligible: 0, pending_review: 1, denied: 2 };
 
 export const worst = (outcomes: Outcome[]): Outcome =>
@@ -142,38 +145,75 @@ function judgeNode(g: RightsGraph, node: string, req: EligibilityRequest): Judge
  */
 function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
   const closure = dependencies(g, req.subject);
+  const kinds = new Map(g.nodes.map((n) => [n.id, n.kind]));
+  const is = (set: ReadonlySet<string>, id: string) => set.has(kinds.get(id) ?? "");
+  // Whatever weights are built from taught them, however the edge is labelled. Other weights
+  // are left out, because they answer for their own data.
   const taught = new Set(
     g.edges
-      .filter((e) => e.relation === "trained-on" && closure.includes(e.from))
+      .filter(
+        (e) =>
+          closure.includes(e.from) &&
+          (e.relation === "trained-on" ||
+            (kinds.get(e.from) === "model-weights" &&
+              kinds.get(e.to) !== "model-weights" &&
+              !is(TOOLS, e.to))),
+      )
       .flatMap((e) => dependencies(g, e.to)),
+  );
+  // Tools, and things made from each other in a circle, do not say what a work is made of.
+  const undeclared = closure.filter(
+    (id) =>
+      is(MADE_FROM_INPUTS, id) &&
+      dependencies(g, id).every((to) => is(MADE_FROM_INPUTS, to) || is(TOOLS, to)),
   );
   return [
     ...closure.map((id) => judgeNode(g, id, req)),
     ...(req.purpose === "training" ? [] : [...taught].sort()).map((id) =>
       judgeNode(g, id, { ...req, purpose: "training" }),
     ),
-    ...closure
-      .filter((id) => {
-        const node = g.nodes.find((n) => n.id === id);
-        return node && MADE_FROM_INPUTS.has(node.kind) && !g.edges.some((edge) => edge.from === id);
-      })
-      .map((node): Judgement => ({
-        reason: { node, outcome: "pending_review", code: "INPUTS_NOT_DECLARED" },
-        grant: null,
-      })),
+    ...undeclared.map((node): Judgement => ({
+      reason: { node, outcome: "pending_review", code: "INPUTS_NOT_DECLARED" },
+      grant: null,
+    })),
   ];
 }
 
+const stated = (context: unknown): StatedContext => {
+  const c = (typeof context === "object" && context !== null ? context : {}) as RequestContext;
+  const words = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    territory: words(c.territory),
+    venue: words(c.venue),
+    copies: Number.isFinite(c.copies) ? (c.copies ?? null) : null,
+  };
+};
+/** The other way round, leaving out what was not stated. */
+const asked = ({ territory, venue, copies }: StatedContext): RequestContext => ({
+  ...(territory === null ? {} : { territory }),
+  ...(venue === null ? {} : { venue }),
+  ...(copies === null ? {} : { copies }),
+});
+
 const hold = (
   digest: string | null,
-  { subject, purpose, at }: Pick<EligibilityDecision, "subject" | "purpose"> & { at: string },
+  {
+    subject,
+    purpose,
+    at,
+    context,
+  }: Pick<EligibilityDecision, "subject" | "purpose"> & {
+    at: string;
+    context?: unknown;
+  },
   code: string,
 ): EligibilityDecision => ({
-  schemaVersion: "eligibility-decision/1",
+  schemaVersion: "eligibility-decision/2",
   policyVersion: POLICY_VERSION,
   graphDigest: digest,
   subject,
   purpose,
+  context: stated(context),
   evaluatedAt: at,
   validUntil: null,
   outcome: "pending_review",
@@ -214,11 +254,12 @@ export function evaluateValidGraph(
     ends.push(...g.grants.map((x) => x.validFrom).filter((t) => t > req.at));
   }
   return {
-    schemaVersion: "eligibility-decision/1",
+    schemaVersion: "eligibility-decision/2",
     policyVersion: POLICY_VERSION,
     graphDigest: digest,
     subject: req.subject,
     purpose: req.purpose,
+    context: stated(req.context),
     evaluatedAt: req.at,
     validUntil: ends.sort()[0] ?? null,
     outcome,
@@ -237,28 +278,47 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  */
 export function decide(graph: unknown, request: EligibilityRequest): EligibilityDecision {
   const raw = request as Partial<EligibilityRequest> | null | undefined;
-  const named = { subject: text(raw?.subject), purpose: text(raw?.purpose), at: text(raw?.at) };
+  const context = stated(raw?.context);
+  const named = {
+    subject: text(raw?.subject),
+    purpose: text(raw?.purpose),
+    at: text(raw?.at),
+    context,
+  };
   try {
     if (graphProblems(graph).length > 0) return hold(null, named, "INVALID_GRAPH");
     const valid = graph as RightsGraph;
     return evaluateValidGraph(valid, graphDigest(valid), {
       ...named,
       purpose: named.purpose as Purpose,
-      context: raw?.context ?? {},
+      context: asked(context),
     });
   } catch {
     return hold(null, named, "INVALID_GRAPH");
   }
 }
 
-/** May a stored decision still be relied on for the same graph at `at`? */
-export function isCurrent(d: EligibilityDecision, graph: RightsGraph, at: string): boolean {
+/**
+ * May a stored decision still be relied on for this exact use? `use.at` is now. Another
+ * purpose, place or number of copies is another question, so ask `decide` again.
+ */
+export function isCurrent(
+  d: EligibilityDecision,
+  graph: RightsGraph,
+  use: EligibilityRequest,
+): boolean {
+  const now = stated(use.context);
   return (
     d.outcome === "eligible" &&
     d.policyVersion === POLICY_VERSION &&
-    isInstant(at) &&
+    d.subject === use.subject &&
+    d.purpose === use.purpose &&
+    d.context.territory === now.territory &&
+    d.context.venue === now.venue &&
+    d.context.copies === now.copies &&
+    isInstant(use.at) &&
     d.graphDigest === graphDigest(graph) &&
-    at >= d.evaluatedAt &&
-    (d.validUntil === null || at < d.validUntil)
+    use.at >= d.evaluatedAt &&
+    (d.validUntil === null || use.at < d.validUntil)
   );
 }

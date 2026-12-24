@@ -62,7 +62,7 @@ const life = defineTask<(width: number, height: number, cells: Uint8Array) => Ui
   contract:
     "(width, height, cells) => Uint8Array. One B3/S23 generation, row by row, wrapping at both edges. On a board under three cells wide or high, a cell reached from two sides counts twice. Must not modify cells. RangeError when the length does not match.",
   reference: lifeStep,
-  oracle(step, c) {
+  oracle(step, c, seeds) {
     const run = (size: number, cells: Uint8Array, times: number) => {
       let now = cells;
       for (let t = 0; t < times; t++) now = step(size, size, now);
@@ -139,6 +139,27 @@ const life = defineTask<(width: number, height: number, cells: Uint8Array) => Ui
         c.equal("narrow-boards-wrap-twice", [...step(3 * w, 3 * h, tile(small))], [...expected]);
       }
     }
+    // Boards of many sizes, checked by letting each live cell mark its neighbours.
+    for (const seed of seeds) {
+      const pick = mulberry32(seed);
+      const [w, h] = [3 + Math.floor(pick() * 120), 3 + Math.floor(pick() * 120)];
+      const cells = Uint8Array.from({ length: w * h }, () => Number(pick() < 0.35));
+      const marks = new Map<number, number>();
+      const kept = cells.slice();
+      kept.forEach((alive, i) => {
+        if (!alive) return;
+        for (let k = 0; k < 9; k++) {
+          if (k === 4) continue;
+          const x = ((i % w) + (k % 3) + w - 1) % w;
+          const y = (Math.floor(i / w) + Math.floor(k / 3) + h - 1) % h;
+          marks.set(y * w + x, (marks.get(y * w + x) ?? 0) + 1);
+        }
+      });
+      const expected = kept.map((alive, i) =>
+        marks.get(i) === 3 || (alive && marks.get(i) === 2) ? 1 : 0,
+      );
+      c.equal("random-boards-of-many-sizes", [...step(w, h, cells)].join(""), expected.join(""));
+    }
     // A rectangular board exposes swapped width and height.
     const wide = new Uint8Array(21);
     wide.set([1, 1, 1], 9);
@@ -165,6 +186,7 @@ const life = defineTask<(width: number, height: number, cells: Uint8Array) => Ui
       }
       return cells;
     },
+    "still-above-width-64": (w, h, cells) => (w > 64 ? cells.slice() : lifeStep(w, h, cells)),
     "no-wrap": (w, h, cells) => {
       const big = new Uint8Array((w + 2) * (h + 2));
       if (cells.length !== w * h) throw new RangeError("size");

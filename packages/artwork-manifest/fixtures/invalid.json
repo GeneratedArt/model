@@ -23,6 +23,8 @@
   { "name": "paths differ only by case", "base": "frozen", "set": { "/bundle/files/1/path": "INDEX.html" }, "path": "/bundle/files" },
   { "name": "dependency file is missing", "base": "frozen", "set": { "/dependencies/0/files/0": "vendor/p5.js" }, "path": "/dependencies/0/files" },
   { "name": "wallet in a public field", "base": "frozen", "set": { "/artwork/title": "For 0x1234567890abcdef1234567890abcdef12345678" }, "path": "/artwork/title" },
+  { "name": "email in capitals", "base": "frozen", "set": { "/rights/attribution": "SOMEONE@EXAMPLE.COM" }, "path": "/rights/attribution" },
+  { "name": "wallet with a capital X", "base": "frozen", "set": { "/rights/attribution": "0XABABABABABABABABABABABABABABABABABABABAB" }, "path": "/rights/attribution" },
   { "name": "email in a public field", "base": "frozen", "set": { "/rights/attribution": "someone@example.com" }, "path": "/rights/attribution" },
   { "name": "output size ignores the pixel ratio", "base": "frozen", "set": { "/frame/devicePixelRatio": 2 }, "path": "/outputs/0" },
   { "name": "impossible date", "base": "frozen", "set": { "/provenance/createdAt": "2026-02-30T00:00:00.000Z" }, "path": "/provenance/createdAt" },

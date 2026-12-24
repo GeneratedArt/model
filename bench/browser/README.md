@@ -3,8 +3,9 @@
 Shared by [#24](https://github.com/GeneratedArt/model/issues/24), [#25](https://github.com/GeneratedArt/model/issues/25) and [#26](https://github.com/GeneratedArt/model/issues/26). Runs one **synthetic or approved** page in Chromium and reports what it did.
 
 - Files come from memory. Every other request is refused and listed in `externalInputs()`.
-- The clock is `controlled` by default: `performance.now`, `Date`, animation frames and timers advance only when `toFrame` is called. `clock: "real"` leaves them alone. The choice is the caller's and belongs in the report.
-- `Math.random` is counted and never replaced. Hiding unseeded randomness would change the work.
+- The clock is `controlled` by default: `performance.now`, `Date`, event times, animation frames and timers advance only when `toFrame` is called. `clock: "real"` leaves them alone. The choice is the caller's and belongs in the report.
+- `Math.random` and random values from `crypto` are counted as `math.random` and never replaced. Hiding unseeded randomness would change the work.
+- Not watched: workers, which have their own globals, CSS animations, media playback, and timing races between asynchronous tasks. Under the real clock, `performance.now` and event times are not reported. Repeats in fresh pages are the backstop.
 - Calls that a declared library makes while its file first loads are counted apart, in `libraryStartup()`. p5 1.11.13 makes two, for internal ids. A library that saved such a value and drew with it later would escape this check, so repeats in fresh pages are still needed.
 - Frame 0 is the page after it has loaded and settled. Frame n is the state after n controlled frames.
 - Pointer events are held back until `openInput()`. Chromium sent an unrequested move at (0, 0) during page load in about half of 200 runs, which would make interactive works differ between runs. CSS `:hover` is not covered.

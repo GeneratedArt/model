@@ -197,17 +197,51 @@ test("disputes hold, resolution releases, withdrawal is final", () => {
 
 test("a stored decision goes stale when the graph or the clock moves", () => {
   const g = gallery();
-  const d = decide(g, {
+  const use = {
     subject: "out-show",
     purpose: "exhibit",
     at: MARCH,
     context: { venue: "venue-1" },
-  });
+  } as const;
+  const d = decide(g, use);
   assert.equal(d.validUntil, "2026-06-01T00:00:00.000Z");
-  assert.ok(isCurrent(d, g, APRIL));
-  assert.ok(!isCurrent(d, g, "2026-06-01T00:00:00.000Z"));
-  assert.ok(!isCurrent(d, g, "2026-02-01T00:00:00.000Z"));
-  assert.ok(!isCurrent(d, applyEvent(g, event({})).graph, APRIL));
+  assert.ok(isCurrent(d, g, { ...use, at: APRIL }));
+  assert.ok(!isCurrent(d, g, { ...use, at: "2026-06-01T00:00:00.000Z" }));
+  assert.ok(!isCurrent(d, g, { ...use, at: "2026-02-01T00:00:00.000Z" }));
+  assert.ok(!isCurrent(d, applyEvent(g, event({})).graph, { ...use, at: APRIL }));
+});
+
+test("a stored decision covers only the use that was asked about", () => {
+  const g = gallery();
+  const use = {
+    subject: "out-print",
+    purpose: "physical-reproduction",
+    at: MARCH,
+    context: { copies: 5, territory: "PT" },
+  } as const;
+  const d = decide(g, use);
+  assert.deepEqual(d.context, { territory: "PT", venue: null, copies: 5 });
+  assert.ok(isCurrent(d, g, use));
+  const others: Partial<EligibilityRequest>[] = [
+    { context: { copies: 5, territory: "GB" } },
+    { context: { copies: 6, territory: "PT" } },
+    { context: { copies: 5, territory: "PT", venue: "venue-1" } },
+    { context: {} },
+    { purpose: "display" },
+    { subject: "out-lattice" },
+  ];
+  for (const other of others) assert.ok(!isCurrent(d, g, { ...use, ...other }));
+});
+
+test("a circle of made things does not declare its inputs", () => {
+  const g = gallery();
+  g.edges.push(
+    { from: "out-bare", to: "weights-tool-only", relation: "derived-from" },
+    { from: "weights-tool-only", to: "out-bare", relation: "derived-from" },
+  );
+  const found = decide(g, { subject: "out-bare", purpose: "display", at: MARCH });
+  assert.notEqual(found.outcome, "eligible");
+  assert.ok(found.reasons.some((r) => r.node === "out-bare" && r.code === "INPUTS_NOT_DECLARED"));
 });
 
 test("retention separates keeping bytes from using them", () => {
@@ -270,7 +304,14 @@ function randomGraph(rand: () => number): RightsGraph {
   ];
   const nodes = Array.from({ length: 1 + Math.floor(rand() * 4) }, (_, i) => ({
     id: `n${i}`,
-    kind: pick(["output", "font", "dataset", "dataset"] as const),
+    kind: pick([
+      "output",
+      "font",
+      "dataset",
+      "dataset",
+      "model-weights",
+      "platform-software",
+    ] as const),
     material: "synthetic" as const,
   }));
   const grants: Grant[] = nodes.flatMap((n) =>

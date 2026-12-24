@@ -23,6 +23,9 @@ const d = decide(graph, {
   at: "2026-03-01T00:00:00.000Z",
 });
 if (d.outcome === "eligible") use(d.obligations);
+
+// Later, before using it again. `at` is now.
+isCurrent(d, graph, { subject: "out-lattice", purpose: "index", at });
 ```
 
 - `decide` never throws. An unreadable graph, unknown subject, unknown purpose or impossible
@@ -30,12 +33,13 @@ if (d.outcome === "eligible") use(d.obligations);
 - Only `eligible` permits use. Treat `denied` and `pending_review` as "do not use".
 - `at` is always supplied by the caller. The policy never reads a clock.
 - A stored decision expires. Call `isCurrent` before relying on one: it fails when the graph
-  digest or policy version changes, or `validUntil` passes.
+  digest or policy version changes, `validUntil` passes, or the use differs in subject, purpose,
+  territory, venue or number of copies.
 - Call `sweepIndex` after every event. It returns entries to keep, entries to suspend and
   content-free markers for entries to delete.
 
 The contracts are `schemas/rights-graph.v1.schema.json` and
-`schemas/eligibility-decision.v1.schema.json`. Unknown properties and versions are rejected.
+`schemas/eligibility-decision.v2.schema.json`. Unknown properties and versions are rejected.
 
 ## Model
 
@@ -67,8 +71,10 @@ Two rules look past a single node:
 
 - **Consent to train travels.** Data a model was trained on must permit `training` as well as
   the purpose asked about. Otherwise a missing consent would disappear one step downstream.
-- **Inputs must be declared.** An output, derivative or set of weights with no outgoing edge
-  holds with `INPUTS_NOT_DECLARED`. Nobody has said what it is made of.
+  Whatever weights are built from counts as training data, however the edge is labelled.
+- **Inputs must be declared.** An output, derivative or set of weights holds with
+  `INPUTS_NOT_DECLARED` when nothing it depends on is a source, asset or dataset. Software alone,
+  or things made from each other, does not say what it is made of.
 
 For one node:
 
@@ -105,19 +111,22 @@ a new grant. Other events are resolved by a different actor with evidence.
 
 ## How it is tested
 
-- 31 hand-written cases in `fixtures/decisions.json`.
+- 33 hand-written cases in `fixtures/decisions.json`.
 - `reference/policy.py`, a second implementation of the rules above, compared on 3,000
   random graphs and all eight purposes.
 - An outcome review by session 2 on 2026-12-24, at `4dc9602`, without reading the evaluator. It
   agreed with 24 of the 28 cases then present. Its objections led to policy 1.1.0: the two
   rules above and three new cases.
+- A code review by session 6 on 2026-12-24, at `a29be5c`. Its findings led to policy 1.2.0 and
+  decision format 2, which records the place and number of copies. These fixes are not yet
+  reviewed.
 - Nine seeded defects in the evaluator, each caught by at least one test (run by hand on
   2026-12-24, not automated).
 
 ## Not settled
 
-- **Independent approval.** Another session reviewed the outcomes, not the code, and no person
-  has approved them. The approval status stays `pending`.
+- **Independent approval.** Two other sessions reviewed the outcomes and the code. No person
+  has approved the cases. The approval status stays `pending`.
 - **Obligations are listed, not enforced.** `decide` returns the attribution and AI disclosure
   owed. Whoever uses the work must show them.
 - The conservative choice to hold a derivative on every training dataset needs a decision

@@ -24,7 +24,7 @@ const shape = new Ajv({ strict: true, strictTypes: false, strictRequired: false 
 );
 
 /** A wallet, email address or raw key has no place in a permanent public record. */
-const PERSONAL = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])|[^\s@]+@[^\s@]+\.[a-z]{2,}/;
+const PERSONAL = /0x[0-9a-f]{40}(?![0-9a-f])|[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 /** The one place where an address, that of the contract, belongs. */
 const CHECKED_BY_FORMAT = /^\/mint\//;
 

@@ -107,6 +107,16 @@
       "id": "out-consented",
       "kind": "derivative",
       "material": "synthetic"
+    },
+    {
+      "id": "weights-tool-only",
+      "kind": "model-weights",
+      "material": "synthetic"
+    },
+    {
+      "id": "weights-relabelled",
+      "kind": "model-weights",
+      "material": "synthetic"
     }
   ],
   "edges": [
@@ -188,6 +198,16 @@
     {
       "from": "out-consented",
       "to": "weights-consented",
+      "relation": "derived-from"
+    },
+    {
+      "from": "weights-tool-only",
+      "to": "platform",
+      "relation": "uses"
+    },
+    {
+      "from": "weights-relabelled",
+      "to": "ds-open",
       "relation": "derived-from"
     }
   ],
@@ -990,6 +1010,82 @@
     {
       "id": "g-consented-out",
       "subject": "out-consented",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-tool-only",
+      "subject": "weights-tool-only",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-relabelled",
+      "subject": "weights-relabelled",
       "basis": {
         "type": "agreement"
       },

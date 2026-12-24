@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./schemas/rights-graph.v1.schema.json": "./schemas/rights-graph.v1.schema.json",
-    "./schemas/eligibility-decision.v1.schema.json": "./schemas/eligibility-decision.v1.schema.json"
+    "./schemas/eligibility-decision.v2.schema.json": "./schemas/eligibility-decision.v2.schema.json"
   },
   "dependencies": {
     "@generatedart/contracts": "workspace:*",

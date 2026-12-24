@@ -79,7 +79,9 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
       break;
     case "interactive":
       if (r.checkpoints.length === 0) open.push("no_checkpoints");
-      if (r.traceDigest === null || seen.traceDigest !== r.traceDigest) fail.push("trace_differs");
+      if (r.traceDigest === null) open.push("no_trace_recorded");
+      else if (seen.traceDigest === null) open.push("trace_not_measured");
+      else if (seen.traceDigest !== r.traceDigest) fail.push("trace_differs");
       for (const c of r.checkpoints) {
         const states = seen.states.filter((s) => s.event === c.event);
         if (states.length === 0) open.push("state_missing");

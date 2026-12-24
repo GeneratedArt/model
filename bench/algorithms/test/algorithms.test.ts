@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { evaluate, evaluateAll, expectedCollisions, PUBLIC_SEEDS, tasks } from "../src/index.ts";
+import { gradientNoiseValue, mulberry32Outputs } from "../src/independent.ts";
+import { vectors } from "../src/vectors.ts";
 import type { TaskReport } from "../src/index.ts";
 
 const failures = (r: TaskReport) =>
@@ -95,6 +97,17 @@ describe("runner", () => {
     assert.equal(greedy.outcome, "error");
     assert.match(failures(greedy).join(), /memory/);
   });
+  it("does not believe a verdict the candidate sends", async () => {
+    const r = await evaluate("seeded-prng", { kind: "module", url: fixture("forged.ts") });
+    assert.equal(r.outcome, "error");
+  });
+  it("refuses to judge without seeds", async () => {
+    for (const seeds of [[], [1], [1, 1], [1, -1], [1, 0.5]])
+      await assert.rejects(
+        () => evaluate("seeded-prng", { kind: "reference" }, { seeds }),
+        RangeError,
+      );
+  });
   it("withholds counterexamples for private seeds", async () => {
     const seeds = Array.from({ length: 32 }, (_, i) => 900_000 + i * 17);
     const r = await evaluate(
@@ -114,7 +127,37 @@ describe("runner", () => {
   });
 });
 
+describe("private seeds", () => {
+  it("do not make the oracles reject the library", async () => {
+    // The gasket oracle once rejected correct points for about one seed set in four.
+    const sets = Array.from({ length: 6 }, (_, k) =>
+      Array.from(
+        { length: 40 },
+        (_, i) => Math.imul(i * 7919 + k * 104729 + 12345, 0x9e3779b1) >>> 0,
+      ),
+    );
+    const reports = await evaluateAll(
+      sets.flatMap((seeds) =>
+        tasks
+          .filter((t) => t.sample)
+          .map((t) => ({
+            task: t.id,
+            candidate: { kind: "reference" as const },
+            options: { seeds, timeoutMs: 60_000 },
+          })),
+      ),
+    );
+    for (const r of reports) assert.deepEqual([r.task, failures(r)], [r.task, []]);
+  });
+});
+
 describe("reference vectors", () => {
+  it("agree with the exact arithmetic used for private seeds", () => {
+    for (const { seed, values } of vectors.mulberry32)
+      assert.deepEqual(mulberry32Outputs(seed, 8), values);
+    for (const v of vectors.gradientNoise)
+      assert.ok(Math.abs(gradientNoiseValue(v.seed, v.x, v.y) - v.value) < 1e-9);
+  });
   it("are what the Python program computes", (t) => {
     const script = fileURLToPath(new URL("../reference/make_vectors.py", import.meta.url));
     assert.ok(existsSync(script));

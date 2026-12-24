@@ -273,7 +273,7 @@ const cells = defineTask<(sites: Vec2[], width: number, height: number) => Vec2[
   reference: voronoi,
   oracle(run, c, seeds) {
     const [w, h] = [100, 60];
-    const check = (sites: Vec2[], label: string) => {
+    const check = (sites: Vec2[], label: string, [w, h] = [100, 60]) => {
       const polygons = run(sites, w, h);
       const distinct = sites.filter((s, i) => sites.findIndex((o) => o.join() === s.join()) === i);
       c.equal("one-cell-per-site", polygons.length, sites.length);
@@ -380,10 +380,21 @@ const cells = defineTask<(sites: Vec2[], width: number, height: number) => Vec2[
         Array.from({ length: 12 }, (): Vec2 => [random() * w, random() * h]),
         `seed ${seed}`,
       );
+      const box = [5 + random() * 300, 5 + random() * 300] as [number, number];
+      const count = 2 + Math.floor(random() * 40);
+      check(
+        Array.from({ length: count }, (): Vec2 => [random() * box[0], random() * box[1]]),
+        `seed ${seed}, another box`,
+        box,
+      );
     }
     c.rejects("rejects-empty-box", () => run([[1, 1]], 0, h));
   },
   defects: {
+    "ignores-the-box-size": (sites, w, h) => {
+      if (!(w > 0 && h > 0)) throw new RangeError("box");
+      return voronoi(sites, 100, 60);
+    },
     "off-centre-bisector": (sites, w, h) =>
       voronoi(sites, w, h).map((cell, i) => {
         const site = get(sites, i);
@@ -571,12 +582,14 @@ const forest = defineTask<(vertices: number, edges: Edge[]) => number[]>({
     );
     for (const seed of seeds) {
       const random = mulberry32(seed);
-      const edges = Array.from({ length: 24 }, (): Edge => [
-        Math.floor(random() * 12),
-        Math.floor(random() * 12),
-        Math.floor(random() * 9) - 2,
+      const vertices = 2 + Math.floor(random() * 40);
+      const edges = Array.from({ length: 2 * vertices }, (): Edge => [
+        Math.floor(random() * vertices),
+        Math.floor(random() * vertices),
+        // Few enough values to tie, and not whole numbers.
+        Math.floor(random() * 9) / 4 - 0.5,
       ]);
-      const chosen = run(12, edges);
+      const chosen = run(vertices, edges);
       const tree = chosen.map((i) => get(edges, i));
       c.ok(
         "indices-ascend",
@@ -606,6 +619,7 @@ const forest = defineTask<(vertices: number, edges: Edge[]) => number[]>({
   defects: {
     "keeps-cycles": (n, edges) =>
       edges.map((_, i) => i).filter((i) => i < n - 1 || spanningForest(n, edges).includes(i)),
+    "empty-above-twelve-vertices": (n, edges) => (n > 12 ? [] : spanningForest(n, edges)),
     "maximum-forest": (n, edges) =>
       spanningForest(
         n,

@@ -190,6 +190,19 @@ describe("Three.js scenes", { concurrency: 3 }, async () => {
     });
   }
 
+  it("reports a shader that Three.js cannot compile", async () => {
+    const seen = await run("transforms", {
+      edits: [
+        {
+          file: "scene.js",
+          find: "new THREE.PointsMaterial({ color, size, sizeAttenuation: false })",
+          replace: 'new THREE.ShaderMaterial({ fragmentShader: "void main() { broken }" })',
+        },
+      ],
+    });
+    assert.equal(seen.outcome, "failed");
+    assert.deepEqual(seen.reasons, ["renderer_error"]);
+  });
   it("ten load, resize, render and dispose cycles leave nothing behind", async () => {
     const readings = await runCycles(lab, 10);
     assert.deepEqual(sustainedGrowth(readings.map((r) => r.gl)), []);

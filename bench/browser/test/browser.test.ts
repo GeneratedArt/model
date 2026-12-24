@@ -56,13 +56,13 @@ describe("browser", async () => {
     });
     return;
   }
-  const using = async (
+  const using = async <T>(
     options: Partial<OpenOptions> & Pick<OpenOptions, "files">,
-    run: (p: LabPage) => Promise<void>,
-  ) => {
+    run: (p: LabPage) => Promise<T>,
+  ): Promise<T> => {
     const page = await lab.open({ width: 40, height: 30, ...options });
     try {
-      await run(page);
+      return await run(page);
     } finally {
       await page.close();
     }
@@ -118,6 +118,30 @@ describe("browser", async () => {
       },
     );
     await using({ files: files("<p>quiet</p>") }, async (p) => {
+      assert.deepEqual(await p.externalInputs(), []);
+    });
+  });
+
+  it("sees randomness and clocks that do not go through Math.random and Date", async () => {
+    const seen = (script: string) =>
+      using({ files: files(`<script>${script}</script>`) }, async (p) => {
+        assert.deepEqual(p.errors, []);
+        return p.externalInputs();
+      });
+    for (const script of [
+      "window.r = crypto.getRandomValues(new Uint8Array(4))",
+      "window.r = self.crypto.getRandomValues.call(crypto, new Uint8Array(4))",
+      "if (crypto.randomUUID) crypto.randomUUID(); else crypto.getRandomValues(new Uint8Array(1))",
+    ])
+      assert.deepEqual(await seen(script), ["math.random"]);
+    assert.deepEqual(await seen("window.t = performance.timeOrigin"), ["wall-clock"]);
+    const page = files(
+      "<script>addEventListener('ping', (e) => { window.t = e.timeStamp; })</script>",
+    );
+    await using({ files: page, framesPerSecond: 50 }, async (p) => {
+      await p.toFrame(3);
+      await p.page.evaluate("dispatchEvent(new Event('ping'))");
+      assert.equal(await p.page.evaluate("t"), 60);
       assert.deepEqual(await p.externalInputs(), []);
     });
   });

@@ -104,6 +104,13 @@ export interface RequestContext {
   copies?: number;
 }
 
+/** A request context with nothing left out. Null means not stated. */
+export interface StatedContext {
+  territory: string | null;
+  venue: string | null;
+  copies: number | null;
+}
+
 export interface EligibilityRequest {
   subject: string;
   purpose: Purpose;
@@ -126,11 +133,13 @@ export interface Obligation {
 }
 
 export interface EligibilityDecision {
-  schemaVersion: "eligibility-decision/1";
+  schemaVersion: "eligibility-decision/2";
   policyVersion: string;
   graphDigest: string | null;
   subject: string;
   purpose: string;
+  /** What was asked about. The answer holds for this and nothing else. */
+  context: StatedContext;
   evaluatedAt: string;
   validUntil: string | null;
   outcome: Outcome;

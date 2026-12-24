@@ -21,6 +21,9 @@ try {
       writeFileSync(target, serializeManifest(manifest));
       for (const [url, bytes] of references) writeFileSync(url, bytes);
       console.log(`${work.name}: recorded`);
+      const flat = (await replay(lab, requestFor(work, manifest))).uniformFrames;
+      if (flat.length > 0)
+        console.log(`  one flat color at frame ${flat.join(", ")}: is it meant?`);
       continue;
     }
     const manifest = recordedManifest(work);
@@ -37,6 +40,8 @@ try {
         promise: verdict.outcome,
         reasons: [...run.reasons, ...verdict.reasons],
         variation: run.observation.variation,
+        // One flat color. Possibly meant, but it can also be a sketch that drew nothing.
+        uniformFrames: run.uniformFrames,
         environment: run.observation.environment.engineVersion,
       }),
     );
