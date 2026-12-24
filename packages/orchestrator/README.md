@@ -22,7 +22,7 @@ await dispatch(orchestrator, { principals, workers, heartbeatMs: 10_000, signal 
 
 ## Guarantees
 
-- **Denied by default.** `authorize` is asked before a lease, for each path in a writer's scope and each changed file, for each path of a review and a promotion, and before a gate or the branch is changed. Without one, all of these fail. It can only refuse more than the rules below. It is asked again after verification, so a halt in between counts.
+- **Denied by default.** `authorize` is asked before a lease and at each renewal, for each path in a writer's scope and each changed file, for each path of a review and a promotion, and before a gate is opened or a foreign commit adopted. Without one, all of these fail. It can only refuse more than the rules below. It is asked again after verification, so a halt in between counts. A refusal ends running work without a charge and the task stays `pending`. Closing a gate and revoking an approval need no permission, so they work during a halt.
 - **One project.** Tasks and decisions of any other project or repository are refused.
 - **One writer per path.** Scopes are exact files or directories, and a path one writer uses as a file cannot be a directory for another. They are compared without case, because some file systems treat `A` and `a` as one file.
 - **Fenced leases.** Every lease has a higher epoch than the last. A worker whose lease ended cannot renew, submit or overwrite. Its draft is kept in quarantine.
@@ -34,7 +34,7 @@ await dispatch(orchestrator, { principals, workers, heartbeatMs: 10_000, signal 
 - **Compare and swap.** The branch moves only from the commit that was verified. If it moved, the promotion stays usable. Between recording an integration and settling it, cancelling and revoking are refused with `integrating`.
 - **Recoverable.** State is one SQLite file. `open` finishes or drops an interrupted integration, expires old leases and quarantines orphaned worktrees.
 
-Staleness and a stopped session are not charged as failed attempts. Everything else that ends a lease early is.
+Staleness, a policy refusal and a stopped session are not charged as failed attempts. Everything else that ends a lease early is.
 
 ## Interfaces
 

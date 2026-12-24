@@ -3,6 +3,7 @@ import type { Classification, Role, Sha256 } from "@generatedart/contracts";
 /** One thing somebody wants to do, as facts. It holds no content and no free text. */
 export interface ActionQuery {
   readonly action:
+    /** Asked for a new lease, and with its epoch each time the lease is renewed. */
     | "task.lease"
     /** A writer's scope when it takes a lease, and each changed file when it submits. */
     | "repo.write"
@@ -21,7 +22,7 @@ export interface ActionQuery {
   readonly policyVersion: string;
   /** Null outside a lease. */
   readonly leaseEpoch: number | null;
-  /** What a decision is on. Null when there is none. */
+  /** What a decision is on, or the patch being submitted. Null when there is neither. */
   readonly target: Sha256 | null;
 }
 

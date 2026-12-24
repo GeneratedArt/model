@@ -118,6 +118,38 @@ describe("dispatch", () => {
     assert.equal(stateOf(o, "tsk_one"), "pending");
   });
 
+  for (const refused of ["renewal", "result"]) {
+    it(`does not repeat work whose ${refused} policy refuses`, async () => {
+      o.close();
+      o = await b.open({
+        authorize: ({ action, leaseEpoch }) => ({
+          allow: leaseEpoch === null || (action === "task.lease") !== (refused === "renewal"),
+          reason: "halted",
+        }),
+      });
+      await o.addTasks([b.task("one")]);
+      const heartbeat = manualHeartbeat();
+      let runs = 0;
+      const report = await dispatch(o, {
+        principals: PRINCIPALS,
+        workers: {
+          coder: ({ worktree, signal }) => {
+            if (++runs > 1) throw new Error("repeated");
+            write(worktree, { "src/a.txt": "x\n" });
+            heartbeat.beat();
+            assert.equal(signal.aborted, refused === "renewal");
+            return Promise.resolve(PASS);
+          },
+        },
+        heartbeatMs: 1000,
+        every: heartbeat.every,
+      });
+      assert.equal(runs, 1);
+      assert.deepEqual(report.denied, ["tsk_one"]);
+      assert.equal(stateOf(o, "tsk_one"), "pending");
+    });
+  }
+
   it("starts nothing on a branch that somebody else moved", async () => {
     await o.addTasks([b.reader("one")]);
     b.land({ "src/planted.txt": "x\n" });

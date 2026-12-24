@@ -352,7 +352,8 @@ export class Orchestrator {
 
   /**
    * Opens a gate on an owner's approval, and closes it again on a revocation or rejection. The
-   * latest decision counts. Work that already landed is not undone.
+   * latest decision counts. Work that already landed is not undone. Policy is asked only about
+   * opening: closing takes nothing but an owner, so it also works during a halt.
    */
   decideGate(gate: string, decision: Decision): void {
     const { project } = this.#options;
@@ -374,7 +375,9 @@ export class Orchestrator {
         if (!newer) throw new OrchestratorError("wrong_target", "a later decision is in force");
       }
       if (decision.verdict === "abstain") return;
-      this.#requireAllowed(this.#decisionQuery("gate.decide", `gate:${gate}`, decision, null));
+      if (decision.verdict === "approve") {
+        this.#requireAllowed(this.#decisionQuery("gate.decide", `gate:${gate}`, decision, null));
+      }
       this.#store(decision);
       this.#run("INSERT OR REPLACE INTO gates VALUES (?, ?)", name, serializeRecord(decision));
     });
@@ -431,13 +434,14 @@ export class Orchestrator {
     principal: ActionQuery["principal"],
     task: Task,
     leaseEpoch: number | null,
+    target: Sha256 | null = null,
   ): void {
     const { project, classification, policyVersion, id, purpose } = task;
     for (const resource of resources) {
       this.#requireAllowed({
         ...{ action, resource, principal: { id: principal.id, role: principal.role } },
         ...{ project, classification, policyVersion, task: { id, purpose } },
-        ...{ leaseEpoch, target: null },
+        ...{ leaseEpoch, target },
       });
     }
   }
@@ -630,6 +634,8 @@ export class Orchestrator {
       if (this.#closedGates(task).length > 0) {
         throw new OrchestratorError("not_ready", "a gate has closed");
       }
+      const holder = { id: row.principal, role: task.role };
+      this.#requireWorkAllowed("task.lease", [`task:${row.task}`], holder, task, row.epoch);
       const expires = Math.min(
         this.#now() + this.#options.leaseMs,
         row.started + task.limits.timeoutMs,
@@ -835,7 +841,7 @@ export class Orchestrator {
       } else {
         const paths = change.files.map((file) => `path:${file}`);
         const author = { id: live.principal, role: task.role };
-        this.#requireWorkAllowed("repo.write", paths, author, task, live.epoch);
+        this.#requireWorkAllowed("repo.write", paths, author, task, live.epoch, change.digest);
       }
     } catch (error) {
       if (!(error instanceof OrchestratorError)) throw error;
@@ -857,6 +863,12 @@ export class Orchestrator {
       if (refusal?.code === "git_failed") {
         const receipt = this.#end(row, "fail", refusal.code);
         this.#retry(row.task);
+        return { receipt, submission: null };
+      }
+      if (refusal?.code === "policy_denied") {
+        // A halt or a failing policy says nothing about the work, so the task can run again.
+        const receipt = this.#end(row, "incomplete", refusal.code);
+        this.#setState(row.task, "pending");
         return { receipt, submission: null };
       }
       const closed = this.#closedGates(task).length > 0;

@@ -1165,15 +1165,62 @@ describe("policy", () => {
       policyVersion: "policy-0",
       task: { id: "tsk_one", purpose: "synthetic_fixture" },
       leaseEpoch: 1,
-      target: null,
+      target: asked.find((q) => q.action === "repo.review")?.target,
     });
+    assert.match(String(write.target), /^sha256:/);
+  });
+
+  it("stops running work during a halt, and lets it run again afterwards", async () => {
+    let halted = false;
+    const epochs: unknown[] = [];
+    o.close();
+    o = await b.open({
+      authorize: ({ action, leaseEpoch }) => {
+        if (action === "task.lease") epochs.push(leaseEpoch);
+        return { allow: !halted, reason: "halted" };
+      },
+    });
+    const { limits } = b.task("one");
+    await o.addTasks([b.task("one", { limits: { ...limits, maxAttempts: 1 } })]);
+    const lease = await o.acquire("tsk_one", "writer-1");
+    write(lease.worktree, { "src/a.txt": "x\n" });
+    o.renew(lease);
+    assert.deepEqual(epochs, [null, lease.epoch]);
+    halted = true;
+    assert.throws(() => o.renew(lease), isCode("policy_denied"));
+    await assert.rejects(o.submit(lease, PASS), isCode("policy_denied"));
+    const receipt = o.exportRecords().findLast((r) => r.schema === "Receipt");
+    assert.ok(receipt?.schema === "Receipt");
+    assert.deepEqual([receipt.outcome, receipt.reasonCode], ["incomplete", "policy_denied"]);
+    assert.deepEqual(o.quarantined()[0]?.files, ["src/a.txt"]);
+    // Not charged: a task with one attempt would have failed.
+    assert.equal(stateOf(o, "tsk_one"), "pending");
+    halted = false;
+    await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    assert.equal(stateOf(o, "tsk_one"), "in_review");
+  });
+
+  it("lets an owner close a gate, but not open one, during a halt", async () => {
+    let halted = false;
+    o.close();
+    o = await b.open({ authorize: () => ({ allow: !halted, reason: "halted" }) });
+    await o.addTasks([b.reader("one", { gates: ["g"] })]);
+    decide();
+    halted = true;
+    b.now += 1000;
+    assert.throws(decide, isCode("policy_denied"));
+    const decidedBy = { id: "owner-1", role: "owner" } as const;
+    const target = gateDigest("synthetic", "g");
+    o.decideGate("g", b.decision(target, { kind: "revocation", verdict: "revoke", decidedBy }));
+    halted = false;
+    await assert.rejects(o.acquire("tsk_one", "reader-1"), isCode("not_ready"));
   });
 
   it("can refuse at each step, and nothing lands", async () => {
     for (const [action, resource, state] of [
       ["task.lease", "task:tsk_one", "pending"],
       ["repo.write", "path:src/", "pending"],
-      ["repo.write", "path:src/a.txt", "failed"],
+      ["repo.write", "path:src/a.txt", "pending"],
       ["repo.review", "path:src/a.txt", "in_review"],
       ["repo.promote", "path:src/a.txt", "approved"],
     ] as const) {

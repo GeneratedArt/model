@@ -28,7 +28,7 @@ export interface DispatchOptions {
 export interface DispatchReport {
   /** Lease outcomes in the order they ended. */
   readonly ended: readonly { readonly taskId: string; readonly outcome: string }[];
-  /** Ready tasks that policy kept from starting. They stay pending. */
+  /** Tasks that policy refused to start, continue or accept. They stay pending. */
   readonly denied: readonly string[];
 }
 
@@ -73,7 +73,7 @@ export async function dispatch(
         lease = await orchestrator.acquire(task.id, principal.id);
       } catch (error) {
         busy.delete(principal.id);
-        if (error instanceof OrchestratorError && error.code === "policy_denied") {
+        if (isRefusal(error)) {
           denied.add(task.id);
           continue;
         }
@@ -88,7 +88,9 @@ export async function dispatch(
         failures.push(error);
         return false;
       }
-      const job: Promise<void> = runJob(orchestrator, task, lease, worker, options)
+      // Not tried again in this run, or a policy that refuses only the result would loop.
+      const refuse = () => denied.add(task.id);
+      const job: Promise<void> = runJob(orchestrator, task, lease, worker, options, refuse)
         .then((outcome) => {
           ended.push({ taskId: task.id, outcome });
         })
@@ -114,6 +116,9 @@ export async function dispatch(
   return { ended, denied: [...denied].sort() };
 }
 
+const isRefusal = (error: unknown) =>
+  error instanceof OrchestratorError && error.code === "policy_denied";
+
 function every(ms: number, callback: () => void): () => void {
   const timer = setInterval(callback, ms);
   return () => {
@@ -130,6 +135,7 @@ async function runJob(
   lease: Lease,
   worker: Worker,
   options: DispatchOptions,
+  refuse: () => void,
 ): Promise<string> {
   const controller = new AbortController();
   const abort = () => {
@@ -140,7 +146,8 @@ async function runJob(
   const stop = (options.every ?? every)(options.heartbeatMs, () => {
     try {
       orchestrator.renew(lease);
-    } catch {
+    } catch (error) {
+      if (isRefusal(error)) refuse();
       // Expired, cancelled or reassigned. Any other cause also means the lease is unproven.
       abort();
     }
@@ -168,6 +175,7 @@ async function runJob(
     return receipt.outcome;
   } catch (error) {
     if (!(error instanceof OrchestratorError)) throw error;
+    if (isRefusal(error)) refuse();
     await orchestrator.expire();
     return error.code;
   } finally {
