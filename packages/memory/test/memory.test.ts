@@ -613,6 +613,11 @@ describe("standing", () => {
       "password=letmein",
       'API_KEY = "abcd1234efgh"',
       `folder 1${"Ab-9_x".repeat(5)}Zz`,
+      `cookie ${["eyJhbGciOiJub25l", "eyJzdWIiOiJ4In0", "c2lnbmF0dXJl"].join(".")}`,
+      `npm_${"aB3x".repeat(9)}`,
+      `post to ${["https://hooks.slack", "com/services/T0/B0/x"].join(".")}`,
+      "password: correct horse battery",
+      "client_secret=abcdefghij",
     ]) {
       assert.notDeepEqual(statementProblems(bad), [], bad);
     }
@@ -620,10 +625,37 @@ describe("standing", () => {
       `commit ${"1a2b3c4d5e".repeat(4)} broke the capture job`,
       `digest sha256:${"1f".repeat(32)}`,
       "The handler takes token: string and password: string",
+      "It sets token = getToken() and password = c.env.DB_PASSWORD",
+      "It returns 401 when token === expectedToken",
       "workers/capture/src/index.ts:42 throws before any work when cid is missing",
     ]) {
       assert.deepEqual(statementProblems(good), [], good);
     }
+  });
+
+  it("stores no private text beside the statement", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const input = { claim: claim("a", "A lesson", [s]), topic: "t", sources: [s], repair: null };
+    for (const who of [
+      "somebody@example.com",
+      ["https://drive.google", "com/x"].join("."),
+      "Fixer",
+      "",
+    ]) {
+      const submit = () => memory.submit({ ...input, participants: [who] }, at(20));
+      assert.throws(submit, /principal ID/, who);
+    }
+    const r = run("fail", "ci", BROKEN, 1, "fail");
+    const body = { ...r };
+    Reflect.deleteProperty(body, "digest");
+    const checks = [...r.checks, { ...r.checks[1], id: "mail somebody@example.com" }];
+    const failure = sealRecord<"Receipt">({ ...body, checks } as typeof body);
+    assert.throws(
+      () => memory.submit({ ...input, repair: repair({ failure }), participants: [] }, at(20)),
+      /something private/,
+    );
+    assert.deepEqual(memory.history(), []);
   });
 
   it("refuses a time in any other form, which would sort wrongly", () => {

@@ -22,7 +22,7 @@ index.search("domain warping", { rights, purpose: "index", at });
 | File outside the folder        | Never requested. A shortcut to one is recorded as `rejected`                            |
 | No current `index` grant       | Bytes are never downloaded; stored text is purged when the next sync starts             |
 | Grant withdrawn between syncs  | Gone from the next `search` and `read`                                                  |
-| Revoked with `index.revoke`    | Purged at once, along with identical copies, and refused from then on                   |
+| Revoked with `index.revoke`    | Purged at once, along with copies of any version indexed, and refused from then on      |
 | Moved out, trashed, deleted    | Tombstoned at the next sync: text and title go; ID, reason and last content digest stay |
 | Folder unreadable              | Suspended and not served, never recorded as deleted                                     |
 | Interrupted                    | The next `sync` continues at the failed page or file                                    |
@@ -61,6 +61,8 @@ leaves or loses permission.
 - A query matches words. There is no stemming.
 - A folder that could not be listed stays suspended until a sync with `full: true`.
 - A revoked file keeps its title and ID in the private index, so people can see what was withdrawn.
+- A copy is recognised by its whole text. If a revoked file began as a filled-in template, unedited
+  copies of that template are withdrawn too.
 - Text shared by a revoked file and a different, still eligible file stays through the latter.
 
 Rollback: revert the commit that added this package and delete the private index file.

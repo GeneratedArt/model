@@ -67,6 +67,7 @@ again. A rebased patch has another digest and needs another rerun.
   digests as well.
 - Expiry is judged at the time the caller gives. Whoever opens this to others must supply the clock.
 - The checks for secrets look for known shapes. A secret in plain words gets through.
+  The same checks cover the topic and the check names in receipts.
 - A receipt names a check but not the version of the test behind it. A failure "repaired" by
   weakening the test looks like a real repair, so the reviewer must look at the patch.
 - `participants` is what the submitter says. Nothing can prove that a name is missing.

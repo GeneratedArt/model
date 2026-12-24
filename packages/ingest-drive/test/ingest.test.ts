@@ -453,6 +453,33 @@ describe("rights", () => {
     }
   });
 
+  it("finds copies of an older version of a revoked file, now and later", async () => {
+    const { provider, index, options, find } = setup();
+    provider.put("copy", "root", "document", { sections: text("Quasar dithering.") });
+    await sync(index, provider, options);
+    provider.edit("notes", text("Pulsar dithering."));
+    await sync(index, provider, options);
+    assert.deepEqual(find("quasar"), ["copy"]);
+    index.revoke("notes", "withdrawn", AT);
+    assert.deepEqual([find("quasar"), find("pulsar")], [[], []]);
+    provider.put("late", "root", "document", { sections: text("Quasar dithering.") });
+    await sync(index, provider, options);
+    assert.deepEqual(find("quasar"), []);
+  });
+
+  it("does not treat empty files as copies of each other", async () => {
+    const { provider, index, options, find } = setup();
+    for (const id of ["blank", "other"]) {
+      provider.put(id, "root", "document", { sections: text("") });
+    }
+    await sync(index, provider, options);
+    index.revoke("blank", "withdrawn", AT);
+    assert.notEqual(index.file("other")?.content, "revoked");
+    provider.edit("other", text("Magnetar palette."));
+    await sync(index, provider, options);
+    assert.deepEqual(find("magnetar"), ["other"]);
+  });
+
   it("gives scores that do not depend on withheld text", async () => {
     const score = async (withheld: string) => {
       const { provider, rights, index, options } = setup();

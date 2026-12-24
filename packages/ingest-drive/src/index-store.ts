@@ -25,8 +25,6 @@ export interface FileRow {
   readonly reason: string;
   readonly indexedRevision: string | null;
   readonly contentDigest: string | null;
-  /** Survives a purge, so a later revocation still finds identical copies. */
-  readonly lastDigest: string | null;
 }
 
 export interface Hit {
@@ -48,14 +46,17 @@ CREATE TABLE IF NOT EXISTS files (
   fileId TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, parentId TEXT,
   modifiedAt TEXT NOT NULL, revision TEXT NOT NULL, target TEXT, generation INTEGER NOT NULL,
   presence TEXT NOT NULL, content TEXT NOT NULL, reason TEXT NOT NULL,
-  indexedRevision TEXT, contentDigest TEXT, lastDigest TEXT
+  indexedRevision TEXT, contentDigest TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS files_parent ON files(parentId);
 CREATE TABLE IF NOT EXISTS queue (
   folderId TEXT NOT NULL, pageToken TEXT NOT NULL, PRIMARY KEY (folderId, pageToken)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS revocations (
-  fileId TEXT PRIMARY KEY, contentDigest TEXT, reason TEXT NOT NULL, at TEXT NOT NULL
+  fileId TEXT PRIMARY KEY, reason TEXT NOT NULL, at TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS versions (
+  digest TEXT NOT NULL, fileId TEXT NOT NULL, PRIMARY KEY (digest, fileId)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS passages (
   id INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, text TEXT NOT NULL
@@ -158,7 +159,7 @@ export class DriveIndex {
   /** Records metadata. Content state survives, because a rename is not a new document. */
   observe(f: DriveFile, parentId: string | null, generation: number): void {
     this.#run(
-      `INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'present', 'none', 'observed', NULL, NULL, NULL)
+      `INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'present', 'none', 'observed', NULL, NULL)
        ON CONFLICT(fileId) DO UPDATE SET title = excluded.title, kind = excluded.kind,
          parentId = excluded.parentId, modifiedAt = excluded.modifiedAt,
          revision = excluded.revision, target = excluded.target,
@@ -266,12 +267,14 @@ export class DriveIndex {
     const removed = this.#collect();
     this.#run(
       `UPDATE files SET content = 'indexed', reason = 'eligible', indexedRevision = ?,
-       contentDigest = ?, lastDigest = ? WHERE fileId = ?`,
+       contentDigest = ? WHERE fileId = ?`,
       extract.revision,
-      digest,
       digest,
       fileId,
     );
+    // Survives edits and purges, so a later revocation still finds copies of every version.
+    if (pieces.length > 0)
+      this.#run("INSERT OR IGNORE INTO versions VALUES (?, ?)", digest, fileId);
     return { digest, added, removed, total: pieces.length };
   }
 
@@ -305,21 +308,14 @@ export class DriveIndex {
 
   /**
    * Withdraws a file for good. Content goes now, without waiting for a sync. Later syncs refuse
-   * the file and any byte-identical copy.
+   * the file and any byte-identical copy of a version of it that was ever indexed.
    */
   revoke(fileId: string, reason: string, at: string): void {
     this.transaction(() => {
-      const digest = this.file(fileId)?.lastDigest ?? null;
-      this.#run(
-        `INSERT INTO revocations VALUES (?, ?, ?, ?) ON CONFLICT(fileId) DO UPDATE SET
-         contentDigest = coalesce(revocations.contentDigest, excluded.contentDigest)`,
-        fileId,
-        digest,
-        reason,
-        at,
-      );
+      this.#run("INSERT OR IGNORE INTO revocations VALUES (?, ?, ?)", fileId, reason, at);
       for (const f of this.files()) {
-        if (f.fileId === fileId || (digest !== null && f.contentDigest === digest)) {
+        const copy = f.contentDigest !== null && this.isRevoked(f.fileId, f.contentDigest);
+        if (f.fileId === fileId || copy) {
           this.setContent(f.fileId, "revoked", "revoked", f.indexedRevision);
         }
       }
@@ -327,8 +323,12 @@ export class DriveIndex {
   }
   isRevoked(fileId: string, digest: string | null = null): boolean {
     return (
-      this.#all("SELECT 1 FROM revocations WHERE fileId = ? OR contentDigest = ?", fileId, digest)
-        .length > 0
+      this.#all(
+        `SELECT 1 FROM revocations WHERE fileId = ?
+           OR fileId IN (SELECT fileId FROM versions WHERE digest = ?)`,
+        fileId,
+        digest,
+      ).length > 0
     );
   }
 

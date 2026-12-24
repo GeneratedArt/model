@@ -2,13 +2,23 @@ const RULES: readonly (readonly [string, RegExp])[] = [
   ["private_key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   [
     "credential",
-    /\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bsk-[\w-]{20,}|\b[sr]k_(?:live|test)_\w{16,}|\bxox[a-z]-[\w-]{10,}|\bAIza[\w-]{35}|\bglpat-[\w-]{20,}|\bBearer\s+[\w.~+/-]{16,}/,
+    /\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bsk-[\w-]{20,}|\b[sr]k_(?:live|test)_\w{16,}|\bxox[a-z]-[\w-]{10,}|\bAIza[\w-]{35}|\bnpm_[A-Za-z0-9]{30,}|\bglpat-[\w-]{20,}|\bBearer\s+[\w.~+/-]{16,}/,
   ],
-  // A named secret with a value. `token: string` in a lesson about code has no digit and is fine.
+  // A named secret with a value. Types, calls and references to a variable are code, not values.
   [
     "credential",
-    /\b(?:pass(?:word|wd)|pwd)\s*=\s*["']?[^\s"']{4,}|(?:secret|api[_-]?key|access[_-]?key|token|password)["']?\s*[:=]\s*["']?(?=[^\s"']*\d)[^\s"']{8,}/i,
+    /(?:password|passwd|passphrase|pwd)["']?\s*[:=]\s*["']?(?!(?:string|str|text|null|undefined|unknown|any|required|optional)\b|[\w.]*\(|(?:\w+\.)*env\.)[^\s"'=]{4,}/i,
   ],
+  [
+    "credential",
+    /(?:secret|api[_-]?key|access[_-]?key|token)["']?\s*=\s*["']?(?!(?:string|undefined|required|optional)\b|[\w.]*\(|(?:\w+\.)*env\.)[^\s"'=>]{8,}/i,
+  ],
+  [
+    "credential",
+    /(?:secret|api[_-]?key|access[_-]?key|token)["']?\s*:\s*["']?(?=[^\s"']*\d)[^\s"']{8,}/i,
+  ],
+  // A JSON web token, and a webhook address that anyone can post to.
+  ["credential", /\beyJ[\w-]{8,}\.[\w-]{8,}\.|hooks[.]slack[.]com\/(?:services|workflows)\//i],
   // 40 characters of mixed case with a digit, as in an AWS secret key. Git hashes are lower case.
   [
     "credential",

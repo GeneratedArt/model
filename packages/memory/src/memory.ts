@@ -178,6 +178,8 @@ const TABLES = [
 
 const GENESIS = structuredDigest("memory-history/1", null);
 
+/** As in the contract. Another spelling would also slip past the check for self-review. */
+const PRINCIPAL = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const TOPIC = /^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$/;
 
 /** Links that carry standing. Taking away the target takes away what points at it. */
@@ -327,6 +329,18 @@ export class Memory {
       statementProblems(input.topic).length > 0
     ) {
       throw new ContractError("semantic_violation", "topic must be a short plain name");
+    }
+    if (!input.participants.every((p) => PRINCIPAL.test(p))) {
+      throw new ContractError("semantic_violation", "a participant is a principal ID");
+    }
+    const runs = input.repair;
+    const named = runs === null ? [] : [runs.failure, runs.repair, runs.rerun, ...runs.others];
+    const free = named.flatMap((r) => [
+      ...r.checks.map((c) => c.id),
+      ...r.artifacts.map((a) => a.name),
+    ]);
+    if (free.some((text) => statementProblems(text).length > 0)) {
+      throw new ContractError("semantic_violation", "a receipt names something private");
     }
     this.#sound();
     return this.#transaction(() => {
