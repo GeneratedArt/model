@@ -45,7 +45,6 @@ export type Observer = (reader: Reader, target: ResourceRef) => Promise<Observat
  * What can be done after a step succeeded.
  * - `reversible`: the recovery step restores exactly what was observed before.
  * - `compensable`: the recovery step undoes the change, but traces or side effects remain.
- * - `forward_only`: it cannot be undone, only corrected by another change.
  * - `inert`: it stays, but without the later steps it has no effect, such as an unused version.
  * - `forward_only`: it cannot be undone, only corrected by another change.
  * - `irreversible`: something is lost.

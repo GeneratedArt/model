@@ -17,7 +17,7 @@ import {
   fixtureRef,
   VirtualClock,
 } from "@generatedart/cloudflare/core/fixtures";
-import { MANIFEST } from "@generatedart/cloudflare/core/operations";
+import { MANIFEST, type OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
 import {
   approvalUse,
@@ -183,12 +183,13 @@ export function setup(
   cloud: FixtureCloud,
   options: {
     journal?: string;
+    manifest?: OperationManifest;
     manifestDigest?: Sha256;
     planMs?: number;
     environment?: Context["environment"];
   } = {},
 ) {
-  const environment = options.environment ?? "development";
+  const { environment = "development", manifest = MANIFEST } = options;
   const clock = new VirtualClock();
   const audit = new FixtureAudit();
   const broker = new FixtureBroker();
@@ -199,12 +200,12 @@ export function setup(
     .add("atlas", { ...accountRef, environment }, "account_id", ACCOUNT_ID)
     .add("atlas", { ...zoneRef, environment }, "zone_id", ZONE_ID);
   const client = new CloudflareTransport({
-    ...{ manifest: MANIFEST, http: cloud, directory, authorizer, broker, audit, clock },
+    ...{ manifest, http: cloud, directory, authorizer, broker, audit, clock },
     random: () => 0,
   });
   const journal = new PlanJournal(options.journal ?? ":memory:");
   const planner = new ChangePlanner({
-    ...{ kinds, client, directory, authorizer, manifest: MANIFEST, journal, clock },
+    ...{ kinds, client, directory, authorizer, manifest, journal, clock },
     ...(options.planMs === undefined ? {} : { planMs: options.planMs }),
   });
   const files = new Map<string, Uint8Array>();
@@ -223,7 +224,7 @@ export function setup(
   };
   const executor = new PlanExecutor({
     ...{ planner, mutations: client, approvals, directory, journal, artifacts, audit, clock },
-    manifestDigest: options.manifestDigest ?? MANIFEST.digest,
+    manifestDigest: options.manifestDigest ?? manifest.digest,
   });
 
   let requests = 0;
