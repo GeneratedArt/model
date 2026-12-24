@@ -224,7 +224,10 @@ function review(
     } else {
       // The approval that counts is the one in force at the merge. A later one came too late.
       const before = latestAll(own.filter((r) => r.at <= mergedAt));
-      if (before.length === 0 || before.some((r) => r.value.state !== "approved")) {
+      if (before.some((r) => r.value.state === "changes_requested")) {
+        // Merged over an objection. Approving afterwards does not undo that.
+        failed.push("changes_requested");
+      } else if (before.length === 0 || before.some((r) => r.value.state !== "approved")) {
         failed.push("review_after_merge");
       } else if (before.some((r) => r.value.commit !== pull.value.head)) {
         failed.push("stale_review");

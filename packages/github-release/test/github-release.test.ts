@@ -244,8 +244,10 @@ test("a review or check has to be in force when the change is merged", () => {
     "validation:failed:check_after_merge",
   ]);
   const withdrawn = snapshot("w", at("08:30"), { ...find("review"), state: "changes_requested" });
-  assert.deepEqual(problems([...complete, withdrawn, approval]), [
-    "review:failed:approvals_insufficient,review_after_merge",
+  const overruled = [...complete, withdrawn, approval];
+  assert.deepEqual(problems(overruled), ["review:failed:approvals_insufficient,changes_requested"]);
+  assert.deepEqual(problems(overruled, { policy: IMPLEMENTED_POLICY }), [
+    "review:failed:changes_requested",
   ]);
 });
 
