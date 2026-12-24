@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@generatedart/contracts": "workspace:*",
-    "@generatedart/security-policy": "workspace:*"
+    "@generatedart/security-policy": "workspace:*",
+    "typescript": "6.0.3"
   }
 }

@@ -14,6 +14,7 @@ node security/policy/src/cli.ts matrix
 | `src/engine.ts`     | `evaluate(policy, request, trustedContext)` returns one decision and one reason code     |
 | `src/approvals.ts`  | Verifies human approvals. Holds public keys only; nothing here can sign                  |
 | `src/receipts.ts`   | Hash-chained audit receipts with no caller-controlled text                               |
+| `src/adapters.ts`   | Answers the questions of the orchestrator (#16) and the model gateway (#11)              |
 | `src/killswitch.ts` | File-backed stop. Missing or damaged state counts as halted                              |
 
 ## How a decision is made
@@ -27,10 +28,32 @@ instruction origin, project, classification, grant, budget, path, then the rule'
 
 This engine decides. It does not enforce. The component that performs the action must call it and must refuse on `deny`.
 
+## Connecting the orchestrator and the gateway
+
+```ts
+const authorize = authorizeActions({ loaded, log, nonces, facts: (query) => hostFactsFor(query) });
+const policy = authorizeModels({
+  loaded,
+  log,
+  purpose: task.purpose,
+  context: () => hostContextFor(task),
+});
+```
+
+The host supplies the facts. A question is refused when its principal, role, project or policy version differs from them.
+
+- A review or promotion also needs `evidenceResolved: true`. The host has to look up what the decision links to.
+- The orchestrator asks about one promotion several times. A signed approval is therefore bound to its first decision
+  record, and is refused for any other.
+- A lease is refused if its scope is not open. A protected file needs an approval of its exact content, which the question
+  does not carry, so such a change cannot go through the orchestrator yet.
+- Opening or closing a gate, and adopting commits, each need a signed approval. While halted, a gate can do neither.
+- Hosted inference is refused for everyone. A tool may be proposed only by a principal that may use it.
+
 ## Permission matrix
 
 <!-- prettier-ignore-start -->
-Policy `2026-12-24.2`, digest `sha256:34c7d29170ebdfce0756b5e079159f7dbfc00855b9d8745e1e31a96c52af4396`. A dash means denied.
+Policy `2026-12-24.3`, digest `sha256:a1a5ebd8d37fee9fddd1924f0c809955670ce255138d4979db8e2376626ea08e`. A dash means denied.
 
 | Tool | research-reader | repository-reader | engineering-writer | execution-worker | artwork-worker | gpu-worker | ci-collector | independent-reviewer | human-approver |
 |---|---|---|---|---|---|---|---|---|---|
@@ -53,6 +76,11 @@ Policy `2026-12-24.2`, digest `sha256:34c7d29170ebdfce0756b5e079159f7dbfc00855b9
 | `patch.promote` | — | — | — | — | — | — | — | — | if reviewed + approval |
 | `receipt.append` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `runtime.halt` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `task.lease` | yes | yes | yes | yes | yes | yes | yes | yes | — |
+| `model.invoke` | yes | yes | yes | — | — | — | — | yes | — |
+| `tool.propose` | yes | yes | yes | — | — | — | — | yes | — |
+| `gate.decide` | — | — | — | — | — | — | — | — | if approval |
+| `branch.adopt` | — | — | — | — | — | — | — | — | if approval |
 | sign, spend, deploy, train, merge, publish-evidence, read-credential, external-inference, change-policy-at-runtime | never | never | never | never | never | never | never | never | never |
 <!-- prettier-ignore-end -->
 
@@ -134,7 +162,7 @@ Nobody has rehearsed them end to end, and no person has been named as recovery o
 
 - No human approver key is enrolled, and key custody is undecided. Promotion is therefore impossible outside tests.
 - The kill switch protects against races and damage, not against a process that can write its files. Keep them where agents cannot write.
-- `MemoryNonceStore` forgets used nonces on restart. A durable store is needed before real approvals are accepted.
+- `MemoryNonceStore` and `MemoryBoundNonces` forget used nonces on restart. A durable store is needed before real approvals are accepted.
 - The external anchor for the receipt log is not provisioned.
-- The orchestrator (#16) must supply the trusted context and call the engine. Until then nothing enforces these decisions.
+- The host that supplies the facts for `authorizeActions` and `authorizeModels` is not written. Until then nothing enforces these decisions.
 - The product's own GitHub App, pinning and relayer credentials are outside this boundary.

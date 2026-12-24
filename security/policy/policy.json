@@ -1,6 +1,6 @@
 {
   "schema": "generatedart.policy/v1",
-  "version": "2026-12-24.2",
+  "version": "2026-12-24.3",
   "default": "deny",
   "projects": ["generatedart-model", "generatedart-website"],
   "classifications": ["public", "internal", "private", "restricted"],
@@ -17,7 +17,12 @@
     "promote",
     "revoke",
     "append-receipt",
-    "halt"
+    "halt",
+    "lease",
+    "infer",
+    "propose",
+    "decide",
+    "adopt"
   ],
   "neverGranted": [
     "sign",
@@ -44,7 +49,12 @@
     "gpu-job",
     "patch",
     "approval",
-    "runtime"
+    "runtime",
+    "task",
+    "model",
+    "tool-call",
+    "gate",
+    "branch"
   ],
   "neverReachable": ["secret", "wallet", "production-service", "host-socket", "signing-key"],
   "openPaths": [
@@ -151,6 +161,26 @@
     "runtime.halt": {
       "operation": "halt",
       "resourceTypes": ["runtime"]
+    },
+    "task.lease": {
+      "operation": "lease",
+      "resourceTypes": ["task"]
+    },
+    "model.invoke": {
+      "operation": "infer",
+      "resourceTypes": ["model"]
+    },
+    "tool.propose": {
+      "operation": "propose",
+      "resourceTypes": ["tool-call"]
+    },
+    "gate.decide": {
+      "operation": "decide",
+      "resourceTypes": ["gate"]
+    },
+    "branch.adopt": {
+      "operation": "adopt",
+      "resourceTypes": ["branch"]
     }
   },
   "principals": {
@@ -170,6 +200,9 @@
         },
         {
           "tools": ["memory.read", "evidence.read", "receipt.append", "runtime.halt"]
+        },
+        {
+          "tools": ["task.lease", "model.invoke", "tool.propose"]
         }
       ]
     },
@@ -192,6 +225,9 @@
             "receipt.append",
             "runtime.halt"
           ]
+        },
+        {
+          "tools": ["task.lease", "model.invoke", "tool.propose"]
         }
       ]
     },
@@ -218,6 +254,9 @@
         {
           "tools": ["repo.write"],
           "requires": ["lease"]
+        },
+        {
+          "tools": ["task.lease", "model.invoke", "tool.propose"]
         }
       ]
     },
@@ -241,6 +280,9 @@
         },
         {
           "tools": ["receipt.append", "runtime.halt"]
+        },
+        {
+          "tools": ["task.lease"]
         }
       ]
     },
@@ -260,6 +302,9 @@
         },
         {
           "tools": ["receipt.append", "runtime.halt"]
+        },
+        {
+          "tools": ["task.lease"]
         }
       ]
     },
@@ -279,6 +324,9 @@
         },
         {
           "tools": ["receipt.append", "runtime.halt"]
+        },
+        {
+          "tools": ["task.lease"]
         }
       ]
     },
@@ -298,6 +346,9 @@
         },
         {
           "tools": ["receipt.append", "runtime.halt"]
+        },
+        {
+          "tools": ["task.lease"]
         }
       ]
     },
@@ -317,6 +368,9 @@
         {
           "tools": ["review.submit"],
           "requires": ["not-author"]
+        },
+        {
+          "tools": ["task.lease", "model.invoke", "tool.propose"]
         }
       ]
     },
@@ -351,6 +405,10 @@
         {
           "tools": ["patch.promote"],
           "requires": ["reviewed", "approval"]
+        },
+        {
+          "tools": ["gate.decide", "branch.adopt"],
+          "requires": ["approval"]
         }
       ]
     }

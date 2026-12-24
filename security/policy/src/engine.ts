@@ -6,8 +6,8 @@ import {
   PRINCIPAL_ID,
 } from "./approvals.ts";
 import { digestOf } from "./digest.ts";
-import { isWithin, matchesPattern, safeRelativePath } from "./paths.ts";
-import { isRoutineFile, type Budget, type LoadedPolicy } from "./policy.ts";
+import { isWithin, safeRelativePath } from "./paths.ts";
+import { isOpenScope, type Budget, type LoadedPolicy } from "./policy.ts";
 import { closed, SHA256, str } from "./shape.ts";
 
 /** What an agent may say. Nothing in here is believed; it only selects a rule. */
@@ -225,7 +225,6 @@ function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): De
   }
 
   let approvalNeeded = false;
-  const names = policy.protectedNames.map((n) => n.toLowerCase());
   for (const requirement of rule.requires ?? []) {
     switch (requirement) {
       case "lease": {
@@ -236,13 +235,7 @@ function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): De
         if (lease.epoch !== ctx.currentLeaseEpoch || !isLive(ctx.now, lease.expiresAt))
           return deny("LEASE_STALE");
         if (!lease.paths.some((p) => isWithin(path, p))) return deny("PATH_OUTSIDE_LEASE");
-        if (
-          !isRoutineFile(path) ||
-          !policy.openPaths.some((p) => matchesPattern(path, p)) ||
-          policy.protectedPaths.some((p) => isWithin(path, p, true)) ||
-          path.split("/").some((s) => names.includes(s.toLowerCase()))
-        )
-          approvalNeeded = true;
+        if (!isOpenScope(policy, path)) approvalNeeded = true;
         break;
       }
       case "consent":

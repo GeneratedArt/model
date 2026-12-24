@@ -1,3 +1,4 @@
+export * from "./adapters.ts";
 export * from "./approvals.ts";
 export { digestOf, sha256 } from "./digest.ts";
 export * from "./engine.ts";
