@@ -15,7 +15,7 @@ The example replicates 200 synthetic receipts, restores them and counts the remo
 1. `plan` chooses what may leave the machine. Records above the classification ceiling stay, along with every version of the same ID, the target of any withheld decision, every record that refers to one that stays, and any claim whose source is not in the store. Otherwise an old version could look current, a revoked claim approved, or a private record be named in a public one. Artifacts go only if a sent record names them and no withheld record does.
 2. `push` writes bytes, then a metadata row, then a message. Any interruption leaves something the next run recognises.
 3. `consume` checks the bytes against their digest and admits each blob at most once. A message it cannot satisfy becomes a dead letter.
-4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must trust exactly the last checkpoint or have every record in it, so nobody can undo a revocation they never saw.
+4. `publish` writes a checkpoint once everything in it is admitted. The checkpoint lists every digest in log order and carries a proof made with a local key. A writer must have every record of the last checkpoint, in the same order, so nobody can undo a revocation they never saw or have lost. Withholding a record that was sent before also needs the last checkpoint head.
 5. `restore` checks the proof and every byte, reapplies revocations and writes the record log last.
 
 `copyToFolder` and `folderBackup` do the same with a plain folder and no remote. `restore` cannot tell them apart.

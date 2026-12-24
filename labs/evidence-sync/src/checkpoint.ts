@@ -152,6 +152,8 @@ export interface Plan {
   readonly withdrawn: readonly Sha256[];
   /** Every artifact in the local store, sent or not. */
   readonly local: ReadonlySet<Sha256>;
+  /** Every local record as a blob, sent or not, in log order. */
+  readonly localRecords: readonly Sha256[];
 }
 
 export interface PublishOptions {
@@ -256,13 +258,15 @@ export function plan(source: Source): Plan {
     withheld: source.records.length - sent.length + left,
     withdrawn: [...source.withdrawn].sort(),
     local: new Set(local),
+    localRecords: source.records.map((record) => sha256(serializeJsonl([record]))),
   };
 }
 
 /**
  * The next checkpoint, or the last one if that already says the same. A writer that does not
- * know the last checkpoint could undo it, for example a revocation. So the writer must either
- * trust exactly that checkpoint, or have every record in it.
+ * know the last checkpoint could undo it, for example a revocation. So the writer must have
+ * every record in it, in the same order. It may withhold one that was sent before only if it
+ * trusts exactly that checkpoint.
  */
 export function nextCheckpoint(
   planned: Plan,
@@ -295,9 +299,18 @@ export function nextCheckpoint(
   if (!rebuild) {
     requireFresh(previous?.head ?? null, trusted);
     if (before !== undefined) {
-      const records = new Set(content.records);
-      if (previous?.head.digest !== trusted?.digest && !before.records.every((d) => records.has(d)))
+      // Trusting the last checkpoint does not show that the log is still whole.
+      const known = previous?.head.digest === trusted?.digest;
+      const here = known ? planned.localRecords : content.records;
+      const inBackup = new Set(before.records);
+      const kept = here.filter((digest) => inBackup.has(digest));
+      if (kept.length < before.records.length) {
         throw new SyncError("checkpoint_conflict", "the backup has records this store lacks");
+      }
+      // The last version of an ID is the current one, so another order means something else.
+      if (kept.some((digest, i) => digest !== before.records[i])) {
+        throw new SyncError("checkpoint_conflict", "the backup has these records in another order");
+      }
       const lost = before.artifacts.filter(
         (digest) => !planned.local.has(digest) && !content.withdrawn.includes(digest),
       );

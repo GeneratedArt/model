@@ -359,6 +359,33 @@ describe("a writer with other records", () => {
     );
   });
 
+  it("cannot drop or reorder records even if it trusts the last checkpoint", () => {
+    const full = [...records, revocation];
+    const old = claim("two", { statement: "Old." });
+    const current = claim("two", { statement: "Current.", status: "received" });
+    const versions = [origin, old, decide(old), current];
+    for (const [before, after] of [
+      [full, records],
+      [versions, [origin, current, old, decide(old)]],
+    ] as const) {
+      const { remote } = setup();
+      const folder = fresh();
+      const trusted = sync(source({ records: before }), remote);
+      copyToFolder(source({ records: before }), folder, authenticator, { trusted: null }, NOW);
+      const changed = source({ records: after });
+      assert.throws(() => sync(changed, remote, trusted), failsWith("checkpoint_conflict"));
+      assert.throws(
+        () => copyToFolder(changed, folder, authenticator, { trusted }, NOW),
+        failsWith("checkpoint_conflict"),
+      );
+      const target = fresh();
+      restore(remoteBackup(remote), target, options({ trusted }));
+      assert.deepEqual(active(readBack(target)), active(before));
+    }
+    // The point of the order: these are the same records.
+    assert.notDeepEqual(active([origin, current, old, decide(old)]), active(versions));
+  });
+
   it("may continue from a checkpoint whose head it lost, if it has all its records", () => {
     const { remote } = setup();
     const first = sync(source(), remote);
