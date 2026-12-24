@@ -9,7 +9,7 @@ import {
   structuredDigest,
   type Subject,
 } from "@generatedart/contracts";
-import { type Executor, type RunResult } from "./execute.ts";
+import { type Executor, localExecutor, type RunResult } from "./execute.ts";
 import { inspectTests, scanSecurity } from "./inspect.ts";
 import {
   oracleSpec,
@@ -19,7 +19,15 @@ import {
   type TaskSpec,
   taskSpec,
 } from "./packet.ts";
-import { type ChangedFile, directoryDigest, listFiles, replaceInFile, Trees } from "./trees.ts";
+import {
+  type ChangedFile,
+  directoryDigest,
+  isPlainPath,
+  LINK_MODES,
+  listFiles,
+  replaceInFile,
+  Trees,
+} from "./trees.ts";
 
 export interface VerifyInput {
   repository: string;
@@ -45,6 +53,29 @@ export interface Verification {
 type Check = PatchPacket["checks"][number];
 type CheckOutcome = Check["outcome"];
 
+/** Files the verifier adds to an oracle, so that its tests can reach the subject. */
+const KIT = ["host.ts", "subject.ts", "wire.ts"];
+
+/** An oracle that loads the subject itself would let the patch write the oracle's results. */
+function requireSeparation(directory: string): void {
+  for (const file of listFiles(directory)) {
+    if (KIT.includes(file)) {
+      throw new ContractError(
+        "semantic_violation",
+        "an oracle file has a reserved name",
+        "/oracle",
+      );
+    }
+    if (readFileSync(join(directory, file), "utf8").includes("GART_SUBJECT")) {
+      throw new ContractError(
+        "semantic_violation",
+        "an oracle must open the subject through subject.ts",
+        "/oracle",
+      );
+    }
+  }
+}
+
 const TEST_FILE = /\.test\.(m?[jt]s)$/;
 const summarize = (r: RunResult): RunSummary => ({
   status: r.status,
@@ -67,8 +98,9 @@ const outcomeOf = (r: RunResult, ok: boolean): CheckOutcome =>
           : "fail";
 
 /**
- * Runs every check itself and records what happened. Nothing the writer reports is read. The result
- * is a draft for a reviewer: a packet that passes is still not an accepted patch.
+ * Runs every check itself and records what happened. Nothing the writer reports is read, but the
+ * project's own suite shares a process with the patch, so only the oracle is safe from forged
+ * results. The result is a draft for a reviewer: a packet that passes is still not an accepted patch.
  */
 export async function verifyPatch(input: VerifyInput): Promise<Verification> {
   const startedAt = input.now().toISOString();
@@ -78,9 +110,14 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
     "",
   );
   const isTest = (path: string) => task.testDirectories.some((d) => path.startsWith(d));
+  requireSeparation(input.oracleDirectory);
   const trees = new Trees(input.repository);
   try {
     const { executor } = input;
+    // The label is the executor's own word. This catches only the ordinary one under another label.
+    if (executor.run === localExecutor.run && executor.isolation !== "none") {
+      throw new ContractError("semantic_violation", "the local executor is not isolated");
+    }
     const timeoutMs = input.timeoutMs ?? 60_000;
     const baseTree = trees.treeOf(input.subject.revision);
     const headTree = trees.apply(baseTree, input.patch);
@@ -103,10 +140,12 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         id: oracle.id,
         digest: directoryDigest(input.oracleDirectory),
         definedBy: oracle.definedBy,
+        subjectProcess: "separate",
         base: null,
         head: null,
       },
       suite: {
+        patchCanForgeResults: true,
         base: null,
         head: null,
         baseTestsOnHead: null,
@@ -134,17 +173,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
     );
     check("patch-applies", headTree === null || headTree === baseTree ? "fail" : "pass");
     if (headTree !== null && headTree !== baseTree) {
-      await inspect(headTree);
-    } else {
-      for (const id of REQUIRED_AFTER_APPLY) check(id, "missing");
-    }
-
-    const createdAt = input.now().toISOString();
-    const packet = Packet.seal({ ...body, createdAt, checks });
-    return { packet, receipt: toReceipt(packet, input, startedAt) };
-
-    async function inspect(head: string): Promise<void> {
-      const files = trees.diff(baseTree, head);
+      const files = trees.diff(baseTree, headTree);
       body.patch.files = files.map((f) => ({
         path: f.path,
         status: f.status,
@@ -153,6 +182,20 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         removed: f.removed.length,
       }));
       body.security.findings = scanSecurity(files);
+      // Decided before any file is written.
+      const linked = files.some((f) => LINK_MODES.includes(f.mode));
+      check("no-links", linked ? "fail" : "pass");
+      if (linked) for (const id of REQUIRED_AFTER_LINKS) check(id, "missing");
+      else await inspect(headTree, files);
+    } else {
+      for (const id of REQUIRED_AFTER_APPLY) check(id, "missing");
+    }
+
+    const createdAt = input.now().toISOString();
+    const packet = Packet.seal({ ...body, createdAt, checks });
+    return { packet, receipt: toReceipt(packet, input, startedAt) };
+
+    async function inspect(head: string, files: ChangedFile[]): Promise<void> {
       body.rollback.verified = trees.apply(head, input.patch, true) === baseTree;
 
       const baseDir = trees.extract(baseTree);
@@ -167,6 +210,9 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         });
       const oracleRun = (subjectDirectory: string) => {
         const directory = trees.copy(input.oracleDirectory);
+        for (const file of KIT) {
+          cpSync(new URL(`oracle-kit/${file}`, import.meta.url), join(directory, file));
+        }
         return executor.run({
           directory,
           files: listFiles(directory).filter((f) => TEST_FILE.test(f)),
@@ -211,12 +257,15 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       );
       check("suite", outcomeOf(suiteHead, green(suiteHead)));
 
-      const atHead = new Map(suiteHead.tests.map((t) => [t.id, t.outcome]));
-      const atBase = new Map(suiteBase.tests.map((t) => [t.id, t.outcome]));
-      const skipped = (o: string | undefined) => o === "skip" || o === "todo";
-      body.suite.removedTests = [...atBase.keys()].filter((id) => !atHead.has(id));
+      // Counted by name, because two tests can share one.
+      const atHead = countTests(suiteHead);
+      const atBase = countTests(suiteBase);
+      const none = { total: 0, passed: 0, skipped: 0 };
+      body.suite.removedTests = [...atBase]
+        .filter(([id, base]) => (atHead.get(id) ?? none).total < base.total)
+        .map(([id]) => id);
       body.suite.newlySkipped = [...atHead]
-        .filter(([id, o]) => skipped(o) && !skipped(atBase.get(id)))
+        .filter(([id, head]) => head.skipped > (atBase.get(id) ?? none).skipped)
         .map(([id]) => id);
       check("no-new-skips", outcomeOf(suiteHead, body.suite.newlySkipped.length === 0));
 
@@ -235,7 +284,7 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         check("base-tests-still-pass", outcomeOf(carried, green(carried)));
       } else check("base-tests-still-pass", outcomeOf(suiteHead, green(suiteHead)));
 
-      const added = [...atHead].filter(([id, o]) => o === "pass" && !atBase.has(id));
+      const added = [...atHead].filter(([id, t]) => t.passed === t.total && !atBase.has(id));
       const withoutFix = await suite(overlayTests(trees.copy(baseDir), headDir, isTest, files));
       const failing = new Set(
         withoutFix.tests.filter((t) => t.outcome === "fail").map((t) => t.id),
@@ -249,7 +298,11 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
         ),
       );
 
-      body.coverage = suiteHead.status === "completed" ? coverage(files, suiteHead, isTest) : null;
+      // A run that reports no file at all measured nothing.
+      body.coverage =
+        suiteHead.status === "completed" && suiteHead.coverage.length > 0
+          ? coverage(files, suiteHead, isTest)
+          : null;
       check("coverage-measured", body.coverage === null ? "missing" : "pass");
 
       body.seededDefects = [];
@@ -291,7 +344,19 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
   }
 }
 
-export const REQUIRED_AFTER_APPLY = [
+function countTests(run: RunResult) {
+  const counts = new Map<string, { total: number; passed: number; skipped: number }>();
+  for (const { id, outcome } of run.tests) {
+    const at = counts.get(id) ?? { total: 0, passed: 0, skipped: 0 };
+    at.total += 1;
+    if (outcome === "pass") at.passed += 1;
+    if (outcome === "skip" || outcome === "todo") at.skipped += 1;
+    counts.set(id, at);
+  }
+  return counts;
+}
+
+const REQUIRED_AFTER_LINKS = [
   "failure-reproduced",
   "oracle",
   "suite",
@@ -303,6 +368,7 @@ export const REQUIRED_AFTER_APPLY = [
   "oracle-sensitivity",
   "rollback",
 ] as const;
+export const REQUIRED_AFTER_APPLY = ["no-links", ...REQUIRED_AFTER_LINKS] as const;
 export const REQUIRED_CHECKS = ["oracle-independent", "patch-applies", ...REQUIRED_AFTER_APPLY];
 
 /** Replaces the changed test files in `target` with their versions in `source`. */
@@ -315,6 +381,9 @@ function overlayTests(
 ): string {
   for (const { path } of files) {
     if (!isTest(path) || keep.has(path)) continue;
+    if (!isPlainPath(target, path) || !isPlainPath(source, path)) {
+      throw new ContractError("semantic_violation", "a test file is reached through a link");
+    }
     rmSync(join(target, path), { force: true });
     if (existsSync(join(source, path))) {
       cpSync(join(source, path), join(target, path), {

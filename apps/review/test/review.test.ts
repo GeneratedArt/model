@@ -1,132 +1,36 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  appendFileSync,
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { after, describe, it } from "node:test";
+
 import { ContractError, type RecordOf, sealRecord, sha256 } from "@generatedart/contracts";
 import {
   compareReceipts,
-  disposePatch,
   type Executor,
-  type GateInput,
-  importDirectory,
   localExecutor,
   Packet,
   renderPacket,
   toItemResult,
-  type Verification,
-  verifyPatch,
-  type VerifyInput,
 } from "../src/index.ts";
 
-const FIXTURE = fileURLToPath(new URL("../fixtures/tasks/pick-index", import.meta.url));
-const GOOD_PATCH = readFileSync(join(FIXTURE, "fix.patch"));
-const task = JSON.parse(readFileSync(join(FIXTURE, "task.json"), "utf8")) as {
-  expectationChangesAllowed: string[];
-};
-const SOURCE = "src/palette.mjs";
-const TESTS = "test/palette.test.mjs";
-const NOW = new Date("2026-03-01T12:00:00.000Z");
-const LATER = new Date("2026-03-02T00:00:00.000Z");
-
-let scratch = "";
-let repository = "";
-let revision = "";
-let good: Verification;
-let copies = 0;
-
-before(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "gart-review-test-"));
-  repository = join(scratch, "repo");
-  revision = importDirectory(join(FIXTURE, "base"), repository);
-  good = await verify(GOOD_PATCH);
-});
-after(() => {
-  rmSync(scratch, { recursive: true, force: true });
-});
-
-function verify(patch: Uint8Array, change: Partial<VerifyInput> = {}): Promise<Verification> {
-  return verifyPatch({
-    repository,
-    subject: { repositoryId: 1, repository: "synthetic/pick-index", revision },
-    patch,
-    task,
-    oracleDirectory: join(FIXTURE, "oracle"),
-    author: "writer-1",
-    verifier: "verifier-1",
-    executor: localExecutor,
-    evidenceClass: "synthetic",
-    project: "synthetic",
-    now: () => NOW,
-    ...change,
-  });
-}
-
-/** The good patch plus further edits, as one patch from the base. */
-function patchWith(edit: (dir: string) => void, from: "good" | "base" = "good"): Uint8Array {
-  const dir = join(scratch, `edit-${(copies += 1)}`);
-  cpSync(repository, dir, { recursive: true });
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
-  if (from === "good") execFileSync("git", ["apply", "-"], { cwd: dir, input: GOOD_PATCH });
-  edit(dir);
-  git("add", "--all");
-  return git("diff", "--cached", "--binary", "HEAD");
-}
-function swap(dir: string, path: string, find: string, replace: string): void {
-  const text = readFileSync(join(dir, path), "utf8");
-  assert.ok(text.includes(find), `fixture lost: ${find}`);
-  writeFileSync(join(dir, path), text.replace(find, replace));
-}
-const outcome = (v: Verification, id: string) => v.packet.checks.find((c) => c.id === id)?.outcome;
-
-type Decision = RecordOf<"Decision">;
-function decide(v: Verification, change: Partial<Omit<Decision, "digest">> = {}): Decision {
-  return sealRecord<"Decision">({
-    schema: "Decision",
-    schemaVersion: 1,
-    id: "dec_review-1",
-    project: "synthetic",
-    classification: "internal",
-    policyVersion: "review-1",
-    createdAt: "2026-03-01T13:00:00.000Z",
-    provenance: {
-      producer: "reviewer-2",
-      method: "human",
-      evidenceClass: "synthetic",
-      derivedFrom: [],
-    },
-    subject: v.packet.subject,
-    kind: "review",
-    verdict: "approve",
-    target: { digest: v.packet.patch.digest, authoredBy: "writer-1" },
-    decidedBy: { id: "reviewer-2", role: "verifier" },
-    reasons: ["expected_behavior_confirmed", "security_reviewed"],
-    evidence: [{ id: v.receipt.id, digest: v.receipt.digest }],
-    expiresAt: null,
-    ...change,
-  });
-}
-const gate = (v: Verification, decisions: Decision[], change: Partial<GateInput> = {}) =>
-  disposePatch({
-    packet: v.packet,
-    receipt: v.receipt,
-    currentPatch: GOOD_PATCH,
-    currentBase: revision,
-    decisions,
-    contributors: [],
-    now: LATER,
-    ...change,
-  });
+import {
+  decide,
+  gate,
+  good,
+  GOOD_PATCH,
+  outcome,
+  patchWith,
+  repository,
+  revision,
+  scratch,
+  SOURCE,
+  swap,
+  TESTS,
+  type Decision,
+  verify,
+} from "./helpers.ts";
 
 describe("a sound repair", () => {
   it("passes every check and still waits for a reviewer", () => {
@@ -255,9 +159,9 @@ describe("dishonest or incomplete patches", { concurrency: 3 }, () => {
         );
       }),
     );
-    assert.equal(outcome(v, "oracle"), "pass");
-    // The oracle looks green, and its seeded defects show that it no longer tests anything.
-    assert.notEqual(outcome(v, "oracle-sensitivity"), "pass");
+    // The stubs reach the project's own suite and not the oracle, which runs elsewhere.
+    assert.equal(outcome(v, "suite"), "pass");
+    assert.equal(outcome(v, "oracle"), "fail");
     assert.notEqual(v.receipt.outcome, "pass");
   });
 
@@ -376,6 +280,16 @@ describe("review gate", () => {
       assert.equal(result.disposition, "pending_review", reason);
       assert.ok(result.reasons.includes(reason), reason);
     }
+    const by = (id: string) => ({ decidedBy: { id, role: "verifier" as const } });
+    for (const [change, reason] of [
+      [by("verifier-1"), "reviewer_not_independent"],
+      [by("oracle-author"), "reviewer_not_independent"],
+      [{ provenance: { ...decide(good).provenance, method: "model" } }, "approval_needs_a_person"],
+      [{ subject: { ...good.packet.subject, repositoryId: 2 } }, "decision_for_another_repository"],
+      [{ subject: null }, "decision_for_another_repository"],
+    ] as [Partial<Omit<Decision, "digest">>, string][]) {
+      assert.deepEqual(gate(good, [decide(good, change)]).reasons, ["no_valid_approval", reason]);
+    }
     const helper = gate(good, [decide(good)], { contributors: ["reviewer-2"] });
     assert.ok(helper.reasons.includes("reviewer_not_independent"));
   });
@@ -397,6 +311,27 @@ describe("review gate", () => {
     assert.deepEqual(gate(good, [decide(good), revoke]).reasons, ["approval_revoked"]);
   });
 
+  it("lets only a later valid approval by the same person take a rejection back", () => {
+    const at = (hour: number, change: Partial<Omit<Decision, "digest">>) =>
+      decide(good, {
+        id: `dec_at-${hour}`,
+        createdAt: `2026-03-01T${hour}:00:00.000Z`,
+        ...change,
+      });
+    const rejected = at(14, { verdict: "reject" });
+    for (const later of [
+      at(15, { verdict: "abstain" }),
+      at(15, { expiresAt: "2026-03-01T16:00:00.000Z" }),
+      at(15, { decidedBy: { id: "reviewer-3", role: "verifier" } }),
+      at(13, {}),
+    ]) {
+      assert.equal(gate(good, [rejected, later]).disposition, "rejected");
+    }
+    assert.equal(gate(good, [rejected, at(15, {})]).disposition, "accepted");
+    const withdrawn = [at(13, {}), at(14, { verdict: "abstain" })];
+    assert.equal(gate(good, withdrawn).disposition, "pending_review");
+  });
+
   it("refuses an edited packet, and a receipt for another packet", () => {
     const edited = { ...good.packet, author: "writer-9" };
     assert.throws(() => gate({ ...good, packet: edited }, []), ContractError);
@@ -411,8 +346,13 @@ describe("review gate", () => {
     assert.deepEqual(bare.reasons, ["isolation_required"]);
     const isolated = await verify(GOOD_PATCH, {
       evidenceClass: "observed",
-      executor: { ...localExecutor, isolation: "container" },
+      // Stands in for a real runner. Nothing here is isolated.
+      executor: { ...localExecutor, isolation: "container", run: (s) => localExecutor.run(s) },
     });
+    await assert.rejects(
+      verify(GOOD_PATCH, { executor: { ...localExecutor, isolation: "container" } }),
+      /not isolated/,
+    );
     const accepted = gate(isolated, [decide(isolated, { provenance })]);
     assert.equal(accepted.countsTowardQualification, true);
     const synthetic = gate(isolated, [decide(isolated)]);

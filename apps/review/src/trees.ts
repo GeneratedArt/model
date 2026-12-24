@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -86,6 +87,9 @@ export class Trees {
     if (!/^[0-9a-f]{40}$/.test(revision)) {
       throw new ContractError("schema_violation", "a full commit SHA is required");
     }
+    // A tree or tag also resolves to a tree, and neither is the commit that was named.
+    const kind = this.#git(["cat-file", "-t", revision]).trim();
+    if (kind !== "commit") throw new ContractError("schema_violation", "not a commit");
     return this.#git(["rev-parse", "--verify", `${revision}^{tree}`]).trim();
   }
 
@@ -166,6 +170,22 @@ export class Trees {
   }
 }
 
+/** Git modes for a symbolic link and a submodule. Following either could leave the tree. */
+export const LINK_MODES: readonly string[] = ["120000", "160000"];
+
+/** False when any part of the path is a link, so writing there could change another file. */
+export function isPlainPath(directory: string, path: string): boolean {
+  let at = directory;
+  for (const part of path.split("/")) {
+    if (part === "" || part === "." || part === "..") return false;
+    at = join(at, part);
+    const found = lstatSync(at, { throwIfNoEntry: false });
+    if (found === undefined) return true;
+    if (found.isSymbolicLink()) return false;
+  }
+  return true;
+}
+
 export function listFiles(directory: string): string[] {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
@@ -216,6 +236,7 @@ export function replaceInFile(
   find: string,
   replace: string,
 ): boolean {
+  if (!isPlainPath(directory, path)) return false;
   const file = join(directory, path);
   let text: string;
   try {

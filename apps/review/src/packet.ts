@@ -81,8 +81,18 @@ const packet = obj({
       }),
     ),
   }),
-  oracle: obj({ id: code, digest, definedBy: principal, base: nullable(run), head: nullable(run) }),
+  oracle: obj({
+    id: code,
+    digest,
+    definedBy: principal,
+    /** The patched code runs apart from the tests that judge it and cannot write their results. */
+    subjectProcess: oneOf("separate"),
+    base: nullable(run),
+    head: nullable(run),
+  }),
   suite: obj({
+    /** The project's own tests load the patched code, so a hostile patch can forge this result. */
+    patchCanForgeResults: oneOf(true),
     base: nullable(run),
     head: nullable(run),
     /** The base's own tests against the patched code. null when the patch touched no test. */

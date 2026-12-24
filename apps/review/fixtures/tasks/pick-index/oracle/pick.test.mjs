@@ -1,26 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { openSubject } from "./subject.ts";
 
-const { pickIndex, random } = await import(
-  pathToFileURL(`${process.env.GART_SUBJECT}/src/palette.mjs`).href
-);
+const palette = openSubject("src/palette.mjs");
+const pickAll = (length) =>
+  Promise.all(Array.from({ length: 1000 }, (_, i) => palette.call("pickIndex", [i / 1000, length])));
 
-test("every position is valid", () => {
+test("every position is valid", async () => {
   for (const length of [1, 2, 5, 13]) {
-    for (let i = 0; i < 1000; i++) {
-      const position = pickIndex(i / 1000, length);
+    for (const position of await pickAll(length)) {
       assert.ok(Number.isInteger(position) && position >= 0 && position < length);
     }
   }
 });
 
-test("positions are equally likely", () => {
+test("positions are equally likely", async () => {
   const counts = [0, 0, 0, 0, 0];
-  for (let i = 0; i < 1000; i++) counts[pickIndex(i / 1000, 5)] += 1;
+  for (const position of await pickAll(5)) counts[position] += 1;
   assert.deepEqual(counts, [200, 200, 200, 200, 200]);
 });
 
-test("the seeded sequence is unchanged", () => {
-  assert.equal(random(7)(), 0.011704753153026104);
+test("the seeded sequence is unchanged", async () => {
+  assert.equal(await palette.call("random", [7], []), 0.011704753153026104);
 });

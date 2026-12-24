@@ -81,6 +81,8 @@ export const localExecutor: Executor = {
         process.execPath,
         [
           "--disable-warning=ExperimentalWarning",
+          // Otherwise a signal from the code under test would open a debugger in this process.
+          "--disable-sigusr1",
           "--test",
           ...(spec.coverage ? ["--experimental-test-coverage"] : []),
           `--test-reporter=${REPORTER}`,
@@ -98,14 +100,19 @@ export const localExecutor: Executor = {
       const chunks: Buffer[] = [];
       let size = 0;
       let stopped = false;
-      const stop = () => {
-        stopped = true;
+      const endGroup = () => {
         try {
           if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
         } catch {
           // It has already ended.
         }
       };
+      const stop = () => {
+        stopped = true;
+        endGroup();
+      };
+      // A test can leave children behind. They must not outlive the run or write after it.
+      child.on("exit", endGroup);
       const timer = setTimeout(stop, spec.timeoutMs);
       child.stdout.on("data", (chunk: Buffer) => {
         size += chunk.length;

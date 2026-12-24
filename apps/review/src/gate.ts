@@ -1,4 +1,10 @@
-import { type RecordOf, type Sha256, sha256, validateRecord } from "@generatedart/contracts";
+import {
+  canonicalize,
+  type RecordOf,
+  type Sha256,
+  sha256,
+  validateRecord,
+} from "@generatedart/contracts";
 import type { ItemResult } from "@generatedart/evaluation-protocol";
 import { Result } from "@generatedart/evaluation-protocol";
 import { Packet, type PatchPacket } from "./packet.ts";
@@ -56,8 +62,14 @@ export function disposePatch(input: GateInput): GateResult {
   if (receipt.outcome !== "pass") blocked.push("receipt_not_passing");
 
   const now = input.now.toISOString();
-  const excluded = new Set([packet.author, ...input.contributors]);
-  const latest = new Map<string, Decision>();
+  // Whoever made the evidence or the expectation cannot also be the independent reader of it.
+  const excluded = new Set([
+    packet.author,
+    packet.verifiedBy,
+    packet.oracle.definedBy,
+    ...input.contributors,
+  ]);
+  const reviews: Decision[] = [];
   const ignored: string[] = [];
   const revoked = new Set<string>();
   for (const raw of input.decisions) {
@@ -69,31 +81,18 @@ export function disposePatch(input: GateInput): GateResult {
       revoked.add(d.target.digest);
     } else if (d.kind !== "review") ignored.push("decision_is_not_a_review");
     else if (d.createdAt > now) ignored.push("decision_from_the_future");
-    else {
-      const previous = latest.get(d.decidedBy.id);
-      // On a tie the less favourable verdict stands.
-      if (
-        previous === undefined ||
-        d.createdAt > previous.createdAt ||
-        (d.createdAt === previous.createdAt && d.verdict !== "approve")
-      ) {
-        latest.set(d.decidedBy.id, d);
-      }
-    }
+    else reviews.push(d);
   }
   if (revoked.has(packet.patch.digest)) blocked.push("approval_revoked");
 
-  let approval: Decision | null = null;
-  let rejection: Decision | null = null;
-  for (const d of latest.values()) {
-    if (d.verdict === "reject" || d.verdict === "quarantine") {
-      rejection ??= d;
-      continue;
-    }
-    if (d.verdict !== "approve") continue;
+  const problemsWith = (d: Decision): string[] => {
     const problems: string[] = [];
     if (d.target.authoredBy !== packet.author) problems.push("decision_names_another_author");
+    if (d.subject === null || canonicalize(d.subject) !== canonicalize(packet.subject)) {
+      problems.push("decision_for_another_repository");
+    }
     if (excluded.has(d.decidedBy.id)) problems.push("reviewer_not_independent");
+    if (d.provenance.method !== "human") problems.push("approval_needs_a_person");
     if (d.expiresAt !== null && d.expiresAt <= now) problems.push("approval_expired");
     if (d.createdAt < receipt.createdAt) problems.push("approved_before_the_evidence");
     if (!d.evidence.some((e) => e.id === receipt.id && e.digest === receipt.digest)) {
@@ -107,9 +106,33 @@ export function disposePatch(input: GateInput): GateResult {
     if (packet.security.findings.length > 0 && !stated.has(FINDINGS_STATEMENT)) {
       problems.push("security_findings_unanswered");
     }
-    if (problems.length === 0) approval ??= d;
+    return problems;
+  };
+  const approvals: Decision[] = [];
+  for (const d of reviews.filter((r) => r.verdict === "approve")) {
+    const problems = problemsWith(d);
+    if (problems.length === 0) approvals.push(d);
     else ignored.push(...problems);
   }
+  // Only the same reviewer's later, valid approval takes a rejection back. Silence, an abstention
+  // or an approval that does not stand never does. On a tie the rejection stands.
+  const rejection =
+    reviews.find(
+      (r) =>
+        (r.verdict === "reject" || r.verdict === "quarantine") &&
+        !approvals.some((a) => a.decidedBy.id === r.decidedBy.id && a.createdAt > r.createdAt),
+    ) ?? null;
+  // An abstention after an approval withdraws it.
+  const approval =
+    approvals.find(
+      (a) =>
+        !reviews.some(
+          (r) =>
+            r.verdict !== "approve" &&
+            r.decidedBy.id === a.decidedBy.id &&
+            r.createdAt >= a.createdAt,
+        ),
+    ) ?? null;
 
   const done = (disposition: Disposition, reasons: string[], by: Decision | null): GateResult => ({
     disposition,
