@@ -213,6 +213,14 @@ describe("DNS, TLS, WAF, Access, API Shield and Zero Trust", () => {
     }
   });
 
+  it("asks for no setting that is not granted", async () => {
+    const h = make();
+    h.directory.rows = h.directory.rows.filter((r) => r.id !== "ssl");
+    const o = await check(inspectTlsConfiguration, h, { zoneAlias: "site-zone" });
+    assert.ok(o.provenance.coverage.missing.includes("setting ssl: policy_denied"));
+    assert.equal(h.client.sent.length, Object.keys(SETTINGS).length - 1);
+  });
+
   it("reads the listed TLS settings and names each one it could not", async () => {
     const o = await check(inspectTlsConfiguration, make(), zone);
     assert.equal(o.status, "ok");

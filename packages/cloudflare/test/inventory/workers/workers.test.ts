@@ -245,6 +245,12 @@ describe("Workers, versions, builds and Pages", () => {
     const other = await run(listWorkerBuilds, h, worker);
     assert.equal(other.error?.code, "operation_disabled");
     for (const r of builds) r.more = { script_name: "demo-api" };
+    const [first] = builds;
+    assert.ok(first !== undefined);
+    // Two grants for one Worker: neither is chosen.
+    h.directory.rows.push({ ...first, ref: { ...first.ref, alias: "second" }, id: "b2" });
+    assert.equal((await run(listWorkerBuilds, h, worker)).error?.code, "operation_disabled");
+    h.directory.rows.pop();
     for (const r of builds) r.id = "another";
     const again = await run(getWorker, h, worker);
     assert.equal(again.data?.worker.buildsId, "differs");
