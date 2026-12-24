@@ -11,12 +11,14 @@ The host lists the Workers, queues and CI receipts of a scope in a `SystemMap`. 
 
 ## Detection
 
-`detect` replays the samples from the start. It keeps no state, so the same input gives the same incidents, and repeated alerts are one incident. Earlier incidents are an input too: one that goes on keeps its fingerprint when the window moves.
+`detect` replays the samples from the start. It keeps no state, so the same input gives the same incidents, and repeated alerts are one incident.
+
+`IncidentStore` keeps the readings of each scope, and every report replays all of them. So the result depends on what was read, and not on the order or size of the windows. A report covers the incidents that touch its window and uses every reading around them. A later reading of the same minute replaces an earlier one, unless it saw less. Minutes between two readings are reported as `history: not_read`.
 
 - A rule opens at one level and closes at a lower one, each after several windows in a row.
 - A rate needs a minimum number of events.
 - A gap breaks both counts. A partial count can open an incident and never close one.
-- Queue rules need proof of work. A window in which nothing was consumed cannot show a recovery.
+- Queue rules need proof of work. A minute in which nothing was consumed, or for which the provider has no row, shows neither trouble nor recovery. Three minutes with work and without dead letters end an incident, also with idle minutes between them.
 - An incident is `recovered` after enough complete samples below the lower level. If the newest sample is missing or old, it is `unverified`.
 - When a condition returns, it is a new incident with `revivedFrom`.
 
@@ -48,7 +50,9 @@ A report has a timeline, changes near the onset, other incidents at the same tim
 
 - The scenarios are synthetic. They show that the logic does what it says, not that it finds real incidents.
 - `IncidentStore` is in memory. Durable private storage belongs to [#75](https://github.com/GeneratedArt/model/issues/75).
-- A window that reaches further back than the first one finds an earlier start, and so a new fingerprint.
+- A window that reaches further back can find an earlier start, and so a new fingerprint. The old reference leads to the same report.
+- Readings are kept for 12 hours before the window that was asked last, and longer for an incident that is not over. At most 50,000 are kept for a scope; past that a report says `history: truncated`.
+- An alias that the host removes from the `SystemMap` is no longer used, but its stored reports can still be read.
 - No rule fires for a queue that only stops being consumed. `inspectServiceHealth` reports that.
 - `IncidentStore` keeps the time and the gaps of a report, and `inspectIncident` repeats them.
 - Storage trouble is seen through log categories. Bucket state itself is not read yet.

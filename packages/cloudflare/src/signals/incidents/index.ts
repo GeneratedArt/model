@@ -17,6 +17,7 @@ import {
   parseWindow,
   reconcile,
   runTool,
+  isMeasured,
   signalGaps,
   splitWindow,
   toIso,
@@ -30,6 +31,7 @@ import {
 } from "../contracts/index.ts";
 import { getWorkerLogs, perMinute, type LogPorts } from "../logs/index.ts";
 import { queryQueueMetrics, queryWorkerAnalytics } from "../metrics/index.ts";
+import { History, reachOf } from "./history.ts";
 import { DEFAULT_RULES, detect, type Detected, type DetectionRule } from "./detect.ts";
 import {
   buildReport,
@@ -40,6 +42,7 @@ import {
 } from "./report.ts";
 
 export * from "./detect.ts";
+export { History, type Read, type View } from "./history.ts";
 export { CANDIDATES } from "./hypotheses.ts";
 export * from "./report.ts";
 
@@ -76,29 +79,55 @@ export interface StoredIncident {
   readonly observedAt: string;
 }
 
-/** Reports of this process, kept apart by project and environment. */
+/**
+ * Readings and reports of this process, kept apart by project and environment. Readings are kept
+ * by scope too, because an alias can name another resource there.
+ */
 export class IncidentStore {
   readonly #reports = new Map<string, StoredIncident>();
+  readonly #histories = new Map<string, History>();
+  /** An earlier start of the same incident was found, so its reference changed. */
+  readonly #renamed = new Map<string, Sha256>();
 
   #key({ projectKey, environment }: Context, ref: string): string {
     return `${projectKey}/${environment}/${ref}`;
   }
 
-  save(context: Context, stored: StoredIncident): void {
-    this.#reports.set(this.#key(context, stored.detected.incident.fingerprint), stored);
+  history(context: Context, scopeAlias: string): History {
+    const key = this.#key(context, scopeAlias);
+    const known = this.#histories.get(key) ?? new History();
+    this.#histories.set(key, known);
+    return known;
   }
 
-  /** What this project already knows, for the next detection. */
-  known(context: Context): Detected[] {
+  save(context: Context, stored: StoredIncident): void {
+    const { incident } = stored.detected;
+    const reach = reachOf(stored.detected);
     const prefix = this.#key(context, "");
-    return [...this.#reports]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, { detected }]) => detected);
+    for (const [key, { detected }] of this.#reports) {
+      const { incident: old } = detected;
+      const isPart =
+        key.startsWith(prefix) &&
+        old.scopeAlias === incident.scopeAlias &&
+        old.condition === incident.condition &&
+        old.affectedAliases.join() === incident.affectedAliases.join() &&
+        old.firstSeen > incident.firstSeen &&
+        old.firstSeen < reach;
+      if (!isPart) continue;
+      this.#reports.delete(key);
+      this.#renamed.set(key, incident.fingerprint);
+    }
+    this.#reports.set(this.#key(context, incident.fingerprint), stored);
   }
 
   /** An incident of another project looks the same as one that does not exist. */
   find(context: Context, ref: Sha256): StoredIncident | null {
-    return this.#reports.get(this.#key(context, ref)) ?? null;
+    let key = this.#key(context, ref);
+    // Each step goes to an earlier start, so this ends.
+    for (let next = this.#renamed.get(key); next !== undefined; next = this.#renamed.get(key)) {
+      key = this.#key(context, next);
+    }
+    return this.#reports.get(key) ?? null;
   }
 }
 
@@ -258,35 +287,40 @@ export const createIncidentReport = (
     context,
     { operationId: "signals.create_incident_report", maxCalls: 0, check: checkReportQuery },
     args,
-    async (reader, { scopeAlias, window: asked }) => {
-      const window = parseWindow(asked, { maxMs: 6 * HOUR, alignMs: 60_000 });
+    async (reader, { scopeAlias, window: wanted }) => {
+      const window = parseWindow(wanted, { maxMs: 6 * HOUR, alignMs: 60_000 });
       const system = ports.system(reader.context, scopeAlias);
       if (system === null) throw new ConnectorError("policy_denied", "no system in this scope");
-      const { signals, changes, unread } = await collect(ports, reader, scopeAlias, system, window);
+      const read = await collect(ports, reader, scopeAlias, system, window);
+      const history = ports.incidents.history(reader.context, scopeAlias);
+      history.add({ window, ...read });
+      const { queues, workers, receipts } = system;
+      const aliases = new Set([...queues, ...workers, ...receipts.map(({ alias }) => alias)]);
       const all = detect(
-        signals,
-        reader.now,
+        ...([scopeAlias, history.signals(aliases), reader.now] as const),
         ports.rules ?? DEFAULT_RULES,
-        ports.incidents.known(reader.context),
       );
-      const newest = all.slice(-MAX_PACKETS);
-      const packets = newest.map((detected): IncidentPacket => {
+      const asked = all.filter(
+        (one) => one.incident.firstSeen < window.end && (!one.ended || reachOf(one) > window.start),
+      );
+      const gaps = new Set([...read.unread, ...signalGaps(read.signals)]);
+      if (asked.length > MAX_PACKETS) gaps.add("older incidents: left out");
+      const observedAt = toIso(reader.now);
+      const packets = asked.slice(-MAX_PACKETS).map((detected): IncidentPacket => {
+        const view = history.view(detected, aliases);
         const report = buildReport({
-          ...{ detected, all, signals, changes, unread },
+          ...{ detected, all, ...view },
           correlation: ports.correlation ?? DEFAULT_CORRELATION,
         });
-        return { report, draft: draftIssue(report) };
+        const packet = { report, draft: draftIssue(report) };
+        ports.incidents.save(reader.context, { detected, packet, gaps: view.gaps, observedAt });
+        for (const gap of view.gaps) gaps.add(gap);
+        return packet;
       });
-      const gaps = new Set([...unread, ...signalGaps(signals)]);
-      if (all.length > packets.length) gaps.add("older incidents: left out");
-      const observedAt = toIso(reader.now);
-      newest.forEach((detected, i) => {
-        const packet = packets[i] as IncidentPacket;
-        ports.incidents.save(reader.context, { detected, packet, gaps: [...gaps], observedAt });
-      });
+      history.trim(window, all);
       return reader.finish(
         { packets },
-        { gaps: [...gaps], items: packets.length, measured: signals.some((s) => s.value !== null) },
+        { gaps: [...gaps], items: packets.length, measured: isMeasured(read.signals) },
       );
     },
   );

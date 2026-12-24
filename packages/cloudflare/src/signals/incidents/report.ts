@@ -4,7 +4,6 @@ import {
   parseIncident,
   relateChanges,
   signalDigest,
-  signalGaps,
   toMs,
   type Change,
   type CorrelationRules,
@@ -46,8 +45,8 @@ export interface ReportInput {
   readonly all: readonly Detected[];
   readonly signals: readonly Signal[];
   readonly changes: readonly Change[];
-  /** Sources that gave nothing at all, as `source: reason`. */
-  readonly unread: readonly string[];
+  /** What the signals do not show, as `source: reason`. */
+  readonly gaps: readonly string[];
   readonly correlation: CorrelationRules;
 }
 
@@ -62,7 +61,7 @@ export function buildReport({
   all,
   signals,
   changes,
-  unread,
+  gaps,
   correlation,
 }: ReportInput): IncidentReport {
   const own = (item: { project: string; environment: string }) =>
@@ -72,7 +71,6 @@ export function buildReport({
     throw new TypeError("evidence of another project");
   }
   const related = relateChanges(onset, changes, correlation);
-  const gaps = [...new Set([...unread, ...signalGaps(signals)])].sort();
   const facts = new Facts(incident, signals, related, gaps);
   const full = parseIncident({ ...incident, hypotheses: weigh(incident.condition, facts) });
   const chosen = new Map(candidatesFor(incident.condition).map((c) => [c.id, c]));
@@ -152,7 +150,7 @@ export function draftIssue(report: IncidentReport): IssueDraft {
   const body =
     warning +
     `Status: ${incident.status}. Seen from ${incident.firstSeen} to ${incident.lastSeen} in ${incident.environment}.\n\n` +
-    `Affected: ${incident.affectedAliases.join(", ")}\n\n` +
+    `Affected: ${incident.affectedAliases.join(", ")} in ${incident.scopeAlias}\n\n` +
     `Incident \`${incident.fingerprint}\`, report \`${report.digest}\`\n\n` +
     `## Timeline\n\n${bullets(report.timeline.map(({ at, event }) => `${at} ${event}`))}\n` +
     `## Hypotheses\n\n${hypotheses}` +

@@ -10,11 +10,11 @@ const RULES = [
   // "timeout" alone is also a setting or part of an address, so it has to have happened.
   [
     "render_timeout",
-    /\b(?:navigation|render(?:ing)?|preview|page)\b.{0,60}(?<!\b(?:not|never|without) )\b(?:timed[ -]out\b|time-?out\b.{0,30}\b(?:exceeded|expired|reached)\b)/i,
+    /\b(?:navigation|render(?:ing)?|preview|page)\b.{0,60}\b(?:timed[ -]?out\b|time-?out(?: error)?\b(?: after \d|.{0,30}\b(?:exceeded|expired|reached)\b))/i,
   ],
   [
     "storage_write_failed",
-    /\b(?:r2|bucket|object|storage)\b.{0,60}\b(?:put|write|upload)\b.{0,40}(?<!\b(?:0|no|not|never) )\bfail(?:ed|ure|s)?\b(?!-)/i,
+    /\b(?:r2|bucket|object|storage)\b.{0,60}\b(?:put|write|upload)\b.{0,40}\bfail(?:ed|ures?|s)?\b(?!-)/i,
   ],
   ["queue_retry", /\b(?:retry|retrying|redeliver(?:y|ed)?)\b/i],
   ["memory_limit", /\bmemory limit\b|\bout of memory\b|\bheap\b/i],
@@ -36,12 +36,22 @@ const RULES = [
 export type LogCategory = (typeof RULES)[number][0] | "other";
 export const LOG_CATEGORIES: readonly LogCategory[] = [...RULES.map(([name]) => name), "other"];
 
+const FAULT = "(?:fail(?:ed|ures?|s)?|errors?|timed?[ -]?outs?|exceeded|expired|reached)";
+/** "0 failed", "never timed out", "failed: 0" and "timedOut=false" report that all is well. */
+const DENIED = [
+  new RegExp(`\\b(?:0|no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
+  new RegExp(
+    `\\b${FAULT}["']?\\s*[:=]\\s*["']?(?:false\\b|(?:0|no|none|null)(?=["']?\\s*(?:$|[,;|)}\\]]|[\\w"']+\\s*[:=])))`,
+    "gi",
+  ),
+];
+
 /** Longer lines are cut before they are matched. */
 const MAX_TEXT = 2000;
 
 export function categorize(text: unknown): LogCategory {
   if (typeof text !== "string") return "other";
-  const head = text.slice(0, MAX_TEXT);
+  const head = DENIED.reduce((rest, denied) => rest.replace(denied, " "), text.slice(0, MAX_TEXT));
   return RULES.find(([, pattern]) => pattern.test(head))?.[0] ?? "other";
 }
 
