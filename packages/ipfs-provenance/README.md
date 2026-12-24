@@ -45,6 +45,8 @@ node --test packages/ipfs-provenance/test/*.test.ts
 - A ZIP is refused when two readers could see different files in it. That includes names outside ASCII without the UTF-8 flag, which some versions of Info-ZIP write.
 - SHA-256, `raw` and `dag-pb` only. Sharded directories, symlinks and UnixFS metadata are refused, not approximated.
 - Dependencies come from a static scan of HTML, scripts and CSS. Paths that a script builds or passes to `fetch` are not seen, and nor are the contents of an SVG image. Where the scan meets something else it cannot read, such as `srcset`, `<base>`, a script called `art.txt` or an import of a variable, it reports `scan_incomplete` and the layout is `unknown`.
+- A clean scan does not prove that nothing is missing. For example, `new Image().src`, `new Audio()`, `new Worker(new URL("x", location.href))` and import maps are not followed. A capture in a real browser is the stronger check.
+- Common libraries can be `unknown`, because words such as `import` in their strings or comments are not told apart from code. The review found this for p5, `three.module.js` and Tone. `three.module.min.js`, d3 and regl were clean.
 - Metadata is bound to a token through the `cid` and `hash` in `animation_url`, following the comment in `GenArtProject.sol`. ArtworkManifest v1 (#21) should replace that when it lands.
 - All content is synthetic. No gateway, provider or token was contacted.
 
