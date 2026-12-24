@@ -114,6 +114,15 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/github-release:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/ipfs-provenance':
+        specifier: workspace:*
+        version: link:../ipfs-provenance
+
   packages/ingest-drive:
     dependencies:
       '@generatedart/contracts':
