@@ -34,12 +34,12 @@ function world() {
   authorizer.rule = () => true;
   const approvals = new FixtureApprovals();
   const entry = (fields: Partial<VaultEntry> = {}): VaultEntry => ({
-    ...{ resource: worker, secretAlias: "mail-key", isUsable: true },
+    ...{ resource: worker, secretAlias: "mail-key", isUsable: true, isInUse: false },
     ...{ keptUntil: "2026-03-01T00:00:00.000Z", ...fields },
   });
   const entries = new Map<string, unknown>([
     ["vlt_new1", entry()],
-    ["vlt_old1", entry()],
+    ["vlt_old1", entry({ isInUse: true })],
   ]);
   // The values are only here, on the far side of the channel.
   const values = new Map([
@@ -57,6 +57,11 @@ function world() {
       channel.puts += 1;
       await channel.onPut();
       if (channel.answer !== "refused") provider.set(call.name, values.get(call.vaultRef) ?? "");
+      if (channel.answer === "stored") {
+        for (const [ref, one] of entries) {
+          entries.set(ref, { ...(one as VaultEntry), isInUse: ref === call.vaultRef });
+        }
+      }
       if (channel.answer === "throw") throw new Error(`failed with ${NEW}`);
       return channel.answer;
     },
@@ -113,13 +118,13 @@ void test("without a way back, or with a value that is not for it, there is no p
     ["unknown old value", ({ entries }) => entries.delete("vlt_old1"), {}, /no old value/],
     [
       "old value destroyed",
-      ({ entries, entry }) => entries.set("vlt_old1", entry({ isUsable: false })),
+      ({ entries, entry }) => entries.set("vlt_old1", entry({ isInUse: true, isUsable: false })),
       ...([{}, /old value cannot be used/] as const),
     ],
     [
       "old value about to go",
       ({ entries, entry }) =>
-        entries.set("vlt_old1", entry({ keptUntil: "2026-01-02T00:00:00.000Z" })),
+        entries.set("vlt_old1", entry({ isInUse: true, keptUntil: "2026-01-02T00:00:00.000Z" })),
       ...([{}, /old value is kept/] as const),
     ],
     [
@@ -137,6 +142,11 @@ void test("without a way back, or with a value that is not for it, there is no p
       "a vault that returns a value",
       ({ entries, entry }) => entries.set("vlt_new1", { ...entry(), value: NEW }),
       ...([{}, /no new value/] as const),
+    ],
+    [
+      "an old value that is not the one in use",
+      ({ entries, entry }) => entries.set("vlt_old1", entry()),
+      ...([{}, /not the one in use/] as const),
     ],
     ["no old value named", () => undefined, { previousRef: null }, /no old value was named/],
     ["the same value", () => undefined, { previousRef: "vlt_new1" }, /is the old one/],
@@ -197,6 +207,11 @@ void test("only the approved plan runs, once, while everything still holds", asy
       ({ approvals }) => (approvals.policyRevision = "policy-9"),
     ],
     ["a value that is gone", "stale_state", ({ entries }) => entries.delete("vlt_old1")],
+    [
+      "another value in use by now",
+      "stale_state",
+      ({ entries, entry }) => entries.set("vlt_old1", entry()),
+    ],
     ["a live channel", "operation_disabled", ({ channel }) => (channel.live = true)],
     ["policy says no", "policy_denied", ({ authorizer }) => (authorizer.rule = () => false)],
     ["no log", "audit_unavailable", ({ audit }) => (audit.broken = true)],
@@ -237,6 +252,9 @@ void test("only the approved plan runs, once, while everything still holds", asy
   };
   await env.rotator.run(env.context, plan, "apr_owner");
   await inner;
+  await assert.rejects(env.rotator.run(env.context, plan, "apr_owner"), code("stale_state"));
+  // Even if the vault forgot that, the approval was used.
+  env.entries.set("vlt_old1", env.entry({ isInUse: true }));
   await assert.rejects(env.rotator.run(env.context, plan, "apr_owner"), code("policy_denied"));
   assert.equal(env.channel.puts, 1);
 });
