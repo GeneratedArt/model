@@ -2,12 +2,15 @@
 
 Local persistence for [evidence contracts](../contracts/README.md). Owned by [#2](https://github.com/GeneratedArt/model/issues/2).
 
-- `openDataDir` — the private data directory. Refuses to live inside a Git work tree.
+- `openDataDir` — the private data directory. Refuses to live inside a Git work tree, or in an existing directory that other users can open.
 - `openPrivateDatabase` — SQLite for tables a package owns, under the same location rule and with owner-only permissions.
 - `DigestStore` — content-addressed bytes. Atomic writes, and every read is checked against its digest.
-- `RecordLog` — append-only canonical JSONL, the durable form of records. An interrupted append is reported and `recover` removes only the torn last line.
+- `RecordLog` — append-only canonical JSONL, the durable form of records. An append is all or nothing: after an interruption the log refuses to be read until `recover` undoes the whole append. A version older than the current one of its ID is refused.
+- `writeAtomic`, `openPrivateFile`, `requireOutsideWorkTree` — the pieces the others use.
 - `RecordIndex` — a disposable SQLite and FTS5 view of a log. `rebuild` swaps in a complete index or leaves the old one.
 
 `searchClaims` returns only approved, unexpired, current claims from one project at or below a classification. It does not check rights, or whether a claim's sources were revoked. Admission and revocation belong to `packages/memory` (#13), which must write a new claim version to remove one from search.
 
-A log has one writer at a time. The store does not lock, so the caller must.
+Every one of these keeps its files to their owner and refuses a Git work tree, as [ADR 0002](../../docs/adr/0002-private-storage.md) requires.
+
+A log has one writer at a time. The store does not lock, so the caller must. A log that lost whole lines at its end still reads as valid, because nothing in the log says how long it should be. Keep a digest elsewhere if that matters, as `labs/evidence-sync` does.

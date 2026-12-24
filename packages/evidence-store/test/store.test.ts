@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import {
+  closeSync,
   appendFileSync,
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -29,6 +33,7 @@ import {
   RecordIndex,
   RecordLog,
   StoreError,
+  writeAtomic,
 } from "../src/index.ts";
 
 const golden = parseJsonl(
@@ -70,6 +75,42 @@ describe("data directory", () => {
       assert.throws(() => openDataDir(inside), /outside every Git work tree/);
     }
     assert.throws(() => openDataDir(import.meta.dirname));
+    // Nothing else that stores private bytes may do so either.
+    const inside = join(repo, "private");
+    assert.throws(() => new DigestStore(inside), /outside every Git/);
+    assert.throws(() => new RecordLog(inside), /outside every Git/);
+    assert.throws(() => RecordIndex.rebuild(inside, golden), /outside every Git/);
+    assert.deepEqual(readdirSync(repo), [".git"]);
+  });
+
+  it("refuses a directory that others can use", () => {
+    for (const mode of [0o755, 0o710, 0o777]) {
+      const path = fresh();
+      mkdirSync(path);
+      chmodSync(path, mode);
+      assert.throws(() => openDataDir(path), /open to other users/);
+      assert.throws(() => openPrivateDatabase(join(path, "a.sqlite")), /open to other users/);
+      assert.equal(statSync(path).mode & 0o777, mode, "left as it was");
+    }
+  });
+
+  it("keeps every file to its owner, and tightens one that was not", () => {
+    const root = openDataDir(fresh());
+    const modeOf = (name: string) => statSync(join(root, name)).mode & 0o777;
+    const umask = process.umask(0);
+    try {
+      for (const name of ["log", "db"]) {
+        writeFileSync(join(root, name), "");
+        chmodSync(join(root, name), 0o666);
+      }
+      new RecordLog(join(root, "log")).append(golden);
+      openPrivateDatabase(join(root, "db")).close();
+      RecordIndex.rebuild(join(root, "index"), golden).close();
+      writeAtomic(join(root, "file"), "x");
+    } finally {
+      process.umask(umask);
+    }
+    assert.deepEqual(["log", "db", "index", "file"].map(modeOf), Array(4).fill(0o600));
   });
 });
 
@@ -92,14 +133,32 @@ describe("private database", () => {
     const repo = fresh();
     mkdirSync(join(repo, ".git"), { recursive: true });
     writeFileSync(join(repo, "inside.sqlite"), "");
-    const outside = fresh();
-    mkdirSync(outside);
+    const outside = openDataDir(fresh());
     symlinkSync(join(repo, "inside.sqlite"), join(outside, "link.sqlite"));
     assert.throws(() => openPrivateDatabase(join(repo, "a.sqlite")), /outside every Git/);
     assert.throws(() => openPrivateDatabase(join(outside, "link.sqlite")), /outside every Git/);
     symlinkSync(join(repo, "absent.sqlite"), join(outside, "broken.sqlite"));
     assert.throws(() => openPrivateDatabase(join(outside, "broken.sqlite")), /broken link/);
     assert.throws(() => openDataDir(join(outside, "broken.sqlite", "a")), /broken link/);
+  });
+});
+
+describe("atomic writes", () => {
+  it("swaps in a new file and cleans up after a failure", () => {
+    const root = openDataDir(fresh());
+    const path = join(root, "file");
+    writeAtomic(path, "old");
+    const before = statSync(path).ino;
+    const reader = openSync(path, "r");
+    writeAtomic(path, "new");
+    assert.notEqual(statSync(path).ino, before);
+    assert.equal(readFileSync(reader, "utf8"), "old", "an open reader keeps the old content");
+    closeSync(reader);
+    mkdirSync(join(root, "taken"));
+    assert.throws(() => {
+      writeAtomic(join(root, "taken"), "x");
+    });
+    assert.deepEqual(readdirSync(root), ["file", "taken"]);
   });
 });
 
@@ -151,6 +210,48 @@ describe("record log", () => {
     assert.deepEqual(log.read(), golden);
   });
 
+  it("undoes the whole batch when an append is interrupted, not just its last line", () => {
+    const log = new RecordLog(fresh());
+    log.append(golden);
+    const { size } = statSync(log.path);
+    // What a crash leaves after the first of two records was written.
+    writeFileSync(`${log.path}.pending`, `${size}\n`);
+    const extra = new RecordLog(fresh());
+    extra.append([claim({ id: "clm_first" })]);
+    appendFileSync(log.path, readFileSync(extra.path));
+    assert.throws(() => log.read(), isStoreError("torn_log"));
+    assert.throws(() => log.append(golden), isStoreError("torn_log"));
+    assert.equal(log.recover(), statSync(extra.path).size);
+    assert.deepEqual(log.read(), golden);
+    // Interrupted while writing the note, before anything was appended.
+    writeFileSync(`${log.path}.pending`, "1");
+    assert.equal(log.recover(), 0);
+    assert.deepEqual(log.read(), golden);
+  });
+
+  it("leaves the log as it was when an append fails", () => {
+    const path = fresh();
+    // The log's name is taken by a directory, so its own write fails after the note.
+    mkdirSync(path);
+    const log = new RecordLog(path);
+    assert.throws(() => log.append(golden));
+    assert.equal(existsSync(`${path}.pending`), false);
+  });
+
+  it("refuses a version older than the current one", () => {
+    const log = new RecordLog(fresh());
+    const at = (day: number, status: Claim["status"]) =>
+      claim({ id: "clm_one", status, createdAt: `2026-01-0${day}T00:00:00.000Z` });
+    log.append([at(2, "approved"), at(3, "revoked")]);
+    assert.throws(() => log.append([at(1, "approved")]), isStoreError("older_version"));
+    assert.throws(
+      () => log.append([at(5, "revoked"), at(4, "approved")]),
+      isStoreError("older_version"),
+    );
+    assert.deepEqual(log.append([at(2, "approved")]), [], "already stored");
+    assert.equal(log.read().length, 2);
+  });
+
   it("does not repair damage in the middle", () => {
     const log = new RecordLog(fresh());
     log.append(golden);
@@ -185,8 +286,7 @@ describe("record index", () => {
   });
 
   it("keeps the old index when a rebuild fails", () => {
-    const root = fresh();
-    mkdirSync(root);
+    const root = openDataDir(fresh());
     const path = join(root, "index");
     RecordIndex.rebuild(path, golden).close();
     const before = readFileSync(path);
@@ -215,6 +315,13 @@ describe("record index", () => {
     ]);
     const current = index.getCurrent("synthetic", "clm_revoked");
     assert.equal(current?.schema === "Claim" && current.status, "revoked");
+  });
+
+  it("needs a real instant to judge expiry by", () => {
+    const index = RecordIndex.inMemory([approved]);
+    for (const now of ["", "0", "2026-06-01", "2026-13-01T00:00:00.000Z"]) {
+      assert.throws(() => ids(index, "seed", { now }), isStoreError("invalid_time"), now);
+    }
   });
 
   it("treats query syntax as text", () => {

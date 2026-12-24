@@ -56,6 +56,13 @@ export function isSafeRelativePath(path: string, options: { directory?: boolean 
   );
 }
 
+/** Whether a value is a real UTC instant in the only spelling records use. */
+export function isTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" || value.length !== 24) return false;
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value;
+}
+
 function checkTimestamps(value: unknown, path: string): void {
   if (Array.isArray(value)) {
     value.forEach((item, i) => {
@@ -64,10 +71,7 @@ function checkTimestamps(value: unknown, path: string): void {
   } else if (isPlainObject(value)) {
     for (const [key, item] of Object.entries(value)) {
       if (key.endsWith("At") && typeof item === "string") {
-        const time = Date.parse(item);
-        if (Number.isNaN(time) || new Date(time).toISOString() !== item) {
-          fail(`${path}/${key}`, "timestamp is not a real instant");
-        }
+        if (!isTimestamp(item)) fail(`${path}/${key}`, "timestamp is not a real instant");
       } else checkTimestamps(item, `${path}/${key}`);
     }
   }
