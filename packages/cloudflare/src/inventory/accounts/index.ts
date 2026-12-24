@@ -16,7 +16,6 @@ import {
   oneOf,
   optional,
   manifestReads,
-  proposedRead,
   reference,
   refOf,
   requireSame,
@@ -28,10 +27,7 @@ import {
 } from "../graph/index.ts";
 import { ConnectorError, type ResourceRef } from "../../index.ts";
 
-export const ACCOUNT_OPERATIONS = [
-  ...manifestReads("zones.list", "zones.get"),
-  proposedRead("accounts.get", "/accounts/{account_id}", "account", "Account Settings Read"),
-];
+export const ACCOUNT_OPERATIONS = [...manifestReads("accounts.get", "zones.list", "zones.get")];
 
 const accountFields = {
   type: optional(oneOf("standard", "enterprise")),

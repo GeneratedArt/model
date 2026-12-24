@@ -14,7 +14,6 @@ import {
   oneOf,
   optional,
   manifestReads,
-  proposedRead,
   rows,
   shape,
   text,
@@ -23,16 +22,10 @@ import {
 export const ADVANCED_OPERATIONS = [
   ...manifestReads(
     "vectorize.indexes.list",
+    "ai.models.search",
     "ai_gateway.gateways.list",
     "workflows.list",
     "containers.applications.list",
-  ),
-  proposedRead(
-    "ai.models.search",
-    "/accounts/{account_id}/ai/models/search",
-    null,
-    "Workers AI Metadata Read",
-    "page",
   ),
 ];
 
