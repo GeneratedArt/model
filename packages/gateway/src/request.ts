@@ -20,6 +20,11 @@ function object(value: unknown, reason: string): Fields {
   return value as Fields;
 }
 
+/** Rejects a property nobody reads, such as a misspelled limit that would be ignored. */
+function closed(value: Fields, ...known: string[]): void {
+  if (!Object.keys(value).every((key) => known.includes(key))) bad("unknown_property");
+}
+
 function strings(value: unknown, reason: string): void {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) bad(reason);
 }
@@ -39,8 +44,16 @@ export function readRequest(value: unknown): GatewayRequest {
   const request = object(copy, "malformed");
   const input = object(request["input"], "malformed");
   const principal = object(request["principal"], "malformed");
-  object(request["budget"], "malformed");
-  if (request["sampling"] !== undefined) object(request["sampling"], "malformed");
+  closed(
+    request,
+    ...["project", "principal", "classification", "purpose", "route", "input"],
+    ...["contextLimit", "deadlineMs", "budget", "sampling"],
+  );
+  closed(principal, "id", "role");
+  closed(object(request["budget"], "malformed"), "maxOutputTokens", "maxAttempts");
+  if (request["sampling"] !== undefined) {
+    closed(object(request["sampling"], "malformed"), "temperature", "seed");
+  }
   strings(
     [request["project"], request["purpose"], principal["id"], principal["role"]],
     "malformed",
@@ -54,18 +67,24 @@ export function readRequest(value: unknown): GatewayRequest {
   }
   switch (input["operation"]) {
     case "embed":
+      closed(input, "operation", "inputs");
       strings(input["inputs"], "input_not_text");
       break;
     case "rerank":
+      closed(input, "operation", "query", "documents");
       strings([input["query"]], "input_not_text");
       strings(input["documents"], "input_not_text");
       break;
     case "generate":
     case "propose_tool":
     case "inspect_image": {
+      const extra = { generate: [], propose_tool: ["tools"], inspect_image: ["images"] };
+      closed(input, "operation", "messages", ...extra[input["operation"]]);
       if (!Array.isArray(input["messages"])) bad("malformed");
       for (const item of input["messages"] as unknown[]) {
-        const { role, content } = object(item, "malformed");
+        const message = object(item, "malformed");
+        closed(message, "role", "content");
+        const { role, content } = message;
         if (!(MESSAGE_ROLES as unknown[]).includes(role)) bad("unknown_message_role");
         if (typeof content !== "string") bad("input_not_text");
       }
@@ -73,7 +92,9 @@ export function readRequest(value: unknown): GatewayRequest {
       if (input["operation"] === "inspect_image") {
         if (!Array.isArray(input["images"])) bad("malformed");
         for (const item of input["images"] as unknown[]) {
-          const { mediaType, bytes } = object(item, "malformed");
+          const image = object(item, "malformed");
+          closed(image, "mediaType", "bytes");
+          const { mediaType, bytes } = image;
           if (mediaType !== "image/png" && mediaType !== "image/jpeg") bad("image_type");
           if (!(bytes instanceof Uint8Array)) bad("malformed");
         }

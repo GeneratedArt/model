@@ -13,6 +13,6 @@ Status: accepted for bootstrap, 2026-12-24. Issue #2.
 
 ## Consequences
 
-- `node:sqlite` is marked experimental in Node 22. Its use stays behind `packages/evidence-store`, so replacing it touches one package.
+- `node:sqlite` is marked experimental in Node 22. Packages that need their own tables open them through `openPrivateDatabase` in `packages/evidence-store`, so location and settings are decided in one place.
 - Node 22 leaves maintenance in April 2027. Moving to the next LTS needs a full `pnpm check` on it first. Only Node 22 has been tested.
 - Enums, parameter properties and namespaces are unavailable. The compiler rejects them.

@@ -152,6 +152,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
       '@generatedart/gateway':
         specifier: workspace:*
         version: link:../gateway
