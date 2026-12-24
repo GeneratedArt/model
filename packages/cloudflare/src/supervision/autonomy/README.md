@@ -61,12 +61,12 @@ The numbers come from #62 and #101. The evidence class of each phase is a propos
 - The host looks up the review by the digest of the card. `reviewer` on the card is not used, because anybody can write it. A review by the builder does not count, and it expires.
 - After that it is `awaiting_owner` until an independent owner has decided on `gateDigestOf(phase, card)`, which names both. `eligible` is a finding. No code here reads it as permission.
 
-`shadowReport` counts days, proposals and drills for such a card. Proposals without a person's label are neither right nor wrong. A look in which a rule had no usable reading does not count as watching. The report is `observed` only if every event is.
+`shadowReport` reads the whole log and refuses one with a gap or an edit. It counts days, proposals and drills for such a card. Proposals without a person's label are neither right nor wrong. A look in which a rule had no usable reading does not count as watching. The report is `observed` only if every event is.
 
 ## Limits
 
 - No scorecard with real evidence exists, so no gate is met today.
 - Signals, policy, approvals and leases are stand-ins until #74, #75, #91 and #99 are merged.
 - An approval is an answer of the host. Nothing here checks a signature.
-- A port has 30 seconds to answer. Too late counts as no answer, and an action without an answer is uncertain. The log has no such limit, because a late write would break the chain. A log that hangs holds up everything except an emergency stop, which takes effect anyway.
+- A port has 30 seconds to answer. Too late counts as no answer, and an action without an answer is uncertain. It stays so until its call has come back, because it can still take effect. If that never happens, only a new process can reconcile it, and then it has to be certain that the old one is gone. The log has no such limit, because a late write would break the chain. A log that hangs holds up everything except an emergency stop, which takes effect anyway.
 - The log can lose its end without notice, so the store has to prevent that.

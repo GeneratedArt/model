@@ -1,4 +1,5 @@
 import type { Context, HttpRequest } from "../../../src/core/contracts/index.ts";
+import type { ResourceMap } from "../../../src/identity/grants/index.ts";
 import { createIdentity } from "../../../src/identity/policy/index.ts";
 import {
   Connector,
@@ -67,6 +68,11 @@ function provider(request: HttpRequest) {
       result_info: { page: 1, per_page: 50, count: 2, total_count: 2, total_pages: 1 },
     });
   }
+  const setting = /\/settings\/(\w+)$/.exec(path)?.[1];
+  if (setting) {
+    const value = setting === "ssl" ? "strict" : "1.2";
+    return answer({ success: true, errors: [], result: { id: setting, value, modified_on: at } });
+  }
   return answer({ success: false, errors: [{ code: 7003, message: "no route" }] }, 404);
 }
 
@@ -77,7 +83,7 @@ export const queue = (alias: string, name: string | null, exists = true) => ({
 
 export async function setUp(
   over: Parameters<typeof grant>[0] = {},
-  queues: readonly ReturnType<typeof queue>[] = [],
+  queues: ResourceMap["resources"] = [],
   {
     permissions = READS,
     ...parts

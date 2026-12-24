@@ -188,6 +188,8 @@ export class ShadowController {
   readonly #open = new Map<string, Proposal>();
   /** Rehearsals that took effect and whose check has no stored answer. */
   readonly #unchecked = new Map<string, Proposal>();
+  /** Calls to `run` that have not come back, also those nobody waits for any more. */
+  readonly #running = new Set<string>();
   #leases = new Map<string, () => Promise<void>>();
   #stopped: StopReason | null = "not_started";
   #stopRef: string;
@@ -198,7 +200,20 @@ export class ShadowController {
   #writes: Promise<unknown> = Promise.resolve();
 
   constructor(ports: AutonomyPorts, allowlist: unknown, events: readonly AutonomyEvent[] = []) {
-    this.#ports = Object.freeze(withLimits(ports));
+    const { rehearsal } = ports;
+    const run: typeof rehearsal.run = async (proposal, signal) => {
+      this.#running.add(proposal.id);
+      try {
+        return await rehearsal.run(proposal, signal);
+      } finally {
+        this.#running.delete(proposal.id);
+      }
+    };
+    const look: typeof rehearsal.look = (proposal) => rehearsal.look(proposal);
+    const check: typeof rehearsal.check = (name, proposal) => rehearsal.check(name, proposal);
+    const { synthetic } = rehearsal;
+    const tracked = { ...ports, rehearsal: { synthetic, run, look, check } };
+    this.#ports = Object.freeze(withLimits(tracked));
     this.#allowlist = parseAllowlist(allowlist, ports.riskOf);
     this.#digest = allowlistDigest(this.#allowlist);
     this.#own(ports.context);
@@ -395,13 +410,15 @@ export class ShadowController {
 
   /**
    * Reads what rehearsals without a known result did, and checks those that took effect. Repeats
-   * none. True once all are known and checked. A check that fails is a new stop, so nobody can
+   * none, and leaves one alone whose call has not come back. True once all are known and checked. A check that fails is a new stop, so nobody can
    * restart on the strength of the one they looked at before.
    */
   reconcile(context: Context): Promise<boolean> {
     return this.#one(async () => {
       this.#own(context);
       for (const [id, proposal] of [...this.#open]) {
+        // It can still take effect, so nothing that is read now is final.
+        if (this.#running.has(id)) continue;
         const seen = await this.#ports.rehearsal.look(proposal).catch(() => "unknown" as const);
         if (seen === "applied" || seen === "not_applied") await this.#settle(id, seen);
       }

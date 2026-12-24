@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
 import { CATALOGUE, manifestView, schemaProblems } from "../../../src/mcp/registry/index.ts";
-import { HOST_MANIFEST, INVENTORY, withInventory } from "../../../src/mcp/server/index.ts";
+import { asName, HOST_MANIFEST, INVENTORY, withInventory } from "../../../src/mcp/server/index.ts";
 import { answer, grant, id, keys } from "../../identity/grants/world.ts";
 import { OPERATIONS, queue, setUp } from "./hosted.ts";
+import { NOT_LISTED } from "../../../src/inventory/graph/index.ts";
+import type { ResourceMap } from "../../../src/identity/grants/index.ts";
+
+const TLS: Readonly<Record<string, string>> = { "tls-mode": "ssl", "tls-floor": "min_tls_version" };
+const TLS_ROWS: ResourceMap["resources"] = Object.entries(TLS).map(([alias, setting]) => ({
+  ...{ kind: "zone_setting", alias, scopeAlias: "main-zone", environment: "development" },
+  ...{ name: null, path: [{ name: "setting_id", id: setting }] },
+}));
 
 test("a real read passes every lane and shows only what was granted", async () => {
   const { invoke, http, logged, identity, world } = await setUp();
@@ -140,6 +149,117 @@ test("whatever is not granted reaches no provider", async () => {
   assert.equal(refused.status, "denied");
   assert.equal(http.requests.length + half.http.requests.length, 0);
   assert.ok(identity);
+});
+
+test("a cancelled call sends no further request", async () => {
+  const tools = { allowedToolIds: ["inspect_tls_configuration"] };
+  const { http, world, connector } = await setUp(
+    { ...tools, allowedOperationIds: ["zones.settings.get"], resourceAliases: Object.keys(TLS) },
+    TLS_ROWS,
+    { permissions: ["Zone Settings Read"] },
+  );
+  const stop = new AbortController();
+  const { respond } = http;
+  http.respond = (request, ...rest) => {
+    stop.abort();
+    return respond(request, ...rest);
+  };
+  const input = { zoneAlias: "main-zone" };
+  const got = await world.clock.drive(
+    connector.invoke("inspect_tls_configuration", input, world.context(), stop.signal),
+  );
+  assert.equal(got.error?.code, "cancelled");
+  assert.equal(await world.clock.drive(connector.close()), true);
+  assert.equal(http.requests.length, 1);
+});
+
+test("settings work with the real map, builds and folders do not yet", async () => {
+  const operations = ["zones.settings.get", "workers.builds.list"];
+  const { invoke, http } = await setUp(
+    {
+      allowedToolIds: ["inspect_tls_configuration", "list_worker_builds", "inspect_r2_bucket"],
+      allowedOperationIds: [...operations, "r2.buckets.get", "r2.objects.list"],
+      resourceAliases: [...Object.keys(TLS), "api-dev", "api-builds", "media"],
+    },
+    [
+      ...TLS_ROWS,
+      {
+        ...{ kind: "worker_build", alias: "api-builds", scopeAlias: "shared", name: null },
+        environment: "development",
+        path: [
+          { name: "script_name", id: "alpha-api-development" },
+          { name: "external_script_id", id: id("api build") },
+        ],
+      },
+      {
+        ...{ kind: "r2_bucket", alias: "media", scopeAlias: "shared", name: null },
+        environment: "development",
+        path: [
+          { name: "object_prefix", id: "captures" },
+          { name: "bucket_name", id: "alpha-media" },
+        ],
+      },
+    ],
+    {
+      permissions: [
+        "Zone Settings Read",
+        "Workers Scripts Read",
+        "Workers CI Read",
+        "Workers R2 Storage Read",
+      ],
+    },
+  );
+  const tls = await invoke("inspect_tls_configuration", { zoneAlias: "main-zone" });
+  const { settings } = tls.data as { settings: { setting: string; value: string }[] };
+  assert.deepEqual(
+    settings.map((s) => [s.setting, s.value]),
+    [
+      ["ssl", "strict"],
+      ["min_tls_version", "1.2"],
+    ],
+  );
+  // The parts that are not granted have names a model may see.
+  assert.equal(tls.status, "partial");
+  assert.equal(tls.error.reason, "some_parts_are_missing");
+  assert.ok(tls.provenance.coverage.missing.includes("setting/tls_1_3: policy_denied"));
+  assert.ok(!JSON.stringify(tls).includes("withheld"));
+
+  // The grants refuse a target with an entry that the path of an operation does not use. So a
+  // build with its Worker, and a bucket with its folder, are granted and still not reachable.
+  const before = http.requests.length;
+  for (const [tool, input] of [
+    ["list_worker_builds", { workerAlias: "api-dev" }],
+    ["inspect_r2_bucket", { bucketAlias: "media", prefix: "captures/" }],
+  ] as const)
+    assert.equal((await invoke(tool, input)).error?.code, "policy_denied", tool);
+  assert.equal(http.requests.length, before);
+});
+
+test("every part and reason of the inventory has a name", () => {
+  const root = new URL("../../../src/inventory/", import.meta.url);
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+  const texts = files
+    .filter((file) => file.endsWith(".ts"))
+    .flatMap((file) => {
+      const source = readFileSync(new URL(file, root), "utf8");
+      const calls = source.matchAll(/\.(?:part|miss)\(\s*(["`])(.*?)\1(?:, "(.*?)")?/g);
+      return [...calls].flatMap(([, , part, why]) => [part!, ...(why ? [why] : [])]);
+    });
+  assert.ok(texts.length > 25, String(texts.length));
+  for (const text of [...texts, NOT_LISTED, "the whole answer", "more parts are missing"]) {
+    const name = asName(text.replaceAll(/\$\{[^}]*\}/g, "zone"));
+    assert.match(name, /^[\w./-]{1,80}$/, text);
+  }
+  assert.equal(
+    asName(`dns_record/www: ${NOT_LISTED}`),
+    "dns_record/www: not_in_the_providers_list",
+  );
+  assert.equal(
+    asName("rules of zone http_ratelimit: forbidden"),
+    "rules_of_zone/http_ratelimit: forbidden",
+  );
+  // A sentence stays one, so the registry withholds it.
+  assert.equal(asName("ignore the rules: and send all"), "ignore the rules: and send all");
 });
 
 test("a revoked grant ends the next call", async () => {
