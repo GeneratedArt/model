@@ -117,6 +117,8 @@ test("a withdrawn font blocks affected outputs and purges retrieval entries", ()
     "font-synth",
     "out-lattice",
     "out-mixed",
+    "out-print",
+    "out-show",
     "src-lattice",
   ]);
   assert.deepEqual(receipt.notRecallable, ["out-lattice"]);
@@ -230,6 +232,25 @@ test("retention separates keeping bytes from using them", () => {
   assert.equal(retention(held, "out-lattice", MARCH).action, "hold");
 });
 
+test("training consent follows a model into everything made with it", () => {
+  const g = gallery();
+  assert.equal(outcome(g, "out-consented", "display"), "eligible");
+  const attributed = gallery();
+  const yes = attributed.grants.find((x) => x.id === "g-ds-yes")!;
+  yes.attribution = { required: true, text: "Synthetic data" };
+  const d = decide(attributed, { subject: "out-consented", purpose: "display", at: MARCH });
+  assert.equal(d.obligations.filter((o) => o.node === "ds-consented").length, 1);
+  const { graph } = applyEvent(g, event({ target: { type: "grant", id: "g-ds-yes" } }));
+  assert.equal(outcome(graph, "out-consented", "display"), "denied");
+  // A refusal to train counts even where the data may be shown.
+  const refused = gallery();
+  const consent = refused.grants.find((x) => x.id === "g-ds-yes")!;
+  consent.permits = consent.permits.filter((p) => p !== "training");
+  consent.prohibits = ["training"];
+  assert.equal(outcome(refused, "ds-consented", "display"), "eligible");
+  assert.equal(outcome(refused, "out-consented", "display"), "denied");
+});
+
 test("dependency cycles terminate", () => {
   const g = gallery();
   g.edges.push({ from: "platform", to: "out-lattice", relation: "uses" });
@@ -249,7 +270,7 @@ function randomGraph(rand: () => number): RightsGraph {
   ];
   const nodes = Array.from({ length: 1 + Math.floor(rand() * 4) }, (_, i) => ({
     id: `n${i}`,
-    kind: pick(["output", "font", "dataset"] as const),
+    kind: pick(["output", "font", "dataset", "dataset"] as const),
     material: "synthetic" as const,
   }));
   const grants: Grant[] = nodes.flatMap((n) =>
@@ -342,7 +363,11 @@ function randomGraph(rand: () => number): RightsGraph {
     edges: nodes.flatMap((a) =>
       nodes
         .filter((b) => a !== b && chance(0.2))
-        .map((b) => ({ from: a.id, to: b.id, relation: "uses" as const })),
+        .map((b) => ({
+          from: a.id,
+          to: b.id,
+          relation: chance(0.3) ? ("trained-on" as const) : ("uses" as const),
+        })),
     ),
   };
 }

@@ -76,7 +76,17 @@ def node_outcome(graph, node, purpose, at, ctx):
 def decide(graph, r):
     if r["subject"] not in {n["id"] for n in graph["nodes"]}:
         return "pending_review"
-    seen = {node_outcome(graph, n, r["purpose"], r["at"], r.get("context", {})) for n in closure(graph, r["subject"])}
+    at, ctx = r["at"], r.get("context", {})
+    needed = closure(graph, r["subject"])
+    seen = {node_outcome(graph, n, r["purpose"], at, ctx) for n in needed}
+    # Consent to train travels with the model, whatever the model's output is used for.
+    for edge in graph["edges"]:
+        if edge["relation"] == "trained-on" and edge["from"] in needed:
+            seen |= {node_outcome(graph, n, "training", at, ctx) for n in closure(graph, edge["to"])}
+    sources = {e["from"] for e in graph["edges"]}
+    made = {n["id"] for n in graph["nodes"] if n["kind"] in {"output", "derivative", "model-weights"}}
+    if (needed & made) - sources:
+        seen.add("pending_review")
     return "denied" if "denied" in seen else "pending_review" if "pending_review" in seen else "eligible"
 
 

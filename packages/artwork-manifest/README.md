@@ -62,7 +62,7 @@ Six valid fixtures, 31 rejected mutations and a Python recomputation of every di
 ## Limits
 
 - Independent review is outstanding. The digests' second implementation has the same author.
-- The fixtures use placeholder digests. Manifests of rendered synthetic works are in `bench/p5`.
+- The fixtures use placeholder digests. Manifests of rendered synthetic works are in `bench/p5/fixtures/manifests` and `bench/three/fixtures/manifests`.
 - Drive documents named in #21 could not be read from this session.
 - An approval records a claim that the artist agreed. Whoever accepts it must check the evidence.
 

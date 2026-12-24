@@ -92,6 +92,21 @@
       "id": "out-dual",
       "kind": "output",
       "material": "synthetic"
+    },
+    {
+      "id": "out-bare",
+      "kind": "output",
+      "material": "synthetic"
+    },
+    {
+      "id": "weights-consented",
+      "kind": "model-weights",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-consented",
+      "kind": "derivative",
+      "material": "synthetic"
     }
   ],
   "edges": [
@@ -143,6 +158,36 @@
     {
       "from": "out-model",
       "to": "weights",
+      "relation": "derived-from"
+    },
+    {
+      "from": "out-show",
+      "to": "src-lattice",
+      "relation": "derived-from"
+    },
+    {
+      "from": "out-show",
+      "to": "platform",
+      "relation": "rendered-by"
+    },
+    {
+      "from": "out-print",
+      "to": "src-lattice",
+      "relation": "derived-from"
+    },
+    {
+      "from": "out-print",
+      "to": "platform",
+      "relation": "rendered-by"
+    },
+    {
+      "from": "weights-consented",
+      "to": "ds-consented",
+      "relation": "trained-on"
+    },
+    {
+      "from": "out-consented",
+      "to": "weights-consented",
       "relation": "derived-from"
     }
   ],
@@ -844,6 +889,121 @@
       "prohibits": [
         "commercial"
       ],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-bare",
+      "subject": "out-bare",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": true,
+        "text": "No generative model was used."
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-yes",
+      "subject": "weights-consented",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-consented-out",
+      "subject": "out-consented",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
       "evidence": [
         {
           "ref": "synthetic:evidence/1",

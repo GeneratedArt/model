@@ -63,6 +63,13 @@ Each node in the subject's dependency closure is judged alone. The worst result 
 `denied`, then `pending_review`, then `eligible`. Every edge type counts, so an unknown
 dataset holds everything made with the model trained on it.
 
+Two rules look past a single node:
+
+- **Consent to train travels.** Data a model was trained on must permit `training` as well as
+  the purpose asked about. Otherwise a missing consent would disappear one step downstream.
+- **Inputs must be declared.** An output, derivative or set of weights with no outgoing edge
+  holds with `INPUTS_NOT_DECLARED`. Nobody has said what it is made of.
+
 For one node:
 
 1. A withdrawal, takedown or quarantine on the node denies. A dispute holds.
@@ -77,7 +84,9 @@ For one node:
 7. A proven prohibition denies. An unproven one holds.
 8. A held permission holds. A lapsed one denies.
 9. If no grant mentions the purpose, a node with a proven live grant denies, because silence
-   is not permission. Otherwise it holds.
+   is not permission. Otherwise it holds. The difference is what is unknown: under verified
+   terms that do not mention prints, nothing about the terms is in doubt, and a new grant is
+   needed, not a review.
 
 The repository's MIT declaration and the product's CC-BY-NC-4.0 project default stay separate.
 The product fills in that default when an artist says nothing
@@ -96,16 +105,21 @@ a new grant. Other events are resolved by a different actor with evidence.
 
 ## How it is tested
 
-- 28 hand-written cases in `fixtures/decisions.json`, written before the evaluator was run.
+- 31 hand-written cases in `fixtures/decisions.json`.
 - `reference/policy.py`, a second implementation of the rules above, compared on 3,000
   random graphs and all eight purposes.
+- An outcome review by session 2 on 2026-12-24, at `4dc9602`, without reading the evaluator. It
+  agreed with 24 of the 28 cases then present. Its objections led to policy 1.1.0: the two
+  rules above and three new cases.
 - Nine seeded defects in the evaluator, each caught by at least one test (run by hand on
   2026-12-24, not automated).
 
 ## Not settled
 
-- **Independent approval.** The same session wrote the cases and the evaluator. Their
-  approval status is `pending` until a person outside this session signs off.
+- **Independent approval.** Another session reviewed the outcomes, not the code, and no person
+  has approved them. The approval status stays `pending`.
+- **Obligations are listed, not enforced.** `decide` returns the attribution and AI disclosure
+  owed. Whoever uses the work must show them.
 - The conservative choice to hold a derivative on every training dataset needs a decision
   from whoever owns policy.
 - Drive documents named in issue #7 were not readable from this session, so nothing here

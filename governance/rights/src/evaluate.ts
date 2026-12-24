@@ -14,12 +14,14 @@ import type {
   RightsGraph,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.0.0";
+export const POLICY_VERSION = "rights-policy/1.1.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
 /** General terms that say nothing specific about training. */
 const NOT_TRAINING_CONSENT = new Set(["license", "public-domain"]);
+/** Things made from something else. With no inputs declared, nobody has said what. */
+const MADE_FROM_INPUTS = new Set(["output", "derivative", "model-weights"]);
 const RANK: Record<Outcome, number> = { eligible: 0, pending_review: 1, denied: 2 };
 
 export const worst = (outcomes: Outcome[]): Outcome =>
@@ -134,6 +136,34 @@ function judgeNode(g: RightsGraph, node: string, req: EligibilityRequest): Judge
   return say("pending_review", "NO_VERIFIED_BASIS");
 }
 
+/**
+ * Every judgement the subject depends on. Data a model was trained on must permit training
+ * as well as the purpose asked about, or the missing consent would vanish one step later.
+ */
+function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
+  const closure = dependencies(g, req.subject);
+  const taught = new Set(
+    g.edges
+      .filter((e) => e.relation === "trained-on" && closure.includes(e.from))
+      .flatMap((e) => dependencies(g, e.to)),
+  );
+  return [
+    ...closure.map((id) => judgeNode(g, id, req)),
+    ...(req.purpose === "training" ? [] : [...taught].sort()).map((id) =>
+      judgeNode(g, id, { ...req, purpose: "training" }),
+    ),
+    ...closure
+      .filter((id) => {
+        const node = g.nodes.find((n) => n.id === id);
+        return node && MADE_FROM_INPUTS.has(node.kind) && !g.edges.some((edge) => edge.from === id);
+      })
+      .map((node): Judgement => ({
+        reason: { node, outcome: "pending_review", code: "INPUTS_NOT_DECLARED" },
+        grant: null,
+      })),
+  ];
+}
+
 const hold = (
   digest: string | null,
   { subject, purpose, at }: Pick<EligibilityDecision, "subject" | "purpose"> & { at: string },
@@ -160,7 +190,7 @@ export function evaluateValidGraph(
   if (!isInstant(req.at)) return hold(digest, req, "INVALID_TIME");
   if (!g.nodes.some((n) => n.id === req.subject)) return hold(digest, req, "UNKNOWN_SUBJECT");
 
-  const judged = dependencies(g, req.subject).map((id) => judgeNode(g, id, req));
+  const judged = judgeClosure(g, req);
   const outcome = worst(judged.map((j) => j.reason.outcome));
   const obligations: Obligation[] = [];
   const ends: string[] = [];
@@ -168,7 +198,11 @@ export function evaluateValidGraph(
     for (const { reason, grant } of judged) {
       if (grant === null) throw new Error("an eligible node has no grant");
       const owe = (kind: Obligation["kind"], text: string | undefined) => {
-        if (text !== undefined) obligations.push({ node: reason.node, kind, text });
+        // One grant can answer for display and for training. What is owed is owed once.
+        const known = obligations.some(
+          (o) => o.node === reason.node && o.kind === kind && o.text === text,
+        );
+        if (text !== undefined && !known) obligations.push({ node: reason.node, kind, text });
       };
       if (grant.expiresAt !== null) ends.push(grant.expiresAt);
       if (grant.attribution.required) owe("attribution", grant.attribution.text);
