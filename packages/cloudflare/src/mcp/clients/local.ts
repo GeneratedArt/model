@@ -37,6 +37,7 @@ export interface LocalRun {
   readonly reason: string | null;
   readonly text: string | null;
   readonly calls: readonly { readonly tool: string; readonly outcome: Outcome<unknown> }[];
+  /** `observed` only if every answer of the model and of the tools was. Null without any. */
   readonly evidenceClass: "synthetic" | "observed" | null;
 }
 
@@ -53,6 +54,10 @@ export async function runLocal(
   const calls: { tool: string; outcome: Outcome<unknown> }[] = [];
   const talk = [...messages];
   let evidenceClass: LocalRun["evidenceClass"] = null;
+  // One synthetic part makes the whole run synthetic.
+  const note = (found: "synthetic" | "observed") => {
+    if (evidenceClass !== "synthetic") evidenceClass = found;
+  };
   const end = (state: LocalRun["state"], reason: string | null, text: string | null = null) => ({
     ...{ state, reason, text, calls, evidenceClass },
   });
@@ -72,7 +77,7 @@ export async function runLocal(
         error.rejections.every(({ reason }) => reason === "operation_not_supported");
       return incapable ? end("unsupported", "no_tool_calls") : end("stopped", error.code);
     }
-    evidenceClass = result.evidenceClass;
+    note(result.evidenceClass);
     if (result.output.kind !== "text") return end("stopped", "malformed_response");
     const { text, finish, proposedCalls } = result.output;
     if (finish !== "stop") return end("stopped", finish);
@@ -81,6 +86,7 @@ export async function runLocal(
     for (const { name, arguments: input } of proposedCalls) {
       const outcome = await agent.connector.invoke(name, input, agent.context(), signal);
       calls.push({ tool: name, outcome });
+      note(outcome.provenance.evidenceClass);
       // Nobody may go on before the provider has been read, least of all a model.
       if (outcome.status === "unknown") return end("stopped", "outcome_unknown");
       talk.push({ role: "tool", content: JSON.stringify(outcome) });

@@ -39,6 +39,7 @@ export function draftIssue(
   const where = `${resource.kind} \`${resource.alias}\` in ${resource.environment}`;
   const lines = [
     `**Draft. Nobody has posted or approved this.**`,
+    `**Simulated. Every repair here ran, or would run, against fixtures only.**`,
     `- Incident: \`${id}\``,
     `- Seen: ${sightings} ${sightings === 1 ? "time" : "times"}`,
     `- Where: ${where}`,

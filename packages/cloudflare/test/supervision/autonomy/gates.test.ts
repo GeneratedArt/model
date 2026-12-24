@@ -4,6 +4,7 @@ import { sha256 } from "@generatedart/contracts";
 import { ConnectorError } from "../../../src/core/contracts/index.ts";
 import {
   evaluateGate,
+  gateDigestOf,
   GATES,
   type Metric,
   type Phase,
@@ -15,12 +16,23 @@ import { OWNER, REVISIONS } from "../../../src/supervision/autonomy/synthetic.ts
 
 const revision = "a".repeat(40);
 const NOW = Date.parse("2026-01-01T00:00:00.000Z");
-const facts = {
+const until = "2026-02-01T00:00:00.000Z";
+type Card = ReturnType<typeof card>;
+
+/** What the host knows. Everything is in order unless a test says otherwise. */
+const factsFor = (phase: Phase, about: Card, cases: Record<string, number> = {}) => ({
   current: { ...REVISIONS, revision },
   preparedBy: "agent:builder",
-  owner: { by: OWNER, expiresAt: "2026-02-01T00:00:00.000Z" },
+  suite: {
+    digest: sha256("suite"),
+    cases: { ...Object.fromEntries(GATES[phase].needs.map((n) => [n.id, n.cases])), ...cases },
+  },
+  review: { by: "human:reviewer", subject: about.digest, expiresAt: until },
+  owner: { by: OWNER, subject: gateDigestOf(phase, about), expiresAt: until },
   now: NOW,
-};
+});
+const evaluate = (phase: Phase, about: Card, more: Partial<ReturnType<typeof factsFor>> = {}) =>
+  evaluateGate(phase, about, { ...factsFor(phase, about), ...more });
 
 /** A made-up card that meets a gate exactly. It is no evidence of anything. */
 function card(phase: Phase, change: (draft: Record<string, unknown>) => void = () => undefined) {
@@ -33,7 +45,7 @@ function card(phase: Phase, change: (draft: Record<string, unknown>) => void = (
   const draft = {
     ...{ schemaVersion: 1, evidenceClass: evidence, revision, ...REVISIONS },
     suite: { ref: "synthetic", digest: sha256("suite"), cases: 100 },
-    ...{ metrics, unmeasured: [] as string[], reviewer: "human:reviewer" },
+    ...{ metrics, unmeasured: [] as string[], reviewer: null },
   };
   change(draft);
   return { ...draft, digest: scorecardDigest(draft as unknown as Scorecard) };
@@ -42,7 +54,7 @@ const metricsOf = (draft: Record<string, unknown>) => draft["metrics"] as Record
 
 test("a gate is met at its exact numbers and not one below", () => {
   for (const phase of PHASES) {
-    assert.deepEqual(evaluateGate(phase, card(phase), facts), {
+    assert.deepEqual(evaluate(phase, card(phase)), {
       ...{ phase, state: "eligible", reasons: [] },
     });
     for (const [index, need] of GATES[phase].needs.entries()) {
@@ -51,13 +63,14 @@ test("a gate is met at its exact numbers and not one below", () => {
         metric["numerator"] = Number(metric["numerator"]) + (need.least === undefined ? 1 : -1);
       });
       const reason = `${need.least === undefined ? "above" : "below"}_${need.id}`;
-      assert.deepEqual(evaluateGate(phase, worse, facts), {
+      assert.deepEqual(evaluate(phase, worse), {
         ...{ phase, state: "not_met", reasons: [reason] },
       });
       const fewer = card(phase, (d) => {
         Object.assign(metricsOf(d)[index]!, { numerator: 0, denominator: need.cases - 1 });
       });
-      assert.deepEqual(evaluateGate(phase, fewer, facts).reasons, [`too_few_cases_${need.id}`]);
+      const { suite } = factsFor(phase, fewer, { [need.id]: need.cases - 1 });
+      assert.deepEqual(evaluate(phase, fewer, { suite }).reasons, [`too_few_cases_${need.id}`]);
     }
   }
 });
@@ -68,21 +81,21 @@ test("what was not measured is unknown, whatever the card says about it", () => 
     d["metrics"] = metricsOf(d).slice(1);
     d["unmeasured"] = ["recall"];
   });
-  assert.deepEqual(evaluateGate(phase, none, facts), {
+  assert.deepEqual(evaluate(phase, none), {
     ...{ phase, state: "unknown", reasons: ["unmeasured_recall"] },
   });
   const some = card(phase, (d) => Object.assign(metricsOf(d)[1]!, { numerator: 0, missing: 1 }));
-  assert.deepEqual(evaluateGate(phase, some, facts).reasons, ["incomplete_false_positives"]);
+  assert.deepEqual(evaluate(phase, some).reasons, ["incomplete_false_positives"]);
   // The missing case could still decide it.
   const close = card(phase, (d) => Object.assign(metricsOf(d)[0]!, { numerator: 94, missing: 1 }));
-  assert.equal(evaluateGate(phase, close, facts).state, "unknown");
+  assert.equal(evaluate(phase, close).state, "unknown");
   const claimed = card(phase, (d) =>
     Object.assign(metricsOf(d)[0]!, { numerator: 10, threshold: 0.1, met: true }),
   );
-  assert.equal(evaluateGate(phase, claimed, facts).state, "not_met");
+  assert.equal(evaluate(phase, claimed).state, "not_met");
 });
 
-test("another revision, class or reviewer closes the gate", () => {
+test("another revision, class or suite closes the gate", () => {
   const phase = "read_only";
   for (const [key, value, reason] of [
     ["evidenceClass", "mock", "wrong_evidence_class"],
@@ -91,26 +104,70 @@ test("another revision, class or reviewer closes the gate", () => {
     ["toolsDigest", sha256("x"), "changed_toolsDigest"],
     ["policyDigest", sha256("x"), "changed_policyDigest"],
     ["adapterDigest", sha256("x"), "changed_adapterDigest"],
-    ["reviewer", null, "not_reviewed"],
-    ["reviewer", "agent:builder", "self_review"],
+    ["suite", { ref: "synthetic", digest: sha256("x"), cases: 100 }, "changed_suite"],
   ] as const) {
     const changed = card(phase, (d) => (d[key] = value));
-    assert.deepEqual(evaluateGate(phase, changed, facts), {
+    assert.deepEqual(evaluate(phase, changed), {
       ...{ phase, state: "not_met", reasons: [reason] },
     });
   }
 });
 
+test("only the host says who reviewed a card, and which one", () => {
+  const phase = "read_only";
+  const good = card(phase);
+  const { review } = factsFor(phase, good);
+  for (const [found, reason] of [
+    [null, "not_reviewed"],
+    [{ ...review, by: "" }, "not_reviewed"],
+    [{ ...review, by: "Somebody nice" }, "not_reviewed"],
+    [{ ...review, subject: sha256("another card") }, "not_reviewed"],
+    [{ ...review, expiresAt: "2026-01-01T00:00:00.000Z" }, "not_reviewed"],
+    [{ ...review, expiresAt: "never" }, "not_reviewed"],
+    [{ ...review, by: "agent:builder" }, "self_review"],
+  ] as const)
+    assert.deepEqual(evaluate(phase, good, { review: found as never }), {
+      ...{ phase, state: "not_met", reasons: [reason] },
+    });
+  // The name on the card is only a name.
+  for (const reviewer of ["", "human:invented", "human:reviewer"]) {
+    const claimed = card(phase, (d) => (d["reviewer"] = reviewer));
+    assert.deepEqual(evaluate(phase, claimed, { review: null as never }).reasons, ["not_reviewed"]);
+  }
+});
+
+test("cases that are left out of the count are noticed", () => {
+  const phase = "read_only";
+  const thousand = card(phase, (d) => {
+    d["suite"] = { ref: "synthetic", digest: sha256("suite"), cases: 1000 };
+  });
+  const { suite } = factsFor(phase, thousand, { retrieval: 1000 });
+  assert.deepEqual(evaluate(phase, thousand, { suite }), {
+    ...{ phase, state: "not_met", reasons: ["other_cases_retrieval"] },
+  });
+  const { retrieval: _, ...others } = suite.cases as Record<string, number>;
+  assert.deepEqual(evaluate(phase, thousand, { suite: { ...suite, cases: others } }).reasons, [
+    "other_cases_retrieval",
+  ]);
+});
+
 test("a good card alone waits for an independent owner", () => {
   const phase = "limited_autonomy";
+  const good = card(phase);
+  const { owner: right } = factsFor(phase, good);
+  const other = card(phase, (d) => (d["unmeasured"] = ["something"]));
   for (const [owner, reason] of [
     [null, "no_owner_decision"],
-    [{ ...facts.owner, by: "agent:builder" }, "owner_not_independent"],
-    [{ ...facts.owner, by: "human:reviewer" }, "owner_not_independent"],
-    [{ ...facts.owner, expiresAt: "2026-01-01T00:00:00.000Z" }, "owner_decision_expired"],
-    [{ ...facts.owner, expiresAt: "never" }, "owner_decision_expired"],
+    [{ ...right, by: "agent:builder" }, "owner_not_independent"],
+    [{ ...right, by: "human:reviewer" }, "owner_not_independent"],
+    [{ ...right, by: "" }, "owner_decision_not_valid"],
+    [{ ...right, expiresAt: "2026-01-01T00:00:00.000Z" }, "owner_decision_not_valid"],
+    [{ ...right, expiresAt: "never" }, "owner_decision_not_valid"],
+    [{ ...right, subject: gateDigestOf("read_only", good) }, "owner_decision_not_valid"],
+    [{ ...right, subject: gateDigestOf(phase, other) }, "owner_decision_not_valid"],
+    [{ ...right, subject: good.digest }, "owner_decision_not_valid"],
   ] as const)
-    assert.deepEqual(evaluateGate(phase, card(phase), { ...facts, owner }), {
+    assert.deepEqual(evaluate(phase, good, { owner: owner as never }), {
       ...{ phase, state: "awaiting_owner", reasons: [reason] },
     });
 });
@@ -118,15 +175,14 @@ test("a good card alone waits for an independent owner", () => {
 test("no phase brings another one with it", () => {
   for (const phase of PHASES)
     for (const other of PHASES)
-      if (phase !== other)
-        assert.notEqual(evaluateGate(other, card(phase), facts).state, "eligible");
+      if (phase !== other) assert.notEqual(evaluate(other, card(phase)).state, "eligible");
 });
 
 test("a card that was edited, repeats itself or has more fields is refused", () => {
   const good = card("read_only");
   const refused = (input: unknown, reason: RegExp) =>
     assert.throws(
-      () => evaluateGate("read_only", input, facts),
+      () => evaluateGate("read_only", input, factsFor("read_only", good)),
       (error) =>
         error instanceof ConnectorError &&
         error.code === "invalid_request" &&

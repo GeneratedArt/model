@@ -44,6 +44,10 @@ test("an answer with a credential in it is withheld as a whole", () => {
     `CF_API_TOKEN=${value}`,
     `client_secret: ${value}`,
     `Authorization: Basic ${value}`,
+    `token: ${value}`,
+    `token=rotation-worker-${value}`,
+    "gl" + `pat-${value}`,
+    "AI" + `za${value}${value}`,
   ];
   for (const text of texts) {
     assert.equal(looksSecret(text), true, text);
@@ -61,6 +65,8 @@ test("plain words about credentials are not credentials", () => {
     "The signature is valid and the cookie policy is strict.",
     "authorization: required",
     "Access keys: 3",
+    "Token: rotation-worker",
+    '{"token":"rotation-worker"}',
   ])
     assert.equal(looksSecret(text), false, text);
 });

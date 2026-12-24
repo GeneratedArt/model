@@ -54,7 +54,9 @@ There is no tool that forwards a search, a request or code.
 
 A call stopped in steps 1 to 4 sends nothing. For a write, any doubt after step 5 is reported as `unknown`, with `retry: "after_reading"`.
 
-`error.reason` is the rule that stopped the call. `DispatchResult` has the rest for the private receipt, such as the reason policy gave.
+`error.reason` and `coverage.missing` hold names, places and status codes only. An adapter's sentence becomes `withheld`, because nobody can tell a harmless one from an instruction by its form. `producers: the provider listed only some` becomes `producers`.
+
+`error.reason` is otherwise the rule that stopped the call. `DispatchResult` has the rest for the private receipt, such as the reason policy gave.
 
 ## Catalogue
 

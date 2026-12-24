@@ -230,21 +230,21 @@ export async function dispatch(
   if (!answer) return stop(lost(problem ?? "malformed_output"));
 
   const { nextCursor, ...rest } = answer;
-  // A cursor is sealed text. Its parts mean nothing and must not be replaced.
   const clean = sanitize(rest);
-  if (!clean || (nextCursor !== null && !sanitize(nextCursor)))
+  // A cursor is sealed text, so it can hold no identifier. Replacing a part would only break it.
+  const cursor = nextCursor === null ? { hidden: 0 } : sanitize(nextCursor);
+  if (!clean || !cursor || cursor.hidden > 0) {
+    seen.hidden = (clean?.hidden ?? 0) + (cursor?.hidden ?? 0);
     return stop(lost("output_blocked"), answer);
+  }
   seen.hidden = clean.hidden;
-  const outcome = { ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>;
+  const outcome = plainly({ ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>);
   if (outcome.data !== null) {
     try {
       tool.checkOutput(outcome.data);
     } catch {
       return stop(lost("malformed_output"), answer);
     }
-  } else if (outcome.error && !isRuleName(outcome.error.reason)) {
-    const error = { ...outcome.error, reason: "withheld" };
-    return { outcome: { ...outcome, error } as Outcome<unknown>, rule: null, ...seen };
   }
   return { outcome, rule: null, ...seen };
 }
@@ -283,8 +283,30 @@ const checkAnswer = compileSchema<Outcome<unknown>>(
   "malformed_response",
 );
 
-/** Reasons name a rule or a place. A longer text could be a provider's or an attacker's. */
-const isRuleName = (reason: string): boolean => /^[\w /.:,()-]{1,100}$/.test(reason);
+const NAME = "(?!.*//)[\\w./-]{1,80}";
+/** A rule, a place, a place with a rule, or an HTTP status with the provider's code numbers. */
+const NAMED = new RegExp(
+  `^(?:${NAME}(?:: ${NAME})?|status \\d{3}(?:, provider codes[ \\d]{1,60})?)$`,
+);
+const PLACE = new RegExp(`^(${NAME}): `);
+
+/**
+ * Reasons and missing parts are names. Nobody can tell a harmless sentence from an instruction
+ * by its form, so a sentence never reaches a model, wherever it came from.
+ */
+function plainly(outcome: Outcome<unknown>): Outcome<unknown> {
+  const { error, provenance } = outcome;
+  const { coverage } = provenance;
+  const missing = coverage.missing.map((part) =>
+    NAMED.test(part) ? part : (PLACE.exec(part)?.[1] ?? "withheld"),
+  );
+  const reason = error && (NAMED.test(error.reason) ? error.reason : "withheld");
+  return {
+    ...outcome,
+    error: error && { ...error, reason },
+    provenance: { ...provenance, coverage: { ...coverage, missing } },
+  } as Outcome<unknown>;
+}
 
 export const errorCode = ({ outcome }: DispatchResult): ErrorCode | null =>
   outcome.error?.code ?? null;
