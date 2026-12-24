@@ -409,6 +409,27 @@ describe("time, cancellation and concurrency", () => {
     });
   });
 
+  it("counts the slot time of failed attempts but not queueing", async () => {
+    const clock = new VirtualClock();
+    const adapter = new FakeAdapter({
+      clock,
+      script: (_, n) => [
+        { type: "wait", ms: 100 },
+        n === 1 ? { type: "fail", kind: "transient" } : done,
+      ],
+    });
+    const { gateway, events } = setup({ adapter, clock });
+    await clock.drive(
+      Promise.all([gateway.run(request({ budget })), gateway.run(request({ budget }))]),
+    );
+    const totals = events.map((e) => [e.busyMs, e.totalMs]);
+    assert.equal(
+      totals.reduce((n, [busy]) => n + busy!, 0),
+      300,
+    );
+    assert.ok(totals.every(([busy, total]) => busy! <= total!));
+  });
+
   it("honours the concurrency limit and bounds the queue", async () => {
     const clock = new VirtualClock();
     const adapter = slow(clock, 2);

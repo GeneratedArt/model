@@ -185,6 +185,7 @@ export class Gateway {
   ): Promise<GatewayResult> {
     const started = this.#clock.now();
     const attempts: Attempt[] = [];
+    const meter = { busyMs: 0 };
     let last: Candidate | null = null;
     const controller = new AbortController();
     const cancel = () => {
@@ -211,6 +212,7 @@ export class Gateway {
         usage: result?.usage ?? UNKNOWN_USAGE,
         timing: result?.timing ?? null,
         totalMs: this.#clock.now() - started,
+        busyMs: meter.busyMs,
         attempts: attempts.length,
       };
       try {
@@ -252,11 +254,19 @@ export class Gateway {
         last = candidate;
         const progress = { shown: false };
         try {
-          const result = await this.#attempt(request, candidate, tools, signal, started, (text) => {
-            if (onText === null) return;
-            progress.shown = true;
-            onText(text);
-          });
+          const result = await this.#attempt(
+            request,
+            candidate,
+            tools,
+            signal,
+            started,
+            meter,
+            (text) => {
+              if (onText === null) return;
+              progress.shown = true;
+              onText(text);
+            },
+          );
           attempts.push({ modelId: candidate.model.id, outcome: "ok" });
           const complete = { ...result, attempts };
           emit("ok", null, complete);
@@ -311,17 +321,19 @@ export class Gateway {
     tools: readonly ToolDefinition[],
     signal: AbortSignal,
     started: number,
+    meter: { busyMs: number },
     onText: (text: string) => void,
   ): Promise<Omit<GatewayResult, "attempts">> {
     const slots = this.#slots.get(adapter.id);
     if (slots === undefined) throw new GatewayError("no_route", "no_eligible_model");
     const queued = this.#clock.now();
     const release = await slots.acquire(signal);
+    const acquired = this.#clock.now();
     // Stops the runtime's work when this attempt ends for any reason.
     const work = new AbortController();
     const linked = AbortSignal.any([signal, work.signal]);
     try {
-      const queueMs = this.#clock.now() - queued;
+      const queueMs = acquired - queued;
       const { input } = request;
       const call: ChatCall | null =
         input.operation === "embed" || input.operation === "rerank"
@@ -364,6 +376,7 @@ export class Gateway {
         policyVersion,
       };
     } finally {
+      meter.busyMs += this.#clock.now() - acquired;
       work.abort();
       release();
     }

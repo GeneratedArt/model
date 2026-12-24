@@ -183,6 +183,8 @@ export interface GatewayEvent {
   readonly usage: Usage;
   readonly timing: Timing | null;
   readonly totalMs: number;
+  /** Time a runtime slot was held across all attempts, successful or not. */
+  readonly busyMs: number;
   readonly attempts: number;
 }
 
