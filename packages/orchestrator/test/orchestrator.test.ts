@@ -898,9 +898,36 @@ describe("review and integration", () => {
     await o.integrate("tsk_one", b.promotion(digest), verified);
     b.git("update-ref", "refs/heads/main", adopted);
     await assert.rejects(o.adopt(adoption), isCode("wrong_target"));
+    // Never used, but the owner promoted the patch after it.
+    const early = { createdAt: new Date(b.now - 1000).toISOString() };
+    await assert.rejects(o.adopt(b.adoption(early)), isCode("wrong_target"));
     b.now += 1000;
     await o.adopt(b.adoption());
+    b.now += 1000;
+    const other = b.land({ "docs/c.txt": "again\n" });
+    const unused = b.adoption();
+    b.now += 1000;
+    b.land({ "docs/c.txt": "last\n" });
+    await o.adopt(b.adoption());
+    b.git("update-ref", "refs/heads/main", other);
+    await assert.rejects(o.adopt(unused), isCode("wrong_target"));
     assert.equal(stateOf(o, "tsk_one"), "done");
+  });
+
+  it("remembers a later adoption when it integrates an earlier promotion", async () => {
+    await o.addTasks([b.task("one")]);
+    const promotion = b.promotion(await approve());
+    b.now += 1000;
+    const older = b.land({ "docs/c.txt": "older\n" });
+    const unused = b.adoption();
+    b.now += 1000;
+    b.land({ "docs/c.txt": "newer\n" });
+    await o.adopt(b.adoption());
+    await o.integrate("tsk_one", promotion, verified);
+    b.git("update-ref", "refs/heads/main", older);
+    await assert.rejects(o.adopt(unused), isCode("wrong_target"));
+    b.now += 1000;
+    await o.adopt(b.adoption());
   });
 
   it("does not report a withdrawal once the branch may have moved", async () => {
@@ -1241,6 +1268,17 @@ describe("policy", () => {
     assert.equal(stateOf(o, "tsk_one"), "in_review");
   });
 
+  it("finishes nothing during a halt, even a result without files", async () => {
+    let halted = false;
+    o.close();
+    o = await b.open({ authorize: () => ({ allow: !halted, reason: "halted" }) });
+    await o.addTasks([b.reader("one")]);
+    const lease = await o.acquire("tsk_one", "reader-1");
+    halted = true;
+    await assert.rejects(o.submit(lease, PASS), isCode("policy_denied"));
+    assert.equal(stateOf(o, "tsk_one"), "pending");
+  });
+
   it("lets an owner close a gate, but not open one, during a halt", async () => {
     let halted = false;
     o.close();
@@ -1380,11 +1418,11 @@ describe("recovery", () => {
       db.exec(`PRAGMA user_version = ${value}`);
       db.close();
     };
-    for (const other of [0, 2]) {
+    for (const other of [0, 1, 3]) {
       version(other);
       await assert.rejects(b.open(), isCode("unsupported_state"));
     }
-    version(1);
+    version(2);
     o = await b.open();
   });
 
