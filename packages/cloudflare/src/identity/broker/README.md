@@ -1,0 +1,47 @@
+# Credential broker
+
+Signs requests with tokens that nobody else sees, for [#72](https://github.com/GeneratedArt/model/issues/72).
+
+```ts
+const { broker } = createIdentity(options);
+broker.register({ credentialAlias, projectKey, environment, accountAlias, use, kind, permissions });
+broker.stage("alpha-read", 1);
+await broker.verify(operatorContext, "alpha-read", 1, signal);
+broker.activate("alpha-read", 1);
+const lease = await broker.acquire(context, descriptor); // no secret in it
+const headers = await lease.sign(request); // for this request only
+```
+
+There is no method that returns a token. The `Vault` port reads it for one signature, and there is no implementation of that port for a real vault.
+
+## Signing is the last gate
+
+`lease.sign` trusts no one, not even the transport. From the request itself it checks:
+
+1. the method and the exact address of the reviewed operation, without tricks such as `%2F`, `..`, another host or a second query;
+2. that every ID in the path belongs to one resource the caller holds;
+3. that policy allows it now, see [policy](../policy/README.md);
+4. for a change, that an approval was used for exactly these bytes and its intent is stored.
+
+It checks 2 to 4 again after the vault answered. So code that ignores every other answer still sends nothing with a token.
+
+## Tokens
+
+- One token per project, environment, account and use. `read`, `dev-write` and `high-impact` are different tokens. None or two matching ones means refusal, without looking for another.
+- A token counts only after `verify`, for 15 minutes. Verifying needs the `operator` role. `GET /accounts/{account_id}/tokens/verify` is for account tokens and `GET /user/tokens/verify` for user tokens. Not active, not yet valid, expired, no answer, an unreadable answer and too many bytes are different results, and none of them passes.
+- Rotation: put the new token in the vault, `stage`, `verify`, `activate`. The old generation ends and its running calls stop. `revoke` ends the credential for good.
+- A token that changes in the vault without `stage` is refused (`credential_changed`). Only a digest keyed with a random value in the private store is kept to notice it.
+
+`auditPermissions` compares the approved permissions with the ones that an operator reads elsewhere. Without that reading the coverage says so. **A verified token says nothing about its permissions**: neither verify endpoint lists them.
+
+`lease.scrub` replaces provider IDs and secret-looking text in an answer, and throws if the token itself is in there, also when it is split or encoded.
+
+## Limits
+
+- Only REST. Operations over GraphQL and S3 are refused with `transport_not_supported`. GraphQL names its account inside the body, and S3 needs another kind of signature.
+- Only a fixture provider. A live `HttpPort` is refused with `live_not_enabled`.
+- Stopping running calls works inside one process. Another process notices at its next signature.
+- The agent cannot create, roll or delete a token.
+- A token is a JavaScript string for a moment. It cannot be wiped from memory.
+
+References: [verify an account token](https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/verify/), [verify a user token](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/), [permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
