@@ -137,6 +137,13 @@ describe("revision drift", () => {
       step("|\n          jekyll build \\\n            --destination x"),
       "jekyll",
     ],
+    [
+      "a continued line with CRLF",
+      PAGES,
+      step("|\r\n          jekyll build"),
+      step("|\r\n          jekyll build \\\r\n            --destination x"),
+      "jekyll",
+    ],
     ["the uploaded path", PAGES, upload("_site"), upload("site/_site"), "upload"],
     [
       "working-directory",
