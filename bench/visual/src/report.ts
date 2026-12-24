@@ -3,6 +3,7 @@ import type { AnimationResult } from "./animation.ts";
 import type { Comparison } from "./compare.ts";
 import type { HumanResult } from "./human.ts";
 import type { PerformanceResult } from "./performance.ts";
+import type { DecodedPng } from "./png.ts";
 
 /** Whether the artwork ran as its own specification requires. Supplied by its test oracle. */
 export interface TechnicalResult {
@@ -76,6 +77,8 @@ export interface Baseline {
   itemId: string;
   platform: string;
   pixelDigest: string;
+  /** The same pixels under another colour profile look different. */
+  profile: DecodedPng["profile"];
   tolerancesDigest: string;
   /** Digest of the decision that approved it. */
   approvedBy: string;
@@ -86,8 +89,15 @@ export type BaselineChange =
 
 type Proposed = Omit<Baseline, "approvedBy">;
 /** What a person approves: this image, for this item, on this platform, within these limits. */
-export const baselineDigest = ({ itemId, platform, pixelDigest, tolerancesDigest }: Proposed) =>
-  structuredDigest("visual-baseline/v1", { itemId, platform, pixelDigest, tolerancesDigest });
+const contentOf = ({ itemId, platform, pixelDigest, profile, tolerancesDigest }: Proposed) => ({
+  itemId,
+  platform,
+  pixelDigest,
+  profile,
+  tolerancesDigest,
+});
+export const baselineDigest = (next: Proposed) =>
+  structuredDigest("visual-baseline/v2", contentOf(next));
 
 /** A reference changes only when a person who did not make the change approves that exact image. */
 export function changeBaseline(
@@ -105,9 +115,5 @@ export function changeBaseline(
   if (d.provenance.method !== "human") return no("a_model_cannot_approve_a_reference");
   if (d.createdAt > now.toISOString()) return no("approval_from_the_future");
   if (d.expiresAt !== null && d.expiresAt <= now.toISOString()) return no("approval_expired");
-  const { itemId, platform, pixelDigest, tolerancesDigest } = next;
-  return {
-    changed: true,
-    baseline: { itemId, platform, pixelDigest, tolerancesDigest, approvedBy: d.digest },
-  };
+  return { changed: true, baseline: { ...contentOf(next), approvedBy: d.digest } };
 }

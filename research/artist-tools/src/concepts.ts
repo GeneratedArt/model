@@ -39,10 +39,15 @@ export function conceptState(
   const no = (reason: string): ConceptState => ({ concept, state: "not_offered", reason });
   if (proposal === null || decision === null) return no("no_separate_decision");
   const d = validateRecord(decision) as RecordOf<"Decision">;
-  if (d.verdict !== "approve" || d.decidedBy.role !== "owner") return no("not_approved_by_owner");
+  if (d.kind !== "review" || d.verdict !== "approve" || d.decidedBy.role !== "owner") {
+    return no("not_approved_by_owner");
+  }
+  if (d.provenance.method !== "human") return no("not_decided_by_a_person");
   if (proposal.concept !== concept) return no("proposal_is_for_another_concept");
   if (d.target.digest !== proposalDigest(proposal)) return no("decision_is_for_another_proposal");
-  if (d.decidedBy.id === proposal.authoredBy) return no("self_approval");
+  // The contract already refuses a decider who is the named author.
+  if (d.target.authoredBy !== proposal.authoredBy) return no("decision_names_another_author");
+  if (d.createdAt > now.toISOString()) return no("decision_from_the_future");
   if (d.expiresAt === null || d.expiresAt <= now.toISOString()) return no("no_current_end_date");
   return { concept, state: "may_be_piloted", reason: "approved_by_owner" };
 }

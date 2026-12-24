@@ -74,6 +74,7 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   let transparency: Buffer | undefined;
   const tags = new Map<string, Buffer>();
   const parts: Buffer[] = [];
+  let previous = "";
   let ended = false;
   let offset = 8;
   while (!ended) {
@@ -104,17 +105,37 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
         }
         break;
       case "PLTE":
+        if (palette !== undefined || transparency !== undefined || parts.length > 0) {
+          throw new PngError("damaged", "palette is repeated or misplaced");
+        }
+        if (colorType === 0 || colorType === 4 || length % 3 !== 0 || length < 3 || length > 768) {
+          throw new PngError("damaged", "bad palette");
+        }
         palette = body;
         break;
-      case "tRNS":
+      case "tRNS": {
+        if (transparency !== undefined || parts.length > 0) {
+          throw new PngError("damaged", "transparency is repeated or misplaced");
+        }
+        const entries = (palette?.length ?? 0) / 3;
+        const fits =
+          colorType === 3
+            ? length >= 1 && length <= entries
+            : length === { 0: 2, 2: 6 }[colorType as 0 | 2];
+        if (!fits) throw new PngError("damaged", "bad transparency");
         transparency = body;
         break;
+      }
       case "cICP":
       case "iCCP":
       case "sRGB":
       case "gAMA":
       case "cHRM":
         if (tags.has(type)) throw new PngError("damaged", "colour chunk is repeated");
+        // Viewers may ignore a late one, so the file would not mean one thing.
+        if (palette !== undefined || parts.length > 0) {
+          throw new PngError("damaged", "colour chunk is misplaced");
+        }
         if (length !== (COLOR_LENGTH[type] ?? length)) {
           throw new PngError("damaged", "colour chunk has the wrong size");
         }
@@ -123,15 +144,20 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
       case "acTL":
         throw new PngError("unsupported", "animated PNG");
       case "IDAT":
+        if (parts.length > 0 && previous !== "IDAT") {
+          throw new PngError("damaged", "image data is interrupted");
+        }
         parts.push(body);
         break;
       case "IEND":
+        if (length !== 0) throw new PngError("damaged", "bad end of image");
         ended = true;
         break;
       default:
         // An uppercase first letter marks a chunk that must be understood.
         if (/^[A-Z]/.test(type)) throw new PngError("unsupported", "unknown critical chunk");
     }
+    previous = type;
     offset = end;
   }
   if (offset !== file.length) throw new PngError("damaged", "data after the end of the image");

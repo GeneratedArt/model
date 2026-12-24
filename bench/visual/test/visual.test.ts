@@ -249,6 +249,72 @@ describe("colour tags", () => {
     assert.equal(result.samePixels, false);
     assert.equal(result.color.reason, "profile_differs");
   });
+  it("refuses chunks that are out of place, so that no viewer reads the file another way", () => {
+    type Part = [string, Uint8Array];
+    const none = new Uint8Array();
+    const build = (parts: Part[]) => {
+      const out = [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])];
+      for (const [name, body] of parts) {
+        const typed = Buffer.concat([Buffer.from(name), body]);
+        const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+        size.writeUInt32BE(body.length);
+        sum.writeUInt32BE(crc32(typed));
+        out.push(size, typed, sum);
+      }
+      return Buffer.concat(out);
+    };
+    const header = (type: number): Part => [
+      "IHDR",
+      Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, type, 0, 0, 0]),
+    ];
+    const packed = (samples: number) => deflateSync(Buffer.alloc(samples + 1));
+    const data = (samples: number): Part => ["IDAT", packed(samples)];
+    const split = (samples: number): [Part, Part] => [
+      ["IDAT", packed(samples).subarray(0, 4)],
+      ["IDAT", packed(samples).subarray(4)],
+    ];
+    const srgb: Part = ["cICP", Buffer.from([1, 13, 0, 1])];
+    const icc: Part = ["iCCP", Buffer.from("synthetic profile")];
+    const palette: Part = ["PLTE", new Uint8Array(6)];
+    const clear: Part = ["tRNS", new Uint8Array(1)];
+    const end: Part = ["IEND", none];
+    const [first, second] = split(1);
+
+    for (const good of [
+      [header(3), srgb, palette, clear, data(1), end],
+      [header(3), palette, first, second, end],
+      [header(2), palette, ["tRNS", new Uint8Array(6)], data(3), end],
+      [header(0), ["tRNS", new Uint8Array(2)], data(1), end],
+    ] as Part[][]) {
+      assert.doesNotThrow(() => decodePng(build(good)), good.map(([name]) => name).join(" "));
+    }
+    for (const bad of [
+      [header(3), icc, palette, data(1), srgb, end],
+      [header(3), icc, palette, srgb, data(1), end],
+      [header(0), icc, data(1), srgb, end],
+      [header(3), palette, palette, data(1), end],
+      [header(2), data(3), palette, end],
+      [header(3), clear, palette, data(1), end],
+      [header(2), ["tRNS", new Uint8Array(6)], palette, data(3), end],
+      [header(3), palette, clear, clear, data(1), end],
+      [header(3), palette, data(1), clear, end],
+      [header(3), palette, ["tRNS", new Uint8Array(3)], data(1), end],
+      [header(3), palette, ["tRNS", none], data(1), end],
+      [header(0), ["tRNS", new Uint8Array(6)], data(1), end],
+      [header(6), ["tRNS", new Uint8Array(2)], data(4), end],
+      [header(0), palette, data(1), end],
+      [header(4), palette, data(2), end],
+      [header(3), ["PLTE", new Uint8Array(4)], data(1), end],
+      [header(3), ["PLTE", none], data(1), end],
+      [header(3), ["PLTE", new Uint8Array(771)], data(1), end],
+      [header(3), palette, first, ["tEXt", none], second, end],
+      [header(0), data(1), ["IEND", new Uint8Array(1)]],
+    ] as Part[][]) {
+      const order = bad.map(([name, body]) => `${name}(${body.length})`).join(" ");
+      assert.throws(() => decodePng(build(bad)), isCode("damaged"), order);
+    }
+  });
+
   it("refuses short, long and repeated colour chunks", () => {
     for (const chunks of [
       [["gAMA", new Uint8Array(2)]],
@@ -508,6 +574,7 @@ describe("baselines", () => {
     itemId: "work-1",
     platform: "chromium",
     pixelDigest: reference.pixelDigest,
+    profile: reference.profile,
     tolerancesDigest: tolerancesDigest(EXACT),
     proposedBy: "writer-1",
   };
@@ -563,6 +630,8 @@ describe("baselines", () => {
       { platform: "firefox" },
       { tolerancesDigest: tolerancesDigest(SAME_PLATFORM) },
       { pixelDigest: sha256("another image") },
+      // The same pixels, shown through another profile.
+      { profile: decode(image, { chunks: [["iCCP", Buffer.from("profile")]] }).profile },
     ]) {
       assert.deepEqual(changeBaseline({ ...next, ...other }, decide(), now), {
         changed: false,

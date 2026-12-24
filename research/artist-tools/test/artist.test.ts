@@ -369,9 +369,21 @@ describe("external concepts", () => {
     assert.equal(state(decide({ decidedBy: verifier })).reason, "not_approved_by_owner");
     const other = { digest: sha256("other"), authoredBy: "writer-1" };
     assert.equal(state(decide({ target: other })).reason, "decision_is_for_another_proposal");
+    // An owner's own proposal: the contract refuses the honest decision, and this the relabelled one.
     const own = { ...proposal, authoredBy: "owner-1" };
     const target = { digest: proposalDigest(own), authoredBy: "writer-1" };
-    assert.equal(conceptState("curation", own, decide({ target }), now).reason, "self_approval");
+    const relabelled = conceptState("curation", own, decide({ target }), now);
+    assert.equal(relabelled.reason, "decision_names_another_author");
+    assert.throws(() => decide({ target: { ...target, authoredBy: "owner-1" } }));
+    for (const method of ["model", "deterministic"] as const) {
+      const provenance = { ...decide().provenance, method };
+      assert.equal(state(decide({ provenance })).reason, "not_decided_by_a_person");
+    }
+    for (const kind of ["promotion", "admission"] as const) {
+      assert.equal(state(decide({ kind })).reason, "not_approved_by_owner");
+    }
+    const later = decide({ createdAt: "2026-03-01T00:00:00.000Z" });
+    assert.equal(state(later).reason, "decision_from_the_future");
     // One approval serves one concept, whatever proposal is shown beside it.
     for (const c of CONCEPTS.filter((x) => x !== "curation")) {
       assert.equal(

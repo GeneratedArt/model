@@ -26,9 +26,9 @@ node bench/visual/src/cli.ts matrix
 
 ## Rules
 
-- Images are compared after decoding, so re-encoding the same picture passes. The decoder takes 8-bit, non-interlaced PNG and refuses everything else.
+- Images are compared after decoding, so re-encoding the same picture passes. The decoder takes 8-bit, non-interlaced PNG and refuses everything else, including chunks that are repeated or out of place.
 - Limits are declared first and pinned by digest. Images of different sizes are not resized to fit.
-- A reference changes only when a person who did not propose it approves that exact image.
+- A reference changes only when a person who did not propose it approves that exact image and colour profile.
 - Software rendering is never compared with a hardware budget.
 
 ## Measured on 24 December 2026
