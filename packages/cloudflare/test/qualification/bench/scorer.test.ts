@@ -48,6 +48,8 @@ test("a suite that could flatter is refused", () => {
     [{ ...one("a"), weight: 5 }],
     [{ ...one("a"), as: "list", expected: null }],
     [{ ...one("a"), input: { deep: { inside: 1 } } }],
+    [{ ...one("a"), input: { "a name": 1 } }],
+    [{ ...one("a"), fault: { times: 1, skip: 0, fault: { kind: "not_found", "x-y": 1 } } }],
   ]) {
     assert.throws(() => parseSuite(raw(cases)), refused, JSON.stringify(cases).slice(0, 80));
   }

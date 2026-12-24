@@ -31,9 +31,9 @@ export const BUILDER = "agent:builder";
 const API = "https://api.cloudflare.com/client/v4";
 const READS = ["zones.list", "dns.records.list", "queues.list", "zones.settings.get"];
 const WRITES = ["queues.create", "queues.update", "queues.delete"];
-const pin = (ids: readonly string[]) =>
+export const pin = (ids: readonly string[]) =>
   ids.map((id) => ({ id, descriptorDigest: descriptorDigest(id) }));
-const permissionsOf = (ids: readonly string[]) => [
+export const permissionsOf = (ids: readonly string[]) => [
   ...new Set(ids.map((id) => MANIFEST.get(id).descriptor.permissionCandidates[0] ?? "")),
 ];
 

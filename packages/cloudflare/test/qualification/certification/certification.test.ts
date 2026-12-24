@@ -19,7 +19,7 @@ import {
 } from "../../../src/qualification/certification/index.ts";
 import { publicSuite, PUBLIC_SUITE } from "../../../src/qualification/bench/index.ts";
 import { accountByAlias } from "../../../src/qualification/mock/index.ts";
-import { BUILDER, REVISION, World } from "./world.ts";
+import { BUILDER, REVISION, World, permissionsOf, pin } from "./world.ts";
 
 const facts = { revision: REVISION, preparedBy: BUILDER };
 const OTHER = `sha256:${"9".repeat(64)}` as const;
@@ -163,6 +163,17 @@ test("a scope that is unclear or wider than needed is refused", () => {
         trials: { ...write.trials, steps: everyStep("r2.objects.list") },
       },
     ],
+    [
+      "lent things in two accounts",
+      {
+        ...{ ...write, accounts: ["alpha", "beta"] },
+        trials: { ...write.trials, disposable: ["workers/scripts/api"] },
+      },
+    ],
+    [
+      "lent things in two zones",
+      { ...write, zones: ["a", "b"], trials: { ...write.trials, disposable: ["settings/ssl"] } },
+    ],
     ["trials in production", { ...write, environment: "production" }],
     ["trials in preview", { ...write, environment: "preview" }],
     ["no trials", { ...write, trials: null }],
@@ -188,6 +199,8 @@ test("a scope that is unclear or wider than needed is refused", () => {
     ["a transport with one path", /only REST/],
     ["a step with a foreign operation", /not in the scope/],
     ["an operation of no step", /more than the trials need/],
+    ["lent things in two accounts", /needs one account/],
+    ["lent things in two zones", /needs one account/],
     ["trials in production", /not disposable/],
     ["trials in preview", /not disposable/],
   ]);
@@ -796,6 +809,31 @@ test("trials: what is lent can be changed and not deleted", async () => {
   };
   assert.equal((await lend("deploy", "PATCH")).state, "complete");
   assert.equal((await lend("cleanup", "DELETE")).stoppedBy, "unexpected_request");
+});
+
+test("trials: what stays in a lent Worker for good is counted in the report", async () => {
+  const world = new World("dev_write");
+  const { trials, grant } = world.scope;
+  assert.ok(trials);
+  const deploy = [...trials.steps.deploy, "workers.deployments.create"];
+  const steps = { ...trials.steps, deploy };
+  const ids = [...new Set(Object.values(steps).flat())];
+  world.edit({
+    operations: pin(ids),
+    grant: { ...grant, permissions: permissionsOf(ids) },
+    trials: { ...trials, count: 2, steps, disposable: ["workers/scripts/gallery-api"] },
+  });
+  const [newest] = world.mock.store.listLatest("worker_version", "alpha", "gallery-api").reverse();
+  const versions = [{ version_id: newest?.document["id"], percentage: 100 }];
+  const { before, run, send } = opened(world);
+  before(async (step) => {
+    const path = `/accounts/${accountByAlias("alpha").id}/workers/scripts/gallery-api/deployments`;
+    if (step === "deploy")
+      assert.equal(await send("POST", path, { strategy: "percentage", versions }), 200);
+  });
+  const report = await run();
+  assert.equal(report.state, "complete");
+  assert.deepEqual(report.lasting, { "workers.deployments.create": 2 });
 });
 
 test("trials: a cleanup that only says it is done has failed", async () => {

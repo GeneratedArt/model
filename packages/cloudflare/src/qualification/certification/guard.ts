@@ -40,8 +40,9 @@ interface Match extends Allowed {
 interface Made {
   /** Its own path. Null while nobody has read what the provider called it. */
   address: string | null;
-  /** It is no part of something else, so it has to be removed by itself. */
+  /** It does not go when something else of this trial goes, so it has to be removed by itself. */
   readonly standsAlone: boolean;
+  readonly operationId: string;
 }
 
 /** What the last part of a path below each collection is called, such as `queue_id`. */
@@ -58,6 +59,22 @@ const decoded = (path: string): string => {
     return decodeURIComponent(path);
   } catch {
     return path;
+  }
+};
+
+/**
+ * What the provider itself keeps for good. Everything else that is added to something lent has to
+ * be removed, also if this connector has no operation for it. Then such a trial cannot be clean.
+ */
+const LASTING = new Set(["workers.versions.create", "workers.deployments.create", "d1.restore"]);
+
+/** An empty answer to a deletion says yes. Any other has to say so in words. */
+const isDone = (answer: string): boolean => {
+  if (answer.trim() === "") return true;
+  try {
+    return (JSON.parse(answer) as { success?: unknown } | null)?.success === true;
+  } catch {
+    return false;
   }
 };
 
@@ -92,6 +109,8 @@ export class Guard {
   readonly #stop: (rule: StopRule) => void;
   #step: TrialStep | null = null;
   #made: Made[] = [];
+  /** Parts of something lent that nobody can remove. They outlast the run. */
+  #lasting: Made[] = [];
   #isClosed = false;
 
   constructor(
@@ -131,6 +150,13 @@ export class Guard {
     return this.#made.some(({ standsAlone }) => standsAlone);
   }
 
+  /** How often each operation added something to a lent resource that stays there for good. */
+  get lasting(): Readonly<Record<string, number>> {
+    const found: Record<string, number> = {};
+    for (const { operationId } of this.#lasting) found[operationId] = (found[operationId] ?? 0) + 1;
+    return found;
+  }
+
   /** Nothing passes after the run, however long the host keeps the port. */
   close(): void {
     this.#isClosed = true;
@@ -156,9 +182,7 @@ export class Guard {
       this.synthetic = http.synthetic;
       if (this.#scope.trials === null || found.risk === "READ") return http.send(request, signal);
       // Until the provider has clearly refused it, the thing may exist.
-      const standsAlone = found.resources.length === 0;
-      const made: Made | null = found.method === "POST" ? { address: null, standsAlone } : null;
-      if (made !== null) this.#made.push(made);
+      const made = found.method === "POST" ? this.#expect(found) : null;
       try {
         const response = await http.send(request, signal);
         return this.#watch(found, response, made);
@@ -174,8 +198,22 @@ export class Guard {
     return (this.synthetic ?? http.synthetic) === http.synthetic ? null : "mixed_networks";
   }
 
+  #expect({ id, resources }: Match): Made {
+    const whole = resources.at(-1);
+    const isPart = this.#made.some(({ address }) => address !== null && address === whole);
+    const isLasting = whole !== undefined && !isPart && LASTING.has(id);
+    const made: Made = {
+      ...{ address: null, operationId: id },
+      standsAlone: !isPart && !isLasting,
+    };
+    this.#made.push(made);
+    if (isLasting) this.#lasting.push(made);
+    return made;
+  }
+
   #forget(gone: Made | null): void {
     this.#made = this.#made.filter((one) => one !== gone);
+    this.#lasting = this.#lasting.filter((one) => one !== gone);
   }
 
   #find(method: string, url: string): Match | null {
@@ -239,14 +277,17 @@ export class Guard {
   /** Learns from the provider's own answer what was made or removed. */
   #watch(found: Match, response: HttpResponse, made: Made | null): HttpResponse {
     const { status, body } = response;
-    if (status >= 400 && status < 500) this.#forget(made);
+    // After a 408 the provider may still have done it.
+    if (status >= 400 && status < 500 && status !== 408) this.#forget(made);
     if (status < 200 || status > 299) return response;
-    if (found.method === "DELETE") {
-      const gone = found.resources.at(-1);
-      this.#made = this.#made.filter(({ address }) => address === null || address !== gone);
-    }
-    if (made === null) return response;
+    if (made === null && found.method !== "DELETE") return response;
     const learn = (answer: string): void => {
+      if (made === null) {
+        if (!isDone(answer)) return;
+        const gone = found.resources.at(-1);
+        this.#made = this.#made.filter(({ address }) => address === null || address !== gone);
+        return;
+      }
       const name = nameIn(answer, found.template);
       if (name === null) return;
       const address = `${decoded(found.pathname)}/${name}`;
@@ -262,8 +303,7 @@ export class Guard {
           if (size <= LONGEST_ANSWER) parts.push(part);
           yield part;
         }
-        // An answer that was too long is cut off, and so teaches nothing.
-        learn(Buffer.concat(parts).toString("utf8"));
+        if (size <= LONGEST_ANSWER) learn(Buffer.concat(parts).toString("utf8"));
       })(),
     };
   }

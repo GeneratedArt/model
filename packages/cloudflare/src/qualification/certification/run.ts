@@ -124,6 +124,8 @@ export interface CertificationReport {
   readonly trials: readonly TrialResult[];
   /** Trials whose resources may still be there. Somebody has to look and remove them. */
   readonly leftBehind: readonly number[];
+  /** What was added to lent resources and cannot be removed, by operation. */
+  readonly lasting: Readonly<Record<string, number>>;
   /** `real` counts what went to a provider that is not synthetic, whatever the class says. */
   readonly requests: { readonly sent: number; readonly real: number; readonly cap: number };
   readonly cost: {
@@ -373,6 +375,7 @@ export async function runReal(
       })),
       ...{ samples, trials },
       leftBehind: [...leftBehind],
+      lasting: guard.lasting,
       requests: { sent: guard.sent, real, cap: scope.requestCap },
       cost: { micros: cost, cap: scope.costCap.micros, currency: scope.costCap.currency },
       ...{ startedAt, endedAt: new Date(clock.now()).toISOString() },

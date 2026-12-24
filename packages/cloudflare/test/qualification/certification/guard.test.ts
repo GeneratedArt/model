@@ -20,6 +20,7 @@ const IDS = [
   ...["workers.domains.attach", "d1.databases.create", "d1.databases.delete"],
   ...["queues.create", "queues.update", "queues.delete"],
   ...["queues.consumers.create", "queues.consumers.update"],
+  ...["workers.versions.create", "d1.restore"],
 ];
 const base = new World("dev_write").scope;
 const scopeOf = (disposable: readonly string[] = [], change: Partial<Scope> = {}): Scope => {
@@ -120,7 +121,7 @@ test("a part goes with its whole, and nothing lent becomes one's own", async () 
   assert.equal(guard.hasLeftovers, false, "the part does not have to be removed by itself");
 
   // The answer names the lent queue too, as the provider's answers do.
-  await make("/queues/lent/consumers", { id: "guest", queue_id: "lent" });
+  await make("/queues/lent/consumers", { consumer_id: "guest", queue_id: "lent" });
   await refuses("DELETE", "/queues/lent", "it was lent");
   await make("/queues", { queue_id: "lent" });
   await refuses("DELETE", "/queues/lent", "whatever an answer says");
@@ -209,6 +210,7 @@ test("a creation without a clear answer counts as left behind", async () => {
     [() => Promise.reject(new HttpFailure(true)), true],
     [() => Promise.reject(new HttpFailure(false)), false],
     [() => Promise.resolve(answer(null, 502)), true],
+    [() => Promise.resolve(answer(null, 408)), true],
     [() => Promise.resolve(answer(null, 429)), false],
   ] as const) {
     const guard = new Guard(
@@ -252,4 +254,54 @@ test("a name that would be a longer path is no name, and unknown things stay unk
   await make("/queues", { queue_id: "known" });
   await send("DELETE", "/queues/known");
   assert.equal(guard.hasLeftovers, true, "the first one is still somewhere");
+});
+
+test("a part of something lent has to be removed by itself", async () => {
+  const { guard, make, send } = rig(scopeOf(["queues/lent", "workers/scripts/api"]));
+  guard.enter("create");
+  await make("/queues/lent/consumers", { consumer_id: "guest", queue_id: "lent" });
+  assert.equal(guard.hasLeftovers, true, "the lent queue stays, and so does this");
+  await send("PUT", "/queues/lent/consumers/guest");
+  guard.enter("create");
+  assert.deepEqual(guard.lasting, {});
+
+  // It goes with its own database, so it does not outlast the trial.
+  await make("/d1/database", { uuid: "d1" });
+  await make("/d1/database/d1/time_travel/restore", { bookmark: "b" });
+  await send("DELETE", "/d1/database/d1");
+  assert.deepEqual([guard.hasLeftovers, guard.lasting], [false, {}]);
+
+  // Nobody can delete a version. The report has to say so, and the trial can still be clean.
+  await make("/workers/scripts/api/versions", { id: "v1" });
+  await make("/workers/scripts/api/versions", null, 400);
+  assert.equal(guard.hasLeftovers, false);
+  guard.enter("create");
+  await make("/workers/scripts/api/versions", { id: "v2" });
+  assert.deepEqual(guard.lasting, { "workers.versions.create": 2 }, "of all trials");
+});
+
+test("a removal counts only if the provider says that it worked", async () => {
+  const text = (body: string, status = 200): HttpResponse => ({
+    ...{ status, headers: {} },
+    body: (async function* () {
+      await Promise.resolve();
+      yield new TextEncoder().encode(body);
+    })(),
+  });
+  for (const [body, left, status] of [
+    ["", true, 502],
+    [`{"success":true,"more":"${"x".repeat(300_000)}"}`, true],
+    ['{"success":false,"result":null}', true],
+    ['{"result":null}', true],
+    ["<html>busy</html>", true],
+    ['{"success":true,"result":null}', false],
+    ["", false],
+  ] as const) {
+    const { guard, make, send, answers } = rig();
+    guard.enter("create");
+    await make("/queues", { queue_id: "mine" });
+    answers.push(text(body, status));
+    await send("DELETE", "/queues/mine");
+    assert.equal(guard.hasLeftovers, left, body.slice(0, 40));
+  }
 });

@@ -62,7 +62,9 @@ export interface Scope {
     readonly steps: Readonly<Record<TrialStep, readonly string[]>>;
     /**
      * Resources that existed before and that a trial may change, by the provider's path without
-     * the account or zone, such as `queues/<id>`. It can never delete them. Everything else has to be made by the trial itself.
+     * the account or zone, such as `queues/<id>`. It can never delete them. Everything else has to
+     * be made by the trial itself. The scope then has one account and at most one zone, because
+     * the same path is something else in another one.
      */
     readonly disposable: readonly string[];
   } | null;
@@ -155,6 +157,8 @@ export function parseScope(input: unknown): Scope {
     if (trials === null) throw refuse("/trials: missing");
     if (samples.length > 0 || scope.evidenceDigest !== null)
       throw refuse("/samples: trials have none");
+    if (trials.disposable.length > 0 && (scope.accounts.length > 1 || scope.zones.length > 1))
+      throw refuse("/trials/disposable: needs one account and at most one zone");
     // A production change needs an approval of its own each time, so no scope can cover one.
     if (scope.environment !== "development") throw refuse("/environment: not disposable");
     const planned = new Set(TRIAL_STEPS.flatMap((step) => trials.steps[step]));

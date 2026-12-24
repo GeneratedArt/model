@@ -53,13 +53,12 @@ const text = (max: number): Schema => ({ type: "string", minLength: 1, maxLength
 /** Flat, so that neither an input nor a fault can hide structure. */
 const flat = (required: readonly string[]): Schema => ({
   type: "object",
-  additionalProperties: false,
+  additionalProperties: { type: ["string", "number", "boolean", "null"], maxLength: 400 },
   required,
   properties: {},
-  patternProperties: {
-    "^[A-Za-z]{1,40}$": { type: ["string", "number", "boolean", "null"], maxLength: 400 },
-  },
 });
+/** The names in those objects. The shared schemas have no keyword for this. */
+const NAME = /^[A-Za-z]{1,40}$/u;
 const checkSuite = compileSchema<{ schemaVersion: 1; ref: string; cases: Case[] }>({
   type: "object",
   additionalProperties: false,
@@ -110,6 +109,8 @@ export function parseSuite(input: unknown): Suite {
   const ids = new Set<string>();
   const contents = new Set<string>();
   for (const one of cases) {
+    const names = Object.keys({ ...one.input, ...one.fault?.fault });
+    if (!names.every((name) => NAME.test(name))) throw invalid("a field has no plain name");
     if (ids.has(one.id)) throw invalid("a case ID appears twice");
     ids.add(one.id);
     const { metric, tool, input: asked, pick, as, fault } = one;
