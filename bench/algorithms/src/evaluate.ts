@@ -1,6 +1,7 @@
-import { Worker } from "node:worker_threads";
+import { fork } from "node:child_process";
 import { sha256 } from "@generatedart/contracts";
 import type { CheckResult } from "./task.ts";
+import type { WorkerInput } from "./worker.ts";
 
 /** Which implementation to judge. A module exports one function per task ID, or a default map. */
 export type Candidate =
@@ -11,7 +12,7 @@ export interface EvaluateOptions {
   /** `fixed` states that sameness across seeds is deliberate, so it is reported but not judged. */
   intent?: "varies" | "fixed";
   timeoutMs?: number;
-  /** Heap limit of the candidate's thread. */
+  /** Heap limit of the candidate's process. */
   memoryMb?: number;
   /** Set for private seeds: counterexamples are withheld because they can name a seed. */
   withholdDetails?: boolean;
@@ -47,8 +48,9 @@ export const expectedCollisions = (count: number, bits: number) =>
   (count * (count - 1)) / 2 / 2 ** bits;
 
 /**
- * Judge one candidate in its own thread, which is stopped at the time limit.
- * The thread bounds time and memory. It is not a sandbox: run code you have not read
+ * Judge one candidate in its own process, which is killed at the time limit. A thread would
+ * not do: near its heap limit it can hold up its own termination for minutes.
+ * The process bounds time and memory. It is not a sandbox: run code you have not read
  * only inside the isolated runner (#17).
  */
 export async function evaluate(
@@ -71,10 +73,17 @@ export async function evaluate(
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   const timeoutMs = options.timeoutMs ?? 20_000;
-  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
-    workerData: { task, candidate, seeds, intent: options.intent ?? "varies" },
-    resourceLimits: { maxOldGenerationSizeMb: options.memoryMb ?? 512 },
+  const child = fork(new URL("./worker.ts", import.meta.url), [], {
+    execArgv: [
+      "--disable-warning=ExperimentalWarning",
+      `--max-old-space-size=${options.memoryMb ?? 512}`,
+    ],
     env: {},
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
+  });
+  let log = "";
+  child.stderr?.on("data", (chunk: Buffer) => {
+    log = (log + chunk.toString("utf8")).slice(-20_000);
   });
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -82,31 +91,37 @@ export async function evaluate(
       timer = setTimeout(() => {
         resolve(failed("timeout", `no result in ${timeoutMs} ms`, elapsed()));
       }, timeoutMs);
-      worker.once("message", (result: Pick<TaskReport, "outcome" | "checks" | "variation">) => {
+      child.once("message", (message) => {
+        const result = message as Pick<TaskReport, "outcome" | "checks" | "variation">;
         const checks = options.withholdDetails
           ? result.checks.map((r) => ({ ...r, detail: r.ok ? null : "withheld" }))
           : result.checks;
         resolve({ ...base, ...result, checks, elapsedMs: elapsed() });
       });
-      worker.once("error", (error) => {
-        resolve(
-          failed("error", error instanceof Error ? error.message : "worker failed", elapsed()),
-        );
+      child.once("error", () => {
+        resolve(failed("error", "process failed to start", elapsed()));
       });
-      worker.once("exit", () => {
-        resolve(failed("error", "worker ended without a result", elapsed()));
+      // "close" comes after the last of the log, which says why the process ended.
+      child.once("close", () => {
+        const detail = log.includes("heap out of memory")
+          ? "memory limit reached"
+          : (/^\w*Error.*$/m.exec(log)?.[0] ?? "process ended without a result");
+        // The candidate chose these words, so they can name a seed too.
+        resolve(failed("error", options.withholdDetails ? "withheld" : detail, elapsed()));
       });
+      const input: WorkerInput = { task, candidate, seeds, intent: options.intent ?? "varies" };
+      child.send(input);
     });
   } finally {
     clearTimeout(timer);
-    await worker.terminate();
+    child.kill("SIGKILL");
   }
 }
 
-/** Evaluate many candidates with a bounded number of threads. Results keep the input order. */
+/** Evaluate many candidates with a bounded number of processes. Results keep the input order. */
 export async function evaluateAll(
   jobs: { task: string; candidate: Candidate; options?: EvaluateOptions }[],
-  threads = 4,
+  processes = 4,
 ): Promise<TaskReport[]> {
   const reports: TaskReport[] = [];
   let next = 0;
@@ -116,6 +131,6 @@ export async function evaluateAll(
       if (job) reports[i] = await evaluate(job.task, job.candidate, job.options);
     }
   };
-  await Promise.all(Array.from({ length: threads }, lane));
+  await Promise.all(Array.from({ length: processes }, lane));
   return reports;
 }

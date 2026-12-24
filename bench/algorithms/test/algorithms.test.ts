@@ -96,6 +96,12 @@ describe("runner", () => {
     assert.equal(r.outcome, "fail");
     assert.ok(failures(r).every((f) => f.endsWith(": withheld")));
     assert.doesNotMatch(JSON.stringify(r), /9000|9001/);
+    const absent = await evaluate(
+      "poisson-disk",
+      { kind: "module", url: fixture("seed-900017.ts") },
+      { seeds, withholdDetails: true },
+    );
+    assert.deepEqual([absent.outcome, failures(absent)], ["error", ["runs: withheld"]]);
   });
 });
 

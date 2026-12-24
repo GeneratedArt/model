@@ -1,21 +1,23 @@
-import { parentPort, workerData } from "node:worker_threads";
+import { once } from "node:events";
 import type { Candidate, TaskReport } from "./evaluate.ts";
 import { expectedCollisions } from "./evaluate.ts";
 import { tasks } from "./index.ts";
 import { Checks } from "./task.ts";
 import type { AlgorithmTask } from "./task.ts";
 
+export interface WorkerInput {
+  task: string;
+  candidate: Candidate;
+  seeds: readonly number[];
+  intent: "varies" | "fixed";
+}
+
 const {
   task: id,
   candidate,
   seeds,
   intent,
-} = workerData as {
-  task: string;
-  candidate: Candidate;
-  seeds: number[];
-  intent: "varies" | "fixed";
-};
+} = ((await once(process, "message")) as [WorkerInput])[0];
 
 async function load(task: AlgorithmTask<unknown>): Promise<unknown> {
   if (candidate.kind === "reference") return task.reference;
@@ -62,8 +64,9 @@ if (task.sample && crash === null) {
   };
 }
 checks.ok("does-not-throw", crash === null, () => crash ?? "");
-parentPort?.postMessage({
+process.send?.({
   outcome: checks.results.every((r) => r.ok) ? "pass" : "fail",
   checks: checks.results,
   variation,
 } satisfies Pick<TaskReport, "outcome" | "checks" | "variation">);
+process.disconnect();

@@ -19,7 +19,7 @@ node bench/algorithms/src/cli.ts --contracts
 node bench/algorithms/src/cli.ts --module path/to/candidate.ts --task delaunay
 ```
 
-Outcomes are `pass`, `fail`, `timeout` and `error`. Every failed rule comes with a counterexample. Each candidate runs in its own thread with a time and memory limit. **That thread is not a sandbox.** Run code you have not read only in the isolated runner ([#17](https://github.com/GeneratedArt/model/issues/17)).
+Outcomes are `pass`, `fail`, `timeout` and `error`. Every failed rule comes with a counterexample. Each candidate runs in its own process with a time and memory limit. **That process is not a sandbox.** Run code you have not read only in the isolated runner ([#17](https://github.com/GeneratedArt/model/issues/17)).
 
 ## Variation
 
