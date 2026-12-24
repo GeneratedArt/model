@@ -1,5 +1,6 @@
 import { type Clock, systemClock } from "./clock.ts";
 import { chatUpperBound, tokenUpperBound } from "./context.ts";
+import { isUsable } from "./descriptor.ts";
 import { AdapterError, type Attempt, GatewayError } from "./errors.ts";
 import { isCount, readRequest, requireValid } from "./request.ts";
 import { type Candidate, selectCandidates } from "./routing.ts";
@@ -23,6 +24,7 @@ import {
 } from "./types.ts";
 
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+const HOSTING: readonly unknown[] = ["in_process", "loopback", "hosted"];
 /** How long a finished answer waits for trailing usage before it is returned without it. */
 const USAGE_GRACE_MS = 1000;
 const UNKNOWN_USAGE: Usage = { inputTokens: null, outputTokens: null };
@@ -68,6 +70,23 @@ function requireUsage({ inputTokens, outputTokens }: Usage): Usage {
     }
   }
   return { inputTokens, outputTokens };
+}
+
+/**
+ * What a runtime reported, without a zero that its own result contradicts. A prompt always has
+ * tokens, and so does any text or tool call. Such a zero means the runtime did not measure.
+ */
+function measured({ output, usage }: Output): Usage {
+  const { inputTokens, outputTokens } = requireUsage(usage);
+  const wrote = output.kind === "text" && (output.text !== "" || output.proposedCalls.length > 0);
+  return {
+    inputTokens: inputTokens === 0 ? null : inputTokens,
+    outputTokens: outputTokens === 0 && wrote ? null : outputTokens,
+  };
+}
+
+function requireSize(bytes: number): void {
+  if (bytes > MAX_OUTPUT_BYTES) throw new GatewayError("output_limit", "output_bytes");
 }
 
 function uniqueById<T extends { readonly id: string }>(items: readonly T[], what: string) {
@@ -120,9 +139,13 @@ export class Gateway {
   readonly #onEvent: (event: GatewayEvent) => void;
 
   constructor(options: GatewayOptions) {
-    for (const { id, concurrency } of options.adapters) {
+    for (const { id, concurrency, hosting } of options.adapters) {
       if (!isCount(concurrency)) throw new Error(`adapter ${id} has no usable concurrency`);
+      if (!HOSTING.includes(hosting)) throw new Error(`adapter ${id} has unknown hosting`);
     }
+    options.models.forEach((model, index) => {
+      if (!isUsable(model)) throw new Error(`model descriptor ${index} is not valid`);
+    });
     const maxQueue = options.maxQueue ?? 16;
     if (!Number.isSafeInteger(maxQueue) || maxQueue < 0) throw new Error("maxQueue is not usable");
     this.#models = uniqueById(options.models, "model");
@@ -168,7 +191,7 @@ export class Gateway {
     const request = readRequest(input);
     const started = this.#clock.now();
     const attempts: Attempt[] = [];
-    const meter = { busyMs: 0 };
+    const meter = { busyMs: 0, unmeasured: false };
     let last: Candidate | null = null;
     const controller = new AbortController();
     const cancel = () => {
@@ -192,7 +215,7 @@ export class Gateway {
         adapterId: last?.adapter.id ?? null,
         evidenceClass: last === null ? null : last.adapter.synthetic ? "synthetic" : "observed",
         refused: result?.output.kind === "text" && result.output.finish === "refusal",
-        usage: result?.usage ?? UNKNOWN_USAGE,
+        usage: meter.unmeasured ? UNKNOWN_USAGE : (result?.usage ?? UNKNOWN_USAGE),
         timing: result?.timing ?? null,
         totalMs: this.#clock.now() - started,
         busyMs: meter.busyMs,
@@ -230,7 +253,6 @@ export class Gateway {
           : new GatewayError("no_route", "no_eligible_model", rejections);
       }
 
-      const fallback = this.#routes.get(request.route)?.fallback === true;
       for (let index = 0; ;) {
         const candidate = candidates[index];
         if (candidate === undefined) throw new GatewayError("no_route", "no_eligible_model");
@@ -264,14 +286,17 @@ export class Gateway {
           attempts.push({ modelId: candidate.model.id, outcome: error.code });
           const more = index + 1 < candidates.length;
           // A prompt too long for one listed model may fit the next. Nothing has run yet.
+          // Without fallback there is only one candidate.
           if (error.code === "context_overflow" && more) {
             index++;
             continue;
           }
+          // It may have used tokens before it failed, so the final attempt's use is not the total.
+          meter.unmeasured = true;
           const spent = attempts.filter((a) => a.outcome !== "context_overflow").length;
           if (progress.shown || !isRetryable(error) || spent >= request.budget.maxAttempts)
             throw error;
-          if (error.code === "model_unavailable" && fallback && more) index++;
+          if (error.code === "model_unavailable" && more) index++;
         }
       }
     } catch (caught) {
@@ -315,7 +340,7 @@ export class Gateway {
 
   async #attempt(
     request: GatewayRequest,
-    { model, adapter, policyVersion }: Candidate,
+    { model, adapter, policyVersion: selectedUnder }: Candidate,
     tools: readonly ToolDefinition[],
     signal: AbortSignal,
     started: number,
@@ -333,12 +358,15 @@ export class Gateway {
     const linked = AbortSignal.any([signal, work.signal]);
     try {
       const queueMs = acquired - queued;
+      let policyVersion = selectedUnder;
       if (queueMs > 0) {
         // Rights or policy may have changed while this waited.
         this.#authorizeTools(request);
-        if (!this.#select(request).candidates.some((c) => c.model === model)) {
+        const still = this.#select(request).candidates.find((c) => c.model === model);
+        if (still === undefined) {
           throw new GatewayError("policy_denied", "permission_ended_while_queued");
         }
+        ({ policyVersion } = still);
       }
       const { input } = request;
       const call: ChatCall | null =
@@ -371,12 +399,12 @@ export class Gateway {
           id: model.id,
           revision: model.revision,
           weightsDigest: model.weightsDigest,
-          runtimeName: model.runtimeName,
           tokenizer: model.tokenizer,
           quantization: model.quantization,
         },
+        runtime: adapter.runtime,
         output: output.output,
-        usage: requireUsage(output.usage),
+        usage: measured(output),
         promptTokens,
         timing,
         evidenceClass: adapter.synthetic ? "synthetic" : "observed",
@@ -491,11 +519,13 @@ export class Gateway {
       switch (event.type) {
         case "text":
           bytes += Buffer.byteLength(event.text);
-          if (bytes > MAX_OUTPUT_BYTES) throw new GatewayError("output_limit", "output_bytes");
+          requireSize(bytes);
           text += event.text;
           onText(event.text);
           break;
         case "tool_call":
+          bytes += Buffer.byteLength(event.name) + Buffer.byteLength(event.argumentsJson);
+          requireSize(bytes);
           proposedCalls.push(this.#tools.check(offered, event.name, event.argumentsJson));
           break;
         case "usage":

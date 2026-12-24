@@ -31,6 +31,7 @@ const countCall = (call: ChatCall) => call.messages.reduce((n, m) => n + fakeTok
 export interface FakeOptions {
   readonly id?: string;
   readonly hosting?: ModelAdapter["hosting"];
+  readonly runtime?: string;
   readonly concurrency?: number;
   readonly clock?: Clock;
   readonly script?: FakeScript;
@@ -43,6 +44,7 @@ export class FakeAdapter implements ModelAdapter {
   readonly id: string;
   readonly hosting: ModelAdapter["hosting"];
   readonly synthetic = true;
+  readonly runtime: string;
   readonly concurrency: number;
   readonly calls: ChatCall[] = [];
   /** Highest number of chats running at once. */
@@ -55,6 +57,7 @@ export class FakeAdapter implements ModelAdapter {
   constructor(options: FakeOptions = {}) {
     this.id = options.id ?? "fake";
     this.hosting = options.hosting ?? "in_process";
+    this.runtime = options.runtime ?? "fake";
     this.concurrency = options.concurrency ?? 1;
     this.#clock = options.clock ?? systemClock;
     this.#script = options.script ?? echo;

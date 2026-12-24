@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import http, {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, it } from "node:test";
 import { Gateway, GatewayError, LoopbackAdapter, type Runtime } from "../src/index.ts";
@@ -59,6 +64,7 @@ const sse = (response: ServerResponse, ...chunks: unknown[]) => {
   }
 };
 const delta = (content: Record<string, unknown>, finish_reason: string | null = null) => ({
+  model: "synthetic",
   choices: [{ index: 0, delta: content, finish_reason }],
 });
 const usage = { choices: [], usage: { prompt_tokens: 7, completion_tokens: 2 } };
@@ -107,7 +113,10 @@ describe("loopback adapter", () => {
       response.writeHead(200);
       // One character split across two writes, with CRLF line endings.
       response.write(
-        Buffer.concat([Buffer.from('data: {"choices":[{"delta":{"content":"a'), first]),
+        Buffer.concat([
+          Buffer.from('data: {"model":"synthetic","choices":[{"delta":{"content":"a'),
+          first,
+        ]),
       );
       setImmediate(() => {
         response.write(Buffer.concat([second, Buffer.from('"}}]}\r\n\r\n')]));
@@ -222,15 +231,91 @@ describe("loopback adapter", () => {
   });
 
   it("refuses an answer from another model", async () => {
-    const answer = (reported: string) => (_: unknown, response: ServerResponse) => {
-      sse(response, { model: reported, ...delta({ content: "x" }, "stop") }, "[DONE]");
+    const answer = (reported?: string) => (_: unknown, response: ServerResponse) => {
+      sse(response, { ...delta({ content: "x" }, "stop"), model: reported }, "[DONE]");
       response.end();
     };
     let gateway = await gatewayFor("mlx-lm", answer("synthetic"));
     assert.ok(await gateway.run(request()));
     await new Promise((resolve) => server!.close(resolve));
-    gateway = await gatewayFor("mlx-lm", answer("other-model"));
-    await assert.rejects(gateway.run(request()), code("adapter_failure"));
+    for (const reported of ["other-model", undefined]) {
+      gateway = await gatewayFor("mlx-lm", answer(reported));
+      await assert.rejects(gateway.run(request()), code("adapter_failure"));
+      await new Promise((resolve) => server!.close(resolve));
+    }
+  });
+
+  it("reports a streamed refusal as one", async () => {
+    const gateway = await gatewayFor("vllm", (_, response, path) => {
+      if (path === "/tokenize") response.end('{"count":9}');
+      else {
+        sse(
+          response,
+          delta({ refusal: "I cannot " }),
+          delta({ refusal: "help." }, "stop"),
+          "[DONE]",
+        );
+        response.end();
+      }
+    });
+    const { output, runtime } = await gateway.run(request());
+    assert.ok(output.kind === "text");
+    assert.deepEqual([output.text, output.finish], ["I cannot help.", "refusal"]);
+    assert.equal(runtime, "vllm");
+  });
+
+  it("stops reading a runtime that sends without end", async () => {
+    const block = "x".repeat(1024 * 1024);
+    /** Writes until the client hangs up, and returns how many blocks were taken. */
+    const flood = (runtime: Runtime, piece: string) => {
+      const sent = { blocks: 0, closed: Promise.resolve() };
+      const gateway = gatewayFor(runtime, (_, response) => {
+        response.writeHead(200);
+        sent.closed = new Promise((resolve) => response.on("close", resolve));
+        const more = () => {
+          if (response.destroyed || sent.blocks >= 200) return;
+          sent.blocks++;
+          response.write(piece, more);
+        };
+        more();
+      });
+      return { sent, gateway };
+    };
+    const args = delta({ tool_calls: [{ index: 0, function: { arguments: block } }] });
+    const many = delta({
+      tool_calls: Array.from({ length: 129 }, (_, index) => ({ index, function: { name: "a" } })),
+    });
+    const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+    const embed = { route: "embedding", input: { operation: "embed", inputs: ["a"] } } as const;
+    for (const [name, piece, limit, overrides] of [
+      ["one event", block, 20, {}],
+      ["tool arguments", event(args), 20, { input: proposeInput }],
+      // Small enough to sit in socket buffers, so only the refusal is checked.
+      ["tool calls", event(many), 200, { input: proposeInput }],
+      ["one document", block, 80, embed],
+    ] as const) {
+      const { sent, gateway } = flood("ollama", piece);
+      await assert.rejects(
+        (await gateway).run(request(overrides)),
+        code("malformed_response"),
+        name,
+      );
+      await sent.closed;
+      assert.ok(sent.blocks <= limit, `${name}: ${sent.blocks}`);
+      await new Promise((resolve) => server!.close(resolve));
+    }
+  });
+
+  it("does not use the process-wide agent, which may point at a proxy", async (t) => {
+    const createConnection = t.mock.method(http.globalAgent, "createConnection", () => {
+      throw new Error("global agent used");
+    });
+    const gateway = await gatewayFor("mlx-lm", (_, response) => {
+      sse(response, delta({ content: "ok" }, "stop"), "[DONE]");
+      response.end();
+    });
+    assert.ok(await gateway.run(request()));
+    assert.equal(createConnection.mock.callCount(), 0);
   });
 
   it("closes the connection when cancelled", async () => {
@@ -300,7 +385,7 @@ describe("loopback adapter", () => {
       { index: 1, embedding: [2, 2] },
       { index: 0, embedding: [1, 1] },
     ];
-    let gateway = await gatewayFor("ollama", reply({ data }));
+    let gateway = await gatewayFor("ollama", reply({ model: "synthetic", data }));
     const embedded = await gateway.run(request({ route: "embedding", input: embed }));
     assert.deepEqual(embedded.output, {
       kind: "embeddings",
@@ -313,12 +398,18 @@ describe("loopback adapter", () => {
 
     const rerank = { operation: "rerank", query: "q", documents: ["a", "b"] } as const;
     const score = (index: number) => ({ index, relevance_score: index });
-    gateway = await gatewayFor("vllm", reply({ results: [score(1), score(0)] }));
+    gateway = await gatewayFor(
+      "vllm",
+      reply({ model: "synthetic", results: [score(1), score(0)] }),
+    );
     const ranked = await gateway.run(request({ route: "reranking", input: rerank }));
     assert.deepEqual(ranked.output, { kind: "scores", scores: [0, 1] });
     await new Promise((resolve) => server!.close(resolve));
 
-    gateway = await gatewayFor("vllm", reply({ results: [score(1), score(1)] }));
+    gateway = await gatewayFor(
+      "vllm",
+      reply({ model: "synthetic", results: [score(1), score(1)] }),
+    );
     await assert.rejects(
       gateway.run(request({ route: "reranking", input: rerank })),
       code("malformed_response"),

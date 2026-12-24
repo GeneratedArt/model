@@ -33,6 +33,9 @@ export interface LoopbackOptions {
 
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const MAX_EVENT_LENGTH = 8 * 1024 * 1024;
+/** Tool calls arrive in fragments that are held until the end. */
+const MAX_TOOL_LENGTH = 8 * 1024 * 1024;
+const MAX_TOOL_CALLS = 128;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -62,7 +65,7 @@ export class LoopbackAdapter implements ModelAdapter {
   readonly hosting = "loopback";
   readonly synthetic = false;
   readonly concurrency: number;
-  readonly #runtime: Runtime;
+  readonly runtime: Runtime;
   readonly #host: string;
   readonly #port: number;
   // Its own agent, so process-wide proxy settings do not apply.
@@ -85,28 +88,29 @@ export class LoopbackAdapter implements ModelAdapter {
     }
     this.id = options.id;
     this.concurrency = options.concurrency ?? 1;
-    this.#runtime = options.runtime;
+    this.runtime = options.runtime;
     this.#host = url.hostname.replace(/[[\]]/g, "");
     this.#port = Number(url.port);
   }
 
   #name(model: ModelDescriptor): string {
     // Ollama relays models with a cloud tag through the local server.
-    if (this.#runtime === "ollama" && /[:-]cloud\s*$/i.test(model.runtimeName)) {
+    if (this.runtime === "ollama" && /[:-]cloud\s*$/i.test(model.runtimeName)) {
       throw new AdapterError("rejected", "cloud model on a local adapter");
     }
     return model.runtimeName;
   }
 
   /**
-   * A runtime that names another model did not run the registered revision. Set `runtimeName`
-   * to the name the runtime reports. Ollama adds its default tag.
+   * A runtime that names another model did not run the registered revision, and one that names
+   * none leaves that unknown. Set `runtimeName` to the name the runtime reports. Ollama adds
+   * its default tag.
    */
   #requireServed(reported: unknown, model: ModelDescriptor): void {
     const name = model.runtimeName;
-    if (reported === undefined || reported === name) return;
-    if (this.#runtime === "ollama" && reported === `${name}:latest`) return;
-    throw new AdapterError("rejected", "another model answered");
+    if (reported === name) return;
+    if (this.runtime === "ollama" && reported === `${name}:latest`) return;
+    throw new AdapterError("rejected", "answer does not name the registered model");
   }
 
   /** Sends one request. Redirects are never followed. */
@@ -210,19 +214,26 @@ export class LoopbackAdapter implements ModelAdapter {
     );
     const tools: { index: number | null; name: string; args: string }[] = [];
     let finished = false;
+    let refused = false;
+    let held = 0;
     for await (const data of this.#events(response)) {
       if (data === "[DONE]") return;
       const chunk = parse(data);
       if (chunk["error"] !== undefined) throw new AdapterError("transient", "error in stream");
-      this.#requireServed(chunk["model"], call.model);
+      if (chunk["model"] !== undefined) this.#requireServed(chunk["model"], call.model);
       if (isObject(chunk["usage"])) yield { type: "usage", ...readUsage(chunk["usage"]) };
       const choice: unknown = Array.isArray(chunk["choices"]) ? chunk["choices"][0] : undefined;
       if (!isObject(choice)) continue;
+      this.#requireServed(chunk["model"], call.model);
       const delta = isObject(choice["delta"]) ? choice["delta"] : {};
       const reasoning = delta["reasoning_content"] ?? delta["reasoning"];
       if (typeof reasoning === "string" && reasoning !== "") yield { type: "progress" };
       if (typeof delta["content"] === "string" && delta["content"] !== "") {
         yield { type: "text", text: delta["content"] };
+      }
+      if (typeof delta["refusal"] === "string" && delta["refusal"] !== "") {
+        refused = true;
+        yield { type: "text", text: delta["refusal"] };
       }
       if (Array.isArray(delta["tool_calls"])) {
         for (const part of delta["tool_calls"] as unknown[]) {
@@ -236,6 +247,10 @@ export class LoopbackAdapter implements ModelAdapter {
           if (tool === undefined) tools.push((tool = { index, name: "", args: "" }));
           if (typeof name === "string") tool.name += name;
           if (typeof args === "string") tool.args += args;
+          held +=
+            (typeof name === "string" ? name.length : 0) +
+            (typeof args === "string" ? args.length : 0);
+          if (held > MAX_TOOL_LENGTH || tools.length > MAX_TOOL_CALLS) throw malformed();
         }
         yield { type: "progress" };
       }
@@ -245,7 +260,9 @@ export class LoopbackAdapter implements ModelAdapter {
         for (const tool of [...tools].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))) {
           yield { type: "tool_call", name: tool.name, argumentsJson: tool.args };
         }
-        if (reason === "stop" || reason === "tool_calls") yield { type: "done", finish: "stop" };
+        if (refused) yield { type: "done", finish: "refusal" };
+        else if (reason === "stop" || reason === "tool_calls")
+          yield { type: "done", finish: "stop" };
         else if (reason === "length") yield { type: "done", finish: "length" };
         else if (reason === "content_filter") yield { type: "done", finish: "refusal" };
         else throw malformed();
@@ -296,7 +313,7 @@ export class LoopbackAdapter implements ModelAdapter {
   }
 
   async countTokens(call: ChatCall, signal: AbortSignal): Promise<number | null> {
-    const { counter } = RUNTIMES[this.#runtime];
+    const { counter } = RUNTIMES[this.runtime];
     if (counter === null) return null;
     const body = this.#chatBody(call);
     const tokens =
@@ -309,7 +326,7 @@ export class LoopbackAdapter implements ModelAdapter {
   }
 
   async embed(model: ModelDescriptor, inputs: readonly string[], signal: AbortSignal) {
-    if (!RUNTIMES[this.#runtime].embeddings) {
+    if (!RUNTIMES[this.runtime].embeddings) {
       throw new AdapterError("rejected", "runtime has no embeddings endpoint");
     }
     const body = await this.#json(
@@ -329,7 +346,7 @@ export class LoopbackAdapter implements ModelAdapter {
     documents: readonly string[],
     signal: AbortSignal,
   ) {
-    if (!RUNTIMES[this.#runtime].rerank) {
+    if (!RUNTIMES[this.runtime].rerank) {
       throw new AdapterError("rejected", "runtime has no rerank endpoint");
     }
     const body = await this.#json(
