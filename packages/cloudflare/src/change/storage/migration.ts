@@ -43,6 +43,10 @@ export interface MigrationReport {
   readonly dataStatements: number;
   readonly isDestructive: boolean;
   readonly restore: "proven" | "unproven" | "unavailable";
+  /** When the provider was asked for the schema. */
+  readonly inspectedAt: string;
+  /** When a backup was last restored somewhere. Null unless that is proven. */
+  readonly restoredAt: string | null;
   /** Any of these makes the migration ineligible. */
   readonly problems: readonly string[];
   readonly notes: readonly string[];
@@ -260,6 +264,8 @@ export async function dryRunMigration(
     ...{ schema: "D1MigrationDryRun", version: 1, database: target, pending },
     schemaDigest: structuredDigest("d1-schema/v1", { objects }),
     ...{ differences, dataStatements, isDestructive, restore, problems, notes },
+    inspectedAt: new Date(ports.now).toISOString(),
+    restoredAt: restore === "proven" ? (restoreTest?.restoredAt ?? null) : null,
     alternative: isDestructive
       ? "add the new shape first, copy rows, move all readers, and remove the old one later"
       : "correct a mistake with another migration; do not restore an older backup over new rows",
