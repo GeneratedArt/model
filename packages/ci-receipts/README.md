@@ -33,6 +33,10 @@ Every fixture is synthetic and is built in `test/helpers.ts`.
 
 Its `actor` is the runner and not the author of the patch. It proves nothing about who wrote the change, so a consumer that separates author from approver (#13) needs the author from another record.
 
+`patchDigest` is compared and never computed here. The host gives it, and it has to be the value on the writer's receipt. The orchestrator (#16) computes that one, and it covers the base revision and the diff.
+
+A `Receipt` has no place for `oracleDigest`. A check keeps its ID when the test behind it changes, so a receipt alone cannot tell a repair from a weakened test. The stored result has the digest.
+
 ## Limits
 
 - No product workflow emits the manifest this package requires. Until one does, real product artifacts are quarantined. Adding it is a change to `GeneratedArt/website`, which is out of scope here.
