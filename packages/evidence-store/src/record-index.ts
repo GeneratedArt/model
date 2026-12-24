@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { renameSync, rmSync } from "node:fs";
+import { closeSync, renameSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
   type Claim,
@@ -7,10 +7,13 @@ import {
   CLASSIFICATIONS,
   classificationRank,
   type EvidenceRecord,
+  isTimestamp,
   parseRecord,
   serializeRecord,
   type Sha256,
 } from "@generatedart/contracts";
+import { openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
+import { StoreError } from "./digest-store.ts";
 
 const SCHEMA = `
   CREATE TABLE records (
@@ -78,8 +81,10 @@ export class RecordIndex {
 
   /** Builds beside the target and swaps it in, so a failed rebuild leaves the old index. */
   static rebuild(path: string, records: Iterable<EvidenceRecord>): RecordIndex {
+    requireOutsideWorkTree(path);
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
+      closeSync(openPrivateFile(temporary, "wx"));
       const db = new DatabaseSync(temporary);
       try {
         RecordIndex.#fill(db, records);
@@ -122,6 +127,10 @@ export class RecordIndex {
    * match first. The scope is applied in the query itself, not to the results.
    */
   searchClaims(query: string, options: SearchOptions): Claim[] {
+    if (!isTimestamp(options.now)) {
+      // Compared as text, so any other form could make an expired claim look current.
+      throw new StoreError("invalid_time", "now must be a UTC instant with milliseconds");
+    }
     const terms = query.match(/[\p{L}\p{N}_]+/gu);
     if (terms === null) return [];
     const rows = this.#db

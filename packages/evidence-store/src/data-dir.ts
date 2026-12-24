@@ -1,4 +1,13 @@
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -37,12 +46,32 @@ export function isInsideWorkTree(path: string): boolean {
   }
 }
 
-/** Creates the directory with owner-only access. Refuses any path inside a Git work tree. */
-export function openDataDir(path: string = dataDirPath()): string {
+/** Throws if the path is in a Git work tree, where private data could be committed. */
+export function requireOutsideWorkTree(path: string): void {
   if (isInsideWorkTree(path)) {
-    throw new Error("private data directory must be outside every Git work tree");
+    throw new Error("private data must be outside every Git work tree");
   }
+}
+
+/** Opens a private file, creating it or tightening it so that only its owner has access. */
+export function openPrivateFile(path: string, flags: "a" | "wx"): number {
+  const fd = openSync(path, flags, 0o600);
+  fchmodSync(fd, 0o600);
+  return fd;
+}
+
+/**
+ * Creates the directory with owner-only access. Refuses any path inside a Git work tree, and
+ * an existing directory that others can use. It does not change that directory's permissions,
+ * because it may be shared on purpose.
+ */
+export function openDataDir(path: string = dataDirPath()): string {
+  requireOutsideWorkTree(path);
   mkdirSync(path, { recursive: true, mode: 0o700 });
+  // Windows reports permissions that do not reflect who has access.
+  if (process.platform !== "win32" && (statSync(path).mode & 0o077) !== 0) {
+    throw new Error("private data directory is open to other users; run chmod 700 on it");
+  }
   return realpathSync(path);
 }
 
@@ -58,11 +87,9 @@ export function openPrivateDatabase(
   if (path !== ":memory:") {
     // Resolves a symlink at the file itself, then checks where it really points.
     openDataDir(dirname(path));
-    if (isInsideWorkTree(path)) {
-      throw new Error("private database must be outside every Git work tree");
-    }
+    requireOutsideWorkTree(path);
     // Created first so the file never exists with wider permissions.
-    if (!readOnly) closeSync(openSync(path, "a", 0o600));
+    if (!readOnly) closeSync(openPrivateFile(path, "a"));
   }
   const db = new DatabaseSync(path, { readOnly, enableForeignKeyConstraints: true });
   db.exec("PRAGMA trusted_schema = OFF");

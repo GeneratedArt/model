@@ -10,10 +10,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Sha256, sha256 } from "@generatedart/contracts";
+import { openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
 
-export type StoreErrorCode = "not_found" | "corrupt" | "invalid_digest" | "torn_log";
+export type StoreErrorCode =
+  "not_found" | "corrupt" | "invalid_digest" | "torn_log" | "older_version" | "invalid_time";
 
 export class StoreError extends Error {
   override readonly name = "StoreError";
@@ -28,11 +30,28 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
+/** Makes a created, renamed or removed name durable. Some systems cannot open a directory. */
+export function syncDirectory(path: string): void {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return;
+  }
+  try {
+    fsyncSync(fd);
+  } catch {
+    // Not supported here.
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Writes through a temporary file so readers see the old content or the new, never a part. */
 export function writeAtomic(path: string, bytes: string | Uint8Array): void {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    const fd = openSync(temporary, "wx", 0o600);
+    const fd = openPrivateFile(temporary, "wx");
     try {
       writeFileSync(fd, bytes);
       fsyncSync(fd);
@@ -40,6 +59,7 @@ export function writeAtomic(path: string, bytes: string | Uint8Array): void {
       closeSync(fd);
     }
     renameSync(temporary, path);
+    syncDirectory(dirname(path));
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;
@@ -51,6 +71,7 @@ export class DigestStore {
   readonly #root: string;
 
   constructor(root: string) {
+    requireOutsideWorkTree(root);
     this.#root = root;
     mkdirSync(root, { recursive: true, mode: 0o700 });
   }
