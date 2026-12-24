@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import { inflateSync } from "node:zlib";
-import type { FakeStep, GatewayResult, OperationOutput } from "@generatedart/gateway";
+import type { FakeStep, Gateway, GatewayResult, OperationOutput } from "@generatedart/gateway";
 import { parseRecord, serializeRecord, sha256 } from "@generatedart/contracts";
 import {
   type Candidate,
@@ -18,7 +18,9 @@ import {
   type MemoryReading,
   type MemorySummary,
   parseMeminfo,
+  parseVram,
   planMatrix,
+  readVram,
   type ReceiptContext,
   runCell,
   type RunOptions,
@@ -81,6 +83,7 @@ const receiptContext: ReceiptContext = {
     logicalCpus: 1,
     memoryBytes: 16e9,
     memoryKind: "system",
+    accelerator: "none",
     vramBytes: null,
   },
   finishedAt: "2026-01-01T00:01:00.000Z",
@@ -94,7 +97,7 @@ describe("timing on a synthetic clock", () => {
     assert.equal(summary.wallMs, 16_000);
     assert.deepEqual(summary.firstTokenMs, { p50: 400, p95: 400, samples: 20 });
     assert.deepEqual(summary.latencyMs, { p50: 800, p95: 800 });
-    assert.equal(summary.prefillTokensPerSecond?.p50, 2500);
+    assert.equal(summary.prefillTokensPerSecond?.p50, 8702.5);
     assert.equal(summary.decodeTokensPerSecond?.p50, 50);
     assert.equal(summary.acceptedPerHour, 4500);
   });
@@ -307,6 +310,38 @@ describe("memory", () => {
     assert.equal(swapped.summary.memory?.swapGrowthBytes, 8e9);
   });
 
+  it("reports swap as unknown when one reading lacks it", async () => {
+    let n = 0;
+    const memory = async () => reading({ swapUsedBytes: ++n === 3 ? null : 0 });
+    const measured = await complete({}, undefined, { memory });
+    assert.equal(measured.summary.memory?.swapGrowthBytes, null);
+  });
+
+  it("does not add up free memory across accelerators", async () => {
+    const vram = [
+      { usedBytes: 20e9, totalBytes: 24e9 },
+      { usedBytes: 19e9, totalBytes: 24e9 },
+    ];
+    const memory = async () => reading({ vram });
+    const measured = await complete({}, undefined, { memory });
+    assert.equal(measured.summary.memory?.kind, "discrete");
+    assert.equal(measured.summary.memory.peakVramBytes, 39e9);
+    assert.equal(measured.summary.memory.minAvailableVramBytes, 4e9);
+  });
+
+  it("does not mistake an accelerator it cannot read for none", async () => {
+    // This machine has no nvidia-smi, so only the device paths decide.
+    assert.equal(await readVram(() => false), "none");
+    assert.equal(await readVram((path) => path === "/dev/kfd"), "unreadable");
+    assert.deepEqual(parseVram("24576, 1024\n24576, 0\n"), [
+      { totalBytes: 24576 * 1024 ** 2, usedBytes: 1024 ** 3 },
+      { totalBytes: 24576 * 1024 ** 2, usedBytes: 0 },
+    ]);
+    for (const text of ["", "24576, [N/A]", "24576,", "24576, 1\nerror"]) {
+      assert.equal(parseVram(text), null, text);
+    }
+  });
+
   it("applies the floor to the last reading", async () => {
     let finished = false;
     const script = (n: number, answer: string): FakeStep[] => {
@@ -322,7 +357,7 @@ describe("memory", () => {
     for (const bad of [
       () => Promise.reject(new Error("probe")),
       () => Promise.resolve(null),
-      () => Promise.resolve(reading({ vram: { usedBytes: 1, totalBytes: 2 } })),
+      () => Promise.resolve(reading({ vram: [{ usedBytes: 1, totalBytes: 2 }] })),
     ]) {
       let n = 0;
       const memory = () => (++n === 5 ? bad() : Promise.resolve(reading()));
@@ -349,6 +384,151 @@ describe("memory", () => {
       defaults.clock.drive(runCell({ cell, pinned: null, blocked: [] }, { ...defaults, open })),
     );
     assert.equal(closed, true);
+  });
+});
+
+const standIn = (parts: Pick<Gateway, "synthetic" | "run">) => parts as Gateway;
+
+/** A gateway that does not admit to being synthetic, to exercise the rules for real runs. */
+function disguised(
+  c: Cell,
+  options: ReturnType<typeof syntheticOptions>,
+  model: Partial<GatewayResult["model"]>,
+  script?: (call: number, answer: string) => readonly FakeStep[],
+) {
+  const session = syntheticSession(c, options.clock, timing, script);
+  const gateway = standIn({
+    synthetic: false,
+    run: async (...args: Parameters<Gateway["run"]>) => {
+      const answered = await session.gateway.run(...args);
+      return { ...answered, model: { ...answered.model, ...model } };
+    },
+  });
+  return { ...session, gateway };
+}
+
+describe("the planned model and prompts", () => {
+  const pinned = { revision: "r1", weightsDigest: sha256("weights") };
+  const observedRun = async (
+    model: Partial<GatewayResult["model"]>,
+    pin: typeof pinned | null = pinned,
+  ) => {
+    const defaults = syntheticOptions(timing);
+    const outcome = await defaults.clock.drive(
+      runCell(
+        { cell, pinned: pin, blocked: [] },
+        {
+          ...defaults,
+          evidenceClass: "observed",
+          open: async (c) => disguised(c, defaults, model),
+        },
+      ),
+    );
+    return outcome.status === "stopped" ? outcome.reason : outcome.status;
+  };
+
+  it("measures only the pinned model on the planned runtime", async () => {
+    const right = { ...pinned, runtimeName: "llama.cpp" };
+    assert.equal(await observedRun(right), "complete");
+    assert.equal(await observedRun({ ...right, revision: "r2" }), "wrong_model");
+    assert.equal(await observedRun({ ...right, weightsDigest: null }), "wrong_model");
+    assert.equal(await observedRun({ ...right, runtimeName: "vllm" }), "wrong_model");
+    assert.equal(await observedRun(right, null), "wrong_model");
+  });
+
+  it("stops when prompts do not fill the context the cell is about", async () => {
+    const short = (_: number, answer: string): FakeStep[] => [
+      call(answer),
+      { type: "usage", inputTokens: 300, outputTokens: 5 },
+      done,
+    ];
+    const stopped = await run({ phase: "cold" }, short);
+    assert.ok(stopped.status === "stopped" && stopped.reason === "misconfigured");
+  });
+
+  it("shares no prompt between cells or runs, and can repeat a run", async () => {
+    const prompts = async (overrides: Partial<Cell>, seed?: number) => {
+      const seen: string[] = [];
+      const defaults = syntheticOptions(timing);
+      const open = async (c: Cell) => {
+        const session = syntheticSession(c, defaults.clock, timing);
+        const gateway = standIn({
+          synthetic: true,
+          run: (...args: Parameters<Gateway["run"]>) => {
+            const { input } = args[0];
+            if (input.operation === "propose_tool") seen.push(input.messages[0]!.content);
+            return session.gateway.run(...args);
+          },
+        });
+        return { ...session, gateway };
+      };
+      await defaults.clock.drive(
+        runCell(
+          { cell: { ...cell, ...overrides }, pinned: null, blocked: [] },
+          { ...defaults, open, ...(seed === undefined ? {} : { seed }) },
+        ),
+      );
+      return seen;
+    };
+    const one = await prompts({}, 7);
+    assert.equal(new Set(one).size, 23);
+    assert.deepEqual(await prompts({}, 7), one);
+    const others = [...(await prompts({ quantization: "8bit" }, 7)), ...(await prompts({}))];
+    assert.ok(others.every((prompt) => !one.includes(prompt)));
+  });
+
+  it("reports the one cold request apart from the warm ones after it", async () => {
+    const slowStart = (n: number, answer: string): FakeStep[] => [
+      { type: "wait", ms: n === 1 ? 60_000 : 100 },
+      call(answer),
+      done,
+    ];
+    const cold = await complete({ phase: "cold" }, slowStart);
+    assert.deepEqual(cold.summary.latencyMs, { p50: 100, p95: 100 });
+    assert.equal(cold.summary.firstRequestMs, 60_000);
+    // Compared by the cold request, a steadier configuration wins.
+    const steady = await complete({ phase: "cold", quantization: "8bit" }, (_, answer) => [
+      { type: "wait", ms: 200 },
+      call(answer),
+      done,
+    ]);
+    const [comparison] = compare([cold, steady]);
+    assert.deepEqual(comparison?.pareto, [cellId(steady.cell)]);
+  });
+
+  it("aborts what is running when the cell stops, and after an unexpected error", async () => {
+    const hangs = await run({ concurrency: 2 }, (n, answer) => {
+      if (n === 6) return [{ type: "hang" }];
+      return n > 6 ? [{ type: "fail", kind: "unavailable" }] : [call(answer), done];
+    });
+    assert.ok(hangs.status === "stopped" && hangs.reason === "runtime_lost");
+    assert.ok(hangs.rows.some((row) => row.outcome === "cancelled"));
+
+    const defaults = syntheticOptions(timing);
+    let calls = 0;
+    const open = async (c: Cell) => {
+      const session = syntheticSession(c, defaults.clock, timing);
+      const gateway = standIn({
+        synthetic: true,
+        run: (...args: Parameters<Gateway["run"]>) =>
+          ++calls === 5 ? Promise.reject(new Error("bug")) : session.gateway.run(...args),
+      });
+      return { ...session, gateway };
+    };
+    await assert.rejects(
+      defaults.clock.drive(
+        runCell(
+          { cell: { ...cell, concurrency: 2 }, pinned: null, blocked: [] },
+          { ...defaults, open },
+        ),
+      ),
+      /bug/,
+    );
+    assert.ok(calls <= 6, String(calls));
+  });
+
+  it("refuses an unusable memory floor", async () => {
+    await assert.rejects(run({}, undefined, { memoryFloorBytes: NaN }), RangeError);
   });
 });
 
@@ -464,6 +644,64 @@ describe("comparison and capacity", () => {
       reason: "render_memory_not_measured",
     });
     assert.equal(decideCapacity("code", [cell(9e9)], need).status, "hardware_blocked");
+  });
+
+  it("qualifies only complete, warm, identified and fast enough cells", async () => {
+    const base = await complete();
+    const good = observed(base, {});
+    const status = (...results: CellResult[]) => decideCapacity("code", results, need).status;
+    assert.equal(status(good), "decided");
+    assert.equal(status({ ...good, model: null }), "hardware_blocked");
+    assert.equal(status(observed(base, { phase: "cold" })), "hardware_blocked");
+    const slow = (p95: number | null) => observed(base, {}, { latencyMs: { p50: 1, p95 } });
+    assert.equal(status(slow(null)), "no_qualifying_cell");
+    assert.equal(status(slow(1001)), "no_qualifying_cell");
+    const uncounted = observed(base, {}, { minInputTokens: null });
+    assert.equal(status(uncounted), "no_qualifying_cell");
+    for (const [reason, expected] of [
+      ["memory_floor", "no_qualifying_cell"],
+      ["runtime_lost", "no_qualifying_cell"],
+      ["cancelled", "decided"],
+    ] as const) {
+      const earlier = {
+        cell: good.cell,
+        status: "stopped",
+        evidenceClass: "observed",
+        reason,
+        rows: [],
+      } as const;
+      assert.equal(status(earlier, good), expected, reason);
+    }
+  });
+
+  it("chooses the minimum by the memory that holds the model", async () => {
+    const base = await complete();
+    const on = (candidate: string, peakUsedBytes: number, peakVramBytes: number) =>
+      observed(
+        base,
+        { candidate },
+        {
+          memory: memory({
+            kind: "discrete",
+            peakUsedBytes,
+            peakVramBytes,
+            minAvailableVramBytes: 14e9,
+          }),
+        },
+      );
+    const small = on("small", 9e9, 5e9);
+    const ask = { ...need, memory: "discrete", renderVramBytes: 8e9 } as const;
+    const decision = decideCapacity("code", [small, on("large", 1e9, 10e9)], ask);
+    assert.ok(decision.status === "decided");
+    assert.equal(decision.minimum, cellId(small.cell));
+    // 8 GB for the render and 1 GB of safety fit in 14 GB. 14 GB and 1 GB do not.
+    const tight = { ...ask, renderVramBytes: 14e9 };
+    assert.equal(decideCapacity("code", [small], tight).status, "no_qualifying_cell");
+  });
+
+  it("never recommends a cell without one accepted answer", async () => {
+    const useless = observed(await complete(), {}, { accepted: wilson(0, 20) });
+    assert.equal(compare([useless])[0]?.excluded[0]?.reason, "nothing_accepted");
   });
 
   it("does not answer for one context size with another", async () => {
@@ -619,6 +857,7 @@ describe("receipts and host", () => {
       "host",
       "model",
       "runtimeVersion",
+      "seed",
       "status",
       "summary",
     ]);

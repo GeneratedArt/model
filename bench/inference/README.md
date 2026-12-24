@@ -29,7 +29,9 @@ node bench/inference/src/cli.ts synthetic
 - A cell stops at the memory floor, when the runtime disappears, or when a warm-up fails. It also stops when a request is refused before a model runs, or when the model that answers is not the pinned revision and weights. A stopped cell keeps its raw rows and gets no summary or passing receipt.
 - Memory is read from before the runtime starts until after the last request. One failed reading makes the cell's memory unknown.
 - A candidate's other text routes are planned but blocked as `same_workload_as_first_route`, because they would repeat the same probe.
-- Prompts are unique from their first line, so a cached prefix cannot help.
+- Lookup prompts are unique from their first line across requests, cells and runs, so a cached prefix cannot help. The result records the seed.
+- A cell stops as `misconfigured` if a prompt fills less than three quarters of its target, by the runtime's own count. Without a count it completes but cannot qualify.
+- Only the first request of a cold cell meets a cold runtime. It is reported as `firstRequestMs` and is what cold cells are compared by.
 
 ## Workloads
 
@@ -38,6 +40,8 @@ node bench/inference/src/cli.ts synthetic
 | `code`, `creative_code`, `shader`, `reasoning`, `research` | Find one symbol in a listing sized to the context and call a tool | The single call is exactly right |
 | `vision`                                                   | Count white squares in a generated PNG                            | The reply is exactly the number  |
 | `embedding`, `reranking`                                   | Match a query to its passage among five                           | The match ranks strictly first   |
+
+The matching task has only eight queries and the vision question never changes, so those requests repeat and their Wilson interval is too narrow.
 
 These are capacity probes with exact answers. They do not show engineering or artistic skill, and passing them does not qualify a specialist.
 
@@ -48,5 +52,7 @@ These are capacity probes with exact answers. They do not show engineering or ar
 - Decode speed needs token counts from the runtime. Without them it is null, never estimated.
 - Acceptance has a 95% Wilson interval. With 20 requests, 20 of 20 still only shows at least 84%.
 - `compare` groups cells by route, context, concurrency, phase and evidence class, then lists Pareto choices, dominated cells and exclusions with reasons. Unified, discrete and plain system memory are never ranked against each other.
-- `decideCapacity` answers for one context size and one kind of memory. It uses observed warm cells only, and needs measured rendering memory, no swap growth and a safety margin. A discrete accelerator also needs spare VRAM for rendering. Without measurements it answers `hardware_blocked`.
-- Host memory is read on Linux, and VRAM through `nvidia-smi`. Apple unified memory has no reader yet, so macOS cells would be excluded as `memory_not_measured`.
+- Decode speed is meaningless for a runtime that buffers a tool call and sends it at once.
+- Reading memory and building prompts share the event loop with the requests. In review they held it for about 2 ms per reading and 8 ms per 32k prompt.
+- `decideCapacity` answers for one context size and one kind of memory. It uses observed warm cells only, and needs measured rendering memory, no swap growth and a safety margin. A discrete accelerator also needs spare VRAM for rendering, taken from the fullest device. A configuration that crashed or hit the memory floor in any given result does not qualify. Without measurements it answers `hardware_blocked`.
+- Host memory is read on Linux, and VRAM through `nvidia-smi`. Any other accelerator, integrated ones included, makes memory unknown. Apple unified memory has no reader yet, so macOS cells would be excluded as `memory_not_measured`.

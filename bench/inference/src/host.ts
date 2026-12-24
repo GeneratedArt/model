@@ -1,14 +1,22 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { arch, availableParallelism, platform, totalmem } from "node:os";
 import { promisify } from "node:util";
+
+export interface DeviceMemory {
+  readonly usedBytes: number;
+  readonly totalBytes: number;
+}
 
 export interface MemoryReading {
   readonly usedBytes: number;
   readonly availableBytes: number;
   readonly swapUsedBytes: number | null;
-  /** Discrete accelerator memory. Null without one, or when it cannot be read. */
-  readonly vram: { readonly usedBytes: number; readonly totalBytes: number } | null;
+  /**
+   * Memory of each discrete accelerator. Null means there is none. When one exists but cannot
+   * be read, the whole reading is null.
+   */
+  readonly vram: readonly DeviceMemory[] | null;
   /** Whether the accelerator shares system memory, as on Apple silicon. */
   readonly unified: boolean;
 }
@@ -36,23 +44,36 @@ export function parseMeminfo(text: string): Omit<MemoryReading, "vram" | "unifie
   };
 }
 
-/** Total and used memory across NVIDIA devices, or null without a readable one. */
-export async function readVram(): Promise<MemoryReading["vram"]> {
+/** One line per device, as `nvidia-smi` prints total and used MiB. Null if any line is unusable. */
+export function parseVram(text: string): readonly DeviceMemory[] | null {
+  const rows = text
+    .trim()
+    .split("\n")
+    .map((row) => row.split(",").map((cell) => (cell.trim() === "" ? NaN : Number(cell))));
+  if (rows.some((row) => row.length !== 2 || !row.every(Number.isFinite))) return null;
+  return rows.map(([total = NaN, used = NaN]) => ({
+    totalBytes: total * 1024 ** 2,
+    usedBytes: used * 1024 ** 2,
+  }));
+}
+
+/** Paths that exist when Linux has a driver for some accelerator, readable here or not. */
+const ACCELERATORS = ["/dev/nvidiactl", "/dev/kfd", "/dev/dri", "/proc/driver/nvidia"];
+
+/** Only NVIDIA devices can be read. Any other accelerator is `unreadable`, never absent. */
+export async function readVram(
+  exists: (path: string) => boolean = existsSync,
+): Promise<readonly DeviceMemory[] | "none" | "unreadable"> {
   try {
     const { stdout } = await promisify(execFile)(
       "nvidia-smi",
       ["--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
       { encoding: "utf8", timeout: 5000 },
     );
-    const rows = stdout
-      .trim()
-      .split("\n")
-      .map((row) => row.split(",").map(Number));
-    if (rows.some((row) => row.length !== 2 || !row.every(Number.isFinite))) return null;
-    const sum = (column: number) => rows.reduce((n, row) => n + (row[column] ?? 0), 0);
-    return { totalBytes: sum(0) * 1024 ** 2, usedBytes: sum(1) * 1024 ** 2 };
-  } catch {
-    return null;
+    return parseVram(stdout) ?? "unreadable";
+  } catch (error) {
+    const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+    return missing && !ACCELERATORS.some(exists) ? "none" : "unreadable";
   }
 }
 
@@ -60,7 +81,9 @@ export async function readVram(): Promise<MemoryReading["vram"]> {
 export const systemMemory: MemoryProbe = async () => {
   if (platform() !== "linux") return null;
   const memory = parseMeminfo(readFileSync("/proc/meminfo", "utf8"));
-  return memory === null ? null : { ...memory, vram: await readVram(), unified: false };
+  const vram = await readVram();
+  if (memory === null || vram === "unreadable") return null;
+  return { ...memory, vram: vram === "none" ? null : vram, unified: false };
 };
 
 /** Coarse facts only: no hostname, user, serial number or address. */
@@ -72,6 +95,7 @@ export async function describeHost() {
     logicalCpus: availableParallelism(),
     memoryBytes: totalmem(),
     memoryKind: platform() === "darwin" && arch() === "arm64" ? "unified" : "system",
-    vramBytes: vram?.totalBytes ?? null,
+    accelerator: typeof vram === "string" ? vram : "nvidia",
+    vramBytes: typeof vram === "string" ? null : vram.map((device) => device.totalBytes),
   } as const;
 }

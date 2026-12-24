@@ -9,7 +9,8 @@ import {
 import type { Route } from "@generatedart/gateway";
 import { cellId } from "./matrix.ts";
 import type { describeHost } from "./host.ts";
-import type { CellResult, MemoryKind } from "./run.ts";
+import type { CellResult, MemoryKind, StopReason } from "./run.ts";
+import { scalesWithContext } from "./workload.ts";
 
 type Complete = Extract<CellResult, { status: "complete" }>;
 
@@ -30,14 +31,17 @@ interface Measures {
 }
 
 /** Why a cell cannot be compared, or its measures. */
-function measures({ summary }: Complete): Measures | string {
+function measures({ cell, summary }: Complete): Measures | string {
   const { latencyMs, memory, accepted } = summary;
   if (memory === null) return "memory_not_measured";
-  if (latencyMs.p95 === null) return "too_many_failures";
+  if (accepted.hits === 0) return "nothing_accepted";
+  // Later requests of a cold cell meet a warm runtime, so only the first one describes it.
+  const time = cell.phase === "cold" ? summary.firstRequestMs : latencyMs.p95;
+  if (time === null) return "too_many_failures";
   const { kind, peakUsedBytes, peakVramBytes } = memory;
   return {
     kind,
-    values: [accepted.hits / accepted.total, -latencyMs.p95, -peakUsedBytes, -(peakVramBytes ?? 0)],
+    values: [accepted.hits / accepted.total, -time, -peakUsedBytes, -(peakVramBytes ?? 0)],
   };
 }
 
@@ -109,6 +113,8 @@ export type CapacityDecision =
       readonly scale: string;
     };
 
+const CRASHES: readonly StopReason[] = ["memory_floor", "runtime_lost", "warmup_failed"];
+
 /** Decides one route, only from observed, complete, warm cells. Synthetic results cannot qualify one. */
 export function decideCapacity(
   route: Route,
@@ -133,10 +139,19 @@ export function decideCapacity(
   if (renderBytes === null || (discrete && renderVramBytes === null)) {
     return { status: "hardware_blocked", reason: "render_memory_not_measured" };
   }
-  const fit = observed.filter(({ summary }) => {
-    const { latencyMs, memory, accepted } = summary;
+  // A later success does not explain an earlier crash of the same configuration.
+  const crashed = new Set(
+    results
+      .filter((r) => r.status === "stopped" && CRASHES.includes(r.reason))
+      .map((r) => cellId(r.cell)),
+  );
+  const fit = observed.filter(({ cell, summary }) => {
+    const { latencyMs, memory, accepted, minInputTokens } = summary;
     const spareVram = memory?.minAvailableVramBytes ?? null;
     return (
+      !crashed.has(cellId(cell)) &&
+      // Without a count from the runtime, nothing shows that the context was really used.
+      (minInputTokens !== null || !scalesWithContext(route)) &&
       accepted.low >= need.minAcceptedLow &&
       latencyMs.p95 !== null &&
       latencyMs.p95 <= need.maxLatencyP95Ms &&

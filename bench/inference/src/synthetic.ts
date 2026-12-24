@@ -23,6 +23,9 @@ export function solveLookup(prompt: string): string {
   return JSON.stringify({ name, line });
 }
 
+/** A plausible count for the prompt the harness sizes for this context. */
+const promptTokens = (contextTokens: number) => Math.floor(contextTokens * 0.85);
+
 /** A scripted session on virtual time. It exercises the harness and measures nothing. */
 export function syntheticSession(
   cell: Cell,
@@ -35,7 +38,11 @@ export function syntheticSession(
     { type: "progress" },
     { type: "wait", ms: (timing.outputTokens - 1) * timing.msPerToken },
     { type: "tool_call", name: LOOKUP_TOOL.name, argumentsJson: answer },
-    { type: "usage", inputTokens: 1000, outputTokens: timing.outputTokens },
+    {
+      type: "usage",
+      inputTokens: promptTokens(cell.contextTokens),
+      outputTokens: timing.outputTokens,
+    },
     { type: "done", finish: "stop" },
   ];
   const model: ModelDescriptor = {

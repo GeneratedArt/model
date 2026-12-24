@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+import { sha256 } from "@generatedart/contracts";
 import {
   type Clock,
   type Gateway,
@@ -10,11 +12,13 @@ import {
 import { type Percentiles, percentiles } from "@generatedart/telemetry";
 import type { MemoryProbe, MemoryReading } from "./host.ts";
 import { type BlockReason, type Cell, cellId, type PlannedCell } from "./matrix.ts";
-import { makeTask } from "./workload.ts";
+import { makeTask, scalesWithContext } from "./workload.ts";
 
 export const WARMUPS = 3;
 export const MEASURED = 20;
 const MEMORY_INTERVAL_MS = 250;
+/** A prompt must reach this share of its target size, or the cell is not about that context. */
+const MIN_FILL = 0.75;
 
 /** One measured request. Contains no prompt or output. */
 export interface Row {
@@ -47,6 +51,12 @@ export interface Latency {
 }
 
 export interface CellSummary {
+  /** Time to start or connect to the runtime, model loading included if it loads then. */
+  readonly openMs: number;
+  /** The first measured request. In a cold cell it is the only one that meets a cold runtime. */
+  readonly firstRequestMs: number | null;
+  /** The shortest prompt as the runtime counted it. Null if any successful request had no count. */
+  readonly minInputTokens: number | null;
   readonly wallMs: number;
   readonly failures: number;
   /** Successful requests only, like the two rates below. */
@@ -70,7 +80,9 @@ export interface MemorySummary {
   readonly kind: MemoryKind;
   readonly peakUsedBytes: number;
   readonly minAvailableBytes: number;
+  /** Sum over devices. */
   readonly peakVramBytes: number | null;
+  /** On the fullest device, because memory free on another one does not help. */
   readonly minAvailableVramBytes: number | null;
   readonly swapGrowthBytes: number | null;
 }
@@ -83,7 +95,7 @@ export type StopReason =
   | "cancelled"
   /** A request was refused before any model ran, so the cell says nothing about the model. */
   | "misconfigured"
-  /** The model that answered is not the pinned one. */
+  /** The model or runtime that answered is not the planned one. */
   | "wrong_model";
 
 export type CellResult = { readonly cell: Cell } & (
@@ -101,6 +113,8 @@ export type CellResult = { readonly cell: Cell } & (
       /** What answered. Null when no request succeeded. */
       readonly model: GatewayResult["model"] | null;
       readonly runtimeVersion: string | null;
+      /** Reproduces the prompts. */
+      readonly seed: number;
       readonly rows: readonly Row[];
       readonly summary: CellSummary;
     }
@@ -125,6 +139,7 @@ export interface RunOptions {
   readonly deadlineMs?: number;
   readonly maxOutputTokens?: number;
   readonly clock?: Clock;
+  /** Random by default, so that a runtime that stays up cannot reuse an earlier run. */
   readonly seed?: number;
   readonly signal?: AbortSignal;
 }
@@ -188,9 +203,12 @@ class MemoryTracker {
       kind,
       peakUsedBytes: Math.max(...this.#readings.map((r) => r.usedBytes)),
       minAvailableBytes: Math.min(...this.#readings.map((r) => r.availableBytes)),
-      peakVramBytes: vram.length === 0 ? null : Math.max(...vram.map((v) => v.usedBytes)),
+      peakVramBytes:
+        vram.length === 0
+          ? null
+          : Math.max(...vram.map((all) => all.reduce((n, v) => n + v.usedBytes, 0))),
       minAvailableVramBytes:
-        vram.length === 0 ? null : Math.min(...vram.map((v) => v.totalBytes - v.usedBytes)),
+        vram.length === 0 ? null : Math.min(...vram.flat().map((v) => v.totalBytes - v.usedBytes)),
       swapGrowthBytes:
         swap.length === 0 || swap.length < this.#readings.length
           ? null
@@ -234,7 +252,11 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   const { cell } = planned;
   if (planned.blocked.length > 0) return { cell, status: "blocked", reasons: planned.blocked };
   const clock = options.clock ?? systemClock;
+  if (!(options.memoryFloorBytes >= 0)) throw new RangeError("the memory floor is not usable");
   const maxOutputTokens = options.maxOutputTokens ?? 128;
+  // Leave room for the template and tool schema as well as the reserved output.
+  const promptTokens = Math.floor((cell.contextTokens - maxOutputTokens) * 0.9);
+  const seed = options.seed ?? randomInt(2 ** 31);
   const memory = new MemoryTracker(options.memory);
   const rows: Row[] = [];
   const halt = new AbortController();
@@ -278,6 +300,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   await sample();
   watch();
 
+  const opening = clock.now();
   let session: Session;
   try {
     session = await options.open(cell);
@@ -287,20 +310,22 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     const reason = state.stopped ?? "runtime_not_started";
     return { cell, status: "stopped", evidenceClass: options.evidenceClass, reason, rows };
   }
+  const openMs = clock.now() - opening;
   const evidenceClass = session.gateway.synthetic ? "synthetic" : options.evidenceClass;
 
-  /** The registered model must be the pinned one. Only a synthetic session needs no pin. */
-  const isPinned = ({ revision, weightsDigest }: GatewayResult["model"]) =>
+  /** The planned runtime must run the pinned model. Only a synthetic session needs no pin. */
+  const isPlanned = ({ revision, runtimeName, weightsDigest }: GatewayResult["model"]) =>
     planned.pinned === null
       ? evidenceClass === "synthetic"
-      : revision === planned.pinned.revision && weightsDigest === planned.pinned.weightsDigest;
+      : revision === planned.pinned.revision &&
+        weightsDigest === planned.pinned.weightsDigest &&
+        (runtimeName === cell.runtime || evidenceClass === "synthetic");
 
   const send = async (index: number): Promise<Row> => {
-    // Leave room for the template and tool schema as well as the reserved output.
-    const promptTokens = Math.floor((cell.contextTokens - maxOutputTokens) * 0.9);
     const task = makeTask(
       cell.route,
-      (options.seed ?? 1) * 1_000_003 + index,
+      // Mixed with the cell, so no two cells share a prompt either.
+      Number.parseInt(sha256(`${seed}/${cellId(cell)}/${index}`).slice(7, 15), 16),
       Math.floor(promptTokens * session.bytesPerToken),
     );
     const usesTools = task.input.operation === "propose_tool";
@@ -320,7 +345,9 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     try {
       const result = await session.gateway.run(request, halt.signal);
       const { output, timing, usage } = result;
-      if (!isPinned(result.model)) stop("wrong_model");
+      if (!isPlanned(result.model)) stop("wrong_model");
+      const short = usage.inputTokens !== null && usage.inputTokens < promptTokens * MIN_FILL;
+      if (short && scalesWithContext(cell.route)) stop("misconfigured");
       state.model = result.model;
       return {
         index,
@@ -369,7 +396,16 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
         rows.push(row);
       }
     };
-    await Promise.all(Array.from({ length: cell.concurrency }, worker));
+    const workers = Array.from({ length: cell.concurrency }, worker);
+    try {
+      await Promise.all(workers);
+    } catch (error) {
+      // An unexpected error. End the other workers before the session closes under them.
+      next = MEASURED;
+      halt.abort();
+      await Promise.allSettled(workers);
+      throw error;
+    }
     const wallMs = clock.now() - started;
     rows.sort((a, b) => a.index - b.index);
     // A runtime that dies on the last request looks like one failed answer. Ask once more.
@@ -390,8 +426,14 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
       evidenceClass,
       model: state.model,
       runtimeVersion: session.runtimeVersion,
+      seed,
       rows,
       summary: {
+        openMs,
+        firstRequestMs: rows[0]?.totalMs ?? null,
+        minInputTokens: rows.some((row) => row.outcome === "ok" && row.inputTokens === null)
+          ? null
+          : (known(rows.map((row) => row.inputTokens)).sort((a, b) => a - b)[0] ?? null),
         wallMs,
         failures: rows.filter((row) => row.outcome !== "ok").length,
         firstTokenMs: percentiles(known(rows.map((row) => row.firstTokenMs))),
