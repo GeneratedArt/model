@@ -1,4 +1,7 @@
-/** What to do to a request. Every fault except the `commit_then_*` pair leaves state unchanged. */
+/**
+ * What to do to a request. A change takes effect under `commit_then_*` and when only its answer
+ * is damaged or slow. Under every other fault, state stays as it was.
+ */
 export type Fault =
   // The provider refuses.
   | { readonly kind: "unauthenticated" }
