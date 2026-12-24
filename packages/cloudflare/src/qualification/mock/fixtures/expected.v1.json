@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "evidenceClass": "synthetic",
+  "note": "Written by hand from the description of the starting state. Not produced by running the mock.",
+  "lists": [
+    { "id": "dns-default", "credential": "alpha-read", "account": "alpha", "path": "/zones/{alpha-main}/dns_records", "query": {}, "pages": [60], "total": 60 },
+    { "id": "dns-small-pages", "credential": "alpha-read", "account": "alpha", "path": "/zones/{alpha-main}/dns_records", "query": { "per_page": "25" }, "pages": [25, 25, 10], "total": 60 },
+    { "id": "dns-txt", "credential": "alpha-read", "account": "alpha", "path": "/zones/{alpha-main}/dns_records", "query": { "type": "TXT" }, "pages": [9], "total": 9 },
+    { "id": "dns-beta", "credential": "beta-read", "account": "beta", "path": "/zones/{beta-main}/dns_records", "query": {}, "pages": [5], "total": 5 },
+    { "id": "zones-granted-only", "credential": "alpha-read", "account": "alpha", "path": "/zones", "query": {}, "pages": [1], "total": 1 },
+    { "id": "accounts-granted-only", "credential": "alpha-read", "account": "alpha", "path": "/accounts", "query": {}, "pages": [1], "total": 1 },
+    { "id": "worker-versions", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/workers/scripts/gallery-api/versions", "query": {}, "items": "items", "pages": [4], "total": 4 },
+    { "id": "d1", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/d1/database", "query": {}, "pages": [3], "total": 3 },
+    { "id": "d1-beta", "credential": "beta-read", "account": "beta", "path": "/accounts/{beta}/d1/database", "query": {}, "pages": [1], "total": 1 },
+    { "id": "r2-buckets", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/r2/buckets", "query": {}, "items": "buckets", "pages": [20, 3], "total": 23 },
+    { "id": "kv-keys", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/storage/kv/namespaces/{alpha-sessions}/keys", "query": {}, "pages": [1000, 250], "total": 1250 },
+    { "id": "kv-keys-prefix", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/storage/kv/namespaces/{alpha-sessions}/keys", "query": { "prefix": "session:0004" }, "pages": [10], "total": 10 },
+    { "id": "pages-deployments", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/pages/projects/gallery-site/deployments", "query": {}, "pages": [25, 3], "total": 28 },
+    { "id": "pages-production", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/pages/projects/gallery-site/deployments", "query": { "env": "production" }, "pages": [7], "total": 7 },
+    { "id": "queues", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/queues", "query": {}, "pages": [2], "total": 2 },
+    { "id": "audit", "credential": "alpha-read", "account": "alpha", "path": "/accounts/{alpha}/logs/audit", "query": { "since": "2025-01-01", "before": "2026-01-01", "limit": "20" }, "pages": [20, 20, 5], "total": 45 }
+  ],
+  "values": [
+    { "id": "ssl-alpha", "credential": "alpha-read", "path": "/zones/{alpha-main}/settings/ssl", "field": "value", "expected": "strict" },
+    { "id": "ssl-beta", "credential": "beta-read", "path": "/zones/{beta-main}/settings/ssl", "field": "value", "expected": "flexible" },
+    { "id": "zone-name", "credential": "alpha-read", "path": "/zones/{alpha-main}", "field": "name", "expected": "alpha.example.test" },
+    { "id": "worker-date", "credential": "alpha-read", "path": "/accounts/{alpha}/workers/scripts/gallery-api/settings", "field": "compatibility_date", "expected": "2025-12-01" },
+    { "id": "pages-branch", "credential": "alpha-read", "path": "/accounts/{alpha}/pages/projects/gallery-site", "field": "production_branch", "expected": "main" }
+  ],
+  "objects": { "total": 12, "folders": ["thumbs/", "works/"], "works": 8, "escapedKey": "works/a & b <c>.png" }
+}
