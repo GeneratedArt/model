@@ -275,7 +275,14 @@ export class ChangePlanner {
       throw new ConnectorError("stale_state", `step ${id}: the state changed since the plan`);
     }
     if (intent === null) return;
-    await kind.recheck?.({ target: intent.target, spec: intent.desiredSpec, state, reader });
+    const { target, desiredSpec: spec } = intent;
+    try {
+      await kind.recheck?.({ target, spec, state, reader });
+    } catch (error) {
+      if (error instanceof ConnectorError) throw error;
+      // Its message could hold anything, so it goes no further.
+      throw new ConnectorError("internal_error", `step ${id}: the last check failed`);
+    }
   }
 
   /**
