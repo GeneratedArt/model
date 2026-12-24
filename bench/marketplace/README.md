@@ -35,6 +35,7 @@ Each problem blocks only the actions that depend on it. A finding is `missing` w
 | One signed request by the present owner |          |          |                      | required                   |
 
 - An artifact report counts only for the bundle, metadata, token and hash named in its `subject`.
+- The report is `synthetic` when any of its evidence is. A denied rights review blocks every action.
 - A release trace is digested again here. One that was edited is `release_altered`.
 - Owning a token never provides a print grant. A royalty is always reported as `signal_only`.
 - A transfer after a request blocks the request, even if the token has since come back.

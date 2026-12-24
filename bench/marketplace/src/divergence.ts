@@ -36,6 +36,10 @@ export const DIVERGENCES = {
     "The token's metadata is absent or does not match this token and release.",
     "Publish corrected metadata before the contract's metadata is finalised.",
   ],
+  rights_denied: [
+    "The rights review denied this artwork.",
+    "Stop every use. Only a new rights decision can change this.",
+  ],
   metadata_not_checked: [
     "The artifact check did not cover this token's metadata.",
     "Run the artifact check again and include this token.",

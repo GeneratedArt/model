@@ -185,6 +185,7 @@ export function complete(over: Partial<EditionEvidence> = {}): EditionEvidence {
   const state = index(chain);
   return {
     asOf: "2026-06-01T00:00:00.000Z",
+    evidenceClass: "synthetic",
     terms: {
       repository: REPOSITORY,
       tag: "v1.0.0",

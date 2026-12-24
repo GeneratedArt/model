@@ -207,6 +207,33 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "dmRP",
     "render_differs",
   ],
+  [
+    "rights review denied the artwork",
+    { artifact: { ...artifact(), rights: { status: "denied", evidence: "dec_x" } } },
+    "DMRP",
+    "rights_denied",
+  ],
+  [
+    "release names other metadata",
+    { release: resealed({ metadataCid: "bafyother" }) },
+    "Dmrp",
+    "metadata_broken",
+  ],
+  [
+    "addresses in another case",
+    {
+      contract: {
+        ...contract,
+        address: contract.address.toUpperCase().replace("0X", "0x"),
+        artist: contract.artist.toUpperCase(),
+      },
+      requests: [
+        { ...request, requester: B.toUpperCase(), contract: contract.address.toUpperCase() },
+      ],
+    },
+    "dmrp",
+    "",
+  ],
   ["contract not read", { contract: null }, "dMrP", "contract_absent,request_absent"],
   [
     "verified release of another bundle",
@@ -397,6 +424,21 @@ test("wei stays exact and other number formats are refused", () => {
     assert.throws(() => reconcile(complete({ contract: { ...contract, priceWei } })), TermsError);
   }
   assert.throws(() => reconcile(complete({ asOf: "today" })), TermsError);
+});
+
+test("the report carries the synthetic label of any of its evidence", () => {
+  const real = { ...release(), evidenceClass: "observed" as const };
+  const observed = {
+    evidenceClass: "observed" as const,
+    release: { ...real, digest: traceDigest(real) },
+  };
+  assert.equal(reconcile(complete(observed)).evidenceClass, "observed");
+  assert.equal(reconcile(complete({ evidenceClass: "observed" })).evidenceClass, "synthetic");
+  assert.equal(
+    reconcile(complete({ ...observed, evidenceClass: "synthetic" })).evidenceClass,
+    "synthetic",
+  );
+  assert.ok(explain(reconcile(complete())).includes("(synthetic evidence)"));
 });
 
 test("the report is reproducible and changes with its evidence", () => {

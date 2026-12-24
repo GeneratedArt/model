@@ -39,6 +39,8 @@ export interface EditionReport {
   schema: "generatedart.edition-report";
   version: 1;
   asOf: string;
+  /** `synthetic` when any evidence is. Such a report says nothing about a real edition. */
+  evidenceClass: "observed" | "synthetic";
   subject: { chainId: number; slug: string; contract: string | null; tokenId: string | null };
   /** Digest of each evidence item that was supplied, or null for one that was not. */
   evidence: Record<string, string | null>;
@@ -109,6 +111,9 @@ function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): voi
     artifact.subject.bundleCid !== terms.bundleCid ||
     artifact.integrity.findings.includes("bundle_cid_differs");
   if (wrongBundle) out.add("diverged", "artifact_differs", blocks, "artifact", "terms");
+  if (artifact.rights.status === "denied") {
+    out.add("diverged", "rights_denied", EVERY, "artifact");
+  }
   if (artifact.integrity.findings.includes("bytes_not_retrieved")) {
     const state = artifact.availability.status === "unknown" ? "missing" : "diverged";
     out.add(state, "artwork_unavailable", blocks, "artifact");
@@ -120,7 +125,7 @@ function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): voi
 
 /** A report about token 0 says nothing about token 1, nor about token 0 with another hash. */
 function checkMetadata(
-  { artifact, tokenId }: EditionEvidence,
+  { artifact, release, tokenId }: EditionEvidence,
   ledger: Ledger,
   out: Findings,
 ): void {
@@ -130,6 +135,11 @@ function checkMetadata(
   if (broken.length > 0) {
     const absent = broken.every((code) => code === "metadata_absent");
     out.add(absent ? "missing" : "diverged", "metadata_broken", ["display"], "artifact");
+  }
+  // The release and the check have to be about one metadata bundle.
+  const released = release?.metadataCid ?? null;
+  if (released !== null && released !== artifact.subject.metadataCid) {
+    out.add("diverged", "metadata_broken", ["display"], "release", "artifact");
   }
   const covered = artifact.subject.tokens.filter((t) => t.tokenId === tokenId);
   if (covered.length === 0) {
@@ -371,6 +381,10 @@ export function reconcile(input: EditionEvidence): EditionReport {
     schema: "generatedart.edition-report",
     version: 1,
     asOf: input.asOf,
+    evidenceClass:
+      input.evidenceClass === "observed" && input.release?.evidenceClass !== "synthetic"
+        ? "observed"
+        : "synthetic",
     subject: {
       chainId: input.terms.chainId,
       slug: input.terms.slug,
@@ -404,7 +418,7 @@ export function royaltySignal(salePriceWei: string, royaltyBps: string): string 
 export function explain(report: EditionReport): string {
   const { slug, tokenId, chainId } = report.subject;
   const lines = [
-    `Edition ${slug} #${tokenId ?? "(next)"} on chain ${chainId}, as of ${report.asOf}`,
+    `Edition ${slug} #${tokenId ?? "(next)"} on chain ${chainId}, as of ${report.asOf} (${report.evidenceClass} evidence)`,
   ];
   for (const action of ACTIONS) {
     const { status, blockers } = report.actions[action];

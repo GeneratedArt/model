@@ -71,6 +71,8 @@ export interface PhysicalRequest {
 
 export interface EditionEvidence {
   asOf: string;
+  /** What the caller says about the evidence that carries no label of its own. */
+  evidenceClass: "observed" | "synthetic";
   terms: ApprovedTerms;
   /** Null for a project whose next edition is being considered. */
   tokenId: string | null;
