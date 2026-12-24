@@ -168,6 +168,9 @@ export const GRAPHQL_QUERIES: Readonly<Record<string, string>> = Object.freeze(
 
 const graphql = (id: string, name: DatasetName): SignalOperation => {
   const { scope } = DATASETS[name];
+  const named = scope === "zone" ? "zone" : name.startsWith("queue") ? "queue" : "worker";
+  // What an account may read is not about one Worker or queue, and the query names neither.
+  const isAboutAccount = scope === "account" && id === settingsId(name);
   const candidate = scope === "account" ? "Account Analytics Read" : "Analytics Read";
   return signalOperation(
     {
@@ -176,7 +179,7 @@ const graphql = (id: string, name: DatasetName): SignalOperation => {
       method: "POST",
       path: id,
       scope,
-      targetKind: scope === "zone" ? "zone" : name.startsWith("queue") ? "queue" : "worker",
+      targetKind: isAboutAccount ? null : named,
       permissionCandidates: [candidate],
     },
     name === "queue_backlog" ? "conflict" : "absent",
@@ -192,34 +195,6 @@ export const METRIC_OPERATIONS: readonly SignalOperation[] = [
     graphql(queryId(name, "minute"), name),
     graphql(queryId(name, "hour"), name),
   ]),
-  signalOperation(
-    {
-      id: "signals.queue_now.get",
-      transport: "rest",
-      method: "GET",
-      path: "/accounts/{account_id}/queues/{queue_id}/metrics",
-      scope: "account",
-      targetKind: "queue",
-      permissionCandidates: ["Queues Read"],
-    },
-    "documented",
-    "an approximate reading of one moment",
-  ),
-  signalOperation(
-    {
-      id: "signals.health_checks.list",
-      transport: "rest",
-      method: "GET",
-      path: "/zones/{zone_id}/healthchecks",
-      scope: "zone",
-      targetKind: "zone",
-      permissionCandidates: ["Health Checks Read"],
-      pagination: { mode: "page", maxPageSize: 50 },
-      entitlement: "Pro, Business or Enterprise zone",
-    },
-    "documented",
-    "a configured check that answers is not proof that the service works",
-  ),
 ];
 
 /** For the `extra` list of the shared manifest. */

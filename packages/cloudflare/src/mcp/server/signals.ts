@@ -7,7 +7,6 @@ import {
 } from "../../core/contracts/index.ts";
 import {
   createManifest,
-  type ManifestEntry,
   S3_OPERATIONS,
   SELECTIONS,
   UPSTREAM,
@@ -87,7 +86,7 @@ const queues = ["queue_operations", "queue_backlog", "queue_consumers"].flatMap(
 const zones = ["zone_requests", "zone_errors"].flatMap(dataset);
 const workers = dataset("worker_invocations");
 const events = ["signals.security_events.settings", "signals.security_events.list"];
-const logs = ["signals.telemetry.query"];
+const logs = ["telemetry.events.query"];
 
 /** A reference is opaque in this connector, and an incident is named by a digest. */
 const byDigest = {
@@ -104,11 +103,11 @@ const SIGNALS: Readonly<Record<string, SignalTool>> = {
   },
   query_queue_metrics: {
     ...{ input: QUEUE_QUERY_SCHEMA, output: SIGNAL_LIST_SCHEMA },
-    ...{ operations: [...queues, "signals.queue_now.get"], run: queryQueueMetrics },
+    ...{ operations: [...queues, "queues.metrics.get"], run: queryQueueMetrics },
   },
   inspect_service_health: {
     ...{ input: HEALTH_QUERY_SCHEMA, output: SERVICE_HEALTH_SCHEMA },
-    operations: [...workers, ...queues, ...zones, "signals.health_checks.list"],
+    operations: [...workers, ...queues, ...zones, "health_checks.list"],
     run: inspectServiceHealth,
   },
   get_worker_logs: {
@@ -149,14 +148,8 @@ const SIGNALS: Readonly<Record<string, SignalTool>> = {
 };
 export const SIGNAL_TOOL_IDS = Object.keys(SIGNALS);
 
-/**
- * Operations that the signal lanes and the shared manifest name differently. The transport checks
- * the request itself against the manifest, and it adds the filter for one Worker to a log query.
- */
+/** What usage and cost call the one operation of the shared manifest that answers both. */
 const SAME: Readonly<Record<string, string>> = {
-  "signals.queue_now.get": "queues.metrics.get",
-  "signals.health_checks.list": "health_checks.list",
-  "signals.telemetry.query": "telemetry.events.query",
   "signals.usage.by_day": "billing.usage.query",
   "signals.usage.by_zone": "billing.usage.query",
   "signals.cost.by_day": "billing.usage.query",
@@ -166,18 +159,13 @@ const nameOf = (id: string) => SAME[id] ?? id;
 /** The client under the names of the manifest. */
 export const signalClient = (
   client: OperationClient,
-  entries: ReadonlyMap<string, ManifestEntry>,
+  isKnown: (operationId: string) => boolean,
 ): OperationClient => ({
-  read: async (context, { params = {}, ...call }, signal) => {
+  read: async (context, call, signal) => {
     const operationId = nameOf(call.operationId);
-    const entry = entries.get(operationId);
-    if (!entry) throw new ConnectorError("operation_disabled", "not in the manifest");
-    // What the manifest sets itself, such as `dry: true`, may be asked for but not changed.
-    const fixed = entry.body?.fixed ?? {};
-    const isFixed = ([name, value]: [string, unknown]) =>
-      Object.hasOwn(fixed, name) && fixed[name] === value;
-    const own = Object.fromEntries(Object.entries(params).filter((one) => !isFixed(one)));
-    return client.read(context, { ...call, operationId, params: own }, signal);
+    if (!isKnown(operationId))
+      throw new ConnectorError("operation_disabled", "not in the manifest");
+    return client.read(context, { ...call, operationId }, signal);
   },
 });
 
@@ -193,7 +181,10 @@ export function tighten(schema: unknown): unknown {
   const node = schema as Schema;
   const { type, enum: values } = node;
   if (Array.isArray(type)) {
-    const kinds = type as string[];
+    // A list of words without null does not allow null, whatever the types say.
+    const kinds = (type as string[]).filter(
+      (one) => one !== "null" || !Array.isArray(values) || values.includes(null),
+    );
     const own = Object.entries(node).filter(([key]) => key !== "type");
     const rest = Object.fromEntries(own);
     return {
@@ -275,9 +266,9 @@ function incidentStores(revisionOf: SignalHost["grantRevision"]) {
 /** One adapter for each signal tool. */
 export function signalAdapters(
   host: SignalHost,
-  entries: ReadonlyMap<string, ManifestEntry>,
+  isKnown: (operationId: string) => boolean,
 ): (toolId: string) => Adapter | undefined {
-  const client = signalClient(host.client, entries);
+  const client = signalClient(host.client, isKnown);
   const storeOf = incidentStores(host.grantRevision);
   return (toolId) => {
     const tool = Object.hasOwn(SIGNALS, toolId) ? SIGNALS[toolId] : undefined;

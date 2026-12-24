@@ -6,6 +6,7 @@ import {
   toIso,
   toMs,
   type Change,
+  type Incident,
   type Signal,
   type Window,
 } from "../contracts/index.ts";
@@ -42,6 +43,9 @@ const isBetter = (a: Signal, b: Signal): boolean =>
 export const reachOf = ({ evidence, incident }: Detected): string =>
   evidence.reduce((end, { windowEnd }) => (windowEnd > end ? windowEnd : end), incident.lastSeen);
 
+const placeOf = ({ condition, affectedAliases }: Incident): string =>
+  [condition, ...affectedAliases].join("|");
+
 /**
  * What was read of one system so far. Detection always replays all of it, so an incident depends
  * on what is known and not on the order or the size of the windows that were asked for.
@@ -51,6 +55,8 @@ export class History {
   #changes = new Map<string, Change>();
   #reads: Pick<Read, "window" | "unread">[] = [];
   #isCut = false;
+  /** The latest incident of each condition whose readings are gone. */
+  readonly #past = new Map<string, Incident>();
 
   add({ window, signals, changes, unread }: Read): void {
     // The new reading covers the holes of an earlier one, or has the same holes again.
@@ -71,6 +77,15 @@ export class History {
   /** Only of resources that the system still has. */
   signals(aliases: ReadonlySet<string>): Signal[] {
     return [...this.#signals.values()].filter(({ scopeAlias }) => aliases.has(scopeAlias));
+  }
+
+  /** Names the incident before this one, also when its readings are gone. */
+  link(detected: Detected): Detected {
+    const { incident } = detected;
+    const past = this.#past.get(placeOf(incident));
+    return incident.revivedFrom === null && past !== undefined && past.lastSeen < incident.firstSeen
+      ? { ...detected, incident: { ...incident, revivedFrom: past.fingerprint } }
+      : detected;
   }
 
   /** Everything from the windows that touch the incident, and what they did not show. */
@@ -109,6 +124,14 @@ export class History {
           cutoff = firstSeen;
           moved = true;
         }
+      }
+    }
+    for (const detected of latest.reverse()) {
+      const { incident } = detected;
+      const place = placeOf(incident);
+      const isGone = detected.ended && reachOf(detected) <= cutoff;
+      if (isGone && incident.firstSeen > (this.#past.get(place)?.firstSeen ?? "")) {
+        this.#past.set(place, incident);
       }
     }
     let kept = [...this.#signals].filter(([, { windowEnd }]) => windowEnd > cutoff);

@@ -17,7 +17,13 @@ import {
 import { SECURITY_ENTRIES } from "../../../src/signals/logs/index.ts";
 import { METRIC_ENTRIES } from "../../../src/signals/metrics/index.ts";
 import { answer, grant, id, keys } from "../../identity/grants/world.ts";
-import { receipt, seconds, settingsData, zoneData } from "../../signals/contracts/provider.ts";
+import {
+  accountData,
+  receipt,
+  seconds,
+  settingsData,
+  zoneData,
+} from "../../signals/contracts/provider.ts";
 import { queue, setUp } from "./hosted.ts";
 
 // Metrics, logs, cost and incidents through the whole connector. Only the provider is made up.
@@ -81,6 +87,11 @@ test("every signal tool is registered as strictly as any other", () => {
 test("a schema becomes stricter and never looser", () => {
   assert.deepEqual(tighten({ type: ["number", "null"], minimum: 1 }), {
     anyOf: [{ type: "number", minimum: 1 }, { type: "null" }],
+  });
+  const words = tighten({ type: ["string", "null"], enum: ["a"] });
+  assert.deepEqual(words, { anyOf: [{ type: "string", enum: ["a"] }] });
+  assert.deepEqual(tighten({ type: ["string", "null"], enum: ["a", null] }), {
+    anyOf: [{ anyOf: [{ enum: ["a"] }, { type: "null" }] }, { type: "null" }],
   });
   assert.deepEqual(tighten({ enum: ["a", null] }), { anyOf: [{ enum: ["a"] }, { type: "null" }] });
   assert.deepEqual(tighten({ type: "string", maxLength: 5 }), { type: "string", maxLength: 5 });
@@ -235,7 +246,7 @@ test("the cost of an account that is the project's own is read", async () => {
   assert.equal((sent()[0] as { Metric: string }).Metric, "cost");
 });
 
-test("zone events and Worker logs pass the broker once their operations are on", async () => {
+test("metrics, zone events and Worker logs pass the broker once their operations are on", async () => {
   const host = await setUp(
     {
       allowedToolIds: ["query_worker_analytics", "query_security_events", "query_logs"],
@@ -295,14 +306,37 @@ test("zone events and Worker logs pass the broker once their operations are on",
   const foreign = { ...asked, resourceAlias: "beta-only", level: null, cursor: null };
   assert.equal((await invoke("query_logs", foreign)).status, "denied");
 
-  // The first query for a Worker asks for the limits of the account and does not name the Worker.
-  // The grants refuse a call about one thing that reaches everything beside it.
+  // The limits are about the whole account, so that query needs the account in the grant.
+  http.respond = ({ body }) => {
+    const { query } = JSON.parse(String(body)) as { query: string };
+    const row = {
+      ...{ sum: { requests: 7, errors: 0 }, quantiles: { cpuTimeP50: 200, cpuTimeP99: 900 } },
+      dimensions: { bucket: window.start.replace(".000Z", "Z"), scriptName: script },
+    };
+    const data = query.includes("settings")
+      ? settingsData(accountData)
+      : accountData({ rows: [row] });
+    return Promise.resolve(answer({ data, errors: null }));
+  };
   const metrics = await invoke("query_worker_analytics", {
     ...{ workerAlias: "api-dev", scopeAlias: "shared", granularity: "hour", window },
     metricNames: ["worker.requests"],
   });
-  assert.equal(metrics.error?.code, "policy_denied");
-  assert.equal(http.requests.length, 3);
+  assert.deepEqual(
+    (metrics.data as { signals: { value: number }[] }).signals.map(({ value }) => value),
+    [7],
+    JSON.stringify(metrics),
+  );
+  assert.deepEqual(
+    http.requests.slice(3).map(({ body }) => {
+      const { variables } = JSON.parse(String(body)) as { variables: Record<string, unknown> };
+      return [variables["accountTag"], variables["scriptName"]];
+    }),
+    [
+      [id("account shared"), undefined],
+      [id("account shared"), script],
+    ],
+  );
 });
 
 test("an incident goes from a failed build to a private draft, with what nobody could read", async () => {
@@ -336,12 +370,11 @@ test("an incident goes from a failed build to a private draft, with what nobody 
   };
   assert.equal(packets.length, 1);
   assert.equal(packets[0]!.draft.posted, false);
-  // The grants refuse the first query for a Worker (see above), and the log query is not granted.
-  // Both are named.
+  // The provider knows nothing about the metrics, and the log query is not granted. Both are named.
   const { missing } = made.provenance.coverage;
-  assert.ok(missing.includes("worker/api-dev: policy_denied"), missing.join());
+  assert.ok(missing.includes("worker/api-dev: not_found"), missing.join());
   assert.ok(missing.includes("logs/api-dev: policy_denied"), missing.join());
-  assert.equal(http.requests.length, 0);
+  assert.equal(http.requests.length, 1);
 
   const incidentDigest = packets[0]!.report.incident.fingerprint;
   const again = await invoke("inspect_incident", { incidentDigest });

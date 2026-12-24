@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import { compileSchema } from "@generatedart/cloudflare";
 import { CREDENTIAL_CANARY } from "@generatedart/cloudflare/core/fixtures";
 import { toIso, windowOf } from "@generatedart/cloudflare/signals/contracts";
@@ -55,7 +56,7 @@ const query = (fields: object = {}) => ({
   cursor: null,
   ...fields,
 });
-const telemetry = (data: () => unknown) => ports({ "signals.telemetry.query": data });
+const telemetry = (data: () => unknown) => ports({ "telemetry.events.query": data });
 const checkPage = compileSchema(LOG_PAGE_OUTCOME_SCHEMA, "malformed_response");
 
 void test("an event becomes approved fields and a link to its version", async () => {
@@ -73,8 +74,9 @@ void test("an event becomes approved fields and a link to its version", async ()
     },
   ]);
   const { params } = p.client.calls[0] ?? {};
-  assert.equal(params?.["dry"], true);
-  assert.deepEqual(params["timeframe"], { from: NOW - 40 * MIN, to: NOW - 10 * MIN });
+  // The manifest sets it, and a caller may not.
+  assert.equal(params?.["dry"], undefined);
+  assert.deepEqual(params?.["timeframe"], { from: NOW - 40 * MIN, to: NOW - 10 * MIN });
 });
 
 void test("no text of a log line leaves the adapter", async () => {
@@ -227,7 +229,7 @@ void test("categories are found in long and hostile lines without delay", () => 
 });
 
 const zoneQuery = {
-  ...{ zoneAlias: "site", scopeAlias: "main", window: lastMinutes(60) },
+  ...{ zoneAlias: "site", scopeAlias: "site", window: lastMinutes(60) },
   ...{ eventKinds: ["block", "other"], limit: 5 },
 };
 const row = (action: string, source = "firewallCustom", ms = at) => ({
@@ -252,7 +254,7 @@ void test("security events are time, kind and source, and nothing about the visi
   ]);
   assert.ok(!JSON.stringify(outcome).includes("brand-new"));
   const counts = await inspectSecurityEvents(security(rows), context(), {
-    ...{ zoneAlias: "site", scopeAlias: "main", window: lastMinutes(60) },
+    ...{ zoneAlias: "site", scopeAlias: "site", window: lastMinutes(60) },
   });
   assert.deepEqual([counts.data?.events, counts.data?.signals[0]?.value], [[], 4]);
   for (const text of Object.values(SECURITY_QUERIES)) {
@@ -378,8 +380,11 @@ void test("a build that is unknown, foreign or without a commit is not guessed a
 });
 
 void test("telemetry is read with a read group and stays off while sources disagree", () => {
-  const operation = LOG_OPERATIONS.find((o) => o.descriptor.id === "signals.telemetry.query");
-  assert.equal(operation?.permission, "conflict");
+  const shared = MANIFEST.list().find(
+    ({ descriptor }) => descriptor.id === "telemetry.events.query",
+  )?.descriptor;
+  assert.ok(shared?.disabledReason);
+  assert.ok(shared.permissionCandidates.some((name) => name.endsWith("Read")));
   for (const { descriptor } of LOG_OPERATIONS) {
     assert.ok(descriptor.disabledReason);
     assert.ok(descriptor.permissionCandidates.every((name) => name.endsWith("Read")));
@@ -392,18 +397,19 @@ void test("a level filters at the provider and makes the counts a lower bound", 
   const parameters = p.client.calls[0]?.params?.["parameters"] as { filters: { value: string }[] };
   assert.deepEqual(
     parameters.filters.map((f) => f.value),
-    [IDS.script, "error"],
+    ["error"],
   );
   assert.equal(outcome.data?.signals[0]?.coverage.reason, "truncated");
   await queryLogs(p, context(), query());
   const second = p.client.calls[1]?.params?.["parameters"] as { filters: unknown[] };
-  assert.equal(second.filters.length, 1);
+  // The transport adds the filter for the Worker.
+  assert.equal(second.filters.length, 0);
 });
 
 void test("the last page of a search does not describe the whole window", async () => {
   const p = telemetry(() => events(event({ id: "event-1" }), event({ id: "event-2" })));
   const { nextCursor: cursor } = await queryLogs(p, context(), query({ limit: 2 }));
-  p.client.handlers["signals.telemetry.query"] = () => events(event({ id: "event-3" }));
+  p.client.handlers["telemetry.events.query"] = () => events(event({ id: "event-3" }));
   const last = await queryLogs(p, context(), query({ limit: 2, cursor }));
   assert.equal(last.nextCursor, null);
   assert.equal(last.data?.signals[0]?.coverage.reason, "truncated");
@@ -478,6 +484,11 @@ void test("a category needs a line that says it happened", () => {
     '{"render":"page","timedOut":false}',
     "page render never timed out",
     "render timeout not exceeded",
+    "object upload summary: 0 failed",
+    "r2 put: 10 ok 0 failed",
+    "r2 put batch ok - 0 failed",
+    "r2 upload succeeded=12 0 failed",
+    "storage upload finished with 0 failures",
   ]) {
     assert.equal(categorize(line), "other", line);
   }
@@ -495,6 +506,9 @@ void test("a category needs a line that says it happened", () => {
     "storage upload failed: no such bucket",
     "bucket not found, object upload failed",
     "object upload done, 2 failures",
+    "R2 upload attempt 0 failed",
+    "r2 put part 0 failed",
+    "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);
   }

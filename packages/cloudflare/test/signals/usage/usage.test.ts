@@ -31,11 +31,12 @@ const row = (n: number, fields: object = {}) => ({
   SubAccountId: "private-subscription",
   ...fields,
 });
-const usagePorts = (rows: () => unknown, { owned = false, max = 10 } = {}) => ({
-  ...ports(Object.fromEntries(USAGE_OPERATIONS.map((o) => [o.descriptor.id, rows]))),
-  budget: new QueryBudget(max, 60_000),
-  ownsAccount: () => owned,
-});
+const usagePorts = (rows: () => unknown, { owned = false, max = 10 } = {}) => {
+  const base = ports(Object.fromEntries(USAGE_OPERATIONS.map((o) => [o.descriptor.id, rows])));
+  // A zone is its own scope, and is also listed below its account.
+  base.directory.add("atlas", fixtureRef({ kind: "zone", alias: "site" }), "zone_id", IDS.zone);
+  return { ...base, budget: new QueryBudget(max, 60_000), ownsAccount: () => owned };
+};
 const query = { scopeAlias: "main", window, metricKeys: ["workers_requests"] };
 const cost = { scopeAlias: "main", window };
 const checkUsage = compileSchema(USAGE_REPORT_OUTCOME_SCHEMA, "malformed_response");

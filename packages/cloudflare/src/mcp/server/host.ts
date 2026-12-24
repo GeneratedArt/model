@@ -77,7 +77,7 @@ export function connectorPorts(parts: HostParts): ConnectorPorts {
       ownsAccount: parts.ownsAccount ?? (() => false),
       budget: new QueryBudget(BILLING_QUERIES, HOUR),
     },
-    new Map(manifest.list().map((entry) => [entry.descriptor.id, entry])),
+    (id) => known.has(id),
   );
   return {
     registry: new Registry(toolsFor(operations), operations),

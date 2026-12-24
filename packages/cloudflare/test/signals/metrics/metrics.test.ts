@@ -332,7 +332,7 @@ const queuePorts = (rows: (at: number) => object[]) =>
     "signals.queue_operations.settings": () => settingsData(accountData),
     "signals.queue_operations.by_minute": (call) =>
       accountData({ rows: bucketsOf(call, MIN).flatMap(rows) }),
-    "signals.queue_now.get": () => ({
+    "queues.metrics.get": () => ({
       backlog_count: 7,
       backlog_bytes: 700,
       oldest_message_timestamp_ms: NOW - 90_000,
@@ -387,7 +387,7 @@ void test("the backlog of this moment is approximate, and an unknown age stays u
   const p = queuePorts(() => []);
   const outcome = await queryQueueMetrics(p, context(), queueQuery(names));
   assert.deepEqual(values(signalsOf(outcome)), [7, 90_000]);
-  p.client.handlers["signals.queue_now.get"] = () => ({
+  p.client.handlers["queues.metrics.get"] = () => ({
     backlog_count: 0,
     oldest_message_timestamp_ms: 0,
   });
@@ -412,10 +412,10 @@ const zonePorts = (errors: (at: number) => object[], checks: () => unknown) =>
     "signals.zone_errors.settings": () => settingsData(zoneData),
     "signals.zone_errors.by_hour": (call) =>
       zoneData({ rows: bucketsOf(call, HOUR).flatMap(errors) }),
-    "signals.health_checks.list": checks,
+    "health_checks.list": checks,
   });
 const zoneQuery = {
-  ...{ resourceKind: "zone", resourceAlias: "site", scopeAlias: "main", window: hours },
+  ...{ resourceKind: "zone", resourceAlias: "site", scopeAlias: "site", window: hours },
 };
 const checkHealth = compileSchema(SERVICE_HEALTH_OUTCOME_SCHEMA, "malformed_response");
 
@@ -462,7 +462,12 @@ void test("an answered check list is no proof of health", async () => {
 });
 
 void test("too few requests say nothing about a Worker", async () => {
-  const query = { ...zoneQuery, resourceKind: "worker", resourceAlias: "render" };
+  const query = {
+    ...zoneQuery,
+    resourceKind: "worker",
+    resourceAlias: "render",
+    scopeAlias: "main",
+  };
   const health = async (requests: number, errors: number) => {
     const p = workerPorts((call) =>
       bucketsOf(call, HOUR).map((at) => workerRow(at, requests, errors)),
@@ -558,20 +563,22 @@ void test("only an unbroken view of a zone supports a good assessment", async ()
 
 void test("every operation names the kind of its target and its permission", () => {
   const table = METRIC_OPERATIONS.map(({ descriptor: d, permission }) => [
-    ...[d.id.replace(/\.(settings|by_hour|by_minute)$/, ""), d.scope, d.targetKind],
+    ...[d.id.replace(/\.(settings|by_hour|by_minute)$/, ""), d.scope, d.targetKind ?? "whole"],
     ...[d.permissionCandidates.join(), permission],
   ]);
   assert.deepEqual(
     [...new Set(table.map((row) => row.join(" ")))],
     [
+      "signals.worker_invocations account whole Account Analytics Read absent",
       "signals.worker_invocations account worker Account Analytics Read absent",
+      "signals.queue_operations account whole Account Analytics Read absent",
       "signals.queue_operations account queue Account Analytics Read absent",
+      "signals.queue_backlog account whole Account Analytics Read conflict",
       "signals.queue_backlog account queue Account Analytics Read conflict",
+      "signals.queue_consumers account whole Account Analytics Read absent",
       "signals.queue_consumers account queue Account Analytics Read absent",
       "signals.zone_requests zone zone Analytics Read absent",
       "signals.zone_errors zone zone Analytics Read absent",
-      "signals.queue_now.get account queue Queues Read documented",
-      "signals.health_checks.list zone zone Health Checks Read documented",
     ],
   );
 });

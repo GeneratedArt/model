@@ -56,7 +56,7 @@ export function directory(): FixtureDirectory {
   add(dir, { kind: "account", alias: "main" }, "account_id", IDS.account);
   add(dir, { kind: "worker", alias: "render" }, "script_name", IDS.script);
   add(dir, { kind: "queue", alias: "previews" }, "queue_id", IDS.queue);
-  add(dir, { kind: "zone", alias: "site" }, "zone_id", IDS.zone);
+  add(dir, { kind: "zone", alias: "site", scopeAlias: "site" }, "zone_id", IDS.zone);
   add(dir, { kind: "worker_version", alias: "render-v2" }, "version_id", IDS.version);
   add(dir, { kind: "worker_build", alias: "render-build" }, "build_uuid", IDS.build);
   add(
