@@ -187,8 +187,10 @@ function protection(view: View, source: Source): Step {
     if (checks.length > 0 && required.some((name) => !reported.has(name))) {
       failed.push("required_check_never_reported");
     }
+    // Without the merged pull request its head is unknown. The review step then reports that.
+    if (pull === undefined) continue;
     for (const name of required.filter((n) => reported.has(n))) {
-      const own = checks.filter((c) => c.value.name === name && c.value.head === pull?.value.head);
+      const own = checks.filter((c) => c.value.name === name && c.value.head === pull.value.head);
       // Workflows can share a job name. A pass in one does not hide a failure in another.
       const results = [...Map.groupBy(own, (c) => c.value.workflow)]
         // The validation workflow is judged in its own step.
@@ -198,7 +200,7 @@ function protection(view: View, source: Source): Step {
         ({ before, now }) =>
           before.length > 0 && [...before, ...now].every((c) => c.value.conclusion === "success"),
       );
-      if (!passed || (results.length === 0 && !VALIDATION_JOBS.includes(name))) {
+      if (own.length === 0 || !passed) {
         failed.push("required_check_not_successful");
       }
     }

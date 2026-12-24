@@ -154,6 +154,7 @@ test("validation must be the right workflow, on the approved head, finished and 
     "validation:missing:check_unfinished",
   ]);
   assert.deepEqual(problems(change("check", { head: OTHER })), [
+    "protection:failed:required_check_not_successful",
     "validation:missing:check_on_other_commit",
   ]);
   assert.deepEqual(problems(change("check", { workflow: "other" })), [
@@ -326,6 +327,9 @@ test("approval of the artist and every required check have to precede the merge"
   assert.deepEqual(problems([...complete, elsewhere("validate-bundle", "success")]), []);
   const stale = { ...find("check"), name: "lint", workflow: "l", head: "f".repeat(40) };
   assert.deepEqual(problems([...required, snapshot("s", at("06:30"), stale)]), failed);
+  const both = change("protection", { requiredChecks: ["validate-bundle", "validate"] });
+  const unmerged = { ...find("check"), name: "validate", head: "f".repeat(40) };
+  assert.deepEqual(problems([...both, snapshot("s", at("06:30"), unmerged)]), failed);
 });
 
 test("nothing admitted is not called observed, and an outsider's approval counts for nobody", () => {
