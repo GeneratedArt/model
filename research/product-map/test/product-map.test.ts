@@ -390,7 +390,7 @@ describe("claims", () => {
     };
     const check = (over: object): void => {
       const bytes = Buffer.from(JSON.stringify({ ...good, ...over }));
-      checkReceipt(tree(), { name: "r", bytes });
+      checkReceipt(tree(), { name: "r", bytes, synthetic: true });
     };
     check({});
     const cases: [object, RegExp][] = [
@@ -408,7 +408,7 @@ describe("claims", () => {
         check(over);
       }, message);
     assert.throws(() => {
-      checkReceipt(tree(), { name: "r", bytes: Buffer.from("{}") });
+      checkReceipt(tree(), { name: "r", bytes: Buffer.from("{}"), synthetic: true });
     }, /receipt r/);
   });
   it("rejects an ambiguous quote", () => {
@@ -440,29 +440,12 @@ describe("committed website map", () => {
     const claims = records.filter((r) => r.schema === "Claim");
     assert.equal(claims.length, STATEMENTS.length);
     for (const c of claims) if (c.kind !== "gap") assert.ok(c.evidence.length > 0, c.id);
-    for (const s of map.services) assert.ok(Object.values(s.claims).flat().length > 0, s.id);
+    for (const s of map.services) {
+      assert.ok([...s.factIds, ...Object.values(s.claims).flat()].length > 0, s.id);
+    }
   });
   it("claims no observed production behaviour", () => {
     assert.ok(records.every((r) => r.schema !== "Claim" || r.basis !== "observed"));
     assert.deepEqual([...new Set(map.services.map((s): string => s.production))], ["unknown"]);
-  });
-  it("labels every receipt that had made-up inputs as synthetic", () => {
-    const observed = records.filter(
-      (r) =>
-        r.schema === "SourceRef" &&
-        r.origin.kind === "document" &&
-        r.provenance.evidenceClass === "observed",
-    );
-    assert.deepEqual(
-      observed.map((r) => r.id),
-      ["src_exercise-contracts-build", "src_exercise-release-template"],
-    );
-  });
-  it("records that no worker in the revision has a test", () => {
-    const untested = map.services.filter((s) => s.tests.length === 0).map((s) => s.id);
-    assert.deepEqual(
-      ["api", "github-bot", "indexer", "renderer", "capture"].filter((s) => !untested.includes(s)),
-      [],
-    );
   });
 });

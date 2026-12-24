@@ -3,8 +3,6 @@
  * Runs the independent suite against the pinned website contracts, offline. Usage:
  *   unshare -rn node bench/contracts/foundry/run.mjs --product <git archive> --tools <dir> [--write]
  * Add --mutants to seed one defect at a time and require the suite to catch every one.
- * With --against product the same defects are put to the product's own tests, which shows what those
- * tests cover. Survivors are the finding there, so they do not fail the command.
  * Refuses unpinned tools, changed sources and a reachable network. Without the tools the result is
  * "blocked", never a pass.
  */
@@ -20,19 +18,14 @@ const { values } = parseArgs({
   options: {
     product: { type: "string" },
     tools: { type: "string" },
-    against: { type: "string", default: "independent" },
     mutants: { type: "boolean", default: false },
     write: { type: "boolean", default: false },
   },
 });
 if (!values.product || !values.tools) throw new Error("--product and --tools are required");
-if (!["independent", "product"].includes(values.against)) throw new Error("unknown --against");
-const ownSuite = values.against === "independent";
 const here = import.meta.dirname;
 const pins = JSON.parse(fs.readFileSync(path.join(here, "pins.json"), "utf8"));
-const testDirectory = ownSuite
-  ? path.join(here, "test")
-  : path.join(values.product, "contracts/test");
+const testDirectory = path.join(here, "test");
 const digest = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 const blocked = [];
@@ -168,7 +161,7 @@ const save = (name, value) => {
 };
 const context = {
   version: 1,
-  against: values.against,
+  against: "independent",
   product: { repository: "GeneratedArt/website", revision: pins.revision },
   pins,
   suite: Object.fromEntries(
@@ -177,7 +170,7 @@ const context = {
       .sort()
       .map((f) => [f, digest(path.join(testDirectory, f))]),
   ),
-  configuration: "via_ir forced; the product's committed settings do not compile",
+  configuration: "via_ir forced",
   network: "no external interface",
   runner: "session container, not the issue #17 runner",
 };
@@ -203,19 +196,19 @@ if (values.mutants) {
   };
   await Promise.all(Array.from({ length: Math.max(1, os.availableParallelism()) }, worker));
   const passed = results.every((r) => r.caughtBy.length > 0);
-  save(ownSuite ? "mutants.json" : "mutants-product-tests.json", {
+  save("mutants.json", {
     schema: "generatedart.foundry-mutation-receipt",
     ...context,
     outcome: passed ? "all_caught" : "survivors",
     results,
   });
-  process.exitCode = passed || !ownSuite ? 0 : 1;
+  process.exitCode = passed ? 0 : 1;
 } else {
   const { status, tests, vectorsSha256 } = await suite(null);
   const passed = status === 0 && tests.length > 0 && tests.every((t) => t.status === "Success");
   for (const t of tests)
     console.log(`${t.status.padEnd(8)} ${t.suite} ${t.test} ${t.reason ?? ""}`);
-  save(ownSuite ? "foundry.json" : "foundry-product-tests.json", {
+  save("foundry.json", {
     schema: "generatedart.foundry-receipt",
     ...context,
     vectorsSha256,

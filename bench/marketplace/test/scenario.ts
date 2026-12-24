@@ -92,7 +92,7 @@ const replacement = importDirectory(
   PARAMETERS,
 );
 const zipped = importFile(bundleZip, PARAMETERS);
-/** A different working bundle, and the approved ZIP pinned as a file, as `pin.mjs` does. */
+/** A different working bundle, and the approved ZIP pinned as a file. */
 export const otherBundle = (): NonNullable<EditionEvidence["artifact"]> =>
   artifact({ bundleCid: replacement.root, blocks: [replacement.blocks, metadata.blocks] });
 export const zipBundle = (): NonNullable<EditionEvidence["artifact"]> =>

@@ -8,7 +8,6 @@ import {
   type SourceRef,
   type Subject,
 } from "@generatedart/contracts";
-import { findGaps, type Gap } from "./analyse.ts";
 import { type Basis, SERVICES, type Statement } from "./claims.ts";
 import { extractFacts, type Fact } from "./extract.ts";
 import { type Revision, text } from "./revision.ts";
@@ -16,6 +15,8 @@ import { type Revision, text } from "./revision.ts";
 export interface EvidenceFile {
   name: string;
   bytes: Uint8Array;
+  /** False only when every input was a product file. */
+  synthetic: boolean;
 }
 
 export interface ServiceEntry {
@@ -34,7 +35,6 @@ export interface ProductMap {
   subject: Subject;
   committedAt: string;
   facts: Fact[];
-  gaps: Gap[];
   services: ServiceEntry[];
 }
 
@@ -94,9 +94,6 @@ export function quoteSource(
   });
 }
 
-/** Receipts whose inputs were entirely product files. All others used synthetic inputs. */
-const OBSERVED_RECEIPTS = new Set(["contracts-build", "release-template"]);
-
 /** A receipt counts only if it names this revision and hashed the same product files. */
 export function checkReceipt(revision: Revision, file: EvidenceFile): void {
   const fail = (why: string): never => {
@@ -125,7 +122,7 @@ export function checkReceipt(revision: Revision, file: EvidenceFile): void {
 function receiptSource(project: string, createdAt: string, file: EvidenceFile): SourceRef {
   const digest = sha256(file.bytes);
   return sealRecord<"SourceRef">({
-    ...envelope(project, createdAt, !OBSERVED_RECEIPTS.has(file.name), []),
+    ...envelope(project, createdAt, file.synthetic, []),
     schema: "SourceRef",
     id: `src_exercise-${file.name}`,
     origin: {
@@ -239,7 +236,6 @@ export function buildProductMap(
     subject,
     committedAt: revision.committedAt,
     facts,
-    gaps: findGaps(facts),
     services,
   };
 }

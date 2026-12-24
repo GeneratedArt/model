@@ -434,7 +434,7 @@ test("a complete release verifies, and says nothing about safety, rights or repl
   assert.equal(denied.integrity.status, "verified");
 });
 
-test("the pinned release script's output, one ZIP used for both CIDs, fails", () => {
+test("one ZIP used for both CIDs fails", () => {
   const zipped = importFile(bundleZip, PARAMETERS);
   const report = reportRelease(
     release({

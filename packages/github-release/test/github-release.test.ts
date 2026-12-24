@@ -367,8 +367,7 @@ test("a review of another pull request does not count", () => {
   ]);
 });
 
-test("a required check that no job reports is found, as in the pinned template", () => {
-  // The API requires `validate-bundle`. The template's job is called `validate`.
+test("a required check that no job reports is found", () => {
   assert.deepEqual(problems(change("check", { name: "validate" })), [
     "protection:failed:required_check_never_reported",
   ]);

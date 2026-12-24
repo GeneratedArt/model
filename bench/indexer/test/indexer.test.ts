@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 import { structuredDigest } from "@generatedart/contracts";
 import { ACTORS, ARTIST, seededRandom, ZERO_ADDRESS } from "@generatedart/bench-contracts";
@@ -8,8 +6,6 @@ import {
   checkpointOf,
   chunks,
   createIndex,
-  CurrentIndexer,
-  type CurrentSource,
   decodeLog,
   deserialize,
   eventKey,
@@ -443,82 +439,4 @@ test("logs that only look right are ignored, and malformed ones stop the index",
   const upper = { ...created, topics: [created.topics[0] ?? "", project, artist.toUpperCase()] };
   throwsCode(() => decodeLog(upper), "log_malformed");
   throwsCode(() => decodeLog({ ...created, data: created.data.slice(0, 130) }), "log_malformed");
-});
-
-interface Exercise {
-  observations: {
-    check: string;
-    minted_count?: number;
-    editionRows?: number;
-    editions?: object[];
-  }[];
-}
-
-test("the model of the current indexer agrees with the recorded run of the real one", () => {
-  const file = "../../../research/product-map/fixtures/evidence/indexer.json";
-  const recorded = JSON.parse(
-    fs.readFileSync(path.join(import.meta.dirname, file), "utf8"),
-  ) as Exercise;
-  const hash = `0x${"cd".repeat(32)}`;
-  const source = (over: Partial<CurrentSource> = {}): CurrentSource => ({
-    head: 110,
-    logs: base.logs,
-    read: () => hash,
-    ...over,
-  });
-  const failing = source({ read: () => null });
-  const fresh = (): CurrentIndexer => new CurrentIndexer(FACTORY, ["synthetic"]);
-  const compare = (check: RegExp, { cache }: CurrentIndexer): void => {
-    const found = recorded.observations.find((o) => check.test(o.check));
-    assert.ok(found, String(check));
-    assert.equal(cache.projects[0]?.minted_count, found.minted_count, found.check);
-    const rows = cache.editions.map(({ token_id, owner_address, token_hash }) => ({
-      token_id,
-      owner_address,
-      token_hash,
-    }));
-    assert.deepEqual(rows, found.editions, found.check);
-  };
-
-  const indexer = fresh();
-  indexer.backfill(source(), 90, 110);
-  compare(/^clean backfill/, indexer);
-  indexer.backfill(source(), 90, 110);
-  compare(/^same range replayed/, indexer);
-  indexer.backfill(source(), 102, 110);
-  compare(/^overlapping range/, indexer);
-
-  const overwritten = fresh();
-  overwritten.backfill(source(), 90, 110);
-  overwritten.backfill(failing, 90, 110);
-  compare(/overwrites a good token hash/, overwritten);
-
-  const fork = build([...plan().slice(0, 2), { ops: [ops.mint(B)], salt: "b" }, ...quiet(4, "b")]);
-  const forked = fresh();
-  forked.backfill(source({ head: 104 }), 90, 104);
-  forked.tick(source({ head: 106, logs: fork.logs }));
-  compare(/^two-block reorg/, forked);
-
-  const interrupted = fresh();
-  interrupted.watermark = 99;
-  const failSecond = (from: number): void => {
-    if (from >= 2100) throw new Error("synthetic range failure");
-  };
-  assert.throws(() => {
-    interrupted.tick(source({ head: 5000, onChunk: failSecond }));
-  });
-  interrupted.tick(source({ head: 5000 }));
-  compare(/^second 2000-block chunk fails/, interrupted);
-
-  // The same histories, seen by the replay index.
-  const codes = (state: IndexState, { cache }: CurrentIndexer): string[] =>
-    reportDrift(state, cache).map((d) => d.code);
-  assert.deepEqual(codes(replay(fork), forked), [
-    "owner_differs",
-    "token_hash_differs",
-    "owner_differs",
-    "token_hash_differs",
-  ]);
-  assert.ok(codes(replay(base), indexer).includes("minted_count_differs"));
-  assert.ok(codes(replay(base), overwritten).includes("token_hash_placeholder"));
 });

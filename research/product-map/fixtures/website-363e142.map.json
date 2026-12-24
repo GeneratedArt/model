@@ -1598,401 +1598,6 @@
       "line": 1
     }
   ],
-  "gaps": [
-    {
-      "code": "binding_unused",
-      "subject": "api:ASSETS",
-      "detail": "configured but never referenced as env.<NAME> in the worker source",
-      "factIds": [
-        "binding:api:default:ASSETS"
-      ]
-    },
-    {
-      "code": "binding_unused",
-      "subject": "github-bot:PIN_QUEUE",
-      "detail": "configured but never referenced as env.<NAME> in the worker source",
-      "factIds": [
-        "binding:github-bot:default:PIN_QUEUE"
-      ]
-    },
-    {
-      "code": "binding_unused",
-      "subject": "renderer:ASSETS",
-      "detail": "configured but never referenced as env.<NAME> in the worker source",
-      "factIds": [
-        "binding:renderer:default:ASSETS"
-      ]
-    },
-    {
-      "code": "event_not_indexed",
-      "subject": "GenArtFactory:StewardChanged",
-      "detail": "emitted by a contract but not read by the indexer",
-      "factIds": [
-        "contract_event:GenArtFactory:StewardChanged"
-      ]
-    },
-    {
-      "code": "event_not_indexed",
-      "subject": "GenArtProject:Minted",
-      "detail": "emitted by a contract but not read by the indexer",
-      "factIds": [
-        "contract_event:GenArtProject:Minted"
-      ]
-    },
-    {
-      "code": "event_not_indexed",
-      "subject": "RoyaltySplitter:ExhibitedAtSet",
-      "detail": "emitted by a contract but not read by the indexer",
-      "factIds": [
-        "contract_event:RoyaltySplitter:ExhibitedAtSet"
-      ]
-    },
-    {
-      "code": "event_not_indexed",
-      "subject": "RoyaltySplitter:Released",
-      "detail": "emitted by a contract but not read by the indexer",
-      "factIds": [
-        "contract_event:RoyaltySplitter:Released"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:ASSETS",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:api:default:ASSETS"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:DB",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:api:default:DB"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:PIN_QUEUE",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:api:default:PIN_QUEUE"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:RATE_LIMIT",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:api:default:RATE_LIMIT"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:RENDER_QUEUE",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:api:default:RENDER_QUEUE"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:SESSIONS",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:api:default:SESSIONS"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:produces:ipfs-pin-jobs",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "queue:api:default:produces:ipfs-pin-jobs"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:production:produces:render-jobs",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "queue:api:default:produces:render-jobs"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:ASSETS",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "binding:api:default:ASSETS"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:DB",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "binding:api:default:DB"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:PIN_QUEUE",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "binding:api:default:PIN_QUEUE"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:RATE_LIMIT",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "binding:api:default:RATE_LIMIT"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:RENDER_QUEUE",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "binding:api:default:RENDER_QUEUE"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:SESSIONS",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "binding:api:default:SESSIONS"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:produces:ipfs-pin-jobs",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "queue:api:default:produces:ipfs-pin-jobs"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "api:staging:produces:render-jobs",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "queue:api:default:produces:render-jobs"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "capture:production:ASSETS",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:capture:default:ASSETS"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "capture:production:BROWSER",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:capture:default:BROWSER"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "capture:production:DB",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:capture:default:DB"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "capture:production:consumes:render-jobs",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "queue:capture:default:consumes:render-jobs"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "github-bot:production:DB",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:github-bot:default:DB"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "github-bot:production:PIN_QUEUE",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:github-bot:default:PIN_QUEUE"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "github-bot:production:produces:ipfs-pin-jobs",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "queue:github-bot:default:produces:ipfs-pin-jobs"
-      ]
-    },
-    {
-      "code": "non_inherited_binding",
-      "subject": "renderer:production:ASSETS",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "binding:renderer:default:ASSETS"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:production:CHAIN_ID",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:api:default:CHAIN_ID"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:production:GITHUB_ORG",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:api:default:GITHUB_ORG"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:production:IPFS_GATEWAY",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:api:default:IPFS_GATEWAY"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:production:SITE_ORIGIN",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:api:default:SITE_ORIGIN"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:staging:CHAIN_ID",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "var:api:default:CHAIN_ID"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:staging:GITHUB_ORG",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "var:api:default:GITHUB_ORG"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:staging:IPFS_GATEWAY",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "var:api:default:IPFS_GATEWAY"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "api:staging:SITE_ORIGIN",
-      "detail": "declared at top level but not for environment staging",
-      "factIds": [
-        "var:api:default:SITE_ORIGIN"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "capture:production:IPFS_GATEWAY",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:capture:default:IPFS_GATEWAY"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "capture:production:RENDERER_BASE",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:capture:default:RENDERER_BASE"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "github-bot:production:API_BASE_URL",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:github-bot:default:API_BASE_URL"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "github-bot:production:ENVIRONMENT",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:github-bot:default:ENVIRONMENT"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "github-bot:production:GITHUB_ORG",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:github-bot:default:GITHUB_ORG"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "renderer:production:ENVIRONMENT",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:renderer:default:ENVIRONMENT"
-      ]
-    },
-    {
-      "code": "non_inherited_var",
-      "subject": "renderer:production:IPFS_GATEWAY",
-      "detail": "declared at top level but not for environment production",
-      "factIds": [
-        "var:renderer:default:IPFS_GATEWAY"
-      ]
-    },
-    {
-      "code": "queue_without_consumer",
-      "subject": "ipfs-pin-jobs",
-      "detail": "messages are produced but no worker in this revision consumes them",
-      "factIds": [
-        "queue:api:default:produces:ipfs-pin-jobs",
-        "queue:github-bot:default:produces:ipfs-pin-jobs"
-      ]
-    },
-    {
-      "code": "registry_unverified",
-      "subject": "8453",
-      "detail": "unverified:empty",
-      "factIds": [
-        "deployment_registry:8453"
-      ]
-    },
-    {
-      "code": "registry_unverified",
-      "subject": "84532",
-      "detail": "unverified:empty",
-      "factIds": [
-        "deployment_registry:84532"
-      ]
-    }
-  ],
   "services": [
     {
       "id": "site",
@@ -2018,10 +1623,7 @@
         "observed": [],
         "exercised": [],
         "conflicting": [
-          "clm_web-site-pages-doc-conflict",
-          "clm_web-site-root-build-fails",
-          "clm_web-site-sync-schema-conflict",
-          "clm_web-site-seed-live-without-contract"
+          "clm_web-site-pages-doc-conflict"
         ],
         "unknown": []
       },
@@ -2040,16 +1642,12 @@
       ],
       "claims": {
         "documented": [],
-        "implemented": [
-          "clm_web-app-mint-not-implemented"
-        ],
+        "implemented": [],
         "configured": [
           "clm_web-app-server-adapter"
         ],
         "observed": [],
-        "exercised": [
-          "clm_web-app-preview-hash-rejected"
-        ],
+        "exercised": [],
         "conflicting": [],
         "unknown": []
       },
@@ -2175,17 +1773,9 @@
         "implemented": [
           "clm_web-api-hono-worker"
         ],
-        "configured": [
-          "clm_web-api-production-bindings-missing"
-        ],
+        "configured": [],
         "observed": [],
-        "exercised": [
-          "clm_web-api-single-curator-approval",
-          "clm_web-api-publish-not-idempotent",
-          "clm_web-api-preview-job-has-no-cid",
-          "clm_web-api-small-price-orphans-repo",
-          "clm_web-api-physical-uses-cached-owner"
-        ],
+        "exercised": [],
         "conflicting": [],
         "unknown": []
       },
@@ -2224,15 +1814,8 @@
         "implemented": [],
         "configured": [],
         "observed": [],
-        "exercised": [
-          "clm_web-bot-no-delivery-deduplication",
-          "clm_web-bot-release-ignores-review"
-        ],
-        "conflicting": [
-          "clm_web-bot-merge-flow-conflict",
-          "clm_web-review-policy-conflict",
-          "clm_web-required-check-name-conflict"
-        ],
+        "exercised": [],
+        "conflicting": [],
         "unknown": []
       },
       "production": "unknown"
@@ -2270,22 +1853,13 @@
       ],
       "claims": {
         "documented": [],
-        "implemented": [
-          "clm_web-indexer-backfill-unauthenticated"
-        ],
+        "implemented": [],
         "configured": [
           "clm_web-indexer-placeholder-factory"
         ],
         "observed": [],
-        "exercised": [
-          "clm_web-indexer-replay-inflates-count",
-          "clm_web-indexer-ignores-reorgs",
-          "clm_web-indexer-overwrites-token-hash",
-          "clm_web-indexer-not-chain-aware"
-        ],
-        "conflicting": [
-          "clm_web-indexer-registry-doc-conflict"
-        ],
+        "exercised": [],
+        "conflicting": [],
         "unknown": []
       },
       "production": "unknown"
@@ -2315,13 +1889,12 @@
       ],
       "claims": {
         "documented": [],
-        "implemented": [],
+        "implemented": [
+          "clm_web-renderer-reads-directory"
+        ],
         "configured": [],
         "observed": [],
-        "exercised": [
-          "clm_web-renderer-needs-directory-cid",
-          "clm_web-renderer-breaks-relative-assets"
-        ],
+        "exercised": [],
         "conflicting": [],
         "unknown": []
       },
@@ -2363,12 +1936,8 @@
         "implemented": [],
         "configured": [],
         "observed": [],
-        "exercised": [
-          "clm_web-renderer-preview-signal-conflict"
-        ],
-        "conflicting": [
-          "clm_web-capture-mint-job-has-no-producer"
-        ],
+        "exercised": [],
+        "conflicting": [],
         "unknown": []
       },
       "production": "unknown"
@@ -2419,13 +1988,8 @@
           "clm_web-contracts-registries-empty"
         ],
         "observed": [],
-        "exercised": [
-          "clm_web-contracts-do-not-compile-as-configured",
-          "clm_web-contracts-tests-pass-with-via-ir"
-        ],
-        "conflicting": [
-          "clm_web-contracts-erc721-incomplete"
-        ],
+        "exercised": [],
+        "conflicting": [],
         "unknown": []
       },
       "production": "unknown"
@@ -2438,13 +2002,11 @@
       "claims": {
         "documented": [],
         "implemented": [],
-        "configured": [],
-        "observed": [],
-        "exercised": [
-          "clm_web-template-fails-own-validator",
-          "clm_web-template-release-workflow-invalid",
-          "clm_web-template-pins-zip-file"
+        "configured": [
+          "clm_web-template-has-validation-workflow"
         ],
+        "observed": [],
+        "exercised": [],
         "conflicting": [],
         "unknown": []
       },
@@ -2458,15 +2020,10 @@
       "claims": {
         "documented": [],
         "implemented": [],
-        "configured": [
-          "clm_web-default-config-names-live-looking-resources"
-        ],
+        "configured": [],
         "observed": [],
         "exercised": [],
-        "conflicting": [
-          "clm_web-deploy-workflows-missing",
-          "clm_web-deploy-steward-relayer-not-implemented"
-        ],
+        "conflicting": [],
         "unknown": [
           "clm_web-production-state-unknown"
         ]

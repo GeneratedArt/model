@@ -26,11 +26,9 @@ An approval records all three with the import parameters. There are no default p
 
 `restore` rebuilds a release from the approved archive with no provider. It proceeds only when revocation is explicitly `clear`.
 
-## The pinned release script
+## Expected paths
 
-At website revision `363e142fb9f636478761e80d94e6dfe752e98159`, `pin.mjs` uploads one ZIP and records its CID as both the bundle and the metadata. The renderer reads `<cid>/index.html` and the contract reads `<cid>/<tokenId>.json`. The test "the pinned release script's output" reproduces this: it reports `archive_not_directory`, `metadata_reuses_bundle` and `metadata_unresolved`, even though the provider serves the ZIP perfectly. The run of the real script and renderer is recorded in [`research/product-map`](../../research/product-map/README.md).
-
-A correct directory is still not enough for that renderer. It serves injected HTML from its own path without a base URL, so relative assets return 404 there. This package checks the bundle, not that renderer.
+The renderer reads `<bundle>/index.html` and the contract reads `<metadata>/<tokenId>.json`. One ZIP used for both CIDs, the case that [#29](https://github.com/GeneratedArt/model/issues/29) describes, is reported as `archive_not_directory`, `metadata_reuses_bundle` and `metadata_unresolved`, even if a provider serves it perfectly.
 
 ## Known answers
 

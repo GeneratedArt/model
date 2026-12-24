@@ -25,9 +25,9 @@
   "suite": {
     "Invariants.t.sol": "b4c3808161dc00d0b4065f1e2b322c48b079a79515a99391600390affa147b4a",
     "KnownAnswers.t.sol": "35e3d4e969501233821b88f03c57404a08b28b7f56834fb94ef71981f1c4ba8f",
-    "Properties.t.sol": "7e4e977e9042d83e4a2a76b8d890201aeb07ff5881d41491b1653e22f35a8586"
+    "Properties.t.sol": "f8ddaeb785e003d965befe89d153150c8d5a64f09e7cd19edd14de91fa347203"
   },
-  "configuration": "via_ir forced; the product's committed settings do not compile",
+  "configuration": "via_ir forced",
   "network": "no external interface",
   "runner": "session container, not the issue #17 runner",
   "outcome": "all_caught",

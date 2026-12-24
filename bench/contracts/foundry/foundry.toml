@@ -1,5 +1,4 @@
-# Used only by run.mjs in a disposable copy. This is not the product's configuration: via_ir is on
-# because the product's committed settings do not compile GenArtFactory.
+# Used only by run.mjs in a disposable copy. This is not the product's configuration.
 [profile.default]
 src = "src"
 test = "test"

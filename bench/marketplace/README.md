@@ -53,10 +53,6 @@ node --test bench/marketplace/test/*.test.ts
 
 The state table in [`test/marketplace.test.ts`](test/marketplace.test.ts) was written by hand from the issue, and every divergence has to appear in it.
 
-## Compared with the pinned product
-
-At website `363e142fb9f636478761e80d94e6dfe752e98159`, `request-physical` compares the caller with the D1 owner. It does not read the ledger or check rights, a render or the release. A stale cache therefore accepts the previous owner. The exercised run is in [`research/product-map`](../../research/product-map/README.md).
-
 ## Limits and rollback
 
 - `ApprovedTerms`, `RenderReceipt` and `UseGrant` are stand-ins until ArtworkManifest v1 (#21), the render receipt (#30) and the rights decision (#7) reach `main`. Moving to them is follow-up work.

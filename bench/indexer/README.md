@@ -19,19 +19,6 @@ import { createIndex, ingest, reportDrift, tokenReceipt } from "@generatedart/be
 
 `safe` and `finalized` come only from the node's block tags with a matching block hash. Everything else is `provisional`. Confirmation counts are not accepted. A receipt is `final` when the mint, the last ownership change and the token hash are all settled. A wrong chain or a placeholder address throws, and missing evidence leaves `final: false` with the reasons.
 
-## Compared with the current indexer
-
-`CurrentIndexer` models `workers/indexer/src/index.ts` at website `363e142fb9f636478761e80d94e6dfe752e98159`. A test holds it to the recorded run of the real Worker in [`research/product-map`](../../research/product-map/README.md).
-
-| Two mints and one transfer                  | Current indexer              | Replay         |
-| ------------------------------------------- | ---------------------------- | -------------- |
-| Clean backfill                              | count 2                      | supply 2       |
-| Same range again                            | count 4                      | supply 2       |
-| Then an overlapping range                   | count 5                      | supply 2       |
-| Two-block reorganisation                    | both owners wrong            | both correct   |
-| Second 2000-block chunk fails, then a retry | count 4                      | supply 2       |
-| Failed `tokenHashes` read                   | stores `0x` over a good hash | keeps the hash |
-
 ## Commands, limits and rollback
 
 ```bash

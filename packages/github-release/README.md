@@ -39,16 +39,12 @@ Every job of the `validate-bundle` workflow has to pass, and one of them has to 
 
 ## Two review policies
 
-| Policy                   | Source at website `363e142fb9f636478761e80d94e6dfe752e98159` | Needs                              |
-| ------------------------ | ------------------------------------------------------------ | ---------------------------------- |
-| `implemented-1-approval` | `protectMainBranch` in `workers/api/src/lib/github-app.ts`   | One curator approval               |
-| `documented-2-of-5`      | `docs/architecture.md`                                       | Two approvals from a panel of five |
+| Policy                   | Needs                              |
+| ------------------------ | ---------------------------------- |
+| `implemented-1-approval` | One curator approval               |
+| `documented-2-of-5`      | Two approvals from a panel of five |
 
-The caller chooses which one decides, and `reviewByPolicy` always shows both. Choosing between them is the product owner's decision.
-
-## How this compares with the pinned product
-
-The exercised behaviour is in [`research/product-map`](../../research/product-map/README.md). In short, the bot calls publish without looking at the validation result, tag target or repository owner, and handles a repeated delivery again. The API answers 409 unless the project is `approved` or `live`, but that approval names no revision, so it does not show that the released content is what was reviewed. The template's job is called `validate` while branch protection requires `validate-bundle`. That mismatch is read from source and was not tried on GitHub. Here it is `required_check_never_reported`.
+[#28](https://github.com/GeneratedArt/model/issues/28) names both. The caller chooses which one decides, and `reviewByPolicy` always shows both. Choosing between them is the product owner's decision.
 
 ## Commands, limits and rollback
 

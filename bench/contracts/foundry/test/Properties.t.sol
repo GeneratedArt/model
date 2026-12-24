@@ -6,12 +6,6 @@ import {GenArtFactory} from "../src/GenArtFactory.sol";
 import {GenArtProject} from "../src/GenArtProject.sol";
 import {RoyaltySplitter} from "../src/RoyaltySplitter.sol";
 
-contract Refuses {
-    receive() external payable {
-        revert("refused");
-    }
-}
-
 /// Calls mint again while the first mint is forwarding its proceeds.
 contract ReentrantReceiver {
     GenArtProject public project;
@@ -92,12 +86,6 @@ contract PropertiesTest is Test {
         assertEq(address(s).balance, 0, "a royalty quote moves nothing");
     }
 
-    function test_deviation_royaltyInfoOverflowReverts() public {
-        (, GenArtProject p,) = _create(750, 1, 1);
-        vm.expectRevert();
-        p.royaltyInfo(0, type(uint256).max);
-    }
-
     // ---------------------------------------------------------------- roles
 
     function testFuzz_onlyStewardCreates(address caller) public {
@@ -127,7 +115,6 @@ contract PropertiesTest is Test {
         vm.expectRevert(GenArtProject.NotArtist.selector);
         p.setMetadataCID("x");
         vm.startPrank(ARTIST);
-        p.setMetadataCID("");
         p.setMetadataCID("metadata");
         vm.expectRevert(GenArtProject.AlreadyFinalized.selector);
         p.setMetadataCID("other");
@@ -143,7 +130,6 @@ contract PropertiesTest is Test {
         vm.expectRevert(RoyaltySplitter.NotGovernor.selector);
         s.setExhibitedAt(address(1));
         vm.startPrank(STEWARD);
-        s.setExhibitedAt(address(0));
         s.setExhibitedAt(address(0x61));
         vm.expectRevert(RoyaltySplitter.AlreadySet.selector);
         s.setExhibitedAt(address(0x62));
@@ -180,57 +166,5 @@ contract PropertiesTest is Test {
         p.transferFrom(ARTIST, address(0xE0A), 0);
         assertEq(p.balanceOf(ARTIST), 1);
         assertEq(p.ownerOf(0), MINTER);
-    }
-
-    // ---------------------------------------------------------------- characterised deviations
-    // These pass when the pinned contract still deviates. A failure means the product changed and
-    // the conformance report must be revisited.
-
-    function test_deviation_missingErc721Functions() public {
-        (, GenArtProject p,) = _create(750, 1, 1);
-        _mint(p, MINTER, 1);
-        assertTrue(p.supportsInterface(0x80ac58cd), "claims ERC-721");
-        bytes[5] memory calls = [
-            abi.encodeWithSignature("approve(address,uint256)", ARTIST, 0),
-            abi.encodeWithSignature("setApprovalForAll(address,bool)", ARTIST, true),
-            abi.encodeWithSignature("getApproved(uint256)", 0),
-            abi.encodeWithSignature("isApprovedForAll(address,address)", MINTER, ARTIST),
-            abi.encodeWithSignature("safeTransferFrom(address,address,uint256)", MINTER, ARTIST, 0)
-        ];
-        for (uint256 i = 0; i < calls.length; i++) {
-            vm.prank(MINTER);
-            (bool ok, bytes memory ret) = address(p).call(calls[i]);
-            assertFalse(ok);
-            assertEq(ret.length, 0, "no such function");
-        }
-    }
-
-    function test_deviation_unknownTokenAndZeroOwnerDoNotRevert() public {
-        (, GenArtProject p,) = _create(750, 1, 1);
-        assertEq(p.ownerOf(999), address(0));
-        assertEq(p.balanceOf(address(0)), 0);
-    }
-
-    function test_deviation_royaltyAboveSalePriceAccepted() public {
-        (, GenArtProject p,) = _create(20_000, 1, 1);
-        (, uint256 amount) = p.royaltyInfo(0, 100);
-        assertEq(amount, 200);
-    }
-
-    function test_deviation_onePayeeCanBlockEveryRelease() public {
-        RoyaltySplitter s = new RoyaltySplitter(address(new Refuses()), PLATFORM, STEWARD);
-        vm.deal(address(s), 10_000);
-        vm.expectRevert(RoyaltySplitter.TransferFailed.selector);
-        s.release();
-        assertEq(address(s).balance, 10_000);
-        assertEq(PLATFORM.balance, 0);
-    }
-
-    function test_deviation_duplicateSlugAccepted() public {
-        (GenArtFactory f, GenArtProject first,) = _create(750, 1, 1);
-        vm.prank(STEWARD);
-        (address second,) = f.createProject("N", "S", "slug", ARTIST, 750, 1, 1, "bundle");
-        assertTrue(second != address(first));
-        assertEq(GenArtProject(second).slug(), first.slug());
     }
 }

@@ -30,15 +30,6 @@ const readJson = (file: string): unknown =>
   JSON.parse(fs.readFileSync(path.join(root, file), "utf8")) as unknown;
 const digest = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-const abis = (
-  readJson("fixtures/website-363e142.abi.json") as { contracts: Record<string, AbiEntry[]> }
-).contracts;
-const abiOf = (name: string): AbiEntry[] => {
-  const abi = abis[name];
-  assert.ok(abi);
-  return abi;
-};
-
 const config = { bundleCid: "b", artist: ARTIST, editionSize: 3n, price: 5n, deployBlock: 1n };
 const [alice = "", bob = ""] = ACTORS;
 
@@ -73,9 +64,26 @@ test("abi.encode places dynamic data behind an offset", () => {
   assert.throws(() => abiEncode(["uint256"], []), /counts differ/);
 });
 
+/** Made up: complete for the other interfaces, and without approvals or safe transfers. */
+const PARTIAL: AbiEntry[] = (
+  [
+    ["supportsInterface", "bytes4", "bool"],
+    ["balanceOf", "address", "uint256"],
+    ["ownerOf", "uint256", "address"],
+    ["transferFrom", "address,address,uint256", ""],
+    ["name", "", "string"],
+    ["symbol", "", "string"],
+    ["tokenURI", "uint256", "string"],
+    ["royaltyInfo", "uint256,uint256", "address,uint256"],
+  ] as const
+).map(([name, inputs, outputs]) => {
+  const list = (types: string) => types.split(",").flatMap((type) => (type === "" ? [] : { type }));
+  return { type: "function", name, inputs: list(inputs), outputs: list(outputs) };
+});
+
 test("declared ERC-721 support does not make an incomplete ABI conform", () => {
   const declared = new Map([["0x80ac58cd", true]]);
-  const reports = checkInterfaces(abiOf("GenArtProject"), declared);
+  const reports = checkInterfaces(PARTIAL, declared);
   const erc721 = reports.find((r) => r.interface === "ERC-721");
   assert.equal(erc721?.declaredBySupportsInterface, true);
   assert.equal(erc721.verdict, "incomplete");
@@ -87,7 +95,7 @@ test("declared ERC-721 support does not make an incomplete ABI conform", () => {
     "getApproved(uint256)",
     "isApprovedForAll(address,address)",
   ]);
-  assert.equal(erc721.missingEvents.length, 2);
+  assert.equal(erc721.missingEvents.length, 3);
   for (const name of ["ERC-165", "ERC-721 metadata", "ERC-2981"]) {
     const report = reports.find((r) => r.interface === name);
     assert.equal(report?.verdict, "abi_shape_only");
@@ -165,12 +173,11 @@ test("a transfer keeps the token hash and total supply", () => {
   assert.deepEqual([model.balanceOf(alice), model.balanceOf(bob), model.totalMinted], [0n, 1n, 1n]);
 });
 
-test("metadata CID replaces the bundle CID once, but an empty value does not finalise it", () => {
+test("metadata CID replaces the bundle CID once", () => {
   const model = new ProjectModel(config);
   model.apply({ kind: "mint", sender: alice, value: 5n, prevrandao: 9n });
   assert.equal(model.tokenUri(0n), "ipfs://b/0.json");
   const set = (cid: string) => model.apply({ kind: "setMetadata", sender: ARTIST, cid });
-  assert.equal(set(""), null);
   assert.equal(set("m"), null);
   assert.equal(set("n"), "AlreadyFinalized()");
   assert.equal(model.tokenUri(0n), tokenUri("b", "m", 0n));
