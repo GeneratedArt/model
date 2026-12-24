@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   closeSync,
@@ -23,6 +24,7 @@ import {
   type EvidenceRecord,
   parseJsonl,
   sealRecord,
+  serializeJsonl,
   sha256,
 } from "@generatedart/contracts";
 import {
@@ -126,6 +128,8 @@ describe("private database", () => {
       reader.exec("INSERT INTO t VALUES (1)");
     });
     reader.close();
+    chmodSync(path, 0o644);
+    assert.throws(() => openPrivateDatabase(path, { readOnly: true }), /open to other users/);
     openPrivateDatabase(":memory:").close();
   });
 
@@ -144,6 +148,15 @@ describe("private database", () => {
 });
 
 describe("atomic writes", () => {
+  it("refuses a Git work tree", () => {
+    const repo = fresh();
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    assert.throws(() => {
+      writeAtomic(join(repo, "file"), "x");
+    }, /outside every Git/);
+    assert.deepEqual(readdirSync(repo), [".git"]);
+  });
+
   it("swaps in a new file and cleans up after a failure", () => {
     const root = openDataDir(fresh());
     const path = join(root, "file");
@@ -230,12 +243,35 @@ describe("record log", () => {
   });
 
   it("leaves the log as it was when an append fails", () => {
-    const path = fresh();
-    // The log's name is taken by a directory, so its own write fails after the note.
-    mkdirSync(path);
-    const log = new RecordLog(path);
-    assert.throws(() => log.append(golden));
-    assert.equal(existsSync(`${path}.pending`), false);
+    const log = new RecordLog(fresh());
+    log.append(golden.slice(0, 1));
+    const before = readFileSync(log.path);
+    // A real failed write: the file may grow by part of the batch and no further.
+    const blocks = Math.ceil(before.length / 1024) + 1;
+    const store = new URL("../src/index.ts", import.meta.url).href;
+    const script = `
+      const { RecordLog } = await import(${JSON.stringify(store)});
+      const { parseJsonl } = await import(import.meta.resolve("@generatedart/contracts"));
+      const { readFileSync } = await import("node:fs");
+      try {
+        new RecordLog(process.argv[1]).append(parseJsonl(readFileSync(0)));
+      } catch (error) {
+        console.log(error.code);
+      }`;
+    const output = execFileSync(
+      "bash",
+      ["-c", 'ulimit -f "$0" && exec "$@"', String(blocks)].concat([
+        process.execPath,
+        "--input-type=module",
+        "-e",
+        script,
+        log.path,
+      ]),
+      { cwd: import.meta.dirname, input: serializeJsonl(golden), encoding: "utf8", stdio: "pipe" },
+    );
+    assert.equal(output.trim(), "EFBIG");
+    assert.deepEqual(readFileSync(log.path), before);
+    assert.equal(existsSync(`${log.path}.pending`), false);
   });
 
   it("refuses a version older than the current one", () => {
