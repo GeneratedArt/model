@@ -3,7 +3,7 @@ import { chatUpperBound, tokenUpperBound } from "./context.ts";
 import { isUsable } from "./descriptor.ts";
 import { AdapterError, type Attempt, GatewayError } from "./errors.ts";
 import { isCount, readRequest, requireValid } from "./request.ts";
-import { type Candidate, selectCandidates } from "./routing.ts";
+import { type Candidate, permits, selectCandidates } from "./routing.ts";
 import { Slots, untilAborted } from "./slots.ts";
 import { ToolRegistry } from "./tools.ts";
 import {
@@ -277,7 +277,7 @@ export class Gateway {
           );
           checkTime();
           attempts.push({ modelId: candidate.model.id, outcome: "ok" });
-          const complete = { ...result, attempts };
+          const complete = { ...result, attempts, rejections };
           emit("ok", null, complete);
           return complete;
         } catch (caught) {
@@ -333,7 +333,7 @@ export class Gateway {
         classification: request.classification,
         purpose: request.purpose,
       });
-      if (!decision.allow) throw new GatewayError("policy_denied", decision.reason);
+      if (!permits(decision)) throw new GatewayError("policy_denied", decision.reason);
       return definition;
     });
   }
@@ -347,7 +347,7 @@ export class Gateway {
     meter: { busyMs: number },
     checkTime: () => void,
     onText: (text: string) => void,
-  ): Promise<Omit<GatewayResult, "attempts">> {
+  ): Promise<Omit<GatewayResult, "attempts" | "rejections">> {
     const slots = this.#slots.get(adapter.id);
     if (slots === undefined) throw new GatewayError("no_route", "no_eligible_model");
     const queued = this.#clock.now();

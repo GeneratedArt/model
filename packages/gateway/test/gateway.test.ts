@@ -325,8 +325,65 @@ describe("policy and routing", () => {
       const unused = hosted();
       await fails(run(false, unused), code);
       assert.equal(unused.calls.length, 0);
-      assert.equal((await run(true)).model.id, "hosted-model");
+      const result = await run(true);
+      assert.equal(result.model.id, "hosted-model");
+      const passedOver = [...result.rejections, ...result.attempts].map((entry) => entry.modelId);
+      assert.deepEqual(passedOver, ["synthetic-coder", "hosted-model"], "the switch is visible");
     }
+  });
+
+  it("takes only an exact true from policy as permission", async () => {
+    for (const allow of ["false", "true", 1, {}, null]) {
+      for (const operation of ["model.invoke", "tool.propose"]) {
+        const { gateway, adapter } = setup({
+          policy: (query) =>
+            ({
+              allow: query.operation === operation ? allow : true,
+              reason: "x",
+              policyVersion: "p",
+            }) as never,
+        });
+        await fails(gateway.run(request({ input: proposeInput })), "policy_denied");
+        assert.equal(adapter.calls.length, 0);
+      }
+    }
+  });
+
+  it("refuses images whose token cost is unknown", async () => {
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk",
+      "base64",
+    );
+    const input = {
+      operation: "inspect_image",
+      messages: [{ role: "user", content: "look" }],
+      images: [{ mediaType: "image/png", bytes }],
+    } as const;
+    const adapter = new FakeAdapter();
+    adapter.countTokens = () => Promise.resolve(null);
+    const run = (imageTokens: number | null) =>
+      setup({
+        adapter,
+        models: [model({ operations: ["inspect_image"], routes: ["vision"], imageTokens })],
+        routes: [{ route: "vision", models: ["synthetic-coder"], fallback: false }],
+      }).gateway.run(request({ route: "vision", input }));
+    await fails(run(null), "context_overflow", "image_tokens_unknown");
+    assert.equal((await run(100)).output.kind, "text");
+  });
+
+  it("tells the runtime to stop once an attempt has ended", async () => {
+    const signals: AbortSignal[] = [];
+    const adapter = new FakeAdapter();
+    const chat = adapter.chat.bind(adapter);
+    adapter.chat = (call, signal) => {
+      signals.push(signal);
+      return chat(call, signal);
+    };
+    await setup({ adapter }).gateway.run(request());
+    assert.deepEqual(
+      signals.map((signal) => signal.aborted),
+      [true],
+    );
   });
 
   it("moves to the next local model only when the route allows it", async () => {
