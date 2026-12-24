@@ -208,10 +208,15 @@ export const SELECTIONS: readonly Selection[] = [
   list("billing.subscriptions.list", `${ACCOUNT}/subscriptions`),
 
   // Worker changes
-  change("DEV_WRITE", "POST", "workers.versions.create", `${SCRIPT}/versions`, "worker", [
-    "metadata",
-    "files",
-  ]),
+  change(
+    "DEV_WRITE",
+    "POST",
+    "workers.versions.create",
+    `${SCRIPT}/versions`,
+    "worker",
+    ["metadata", "files"],
+    { query: ["bindings_inherit"] },
+  ),
   change("DEV_WRITE", "POST", "workers.deployments.create", `${SCRIPT}/deployments`, "worker", [
     "strategy",
     "versions",
@@ -340,6 +345,15 @@ export const SELECTIONS: readonly Selection[] = [
     `${ZONE}/settings/{setting_id}`,
     "zone_setting",
     ["value"],
+  ),
+  // Adds one rule. Replacing the whole list could undo what somebody else just added.
+  change(
+    "HIGH",
+    "POST",
+    "rulesets.zone.rules.create",
+    `${ZONE}/rulesets/{ruleset_id}/rules`,
+    "ruleset",
+    ["ref", "description", "expression", "action", "enabled"],
   ),
   change("HIGH", "PUT", "rulesets.zone.update", `${ZONE}/rulesets/{ruleset_id}`, "ruleset", [
     "description",

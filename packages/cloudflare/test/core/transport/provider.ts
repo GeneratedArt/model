@@ -121,5 +121,5 @@ export function setup(
     context: Context = fixtureContext(),
     signal?: AbortSignal,
   ) => clock.drive(client.read(context, { operationId, target, ...rest }, signal));
-  return { http, clock, audit, broker, authorizer, directory, client, read };
+  return { http, clock, audit, broker, authorizer, directory, client, read, manifest };
 }

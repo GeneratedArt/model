@@ -1,0 +1,52 @@
+# Network and security changes
+
+Plans for DNS records, Worker routes and domains, zone settings, firewall rules, Access policies and API Shield, for [#89](https://github.com/GeneratedArt/model/issues/89). They run through the [planner](../planner/README.md), against a fixture provider only.
+
+```ts
+const planner = new ChangePlanner({ kinds: networkKinds(policy), ... });
+await planner.plan(context, { changeKind: "dns.record", target, desiredSpec: { targetAlias: "spare", ttl: 1, proxied: true }, ... });
+```
+
+A request picks aliases from a `NetworkPolicy` that a maintainer reviews like code. It cannot bring a hostname, an address, a person or a firewall expression, and a plan contains none of them except the reviewed expression. Every change is `HIGH`, so an owner approves it.
+
+| Change              | Wanted                          | Undo                                  |
+| ------------------- | ------------------------------- | ------------------------------------- |
+| `dns.record`        | `{ targetAlias, ttl, proxied }` | The former record. A new one stays    |
+| `worker.route`      | `{ worker }`                    | The former Worker. A new route stays  |
+| `worker.domain`     | `{ worker }`                    | The former Worker. A new domain stays |
+| `zone.setting`      | `{ value }`                     | The former value                      |
+| `waf.rule`          | `{ rule }`                      | None. The rule stays                  |
+| `access.policy`     | `{ include, exclude, require }` | The former policy                     |
+| `api.configuration` | `{ identifiers }`               | The former identifiers                |
+
+## Never wider
+
+A plan cannot let anybody else in. It is refused if it
+
+- turns the proxy of a DNS record off, which would publish the origin's address;
+- weakens a TLS or HTTPS setting. The values are ordered from weak to strict, and only five settings are known;
+- adds somebody to an Access policy, or drops an exclusion or a requirement;
+- stops watching a session identifier;
+- changes, turns off or removes a firewall rule. Rules are only added, with an operation that leaves the others alone.
+
+**Only a recovery goes back to a weaker state, and only to the one that was there.** It needs its own approval.
+
+## What stops a plan
+
+- The present state has something that the policy has no alias for, or that a replacement would lose, such as an Access session length. It could not be restored.
+- DNS: a CNAME would share its name, the name has several records of one type or is delegated, or a Worker route needs the proxy.
+- Routes and domains: the Worker was never deployed, the route's name has no proxied record, or the domain's name is in use.
+- The provider's ID is not the one that the grant means by the alias.
+- Somebody else changed the firewall rules, before the change or at the same moment. The version and the number of rules must both grow by one.
+
+Names have no wildcards. Targets must be public addresses. `NS`, `MX` and `CAA` records are not planned.
+
+## Not verified
+
+Shapes of Worker routes and domains come from Cloudflare's documentation, because the published schema leaves them open. So does the assumption that adding a rule raises the ruleset's version by exactly one. If it does not, the outcome is not reported as a success.
+
+A route or domain is tied to a deployed Worker, not to one version of it.
+
+```bash
+node --test "packages/cloudflare/test/change/network/*.test.ts"
+```

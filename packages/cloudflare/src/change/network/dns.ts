@@ -1,0 +1,165 @@
+import { ALIAS_SCHEMA, ConnectorError, type ResourceRef } from "../../core/contracts/index.ts";
+import {
+  call,
+  closed,
+  conflict,
+  FOREIGN,
+  impact,
+  NOTHING,
+  rows,
+  zoneOf,
+  type ChangeKind,
+  type JsonObject,
+  type Observer,
+  type Reader,
+  type Row,
+} from "../planner/index.ts";
+import { byAlias, hostname, registered, type NetworkPolicy, type RecordType } from "./policy.ts";
+
+type Spec = { targetAlias: string; ttl: number; proxied: boolean };
+
+/** What the provider returns for the same value may be written differently. */
+function normal(type: RecordType, value: unknown): string {
+  const text = typeof value === "string" ? value : "";
+  if (type === "TXT") return text.replace(/^"([\s\S]*)"$/, "$1");
+  return text.toLowerCase().replace(/\.$/, "");
+}
+
+/** Every record of a name, whatever its type. */
+export const recordsAt = async (reader: Reader, zone: ResourceRef, name: string): Promise<Row[]> =>
+  rows(await reader.read("dns.records.list", zone, { "name.exact": name }));
+
+/** Whether a route pattern such as `*.example.com/api/*` can match a host. */
+export function routeCovers(pattern: unknown, host: string): boolean {
+  if (typeof pattern !== "string") return false;
+  const [own = ""] = pattern.replace(/^https?:\/\//, "").split("/");
+  const escaped = own.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+  return new RegExp(`^${escaped}$`, "i").test(host);
+}
+
+/** Creates or changes one registered record. */
+export function dnsKind(policy: NetworkPolicy): ChangeKind {
+  const find = async (reader: Reader, target: ResourceRef) => {
+    const { label, type } = registered(policy.records, target);
+    const name = await hostname(reader, zoneOf(target), label);
+    const all = await recordsAt(reader, zoneOf(target), name);
+    const own = all.filter((record) => record["type"] === type);
+    if (own.length > 1) throw conflict("the name has several records of this type");
+    return { name, type, all, record: own[0] };
+  };
+  const observe: Observer = async (reader, target) => {
+    const { name, type, record } = await find(reader, target);
+    const targets = policy.targets.filter((one) => one.type === type);
+    const outputs = Object.fromEntries([
+      ["name", name],
+      ...targets.map(({ alias, value }) => [`target:${alias}`, value]),
+    ]) as Record<string, string>;
+    if (record === undefined) return { state: null, outputs };
+    const content = normal(type, record["content"]);
+    const known = targets.find(({ value }) => normal(type, value) === content);
+    return {
+      state: {
+        targetAlias: known?.alias ?? FOREIGN,
+        ttl: typeof record["ttl"] === "number" ? record["ttl"] : 1,
+        proxied: record["proxied"] === true,
+      },
+      outputs,
+    };
+  };
+
+  const kind: ChangeKind<Spec> = {
+    ...{ kind: "dns.record", targetKind: "dns_record", baseline: "record" },
+    observers: { record: observe },
+    spec: closed({
+      targetAlias: ALIAS_SCHEMA,
+      // 1 lets the provider choose.
+      ttl: { enum: [1, 60, 300, 3600, 86_400] },
+      proxied: { type: "boolean" },
+    }),
+    async plan({ target, spec, before, reader }) {
+      const { name, type, all, record } = await find(reader, target);
+      const wanted = byAlias(policy.targets, spec.targetAlias);
+      const refuse = (what: string) => new ConnectorError("invalid_request", what);
+      if (wanted.type !== type) throw refuse(`the target is not for a record of type ${type}`);
+      if (type === "TXT" && spec.proxied) throw refuse("a TXT record cannot be proxied");
+      if (spec.proxied && spec.ttl !== 1) throw refuse("the provider sets the TTL if proxied");
+      if (type === "CNAME" && normal(type, wanted.value) === name) {
+        throw refuse("the record would point to itself");
+      }
+      const others = all.filter((one) => one !== record);
+      if (others.some((one) => type === "CNAME" || one["type"] === "CNAME")) {
+        throw conflict("a CNAME cannot share its name with another record");
+      }
+      const isApex = registered(policy.records, target).label === "@";
+      if (!isApex && others.some((one) => one["type"] === "NS")) {
+        throw conflict("the name is delegated to other name servers");
+      }
+      const old = before as Spec | null;
+      if (old !== null && (Object.keys(spec) as (keyof Spec)[]).every((k) => old[k] === spec[k])) {
+        return NOTHING;
+      }
+      if (old?.proxied === true && !spec.proxied) {
+        throw new ConnectorError("policy_denied", "this would publish the address of the origin");
+      }
+      const routes = rows(await reader.read("workers.routes.list", zoneOf(target))).filter((one) =>
+        routeCovers(one["pattern"], name),
+      );
+      if (routes.length > 0 && !spec.proxied && type !== "TXT") {
+        throw conflict("Worker routes of this name need a proxied record");
+      }
+
+      const see = (output: string): JsonObject => ({ $see: "record", of: { ...target }, output });
+      const send = (operation: string, to: Spec, summary: string) => {
+        const { ttl, proxied } = to;
+        const content = see(`target:${to.targetAlias}`);
+        const body = { type, name: see("name"), content, ttl, proxied };
+        return call(operation, target, body, "record", { ...to }, summary);
+      };
+      const wait =
+        old === null ? "an hour or longer, if a resolver kept its absence" : seconds(old);
+      const notes = [
+        `resolvers may give the old answer for ${wait}`,
+        ...(routes.length > 0 ? [`${routes.length} Worker routes match this name`] : []),
+        ...(spec.proxied ? ["the origin must accept the zone's TLS mode"] : []),
+      ];
+      const summary = `${type} to ${spec.targetAlias}, ${spec.proxied ? "proxied" : "DNS only"}`;
+      if (old === null) {
+        return {
+          steps: [
+            {
+              ...{ id: "create", ...send("dns.records.create", spec, summary) },
+              ...{ recoverability: "forward_only", recovery: null },
+            },
+          ],
+          impact: impact(notes),
+          recoveryLimits: ["the new record stays; removing it is a destructive change"],
+        };
+      }
+      if (old.targetAlias === FOREIGN) {
+        throw conflict("the present target is not in the policy, so it could not be restored");
+      }
+      requireGrant(reader, target, record?.["id"]);
+      return {
+        steps: [
+          {
+            ...{ id: "update", ...send("dns.records.update", spec, summary) },
+            recoverability: "reversible",
+            recovery: send("dns.records.update", old, `back to ${old.targetAlias}`),
+          },
+        ],
+        impact: impact(notes),
+        recoveryLimits: ["resolvers may keep the new answer after a recovery"],
+      };
+    },
+  };
+  return kind;
+}
+
+const seconds = ({ ttl }: Spec) => `${ttl === 1 ? 300 : ttl} seconds`;
+
+/** Changing something needs its ID, which has to be the one the grant means by this alias. */
+export function requireGrant(reader: Reader, target: ResourceRef, id: unknown): void {
+  if (reader.aliasOf(target.kind, target.scopeAlias, String(id)) !== target.alias) {
+    throw new ConnectorError("policy_denied", "the present resource is not the granted one");
+  }
+}
