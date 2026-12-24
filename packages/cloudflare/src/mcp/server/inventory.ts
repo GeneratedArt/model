@@ -98,6 +98,41 @@ export function directoryOf(grants: GrantRegistry): InventoryDirectory {
   };
 }
 
+/** What the inventory calls the parts and reasons that are more than one word. */
+const PHRASES = [
+  ...["source files", "rest of the list", "rest of the schema", "zone rulesets"],
+  ...["account rulesets", "application type", "table, column or index", "version numbers"],
+  ...["rules of zone", "rules of account", "routes of", "setting"],
+  ...["page budget", "row limit", "not in the provider's list", "no zone is granted"],
+  ...["the provider listed only some", "its zone is not granted"],
+  ...["more parts are missing", "the whole answer", "some parts are missing"],
+];
+/**
+ * The registry lets no sentence through, wherever it comes from. So a phrase from this list
+ * becomes a name, such as `setting/ssl: policy_denied`, and any other one is still withheld.
+ */
+export function asName(text: string): string {
+  const at = text.indexOf(": ");
+  const halves = at < 0 ? [text] : [text.slice(0, at), text.slice(at + 2)];
+  const names = halves.map((half) => {
+    const phrase = PHRASES.find((p) => half === p || half.startsWith(`${p} `));
+    if (phrase === undefined) return half;
+    const rest = half.slice(phrase.length + 1);
+    const name = phrase.replaceAll(/[,']/g, "").replaceAll(" ", "_");
+    return rest === "" ? name : `${name}/${rest}`;
+  });
+  return names.join(": ");
+}
+function withNames(outcome: Outcome<unknown>): Outcome<unknown> {
+  const { error, provenance } = outcome;
+  const missing = provenance.coverage.missing.map(asName);
+  return {
+    ...outcome,
+    error: error && { ...error, reason: asName(error.reason) },
+    provenance: { ...provenance, coverage: { ...provenance.coverage, missing } },
+  } as Outcome<unknown>;
+}
+
 /** One adapter for each inventory tool. */
 export function inventoryAdapters(host: InventoryHost): (toolId: string) => Adapter | undefined {
   const adapters = new Map(
@@ -105,8 +140,13 @@ export function inventoryAdapters(host: InventoryHost): (toolId: string) => Adap
       const { isList } = dataSchema(tool);
       return [
         tool.name,
-        async ({ context, input }): Promise<Outcome<unknown>> => {
-          const outcome = await tool.run(host, context, input);
+        async ({ context, input }, signal): Promise<Outcome<unknown>> => {
+          // The inventory knows no signal, so each request of it gets the one of this call.
+          const read: InventoryHost["client"]["read"] = async (asker, call) => {
+            if (signal.aborted) throw new ConnectorError("cancelled", "the call has ended");
+            return host.client.read(asker, call, signal);
+          };
+          const outcome = withNames(await tool.run({ ...host, client: { read } }, context, input));
           if (!isList || outcome.data === null) return outcome;
           if (!Array.isArray(outcome.data))
             throw new ConnectorError("malformed_response", "expected a list");
