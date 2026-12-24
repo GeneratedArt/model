@@ -199,6 +199,7 @@ void test("an outcome cannot hide what is missing", () => {
     { ...ok, provenance: { ...provenance, observedAt: "now" } },
     { ...ok, provenance: { ...provenance, evidenceClass: "live" } },
     { ...ok, provenance: { ...provenance, coverage: { ...coverage, missing: [] } } },
+    { ...ok, provenance: { ...provenance, coverage: { ...coverage, complete: true } } },
     { ...denied, status: "failed" },
     { ...denied, data: { n: 0 } },
     { ...denied, nextCursor: "x" },
