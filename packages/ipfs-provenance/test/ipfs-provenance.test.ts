@@ -317,7 +317,10 @@ test("ZIP reading returns exact files and refuses hostile archives", () => {
     [(z, _, central) => (z[30] = z[central + 46] = 0xff), "zip_unsafe"], // not UTF-8
     [
       // The same with the UTF-8 flag set, so that only the bytes are wrong.
-      (z, _, central) => (z[7] = z[central + 9] = 8) && (z[30] = z[central + 46] = 0xff),
+      (z, _, central) => {
+        z[7] = z[central + 9] = 8;
+        z[30] = z[central + 46] = 0xff;
+      },
       "zip_unsafe",
     ], // not UTF-8
     [(z, _, central) => (z[8] = z[central + 10] = 1), "zip_unsupported"], // unknown compression
