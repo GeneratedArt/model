@@ -68,9 +68,9 @@ function provider(request: HttpRequest) {
   return answer({ success: false, errors: [{ code: 7003, message: "no route" }] }, 404);
 }
 
-const queue = (alias: string, name: string | null) => ({
+const queue = (alias: string, name: string | null, exists = true) => ({
   ...({ kind: "queue", alias, scopeAlias: "shared", environment: "development", name } as const),
-  path: [{ name: "queue_id", id: id(`queue ${alias}`) }],
+  path: exists ? [{ name: "queue_id", id: id(`queue ${alias}`) }] : [],
 });
 
 async function setUp(
@@ -203,6 +203,10 @@ test("a link by name is granted, not granted or missing, and never guessed", asy
     ...{ seen: [[jobs, "granted"]], isMissing: false },
   });
   assert.deepEqual(await ask([other]), { seen: [[null, "not_granted"]], isMissing: false });
+  // One that does not exist yet cannot be meant.
+  assert.deepEqual(await ask([queue(jobs, null, false), other]), {
+    ...{ seen: [[null, "not_granted"]], isMissing: false },
+  });
   // The name of a granted queue is not known, or fits two.
   assert.deepEqual(await ask([queue(jobs, null), other]), { seen: [], isMissing: true });
   assert.deepEqual(await ask([queue(jobs, "private-queue"), queue(mail, "private-queue")]), {
