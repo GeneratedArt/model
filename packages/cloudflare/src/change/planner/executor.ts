@@ -26,7 +26,6 @@ import {
   type Plan,
   type PlanStatus,
   type PlanStep,
-  type StepCall,
 } from "./model.ts";
 import type { ChangePlanner } from "./planner.ts";
 
@@ -331,7 +330,10 @@ export class PlanExecutor {
   #stop(plan: Plan, events: readonly JournalEvent[], code: ErrorCode, reason: string): Stop {
     const states = plan.steps.map((step) => stepState(events, step.id));
     if (states.includes("sent")) return new Stop("unknown", code, reason);
-    return new Stop(states.includes("verified") ? "recovery_required" : "failed", code, reason);
+    const isInPlace = plan.steps.some(
+      ({ recoverability }, i) => states[i] === "verified" && recoverability !== "inert",
+    );
+    return new Stop(isInPlace ? "recovery_required" : "failed", code, reason);
   }
 
   #append(lease: Lease, event: NewEvent): void {
@@ -365,7 +367,10 @@ export class PlanExecutor {
   ): Promise<void> {
     const { events } = this.#load(context, lease.ref);
     const state = stepState(events, step.id);
-    if (state === "verified") return;
+    if (state === "verified") {
+      this.#requireHealthy(plan, step, events);
+      return;
+    }
     if (state === "sent") {
       // An earlier executor was interrupted here. Read, and never send again.
       await this.#settle(context, lease, plan, step);
@@ -385,7 +390,7 @@ export class PlanExecutor {
       before = earlier.after;
     }
     await this.#requireBefore(context, step, before);
-    const call = this.#fill(context, plan, step, events);
+    const call = await this.#fill(context, step);
     const confirmed = await this.#ask(() => this.#ports.approvals.confirm(context, use));
     this.#requireAllowed(plan, confirmed);
 
@@ -405,6 +410,13 @@ export class PlanExecutor {
     await this.#settle(context, lease, plan, step);
   }
 
+  /** Stops after a step whose effect is there but was found wanting. */
+  #requireHealthy(plan: Plan, { id }: PlanStep, events: readonly JournalEvent[]): void {
+    const seen = events.findLast((event) => event.kind === "verified" && event.step === id);
+    if (seen?.kind !== "verified" || seen.problem === null) return;
+    throw this.#stop(plan, events, "recovery_required", `step ${id}: ${seen.problem}`);
+  }
+
   /** Reads until the effect of a step that was sent is visible, or certainly not coming. */
   async #settle(context: Context, lease: Lease, plan: Plan, step: PlanStep): Promise<void> {
     const { clock } = this.#ports;
@@ -419,11 +431,12 @@ export class PlanExecutor {
         const code = error instanceof ConnectorError ? error.code : "internal_error";
         throw new Stop("unknown", code, `step ${step.id}: its effect could not be read`);
       });
-      const { state, outputs = {} } = observed;
+      const { state, problem = null } = observed;
       if (covers(state, step.expected)) {
         const after = stateDigest(state);
         await this.#reconciled(context, plan, step, began.before, after, null);
-        this.#append(lease, { kind: "verified", step: step.id, after, outputs });
+        this.#append(lease, { kind: "verified", step: step.id, after, problem });
+        this.#requireHealthy(plan, step, this.#load(context, lease.ref).events);
         return;
       }
       isBefore = stateDigest(state) === began.before;
@@ -478,36 +491,31 @@ export class PlanExecutor {
   }
 
   /** Puts provider values and artifact bytes into a call. */
-  #fill(context: Context, plan: Plan, step: StepCall, own: readonly JournalEvent[]) {
-    // A recovery also uses what the plan it undoes had produced.
-    const earlier = plan.recovers === null ? [] : this.#load(context, plan.recovers).events;
-    const events = [...earlier, ...own];
-    const fill = (value: Json): unknown => {
-      if (Array.isArray(value)) return (value as readonly Json[]).map(fill);
+  async #fill(context: Context, { changeKind, ...step }: PlanStep) {
+    const { planner, directory, artifacts } = this.#ports;
+    const reader = planner.reader(context, planner.kind(changeKind));
+    const fill = async (value: Json): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all((value as readonly Json[]).map(fill));
       if (!isObject(value)) return value;
-      const { $id: name, $from: from, output: wanted } = value;
+      const { $id: name, $see: observer, output } = value;
       if (typeof name === "string") {
-        const ref = parseResourceRef(value["of"]);
-        const resolved = this.#ports.directory.resolve(context, ref);
-        const id = resolved?.pathIds[name];
+        const id = directory.resolve(context, parseResourceRef(value["of"]))?.pathIds[name];
         if (id === undefined) throw denied("a resource in the plan is not granted");
         return id;
       }
-      if (typeof from === "string") {
-        const done = events.findLast((e) => e.kind === "verified" && e.step === from);
-        const output =
-          done?.kind === "verified" && typeof wanted === "string"
-            ? done.outputs[wanted]
-            : undefined;
-        if (output === undefined) {
-          throw new ConnectorError("stale_state", `step ${from} left no such value`);
+      if (typeof observer === "string" && typeof output === "string") {
+        const { outputs = {} } = await reader.look(observer, parseResourceRef(value["of"]));
+        const found = Object.hasOwn(outputs, output) ? outputs[output] : undefined;
+        if (found === undefined) {
+          throw new ConnectorError("stale_state", `step ${step.id}: a value it needs is gone`);
         }
-        return output;
+        return found;
       }
-      return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, fill(one)]));
+      const entries = Object.entries(value).map(async ([key, one]) => [key, await fill(one)]);
+      return Object.fromEntries((await Promise.all(entries)) as [string, unknown][]);
     };
     const files: UploadFile[] = step.files.map(({ name, contentType, digest }) => {
-      const bytes = this.#ports.artifacts.get(digest);
+      const bytes = artifacts.get(digest);
       if (sha256(bytes) !== digest) {
         throw new ConnectorError("plan_mismatch", "an artifact is not the planned one");
       }
@@ -515,8 +523,8 @@ export class PlanExecutor {
     });
     return {
       ...{ operationId: step.operationId, target: step.target, files },
-      params: fill(step.params) as Record<string, unknown>,
-      body: fill(step.body) as Record<string, unknown>,
+      params: (await fill(step.params)) as Record<string, unknown>,
+      body: (await fill(step.body)) as Record<string, unknown>,
     };
   }
 }

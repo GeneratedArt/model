@@ -24,10 +24,10 @@ A lane registers a `ChangeKind`: a closed schema for what is wanted, observers t
 
 - its operation is in the manifest, enabled, really a change and not one that carries a secret;
 - it has an effect that an observer can see;
-- it says what can be done afterwards. `reversible` and `compensable` steps bring their recovery call along. A `reversible` one must lead back to exactly the state before it. `forward_only` and `irreversible` steps have none;
-- it holds no provider ID. `{ "$id": "zone_id", "of": ref }` and `{ "$from": "upload", "output": "version_id" }` stand in for provider values until the request is sent.
+- it says what can be done afterwards. `reversible` and `compensable` steps bring their recovery call along. A `reversible` one must lead back to exactly the state before it. `inert`, `forward_only` and `irreversible` steps have none. An `inert` one, such as an uploaded version without traffic, may stay behind;
+- it holds no provider ID. `{ "$id": "zone_id", "of": ref }` and `{ "$see": "versions", "of": ref, "output": "v3" }` stand in for provider values until the request is sent.
 
-An observer always returns the same fields, with null for what is not set.
+An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. An observer always returns the same fields, with null for what is not set.
 
 ## States
 
@@ -53,7 +53,7 @@ An observer always returns the same fields, with null for what is not set.
 
 - Five minutes is an assumption, not a promise by the provider. A lease ends 30 seconds after the deadline of the request.
 - The provider has no conditional writes for most operations. Somebody else can still change a target between the last check and the request.
-- The journal is SQLite on one machine, in a private directory outside every Git work tree. It holds provider values such as version IDs, and receipts do not.
+- The journal is SQLite on one machine, in a private directory outside every Git work tree. It holds no provider IDs.
 - There is no way yet to close an `unknown` plan by hand.
 
 ```bash

@@ -19,11 +19,13 @@ export type State = JsonObject | null;
 
 export interface Observation {
   readonly state: State;
-  /**
-   * Provider values that later steps need, such as the ID of a new version. They stay in the
-   * private journal and never enter a plan or a receipt.
-   */
+  /** Provider values that a call can ask for by name, such as version IDs. Never stored. */
   readonly outputs?: Readonly<Record<string, string>>;
+  /**
+   * What is wrong although the state is the expected one, such as a failed health check. It
+   * stops the plan after the step, so that it can be undone. Names no provider value.
+   */
+  readonly problem?: string | null;
 }
 
 /** Reads for observers and planners. Everything that is not a complete answer throws. */
@@ -44,9 +46,12 @@ export type Observer = (reader: Reader, target: ResourceRef) => Promise<Observat
  * - `reversible`: the recovery step restores exactly what was observed before.
  * - `compensable`: the recovery step undoes the change, but traces or side effects remain.
  * - `forward_only`: it cannot be undone, only corrected by another change.
+ * - `inert`: it stays, but without the later steps it has no effect, such as an unused version.
+ * - `forward_only`: it cannot be undone, only corrected by another change.
  * - `irreversible`: something is lost.
  */
-export type Recoverability = "reversible" | "compensable" | "forward_only" | "irreversible";
+export type Recoverability =
+  "reversible" | "compensable" | "inert" | "forward_only" | "irreversible";
 
 export interface UploadRef {
   readonly name: string;
@@ -58,7 +63,7 @@ export interface UploadRef {
  * A provider call as a plan holds it. Two placeholders keep provider values out of it, and the
  * executor fills them in right before sending:
  * - `{ "$id": "zone_id", "of": ResourceRef }` is an ID from the caller's grant.
- * - `{ "$from": "upload", "output": "version_id" }` is an output of an earlier step.
+ * - `{ "$see": "versions", "of": ResourceRef, "output": "v3" }` is an output of an observer.
  */
 export interface StepCall {
   readonly operationId: string;
@@ -77,7 +82,7 @@ export interface StepDraft extends StepCall {
   /** Short name, unique within the plan. */
   readonly id: string;
   readonly recoverability: Recoverability;
-  /** Undoes the step. Null exactly for `forward_only` and `irreversible`. */
+  /** Undoes the step. Null exactly for the last three classes. */
   readonly recovery: StepCall | null;
   /** Raises the risk above that of the operation. */
   readonly risk?: Risk;

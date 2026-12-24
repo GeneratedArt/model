@@ -21,7 +21,8 @@ export type JournalEvent = { readonly at: number } & (
       readonly kind: "verified";
       readonly step: string;
       readonly after: Sha256 | null;
-      readonly outputs: Readonly<Record<string, string>>;
+      /** Why the plan stops here although the effect is there. */
+      readonly problem: string | null;
     }
   /** Read long after the attempt, and the state was still the one from before it. */
   | { readonly kind: "not_applied"; readonly step: string }

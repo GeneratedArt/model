@@ -187,10 +187,15 @@ export class ChangePlanner {
     const reader = this.reader(context, this.kind(first.changeKind));
     const known = new Map<string, State>();
     const drafts: StepDraft[] = [];
+    const leftovers: string[] = [];
     for (const step of plan.steps.toReversed()) {
       const done = events.findLast((e) => e.kind === "verified" && e.step === step.id);
       const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
       if (done?.kind !== "verified" || began?.kind !== "intent") continue;
+      if (step.recoverability === "inert") {
+        leftovers.push(`step ${step.id} leaves something unused behind`);
+        continue;
+      }
       if (step.recovery === null) {
         throw new ConnectorError("conflict", `step ${step.id} cannot be undone`);
       }
@@ -225,7 +230,7 @@ export class ChangePlanner {
     );
     const draft = {
       ...{ steps: drafts, impact: plan.impact },
-      recoveryLimits: ["a recovery is not undone again; make a new plan instead"],
+      recoveryLimits: ["a recovery is not undone again; make a new plan instead", ...leftovers],
     };
     return this.#store(context, decision, reader, { intent: null, recovers: ref, draft, steps });
   }

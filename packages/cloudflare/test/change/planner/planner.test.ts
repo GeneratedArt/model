@@ -671,7 +671,7 @@ void test("provider values enter a request only when it is sent", async () => {
       const settings = {
         delivery_delay: 6,
         id: { $id: "queue_id", of: { ...queueRef } },
-        list: [{ $from: "render", output: "seen" }],
+        list: [{ $see: "settings", of: { ...queueRef }, output: "seen" }],
       };
       const second = { ...step(deadRef, 6, 0), body: { settings } };
       return Promise.resolve({ steps: [first, second], impact, recoveryLimits: [] });
@@ -685,6 +685,61 @@ void test("provider values enter a request only when it is sent", async () => {
   assert.deepEqual(JSON.parse(sent as string), {
     settings: { delivery_delay: 6, id: "queue-1", list: ["value-1"] },
   });
+});
+
+void test("a provider value that is gone stops the step before it is sent", async () => {
+  const see = (output: string) => ({ $see: "settings", of: { ...queueRef }, output });
+  for (const output of ["other", "constructor"]) {
+    const kind: ChangeKind = {
+      ...{ ...one, kind: "queue.filled" },
+      plan: ({ target }) => {
+        const settings = { delivery_delay: 5, value: see(output) };
+        const steps = [{ ...step(target, 5, 0), body: { settings } }];
+        return Promise.resolve({ steps, impact, recoveryLimits: [] });
+      },
+    };
+    const w = world({}, [kind]);
+    const receipt = await w.run(await w.plan("queue.filled", queueRef, { delay: 5 }));
+    assert.equal(receipt.status, "failed");
+    assert.match(receipt.reason ?? "", /stale_state/);
+    assert.deepEqual(w.cloud.changes, []);
+  }
+});
+
+void test("a step that is in place but unhealthy stops the plan, and an unused one is left", async () => {
+  let problem: string | null = "unhealthy";
+  const inert = { recoverability: "inert", recovery: null } as const;
+  const kind = (first: StepDraft): ChangeKind => ({
+    ...{ ...one, kind: "queue.checked" },
+    observers: { settings: async (...args) => ({ ...(await settings(...args)), problem }) },
+    plan: () =>
+      Promise.resolve({ steps: [first, step(deadRef, 6, 0)], impact, recoveryLimits: [] }),
+  });
+  const w = world({}, [kind(step(queueRef, 5, 0))]);
+  const stored = await w.plan("queue.checked", queueRef, { delay: 5 });
+  const receipt = await w.run(stored);
+  assert.equal(receipt.status, "recovery_required");
+  assert.match(receipt.reason ?? "", /unhealthy/);
+  assert.deepEqual(w.now(), [5, 0]);
+  problem = null;
+  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
+  assert.deepEqual(w.now(), [0, 0]);
+
+  const v = world({}, [kind({ ...step(queueRef, 5, 0), ...inert })]);
+  const second = await v.plan("queue.checked", queueRef, { delay: 5 });
+  assert.equal((await v.run(second)).status, "succeeded");
+  const recovery = await v.recover(second.ref);
+  assert.deepEqual(
+    recovery.plan.steps.map(({ id }) => id),
+    ["undo_render_dead"],
+  );
+  assert.ok(recovery.plan.recoveryLimits.includes("step render leaves something unused behind"));
+
+  // If only the unused part exists, nothing is in effect and nothing needs recovery.
+  const u = world({}, [kind({ ...step(queueRef, 5, 0), ...inert })]);
+  const third = await u.plan("queue.checked", queueRef, { delay: 5 });
+  u.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await u.run(third)).status, "failed");
 });
 
 void test("an artifact with other bytes is not sent", async () => {
