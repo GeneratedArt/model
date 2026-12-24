@@ -1,14 +1,7 @@
-import {
-  appendFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "@generatedart/contracts";
+import type { Period } from "./report.ts";
 import { type Dimensions, isDay, type Sample, TelemetryError, validateSample } from "./sample.ts";
 
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.(jsonl|dropped)$/;
@@ -52,20 +45,9 @@ export class TelemetryLog {
       .sort();
   }
 
-  /**
-   * Samples the size cap refused on the days still kept. It is stored, so a restart does not
-   * hide that the totals are incomplete. Pass it to `report`.
-   */
-  get dropped(): number {
-    return this.#files()
-      .filter((name) => name.endsWith(".dropped"))
-      .reduce((n, name) => n + Number(readFileSync(join(this.#dir, name), "utf8")), 0);
-  }
-
+  /** One byte per dropped sample, so an interrupted write cannot leave an unreadable count. */
   #drop(day: string): void {
-    const path = join(this.#dir, `${day}.dropped`);
-    const before = this.#files().includes(`${day}.dropped`) ? readFileSync(path, "utf8") : "0";
-    writeFileSync(path, String(Number(before) + 1), { mode: 0o600 });
+    appendFileSync(join(this.#dir, `${day}.dropped`), "\n", { mode: 0o600 });
   }
 
   /** Returns false if the size cap dropped the sample. */
@@ -81,8 +63,8 @@ export class TelemetryLog {
     return true;
   }
 
-  /** Deletes files older than the retention window. */
-  #prune(): void {
+  /** Deletes files older than the retention window and returns its first day. */
+  #prune(): string {
     const today = this.#today();
     if (!isDay(today)) throw new TelemetryError("today", "not a calendar day");
     const cutoff = new Date(Date.parse(today) - (this.#retention.days - 1) * 86_400_000)
@@ -91,11 +73,14 @@ export class TelemetryLog {
     for (const name of this.#files()) {
       if (name.slice(0, 10) < cutoff) rmSync(join(this.#dir, name));
     }
+    return cutoff;
   }
 
-  read(): Sample[] {
-    this.#prune();
-    return this.#files()
+  /** Everything still kept, and the period it covers. Pass both to `report`. */
+  read(): { samples: Sample[]; period: Period } {
+    const from = this.#prune();
+    const files = this.#files();
+    const samples = files
       .filter((name) => name.endsWith(".jsonl"))
       .flatMap((name) =>
         readFileSync(join(this.#dir, name), "utf8")
@@ -103,5 +88,9 @@ export class TelemetryLog {
           .filter(Boolean)
           .map((line) => validateSample(JSON.parse(line), this.#allowed)),
       );
+    const missingSamples = files
+      .filter((name) => name.endsWith(".dropped"))
+      .reduce((n, name) => n + statSync(join(this.#dir, name)).size, 0);
+    return { samples, period: { from, missingSamples } };
   }
 }

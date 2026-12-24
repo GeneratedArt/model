@@ -20,12 +20,14 @@ import {
 } from "@generatedart/gateway";
 import {
   Budget,
+  type BudgetLimits,
   BudgetExhausted,
   type BudgetResource,
   countReviews,
   type DeviceRate,
   type Dimensions,
   percentiles,
+  type Period,
   report,
   runWithinBudget,
   type Sample,
@@ -79,7 +81,9 @@ const target = {
   device: "synthetic-host",
   workload: "repair",
   evidenceClass: "synthetic",
+  day: "2026-01-02",
 } as const;
+const period: Period = { from: "2026-01-01", missingSamples: 0 };
 const AT = "2026-01-03T00:00:00.000Z";
 const review = (
   n: number,
@@ -223,7 +227,7 @@ describe("jobs replayed through the gateway", () => {
     await clock.drive(
       Promise.allSettled([gateway.run(request()), gateway.run(request()), gateway.run(request())]),
     );
-    const [group, ...rest] = report(samples());
+    const [group, ...rest] = report(samples(), period);
     assert.deepEqual(rest, []);
     assert.equal(group?.jobs, 3);
     assert.deepEqual(group.outcomes, { deadline_exceeded: 1, ok: 2 });
@@ -240,7 +244,7 @@ describe("jobs replayed through the gateway", () => {
   it("counts policy denials and hides unlisted reasons", async () => {
     const { gateway, samples } = setup([], false);
     await assert.rejects(gateway.run(request()));
-    const [group] = report(samples());
+    const [group] = report(samples(), period);
     assert.deepEqual(group?.outcomes, { policy_denied: 1 });
     assert.deepEqual(group.reasons, { no_permitted_model: 1 });
     assert.equal(group.busyUs.steady, 0);
@@ -294,6 +298,15 @@ describe("jobs replayed through the gateway", () => {
     assert.equal(budget.held.tokens, 100);
   });
 
+  it("charges the full reservation when an earlier attempt failed", async () => {
+    const usage: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 1 };
+    const { clock, gateway } = setup([[{ type: "fail", kind: "transient" }], [usage, done]]);
+    const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
+    const result = await clock.drive(runWithinBudget(gateway, budget, request()));
+    assert.equal(result.attempts.length, 2);
+    assert.equal(budget.held.tokens, 200);
+  });
+
   it("charges failed work in full and stops running work", async () => {
     const { clock, gateway } = setup([[{ type: "crash" }], [{ type: "hang" }]]);
     const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
@@ -337,6 +350,25 @@ describe("budget", () => {
     assert.throws(() => budget.reserve(amount(60)), BudgetExhausted);
   });
 
+  it("holds time and cost, and cannot be lifted through the caller's object", () => {
+    const open: { -readonly [K in keyof BudgetLimits]: BudgetLimits[K] } = {
+      requests: 1,
+      tokens: null,
+      busyMs: null,
+      costMicros: 10,
+    };
+    const budget = new Budget(open);
+    const cost = { requests: 1, tokens: 0, busyMs: 5, costMicros: 6 };
+    budget.reserve(cost);
+    assert.deepEqual(budget.held, cost);
+    open.requests = null;
+    open.costMicros = null;
+    assert.throws(() => budget.reserve(cost), BudgetExhausted);
+    const spend = new Budget({ ...limits, busyMs: null, costMicros: 10 });
+    spend.reserve(cost);
+    assert.throws(() => spend.reserve(cost), /costMicros/);
+  });
+
   it("refuses unknown cost under a spend cap and unusable numbers", () => {
     const budget = new Budget({ ...limits, costMicros: 5 });
     assert.throws(() => budget.reserve(amount(1)), /unknown_cost/);
@@ -348,9 +380,9 @@ describe("budget", () => {
 describe("cost per accepted result", () => {
   it("is null with zero accepted results and without a rate", () => {
     const samples = [sample()];
-    assert.equal(report(samples)[0]?.cost, null);
+    assert.equal(report(samples, period)[0]?.cost, null);
     const rejected = countReviews([review(0, "reject")], locate, AT);
-    const [group] = report(samples, rejected, [rate]);
+    const [group] = report(samples, period, rejected, [rate]);
     assert.deepEqual(group?.review, { accepted: 0, rejected: 1 });
     assert.equal(group.cost?.microsPerAccepted, null);
     assert.equal(group.cost.micros, 1);
@@ -368,7 +400,7 @@ describe("cost per accepted result", () => {
       locate,
       AT,
     );
-    const [group] = report(samples, reviews, [rate]);
+    const [group] = report(samples, period, reviews, [rate]);
     assert.deepEqual(group?.busyUs, { firstRun: 3_000_000, steady: 3_000_000 });
     assert.deepEqual(group.cost, {
       currency: "EUR",
@@ -392,8 +424,8 @@ describe("cost per accepted result", () => {
   it("does not let synthetic reviews count toward observed work", () => {
     const observed = [sample({ evidenceClass: "observed" })];
     const reviews = countReviews([review(0, "approve")], locate, AT);
-    assert.throws(() => report(observed, reviews, [rate]), /matches no recorded jobs/);
-    const groups = report([sample(), ...observed], reviews, [rate]);
+    assert.throws(() => report(observed, period, reviews, [rate]), /matches no recorded jobs/);
+    const groups = report([sample(), ...observed], period, reviews, [rate]);
     assert.deepEqual(
       groups.map((g) => [g.evidenceClass, g.review.accepted]),
       [
@@ -416,12 +448,30 @@ describe("cost per accepted result", () => {
 
   it("refuses a unit cost when some of the work is missing", () => {
     const both = countReviews([review(0, "approve"), review(1, "approve")], locate, AT);
-    assert.throws(() => report([sample()], both, [rate]), /more results were reviewed/);
+    assert.throws(() => report([sample()], period, both, [rate]), /more results were reviewed/);
     const failed = sample({ outcome: "cancelled", reason: "cancelled_by_caller" });
-    assert.throws(() => report([sample(), failed], both, [rate]), /more results were reviewed/);
-    const [group] = report([sample(), sample()], both, [rate], 1);
-    assert.equal(group?.missingSamples, 1);
+    assert.throws(
+      () => report([sample(), failed], period, both, [rate]),
+      /more results were reviewed/,
+    );
+    const [group] = report([sample(), sample()], { ...period, missingSamples: 1 }, both, [rate]);
+    assert.equal(group?.period.missingSamples, 1);
     assert.equal(group.cost?.microsPerAccepted, null);
+  });
+
+  it("does not let results from before the period share its cost", () => {
+    const both = [review(0, "approve"), review(1, "approve")];
+    const day = (digest: Sha256) => (digest === sha256("patch 0") ? "2026-01-01" : "2026-01-02");
+    const reviews = countReviews(both, (digest) => ({ ...target, day: day(digest) }), AT);
+    const recent = { from: "2026-01-02", missingSamples: 0 };
+    // Two jobs were recorded, but only one of the accepted results came from this period.
+    const [group] = report([sample(), sample()], recent, reviews, [rate]);
+    assert.deepEqual([group?.review.accepted, group?.cost?.microsPerAccepted], [1, 2]);
+    const early = [sample({ day: "2026-01-01" })];
+    assert.throws(() => report(early, recent), /older than the period/);
+    for (const missingSamples of [NaN, -1, 0.5]) {
+      assert.throws(() => report([sample()], { ...recent, missingSamples }), /missing samples/);
+    }
   });
 
   it("does not let synthetic work count toward observed work", () => {
@@ -434,14 +484,20 @@ describe("cost per accepted result", () => {
 
   it("reports a large log", () => {
     const many = Array.from({ length: 150_000 }, () => sample({ peakMemoryBytes: 5 }));
-    assert.equal(report(many)[0]?.peakMemoryBytes, 5);
+    assert.equal(report(many, period)[0]?.peakMemoryBytes, 5);
   });
 
   it("requires a dated source for a rate", () => {
-    assert.throws(() => report([], [], [{ ...rate, sourceDate: "2026-02-30" }]), /dated source/);
-    assert.throws(() => report([], [], [{ ...rate, sourceDate: "recently" }]), /dated source/);
-    assert.throws(() => report([], [], [{ ...rate, source: " " }]), /dated source/);
-    assert.throws(() => report([], [], [rate, rate]), /two rates/);
+    assert.throws(
+      () => report([], period, [], [{ ...rate, sourceDate: "2026-02-30" }]),
+      /dated source/,
+    );
+    assert.throws(
+      () => report([], period, [], [{ ...rate, sourceDate: "recently" }]),
+      /dated source/,
+    );
+    assert.throws(() => report([], period, [], [{ ...rate, source: " " }]), /dated source/);
+    assert.throws(() => report([], period, [], [rate, rate]), /two rates/);
   });
 
   it("computes nearest-rank percentiles", () => {
@@ -465,8 +521,9 @@ describe("local log", () => {
     const log = new TelemetryLog(join(dir, "a"), allowed, { days: 2, maxBytes: 1e6 }, () => today);
     writeFileSync(join(dir, "a", "notes.txt"), "");
     for (today of ["2026-01-01", "2026-01-02", "2026-01-03"]) log.append(sample({ day: today }));
+    assert.equal(log.read().period.from, "2026-01-02");
     assert.deepEqual(
-      log.read().map((s) => s.day),
+      log.read().samples.map((s) => s.day),
       ["2026-01-02", "2026-01-03"],
     );
     assert.ok(readdirSync(join(dir, "a")).includes("notes.txt"));
@@ -479,11 +536,11 @@ describe("local log", () => {
     assert.equal(log.append(sample()), true);
     assert.equal(log.append(sample()), false);
     assert.equal(open().append(sample()), false);
-    assert.equal(open().dropped, 2, "the count survives a restart");
+    assert.equal(open().read().period.missingSamples, 2, "the count survives a restart");
     for (const maxBytes of [NaN, Infinity, -1]) {
       assert.throws(() => new TelemetryLog(join(dir, "c"), allowed, { days: 1, maxBytes }));
     }
     assert.throws(() => log.append(sample({ workload: "SENTINEL" })), /workload/);
-    assert.equal(log.read().length, 1);
+    assert.equal(log.read().samples.length, 1);
   });
 });

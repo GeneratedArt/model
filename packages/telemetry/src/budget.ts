@@ -56,7 +56,8 @@ export class Budget {
         throw new RangeError(`${resource} limit is not a usable number`);
       }
     }
-    this.#limits = limits;
+    // A copy, so that changing the caller's object cannot lift a cap.
+    this.#limits = { ...limits };
     this.#onStop = onStop;
   }
 

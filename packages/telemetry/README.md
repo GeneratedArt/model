@@ -15,7 +15,7 @@ Makes the cost of independently accepted work visible, and stops work when a bud
 - **Unknown stays unknown.** Totals carry a count of samples that were not measured. Energy comes only from a meter. A cost needs a rate with a dated source.
 - **Failures cost.** Unit cost divides all device time by accepted results. That includes failed, retried and cancelled work, and first runs. Zero accepted results give no unit cost.
 - **Accepted means independently reviewed.** Acceptance comes from `Decision` records. The latest verdict on each digest stands until it expires. A revocation withdraws it, and an abstention changes nothing. The review and the job must both be observed to count as observed.
-- **Missing work is not cheap work.** The log keeps a count of samples its size cap dropped. A report that knows samples are missing, or finds more accepted results than successful jobs, gives no unit cost.
+- **Missing work is not cheap work.** A report covers a period and counts only results whose job falls inside it, so results that outlived their samples do not share recent cost. The log keeps a count of samples its size cap dropped. A report that knows samples are missing, or finds more accepted results than successful jobs, gives no unit cost.
 - **Synthetic data stays separate** in every report.
 - **First runs are kept apart.** Latency percentiles cover successful steady-state jobs only. `firstTokenUs` includes transport, prefill and the first decode step, because a client cannot separate them.
 
