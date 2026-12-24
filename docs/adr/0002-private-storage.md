@@ -11,7 +11,9 @@ Private evidence, indexes, telemetry and receipts live under one data directory,
 
 Code that opens the directory refuses a location inside any Git work tree and creates it with owner-only permissions.
 
-SQLite databases are derived. Every index can be deleted and rebuilt from stored records. The records and the content-addressed objects are what must be backed up.
+Index databases are derived. They can be deleted and rebuilt from stored records. The records and the content-addressed objects are what must be backed up.
+
+The orchestrator's database is the exception. It is the primary copy of leases, submissions and approvals, because those need transactions. Back it up with its `drafts` directory. Its tasks, receipts and decisions can also be exported as records.
 
 ## Consequences
 
