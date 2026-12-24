@@ -147,6 +147,9 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS head (one INTEGER PRIMARY KEY CHECK (one = 1), revision TEXT NOT NULL) STRICT;
 `;
 
+/** Raised with every change to the tables. State of another version is refused, not guessed at. */
+const SCHEMA_VERSION = 1;
+
 const FINAL: readonly TaskState[] = ["done", "failed", "blocked", "cancelled"];
 const worktreeName = (epoch: number) => `lease-${epoch}`;
 
@@ -156,6 +159,18 @@ function isWorkResult(value: unknown): value is WorkResult {
   const { outcome, reasonCode, checks } = value as Partial<Record<keyof WorkResult, unknown>>;
   const hasReason = reasonCode === null || typeof reasonCode === "string";
   return typeof outcome === "string" && hasReason && Array.isArray(checks);
+}
+
+/** Marks a new database, and refuses one that another version of this code wrote. */
+function requireVersion(db: ReturnType<typeof openPrivateDatabase>): void {
+  const version = db.prepare("PRAGMA user_version").get()?.["user_version"];
+  const [{ n } = { n: 1 }] = db.prepare("SELECT count(*) AS n FROM sqlite_schema").all() as {
+    n: number;
+  }[];
+  if (version === 0 && n === 0) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  else if (version !== SCHEMA_VERSION) {
+    throw new OrchestratorError("unsupported_state", "this directory has another version's state");
+  }
 }
 
 /** The digest a gate decision must target. */
@@ -196,12 +211,21 @@ export class Orchestrator {
       this.#lock.close();
       throw new OrchestratorError("already_open", "another coordinator uses this directory");
     }
-    this.#db = openPrivateDatabase(join(options.dir, "orchestrator.sqlite"));
-    this.#db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
-    this.#db.exec(SCHEMA);
-    this.#workspace = new Workspace(options.gitDir, options.dir);
-    this.#drafts = new DigestStore(join(options.dir, "drafts"));
-    this.#now = options.now ?? Date.now;
+    let db: ReturnType<typeof openPrivateDatabase> | undefined;
+    try {
+      db = openPrivateDatabase(join(options.dir, "orchestrator.sqlite"));
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+      requireVersion(db);
+      db.exec(SCHEMA);
+      this.#db = db;
+      this.#workspace = new Workspace(options.gitDir, options.dir);
+      this.#drafts = new DigestStore(join(options.dir, "drafts"));
+      this.#now = options.now ?? Date.now;
+    } catch (error) {
+      db?.close();
+      this.#lock.close();
+      throw error;
+    }
   }
 
   /** Opens or resumes. A second coordinator on the same directory is refused. */
@@ -1265,9 +1289,14 @@ export class Orchestrator {
   /**
    * Continues after an interruption: completes or drops an integration that was cut short,
    * expires old leases, and quarantines worktrees that no live lease owns. Live leases are
-   * left alone, because their workers may still be running.
+   * left alone, because their workers may still be running. It waits for a running integration,
+   * whose record would otherwise look like one that was cut short.
    */
-  async recover(): Promise<void> {
+  recover(): Promise<void> {
+    return this.#inTurn(() => this.#recover());
+  }
+
+  async #recover(): Promise<void> {
     await this.#settleIntegrations();
     await this.expire();
     for (const name of this.#workspace.list()) {

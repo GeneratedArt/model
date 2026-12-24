@@ -979,6 +979,25 @@ describe("review and integration", () => {
     });
   });
 
+  it("does not take a running integration for one that was cut short", async () => {
+    await o.addTasks([b.task("one")]);
+    const one = await approve();
+    const script = `[[ "$*" == *update-ref* ]] && ${hold("moving")}; git "$@"`;
+    await b.withGit(script, async () => {
+      const integrating = o.integrate("tsk_one", b.promotion(one), verified);
+      await reached("moving");
+      const order: string[] = [];
+      const recovering = o.recover().then(() => order.push("recovered"));
+      // Time in which a recovery that does not wait would drop the record.
+      await Promise.race([recovering, new Promise((resolve) => setTimeout(resolve, 300))]);
+      letGo("moving");
+      await integrating.then(() => order.push("integrated"));
+      await recovering;
+      assert.deepEqual(order, ["integrated", "recovered"]);
+    });
+    assert.equal(stateOf(o, "tsk_one"), "done");
+  });
+
   it("keeps the task's title out of the commit", async () => {
     const title = "Secret plan\n\nReviewed-by: owner-1";
     await o.addTasks([b.task("one", { title, classification: "restricted" })]);
@@ -1263,6 +1282,23 @@ describe("recovery", () => {
       assert.equal(b.show("src/a.txt"), "new");
     });
   }
+
+  it("frees the directory after a failed open, and refuses state of another version", async () => {
+    o.close();
+    await assert.rejects(b.open({ gitDir: join(b.root, "absent") }), /ENOENT/);
+    const path = join(b.root, "state/orchestrator.sqlite");
+    const version = (value: number) => {
+      const db = new DatabaseSync(path);
+      db.exec(`PRAGMA user_version = ${value}`);
+      db.close();
+    };
+    for (const other of [0, 2]) {
+      version(other);
+      await assert.rejects(b.open(), isCode("unsupported_state"));
+    }
+    version(1);
+    o = await b.open();
+  });
 
   it("allows one coordinator at a time", async () => {
     await assert.rejects(b.open(), isCode("already_open"));

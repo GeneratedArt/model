@@ -48,6 +48,8 @@ Staleness and a stopped session are not charged as failed attempts. Everything e
 
 - A worktree is not a sandbox. A worker can write elsewhere on the machine unless its runner prevents that, which is #17.
 - The first `open` accepts the branch as it finds it.
+- State written by another version of the tables is refused with `unsupported_state`. There is no migration yet.
+- **Do not run untrusted workers before #17.** Each worktree names the clone it borrows objects from, and a worker with the same user account can write there. A moved branch stops work until an owner adopts it, but nothing prevents the write.
 - The evidence a decision links to is not looked up here. Policy or the caller must check it.
 - Principals are names in configuration. The caller must establish who produced a decision before passing it in.
 - One coordinator per directory, enforced by a lock that ends with the process. After a crash, its leases block their paths until they expire.
