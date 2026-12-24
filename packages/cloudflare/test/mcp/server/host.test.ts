@@ -325,7 +325,7 @@ test("settings work with the real map, builds and folders do not yet", async () 
   );
   // The parts that are not granted have names a model may see.
   assert.equal(tls.status, "partial");
-  assert.equal(tls.error?.reason, "some_parts_are_missing");
+  assert.equal(tls.error.reason, "some_parts_are_missing");
   assert.ok(tls.provenance.coverage.missing.includes("setting/tls_1_3: policy_denied"));
   assert.ok(!JSON.stringify(tls).includes("withheld"));
 
