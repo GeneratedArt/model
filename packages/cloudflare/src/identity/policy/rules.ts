@@ -14,7 +14,7 @@ import {
 } from "../../core/contracts/index.ts";
 import { fits, type Holdings } from "../grants/registry.ts";
 import type { Role } from "../grants/schema.ts";
-import { type Approval, type ApprovalState, requestKey } from "./approvals.ts";
+import { type Approval, type ApprovalState, callerKey } from "./approvals.ts";
 
 /** Separate from grants: a grant cannot allow what the policy forbids, and the other way round. */
 export interface AccessPolicy {
@@ -49,6 +49,8 @@ export interface Facts {
   readonly context: Context;
   readonly held: Holdings | { readonly reason: string };
   readonly manifest: Manifest;
+  /** IDs that an operation names in its body, such as the Worker of a telemetry query. */
+  readonly namedInBody: (operationId: string) => readonly string[];
   readonly policy: AccessPolicy;
   readonly synthetic: boolean;
   /** Milliseconds since 1970. */
@@ -134,7 +136,8 @@ export function operationProblems(
       when(!allows(policy, descriptor.risk, held.grant.role), "role_not_allowed");
       when(target === null && descriptor.transport !== "local", "target_missing");
       when(item === undefined, "not_granted");
-      if (item) when(!fits(descriptor, item), "target_does_not_fit");
+      if (item)
+        when(!fits(descriptor, item, facts.namedInBody(descriptor.id)), "target_does_not_fit");
     }),
   ];
 }
@@ -169,7 +172,7 @@ export function approvalProblems(facts: Facts, found: ApprovalState): string[] {
     );
     when(!isMutation(binding.risk), "approval_not_expected");
     when(APPROVAL_CLASSES.indexOf(needed) > strength, "approval_class_too_low");
-    when(found.state === "consumed" && found.by !== requestKey(context), "approval_used");
+    when(found.state === "consumed" && found.by !== callerKey(context), "approval_used");
     const steps = binding.steps.flatMap(({ operationId, target }) => {
       const descriptor = manifest(operationId);
       return descriptor === undefined
@@ -181,8 +184,4 @@ export function approvalProblems(facts: Facts, found: ApprovalState): string[] {
 }
 
 /** The step whose turn it is. A plan is carried out in order, and each step once. */
-export function nextStep(approval: Approval, done: number) {
-  const step = approval.binding.steps[done];
-  const digest = approval.requestDigests[done];
-  return step === undefined || digest === undefined ? null : { ...step, requestDigest: digest };
-}
+export const nextStep = ({ binding }: Approval, done: number) => binding.steps[done] ?? null;

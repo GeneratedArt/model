@@ -10,6 +10,7 @@ import {
   partial,
   refKey,
   requireContext,
+  requireProposed,
   succeed,
   type ActivityEvent,
   type AliasDirectory,
@@ -36,7 +37,8 @@ import {
 import type { ManifestEntry, OperationManifest } from "../operations/index.ts";
 import { decode, statusError, type Page } from "./decode.ts";
 import { backoff, Pacer, parseRetryAfter, sleep } from "./pace.ts";
-import { buildRequest, placeholders, type RequestInput } from "./request.ts";
+import { buildRequest, type RequestInput } from "./request.ts";
+import { pathOwner } from "./verify.ts";
 
 export interface TransportLimits {
   /** Requests at once for one credential and scope. */
@@ -218,6 +220,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         ...{ body: call.body ?? {}, files: call.files ?? [] },
       };
       await this.#authorize(state);
+      requireProposed(call, (ref) => this.#ports.directory.resolve(context, ref));
       // Built once before anything is recorded, so that a bad argument leaves no intent.
       buildRequest({ entry, pathIds: this.#resolve(state).pathIds, ...input });
 
@@ -225,7 +228,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         await this.#record(state, "intent", "pending", null);
         let outcome: Outcome<unknown>;
         try {
-          const page = await this.#once(state, lease, stop, input);
+          const page = await this.#once(state, lease, stop, input, call);
           outcome = succeed(page.data, this.#provenance(state, COMPLETE));
           if (page.incomplete !== null) throw new ConnectorError("malformed_response", "errors");
         } catch (error) {
@@ -340,14 +343,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   }
 
   #resolve({ context, entry, target, decision }: Call): ResolvedTarget {
-    const { path, scope, transport } = entry.descriptor;
-    // Something that is about to be created has no ID yet, so only its scope is resolved.
-    const names = transport === "rest" ? placeholders(path ?? "") : ["target"];
-    const isScopeOnly = names.every((name) => name === "account_id" || name === "zone_id");
-    const ref =
-      isScopeOnly && scope !== "none"
-        ? { ...target, kind: scope, alias: target.scopeAlias }
-        : target;
+    const ref = pathOwner(entry, target);
     const resolved = this.#ports.directory.resolve(context, ref);
     if (resolved === null) throw denied("the target is not granted");
     if (resolved.grantRevision !== decision?.grantRevision) {
@@ -402,7 +398,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     const { attempts, requests, waitMs } = this.#limits;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.#once(state, lease, stop, input);
+        return await this.#once(state, lease, stop, input, null);
       } catch (error) {
         const known = asError(error);
         const wait = known.retryAfterMs ?? backoff(attempt, this.#random);
@@ -427,6 +423,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     lease: CredentialLease,
     stop: AbortSignal,
     input: Omit<RequestInput, "entry" | "pathIds">,
+    call: MutationCall | null,
   ): Promise<Page> {
     const { http, clock } = this.#ports;
     const lane = canonicalize([
@@ -440,7 +437,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       await race(this.#authorize(state), stop);
       const { pathIds } = this.#resolve(state);
       const unsigned = buildRequest({ entry: state.entry, pathIds, ...input });
-      const signature = await race(lease.sign(unsigned), stop);
+      const signature = await race(lease.sign(unsigned, call), stop);
       stop.throwIfAborted();
       const request = { ...unsigned, headers: { ...signature, ...unsigned.headers } };
       state.requests += 1;
@@ -458,10 +455,14 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         const ray = headers["cf-ray"] ?? "";
         state.providerRequestId = /^[A-Za-z0-9-]{1,64}$/.test(ray) ? ray : null;
         const wait = parseRetryAfter(headers["retry-after"], clock.now());
-        const error = statusError(status, bytes, wait);
-        if (error?.code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
-        if (error !== null) throw error;
-        return decode(state.entry, headers, bytes);
+        try {
+          const error = statusError(status, bytes, wait);
+          if (error !== null) throw error;
+          return decode(state.entry, headers, bytes);
+        } catch (error) {
+          if (asError(error).code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
+          throw error;
+        }
       } finally {
         cancel();
       }

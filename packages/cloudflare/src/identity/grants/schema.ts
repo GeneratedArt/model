@@ -60,6 +60,12 @@ function unique(values: readonly string[], rule: string, path: string): void {
   if (new Set(values).size !== values.length) throw new ShapeError(rule, path);
 }
 
+/**
+ * An entry that says which folder of a bucket may be listed. It is no part of what the bucket is,
+ * so naming another folder does not make it another bucket.
+ */
+export const isFolder = ({ name }: { readonly name: string }) => name.startsWith("object_prefix");
+
 /** Which provider IDs a project's aliases stand for. Private: it never reaches a model. */
 export const resourceMap: Parser<ResourceMap> = (value, path = "") => {
   const map = mapShape(value, path);
@@ -85,12 +91,22 @@ export const resourceMap: Parser<ResourceMap> = (value, path = "") => {
     if (!known.has(r.scopeAlias) && !zoneAliases.has(r.scopeAlias)) {
       throw new ShapeError("resource has no owner", at);
     }
+    const last = r.path.at(-1);
+    if (r.path.some(isFolder) && (r.kind !== "r2_bucket" || last === undefined || isFolder(last))) {
+      throw new ShapeError("a folder comes before its bucket", `${at}/path`);
+    }
     const names = r.path.map((p) => p.name);
     unique(["account_id", "zone_id", ...names], "placeholder is used twice", `${at}/path`);
   }
   unique(
     resources.flatMap((r) =>
-      r.path.length === 0 ? [] : [[r.kind, r.scopeAlias, ...r.path.map((p) => p.id)].join(" ")],
+      r.path.length === 0
+        ? []
+        : [
+            [r.kind, r.scopeAlias, ...r.path.filter((p) => !isFolder(p)).map((p) => p.id)].join(
+              " ",
+            ),
+          ],
     ),
     "resource has two aliases",
     `${path}/resources`,

@@ -1,7 +1,8 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { openPrivateDatabase } from "@generatedart/evidence-store";
 
-const FORMAT = 1;
+/** Goes up with every change to the tables. A file of another format is refused as a whole. */
+const FORMAT = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS manifests (
@@ -16,6 +17,8 @@ CREATE TABLE IF NOT EXISTS generations (
   alias TEXT NOT NULL REFERENCES credentials(alias), generation INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('staged', 'verified', 'active', 'retired')),
   fingerprint TEXT, verifiedAt TEXT, notBefore TEXT, expiresOn TEXT,
+  -- How many checks were started, so that a late answer to an old one is recognised.
+  checks INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (alias, generation)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS approvals (
@@ -28,7 +31,7 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (project, seq)
 ) STRICT;
 -- One row per intent. "outcome" is null until a result or a reading settles it. Derived from the
--- chain, and compared with it by verify(). "signedAt" is set when its one request was signed.
+-- chain, and compared with it by verify(). "signedAt" is set when its one request was signed, which the chain says too.
 CREATE TABLE IF NOT EXISTS changes (
   id TEXT PRIMARY KEY REFERENCES events(id), project TEXT NOT NULL, requestId TEXT NOT NULL,
   principalId TEXT NOT NULL, approvalRef TEXT NOT NULL, operationId TEXT NOT NULL, target TEXT NOT NULL,

@@ -83,8 +83,18 @@ const tombstoneShape = object({
   about: eventId,
   reason: code,
 });
-type Tombstone = Parsed<typeof tombstoneShape>;
-type Entry = ActivityReceipt | Tombstone;
+/** Says that the one request of an intent was signed. */
+const signatureShape = object({
+  ...common,
+  schema: oneOf(["activity-signature/1"]),
+  about: eventId,
+});
+const SHAPES = {
+  "activity-receipt/1": receiptShape,
+  "activity-tombstone/1": tombstoneShape,
+  "activity-signature/1": signatureShape,
+} as const;
+type Entry = ActivityReceipt | Parsed<typeof tombstoneShape> | Parsed<typeof signatureShape>;
 
 export interface Checkpoint {
   readonly projectKey: string;
@@ -132,12 +142,26 @@ interface Change extends OpenChange {
   readonly isOpen: boolean;
 }
 
+/** A change as it follows from the chain. */
+type Replayed = Omit<Change, "signed" | "isOpen"> & {
+  signed: boolean;
+  isOpen: boolean;
+  outcome: string | null;
+};
+
+const changeIn = (row: Row): Omit<Change, "isOpen"> => ({
+  ...{ id: String(row["id"]), requestId: String(row["requestId"]) },
+  ...{ principalId: String(row["principalId"]), approvalRef: String(row["approvalRef"]) },
+  ...{ operationId: String(row["operationId"]), target: String(row["target"]) },
+  signed: row["signedAt"] !== null,
+});
+
 /**
  * The change that a result or a reading is about, given all of them, oldest first.
  *
  * A result belongs to the request and principal that sent it. One that sent nothing says nothing
  * about a change that was signed before. A reading comes later, perhaps from somebody else. It
- * names the approval and is about its last step: it may confirm or correct the answer, but not
+ * names the approval and is about the last step that was sent: it may confirm or correct the answer, but not
  * rewrite a step that others were built on.
  */
 function changeOf<C extends Change>(
@@ -148,15 +172,17 @@ function changeOf<C extends Change>(
   if (target === null) return undefined;
   const isIt = (c: C) => c.operationId === operationId && c.target === refKey(target);
   if (kind === "reconciliation") {
-    const last = changes.findLast((c) => c.approvalRef === approvalRef);
+    const steps = changes.filter((c) => c.approvalRef === approvalRef);
+    // An intent that was refused before it was signed changed nothing, so it closes no step.
+    const last = steps.findLast((c) => c.signed) ?? steps.at(-1);
     return last !== undefined && isIt(last) ? last : undefined;
   }
   const isOwn = (c: C) => c.requestId === requestId && c.principalId === principalId;
   return changes.find((c) => c.isOpen && isIt(c) && isOwn(c) && (!c.signed || attempt > 0));
 }
 /** After `unknown` and `partial` nobody can say yet that the step is done, or that it is not. */
-const settles = ({ kind, status }: ActivityReceipt) =>
-  kind !== "decision" && status !== "unknown" && status !== "partial";
+const outcomeOf = ({ status }: ActivityReceipt) =>
+  status === "unknown" || status === "partial" ? null : status;
 
 const LIST = "activity.receipts.list";
 const start = (project: string) => structuredDigest("cloudflare-activity-start/v1", project);
@@ -232,17 +258,39 @@ export class ActivityLog implements AuditSink {
     return Number(row?.["n"]);
   }
 
-  /** Marks an intent as signed. Only the first caller gets true. */
+  /** How many requests were signed for an approved plan. Each step gets one, however it ended. */
+  signed(approvalRef: string): number {
+    const row = this.#store.get(
+      "SELECT count(*) AS n FROM changes WHERE approvalRef = ? AND signedAt IS NOT NULL",
+      approvalRef,
+    );
+    return Number(row?.["n"]);
+  }
+
+  /** Marks an intent as signed, also in the chain. Only the first caller gets true. */
   sign(intentId: string): boolean {
-    const now = new Date(this.#clock.now()).toISOString();
-    const sql =
-      "UPDATE changes SET signedAt = ? WHERE id = ? AND signedAt IS NULL AND outcome IS NULL";
-    return this.#store.run(sql, now, intentId) === 1;
+    return this.#store.transaction(() => {
+      const stamp = this.#stamp();
+      const sql =
+        "UPDATE changes SET signedAt = ? WHERE id = ? AND signedAt IS NULL AND outcome IS NULL";
+      if (this.#store.run(sql, stamp.at, intentId) !== 1) return false;
+      const row = this.#store.get("SELECT body FROM events WHERE id = ?", intentId);
+      const about = row === undefined ? null : tryParse(row);
+      if (about === null) throw refuse("the intent cannot be read");
+      const { projectKey, evidenceClass } = about;
+      this.#write(
+        signatureShape({
+          ...{ schema: "activity-signature/1", ...stamp },
+          ...{ projectKey, evidenceClass, about: intentId },
+        }),
+      );
+      return true;
+    });
   }
 
   /**
    * Removes the content of a receipt and says so in the chain. The link stays, so this cannot be
-   * done quietly. Receipts of a change that is still open cannot be withdrawn.
+   * done quietly. What belongs to a change stays: which steps are left to do depends on it.
    */
   withdraw(project: string, id: string, reason: string): void {
     this.#store.transaction(() => {
@@ -253,10 +301,12 @@ export class ActivityLog implements AuditSink {
       );
       const entry = row === undefined ? null : tryParse(row);
       if (entry?.schema !== "activity-receipt/1") throw new ShapeError("no such receipt", "");
-      const { requestId, evidenceClass } = entry;
-      if (this.open(project).some((c) => c.requestId === requestId)) {
-        throw new ShapeError("the change has no known result", "");
-      }
+      const { requestId, approvalRef, evidenceClass } = entry;
+      const change = this.#store.get(
+        "SELECT id FROM changes WHERE project = ? AND (requestId = ? OR approvalRef = ?)",
+        ...[project, requestId, approvalRef],
+      );
+      if (change !== undefined) throw new ShapeError("the receipt belongs to a change", "");
       this.#write(
         tombstoneShape({
           ...{ schema: "activity-tombstone/1", ...this.#stamp() },
@@ -274,12 +324,17 @@ export class ActivityLog implements AuditSink {
   }
 
   verify(project: string, earlier: Checkpoint | null = null): ChainReport {
+    // Another process may write meanwhile. Chain and changes are read as they were at one moment.
+    return this.#store.transaction(() => this.#verify(project, earlier));
+  }
+
+  #verify(project: string, earlier: Checkpoint | null): ChainReport {
     const problems: string[] = [];
     const rows = this.#store.all("SELECT * FROM events WHERE project = ? ORDER BY seq", project);
     const byEvidence = { synthetic: 0, observed: 0 };
     const tombstones = new Set<string>();
     const removed = new Set<string>();
-    const seen: ActivityReceipt[] = [];
+    const seen: Entry[] = [];
     const digests = new Map<number, string>([[0, start(project)]]);
     let prior: string = start(project);
     let expected = 1;
@@ -303,7 +358,7 @@ export class ActivityLog implements AuditSink {
         } else {
           byEvidence[entry.evidenceClass] += 1;
           if (entry.schema === "activity-tombstone/1") tombstones.add(entry.about);
-          else seen.push(entry);
+          seen.push(entry);
         }
       }
       prior = String(row["digest"]);
@@ -311,7 +366,7 @@ export class ActivityLog implements AuditSink {
       expected = seq + 1;
     }
     for (const id of removed) if (!tombstones.has(id)) problems.push("removed_without_tombstone");
-    if (!this.#changesAgree(project, seen, removed)) problems.push("changes_differ");
+    if (!this.#changesAgree(project, seen)) problems.push("changes_differ");
     if (earlier !== null && digests.get(earlier.seq) !== earlier.digest) {
       problems.push("checkpoint_not_in_chain");
     }
@@ -409,6 +464,8 @@ export class ActivityLog implements AuditSink {
     if (kind === "intent" ? status !== "pending" : kind !== "decision" && status === "pending") {
       throw refuse("the status does not fit the kind");
     }
+    // What a tool did. The operations below it name their targets, and only they are changes.
+    if (operationId.startsWith("tool.") && receipt.target === null) return;
     if (kind === "intent") {
       if (approvalRef === null || receipt.target === null || receipt.planDigest === null) {
         throw refuse("an intent names its plan, approval and target");
@@ -436,52 +493,48 @@ export class ActivityLog implements AuditSink {
          ORDER BY rowid`,
       ...[receipt.projectKey, receipt.approvalRef],
     );
-    const known = rows.map((row): Change => ({
-      ...{ id: String(row["id"]), requestId: String(row["requestId"]) },
-      ...{ principalId: String(row["principalId"]), approvalRef: String(row["approvalRef"]) },
-      ...{ operationId: String(row["operationId"]), target: String(row["target"]) },
-      ...{ signed: row["signedAt"] !== null, isOpen: row["outcome"] === null },
-    }));
+    const known = rows.map((row) => ({ ...changeIn(row), isOpen: row["outcome"] === null }));
     const change = changeOf(receipt, known);
     if (change === undefined) return false;
-    if (settles(receipt)) {
-      const sql = "UPDATE changes SET outcome = ? WHERE id = ?";
-      this.#store.run(sql, receipt.status, change.id);
+    if (receipt.status === "ok" && !change.signed) {
+      throw refuse("no request was signed for this change");
     }
+    // A reading that leaves a doubt opens the change again.
+    const sql = "UPDATE changes SET outcome = ? WHERE id = ?";
+    this.#store.run(sql, outcomeOf(receipt), change.id);
     return true;
   }
 
-  /** Replays the receipts that are left and compares them with the table of changes. */
-  #changesAgree(
-    project: string,
-    receipts: readonly ActivityReceipt[],
-    removed: ReadonlySet<string>,
-  ): boolean {
-    const rows = this.#store.all("SELECT * FROM changes WHERE project = ?", project);
-    const signed = new Set(rows.filter((r) => r["signedAt"] !== null).map((r) => String(r["id"])));
-    const expected: (Change & { outcome: string | null })[] = [];
-    const complete = removed.size === 0;
-    for (const r of receipts) {
-      if (r.kind === "intent") {
-        expected.push({
-          ...{ id: r.id, requestId: r.requestId, principalId: r.principalId },
-          ...{ approvalRef: r.approvalRef ?? "", operationId: r.operationId },
-          ...{ target: r.target === null ? "" : refKey(r.target) },
-          ...{ signed: signed.has(r.id), isOpen: true, outcome: null },
+  /** Replays the chain and compares what comes out with the table of changes, field by field. */
+  #changesAgree(project: string, entries: readonly Entry[]): boolean {
+    const replayed: Replayed[] = [];
+    for (const entry of entries) {
+      if (entry.schema === "activity-tombstone/1") continue;
+      if (entry.schema === "activity-signature/1") {
+        const change = replayed.find((c) => c.id === entry.about);
+        if (change === undefined || change.signed || !change.isOpen) return false;
+        change.signed = true;
+        continue;
+      }
+      if (entry.target === null) continue;
+      if (entry.kind === "intent") {
+        const { id, requestId, principalId, approvalRef, operationId, target } = entry;
+        replayed.push({
+          ...{ id, requestId, principalId, approvalRef: approvalRef ?? "", operationId },
+          ...{ target: refKey(target), signed: false, isOpen: true, outcome: null },
         });
-      } else if (settles(r)) {
-        const change = changeOf(r, expected);
-        if (change !== undefined) Object.assign(change, { isOpen: false, outcome: r.status });
+      } else if (entry.kind !== "decision") {
+        const change = changeOf(entry, replayed);
+        if (change === undefined) continue;
+        change.outcome = outcomeOf(entry);
+        change.isOpen = change.outcome === null;
       }
     }
-    const known = new Map(rows.map((row) => [String(row["id"]), row["outcome"]]));
-    const ids = new Set(expected.map((change) => change.id));
-    // A withdrawn receipt took its part of the story with it, and it was settled by then.
+    const known = this.#store
+      .all("SELECT * FROM changes WHERE project = ? ORDER BY rowid", project)
+      .map((row) => ({ ...changeIn(row), outcome: row["outcome"] }));
     return (
-      expected.every(({ id, outcome }) => {
-        const is = known.get(id);
-        return is === outcome || (!complete && is !== null && is !== undefined);
-      }) && [...known.keys()].every((id) => ids.has(id) || removed.has(id))
+      canonicalize(known) === canonicalize(replayed.map(({ isOpen: _isOpen, ...rest }) => rest))
     );
   }
 
@@ -496,11 +549,14 @@ export class ActivityLog implements AuditSink {
 
 const parseJson = (row: Row): unknown => JSON.parse(String(row["body"]));
 
+/** Null for anything but the exact text that was written: two readers could take it differently. */
 function tryParse(row: Row): Entry | null {
   try {
     const body = parseJson(row);
     const { schema } = body as { schema?: unknown };
-    return schema === "activity-tombstone/1" ? tombstoneShape(body) : receiptShape(body);
+    if (typeof schema !== "string" || !Object.hasOwn(SHAPES, schema)) return null;
+    const entry = SHAPES[schema as keyof typeof SHAPES](body);
+    return canonicalize(entry) === row["body"] ? entry : null;
   } catch {
     return null;
   }
