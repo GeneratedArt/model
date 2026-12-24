@@ -54,7 +54,8 @@ A report has a timeline, changes near the onset, other incidents at the same tim
 - A window that reaches further back can find an earlier start, and so a new fingerprint. The old reference leads to the same report.
 - Readings are kept for 12 hours before the window that was asked last, and longer for an incident that is not over. At most 50,000 are kept for a scope; past that a report says `history: truncated`.
 - An alias that the host removes from the `SystemMap` is no longer used, but its stored reports can still be read.
-- `queue_stalled` needs five minutes with rows and without finished messages. Minutes without rows are skipped, so on a quiet queue it takes longer, and it never opens when messages wait but nothing is written. A consumer that needs over five minutes for each batch looks stopped.
+- Two slow minutes open `queue_delay` when at most 10 idle minutes lie between them.
+- `queue_stalled` needs five minutes with rows and without finished messages. A minute with a finished message starts the count again, also without a row for the backlog. Minutes without rows are skipped, so on a quiet queue it takes longer, and it never opens when messages wait but nothing is written. A consumer that needs over five minutes for each batch looks stopped.
 - No row can also mean that the metrics were lost. Such minutes are skipped as idle, so they can lie between the good minutes that end an incident.
 - `IncidentStore` keeps the time and the gaps of a report, and `inspectIncident` repeats them.
 - Storage trouble is seen through log categories. Bucket state itself is not read yet.

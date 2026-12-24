@@ -486,6 +486,10 @@ void test("a category needs a line that says it happened", () => {
     "render timeout not exceeded",
     "object upload summary: 0 failed",
     "r2 put: 10 ok 0 failed",
+    "r2 put 9 stored 0 failed",
+    "R2 put: 0 failed",
+    "R2 put 12 objects 0 failed",
+    "R2 put, 0 failed, exit code 412 bytes",
     "r2 put batch ok - 0 failed",
     "r2 upload succeeded=12 0 failed",
     "storage upload finished with 0 failures",
@@ -508,6 +512,9 @@ void test("a category needs a line that says it happened", () => {
     "object upload done, 2 failures",
     "R2 upload attempt 0 failed",
     "r2 put part 0 failed",
+    "r2 put part: 0 failed",
+    "R2 put of batch 1, 0 failed: network error",
+    "r2 put 0 failed, status code 503",
     "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);

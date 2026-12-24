@@ -211,7 +211,7 @@ void test("no incident and no data are different answers", async () => {
 
 const rule: DetectionRule = {
   ...{ id: "test_rule", kind: "queue.dead_lettered", per: null, activity: null },
-  ...{ demand: [], unless: null, minEvents: 0 },
+  ...{ demand: [], unless: null, maxIdleMs: null, minEvents: 0 },
   ...{ open: 5, close: 2, openAfter: 2, closeAfter: 2, maxAgeMs: 60 * MIN, contiguous: true },
 };
 const seen = (signals: Signal[], one: Partial<DetectionRule> = {}, now = NOW) =>
@@ -867,4 +867,30 @@ void test("a stopped consumer is noticed on a quiet queue too", async () => {
   const quiet = await investigate({ ...SCENARIOS.revived, minute: silent });
   assert.equal(quiet.packets.length, 0);
   assert.ok(quiet.outcome.provenance.coverage.missing.includes("queue.consumed: no_rows"));
+});
+
+void test("a healthy queue with little to do is not stopped", async () => {
+  for (const every of [2, 10, 20]) {
+    for (const empty of [0, null]) {
+      const p = stage({
+        ...SCENARIOS.revived,
+        minute: (n) => ({
+          ...{ written: n % every === 0 ? 1 : 0, consumed: n % every === 1 ? 1 : 0 },
+          ...{ lagMs: 2000, backlog: n % every === 0 ? 1 : (empty ?? -1) },
+        }),
+      });
+      const [incidents] = await followOn(p, [0, 120]);
+      assert.deepEqual(incidents, [], `${every} ${empty}`);
+    }
+  }
+});
+
+void test("two slow minutes far apart are not one delay", async () => {
+  const delays = async (apart: number) => {
+    const minute = (n: number) =>
+      n === 20 || n === 20 + apart ? { lagMs: 90_000 } : { silent: true };
+    const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+    return incidentsOf(packets).filter((i) => i.condition === "queue_delay").length;
+  };
+  assert.deepEqual([await delays(11), await delays(12), await delays(50)], [1, 0, 0]);
 });
