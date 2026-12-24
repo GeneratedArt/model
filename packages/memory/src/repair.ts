@@ -32,6 +32,9 @@ export function repairProblems(x: Repair): string[] {
   if (repair.patchDigest === null) out.push("repair_has_no_patch");
   if (broken === fixed) out.push("repair_changes_nothing");
   if (rerun.subject.revision !== fixed) out.push("rerun_of_another_revision");
+  if (rerun.patchDigest !== null && rerun.patchDigest !== repair.patchDigest) {
+    out.push("rerun_of_another_patch");
+  }
   // A green run that never ran the check is the usual false fix.
   if (outcome(rerun, check) !== "pass") out.push("check_did_not_pass_in_rerun");
   if (rerun.outcome !== "pass") out.push("rerun_did_not_pass");

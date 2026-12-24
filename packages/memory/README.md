@@ -21,12 +21,12 @@ private and outside every Git work tree.
 `received → validated → sanitized → pending → approved → superseded`, with `quarantined` and
 `revoked` reachable from any state.
 
-| Step      | Fails when                                                                                                                   |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Validated | Evidence is missing, stale, revoked, more restricted, from another project, or synthetic under an observed claim             |
-| Repair    | The check was skipped, the fix has no patch, the failure or the pass does not repeat, or the repairer did the rerun          |
-| Sanitized | The statement has a credential, private link, email address, terminal output or more than 12 lines. It is never stored       |
-| Admitted  | The reviewer is not an admitter, took part in the work, cites unrelated evidence, skipped the rerun, or a rival claim stands |
+| Step      | Fails when                                                                                                                                          |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Validated | Evidence is missing, stale, revoked, more restricted, from another project, or synthetic under an observed claim                                    |
+| Repair    | The check was skipped, the fix has no patch, the failure or the pass does not repeat, the rerun tested another patch, or the repairer did the rerun |
+| Sanitized | The statement has a credential, private link, email address, terminal output or more than 12 lines. It is never stored                              |
+| Admitted  | The reviewer is not an admitter, took part in the work, cites unrelated evidence, skipped the rerun, or a rival claim stands                        |
 
 A claim that contradicts an active one on the same topic must supersede it, and an older version
 cannot replace a newer one. A lesson without a repair is allowed. It is served with `rerun: false`,
@@ -53,7 +53,8 @@ and `participants` must name whoever did the work, because no receipt does.
 `Repair` in [`src/repair.ts`](src/repair.ts) takes three receipts and every other known run of either
 revision. Each receipt needs the same check ID, the exact SHA, a non-null `patchDigest` on the
 repair, and an actor. An adapter in `packages/ci-receipts` can build it from CI runs. Only
-synthetic receipts have been used so far.
+synthetic receipts have been used so far. Those include receipts from the CI collector on Session 3's
+branch at `7a4ccb1`, tried by hand. No test here covers that, because the branch is not merged.
 
 Receipts from CI name a runner as their actor, so they do not say who did the work. For those,
 `participants` must name the author of the patch and of the lesson.
@@ -64,6 +65,8 @@ Receipts from CI name a runner as their actor, so they do not say who did the wo
   digests as well.
 - Expiry is judged at the time the caller gives. Whoever opens this to others must supply the clock.
 - The checks for secrets look for known shapes. A secret in plain words gets through.
+- A receipt names a check but not the version of the test behind it. A failure "repaired" by
+  weakening the test looks like a real repair, so the reviewer must look at the patch.
 - `participants` is what the submitter says. Nothing can prove that a name is missing.
 - Principals are asserted, not authenticated. The caller must know who sent a decision.
 - Conflict detection works by topic. Two claims with different topics can still disagree.

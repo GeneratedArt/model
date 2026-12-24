@@ -205,6 +205,7 @@ describe("failure, repair and rerun", () => {
       ["check_did_not_pass_in_rerun", { rerun: run("r", "other-runner", FIXED, 6, "skip") }],
       ["rerun_by_the_repairer", { rerun: run("r", "fixer", FIXED, 6, "pass") }],
       ["rerun_of_another_revision", { rerun: run("r", "other-runner", BROKEN, 6, "pass") }],
+      ["rerun_of_another_patch", { rerun: run("r", "other-runner", FIXED, 6, "pass", true) }],
       ["wrong_order", { rerun: run("r", "other-runner", FIXED, 2, "pass") }],
       ["failure_not_observed", { failure: run("f", "ci", BROKEN, 1, "skip") }],
       ["repair_has_no_patch", { repair: run("p", "fixer", FIXED, 3, "pass") }],
