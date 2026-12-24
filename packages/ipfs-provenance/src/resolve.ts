@@ -1,7 +1,7 @@
 import { type Cid, formatCid, parseCid, sha256Hex } from "./cid.ts";
 import { IpfsError } from "./errors.ts";
 import { assertSafePaths } from "./manifest.ts";
-import { decodeNode, type Node } from "./unixfs.ts";
+import { decodeNode, type Link, type Node } from "./unixfs.ts";
 
 /** An untrusted block source, such as a provider, a gateway mirror or a disk. */
 export type GetBlock = (cid: string) => Uint8Array | undefined;
@@ -21,6 +21,7 @@ export const DEFAULT_LIMITS: Limits = { maxBytes: 256 * 2 ** 20, maxBlocks: 100_
 export class VerifiedReader {
   private readonly getBlock: GetBlock;
   private readonly limits: Limits;
+  private readonly directories = new Map<string, Map<string, Link[]>>();
   private blocks = 0;
   private bytes = 0;
 
@@ -49,6 +50,20 @@ export class VerifiedReader {
     return decodeNode(this.block(cid));
   }
 
+  /** The links of a directory by name. Recent ones are kept, or many reads would decode one again. */
+  private directory(cid: Cid, path: string): Map<string, Link[]> {
+    const text = formatCid(cid);
+    const known = this.directories.get(text);
+    if (known !== undefined) return known;
+    const node = this.node(cid);
+    if (node.kind !== "directory") throw new IpfsError("path_is_file", path);
+    const links = Map.groupBy(node.links, (l) => l.name);
+    const [oldest] = this.directories.keys();
+    if (this.directories.size >= 8 && oldest !== undefined) this.directories.delete(oldest);
+    this.directories.set(text, links);
+    return links;
+  }
+
   private content(node: Node, depth: number): Uint8Array {
     if (depth > this.limits.maxDepth) throw new IpfsError("limit_exceeded");
     const parts = node.links.map((link, i) => {
@@ -67,16 +82,14 @@ export class VerifiedReader {
   lookup(root: string, path = ""): Node {
     this.blocks = 0;
     this.bytes = 0;
-    let node = this.node(parseCid(root));
+    let cid = parseCid(root);
     for (const segment of path === "" ? [] : path.split("/")) {
-      if (node.kind !== "directory") throw new IpfsError("path_is_file", path);
-      const matches = node.links.filter((l) => l.name === segment);
-      const [link] = matches;
+      const [link, ...others] = this.directory(cid, path).get(segment) ?? [];
       if (link === undefined) throw new IpfsError("path_not_found", path);
-      if (matches.length > 1) throw new IpfsError("block_malformed", path);
-      node = this.node(link.cid);
+      if (others.length > 0) throw new IpfsError("block_malformed", path);
+      cid = link.cid;
     }
-    return node;
+    return this.node(cid);
   }
 
   readFile(root: string, path = ""): Uint8Array {
@@ -90,13 +103,14 @@ export class VerifiedReader {
     const files = new Map<string, Uint8Array>();
     const visit = (node: Node, prefix: string, depth: number): void => {
       if (depth > this.limits.maxDepth) throw new IpfsError("limit_exceeded", prefix);
+      // A link may be called `..`, and some disks hold `A` and `a` as one file. Refused here, before
+      // anyone writes these paths.
+      if (node.links.every((l) => l.name !== "")) assertSafePaths(node.links.map((l) => l.name));
       for (const link of node.links) {
         const path = `${prefix}${link.name}`;
         if (link.name === "" || link.name.includes("/") || files.has(path)) {
           throw new IpfsError("block_malformed", path);
         }
-        // A link may be called `..`. Refused here, before anyone writes these paths to a disk.
-        assertSafePaths([link.name]);
         const child = this.node(link.cid);
         if (child.kind === "directory") visit(child, `${path}/`, depth + 1);
         else files.set(path, this.content(child, depth + 1));

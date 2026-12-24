@@ -1,3 +1,4 @@
+import { readPage } from "./html.ts";
 import { decodeUtf8, parseStrictJson } from "./text.ts";
 import { IpfsError } from "./errors.ts";
 import type { VerifiedReader } from "./resolve.ts";
@@ -17,6 +18,7 @@ export type LayoutCode =
   | "metadata_ambiguous"
   | "metadata_wrong_release"
   | "metadata_wrong_token"
+  | "metadata_wrong_renderer"
   | "metadata_unbound";
 
 export interface LayoutFinding {
@@ -35,6 +37,8 @@ export interface ExpectedToken {
 export interface ReleaseRoots {
   bundleCid: string;
   metadataCid: string | null;
+  /** The contract's `rendererBase`, the only address at which the artwork may be shown. */
+  renderer: string;
   tokens: ExpectedToken[];
 }
 
@@ -43,61 +47,48 @@ const cause = (error: unknown): string => {
   throw error;
 };
 
-/**
- * Every repetition has a bound, so that hostile input costs linear time. A tag, import list or
- * reference longer than that is not seen.
- */
-const HTML_TAG =
-  /<(?:script|link|img|image|audio|video|source|track|iframe|embed|object|use|input)\b((?:=\s{0,99}"[^"]{0,2000}"|=\s{0,99}'[^']{0,2000}'|=(?!\s{0,99}["'])|[^>=]){0,2000})>/gi;
-const HTML_ATTRIBUTE = /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))?/g;
+/** Elements that load what these attributes name. Links that a visitor follows are not among them. */
+const LOADING = new Set(
+  "script link img image audio video source track iframe embed object use input".split(" "),
+);
 const REFERENCE_ATTRIBUTES = ["src", "href", "xlink:href", "poster", "data"];
-/** `import "x"`, `import … from "x"`, `export … from "x"` and `import("x")`. */
+/**
+ * `import "x"`, `import … from "x"`, `export … from "x"` and `import("x")`. Every repetition here and
+ * below has a bound, so that hostile input costs linear time. Anything longer is not seen.
+ */
 const JS_REFERENCE =
-  /\bimport\s{0,99}(?:\(\s{0,99})?["']([^"']{1,2000})["']|\b(?:import|export)\b[^"'();=]{0,2000}?\bfrom\s{0,99}["']([^"']{1,2000})["']/g;
+  /\bimport\s{0,99}(?:\(\s{0,99})?["']([^"']{1,2000})["']|\b(?:import|export)\b[^"'();=/]{0,2000}?(?:(?:\/\*[^*]{0,500}\*\/|\/\/.{0,500}\n)[^"'();=/]{0,500}?){0,4}\bfrom\s{0,99}["']([^"']{1,2000})["']/g;
 const JS_RELATIVE_URL =
   /\bnew\s{1,99}URL\s{0,99}\(\s{0,99}["']([^"']{1,2000})["']\s{0,99},\s{0,99}import\.meta\.url/g;
 const JS_WORKER = /\bnew\s{1,99}(?:Shared)?Worker\s{0,99}\(\s{0,99}["']([^"']{1,2000})["']/g;
 const JS_IMPORT_SCRIPTS = /\bimportScripts\s{0,99}\(\s{0,99}["']([^"']{1,2000})["']/g;
 const CSS_REFERENCE =
   /url\(\s{0,99}(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^"')\s]{1,2000}))\s{0,99}\)|@import\s{1,99}(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi;
-const SCRIPT_OPEN = /<script\b[^>]{0,2000}>/gi;
 
 const captures = (text: string, pattern: RegExp): string[] =>
   [...text.matchAll(pattern)].flatMap((m) => m.slice(1).filter((g) => typeof g === "string"));
 
-/** Removes every span from `open` to `close`. Linear, unlike a lazy pattern on unclosed input. */
-function strip(text: string, open: RegExp, close: string): string {
+/**
+ * Drops comments that begin a line, up to the first place where telling a comment from a string or a
+ * template needs a full parser. After that nothing is dropped, because a wrong guess would hide an
+ * import that a browser loads.
+ */
+function withoutComments(code: string): string {
+  const next = /^[ \t]{0,200}\/\/.*$|^[ \t]{0,200}\/\*|`|\\\r?\n|\/\*/gm;
   let out = "";
   let at = 0;
-  for (const match of text.matchAll(open)) {
-    if (match.index < at) continue;
-    const end = text.indexOf(close, match.index + match[0].length);
-    if (end < 0) break;
-    out += text.slice(at, match.index);
-    at = end + close.length;
+  for (let match = next.exec(code); match !== null; match = next.exec(code)) {
+    const [text] = match;
+    const lineComment = text.trimStart().startsWith("//");
+    const atLineStart =
+      match.index === 0 || /[\n\r\u2028\u2029]/.test(code.charAt(match.index - 1));
+    if (!lineComment && !(atLineStart && text.endsWith("/*"))) break;
+    const end = lineComment ? match.index + text.length : code.indexOf("*/", next.lastIndex) + 2;
+    if (end < match.index + text.length) break;
+    out += code.slice(at, match.index);
+    at = next.lastIndex = end;
   }
-  return out + text.slice(at);
-}
-
-/**
- * Only comments that begin a line. Finding the others needs a full parser, and a wrong guess would
- * hide a real import.
- */
-const withoutComments = (code: string): string =>
-  strip(code, /^[ \t]{0,200}\/\*/gm, "*/").replace(/^[ \t]{0,200}\/\/.*$/gm, "");
-
-function scriptBodies(html: string): string[] {
-  const lower = html.toLowerCase();
-  const bodies: string[] = [];
-  let end = 0;
-  for (const match of html.matchAll(SCRIPT_OPEN)) {
-    const start = match.index + match[0].length;
-    if (match.index < end) continue;
-    const close = lower.indexOf("</script", start);
-    end = close < 0 ? html.length : close;
-    bodies.push(html.slice(start, end));
-  }
-  return bodies;
+  return out + code.slice(at);
 }
 
 /** A reference and the file it is resolved against. */
@@ -116,7 +107,9 @@ function scriptReferences(from: string, code: string): Reference[] {
       /^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(r) ? r : `/${r}`,
     ),
     // One that ends in a slash is a base for other paths, not a file.
-    ...captures(text, JS_RELATIVE_URL).filter((to) => !/(?:^|\/)\.{0,2}$/.test(to)),
+    ...captures(text, JS_RELATIVE_URL).filter(
+      (to) => !/(?:^|\/)\.{0,2}$/.test(to.replace(/[?#].*$/s, "")),
+    ),
     ...captures(text, JS_IMPORT_SCRIPTS),
   ].map((to) => ({ from, to }));
   // A worker's URL is resolved against the page, not against the script that starts it.
@@ -128,18 +121,20 @@ function references(from: string, text: string): Reference[] {
   const styles = (css: string): Reference[] =>
     captures(css, CSS_REFERENCE).map((to) => ({ from, to }));
   if (/\.css$/i.test(from)) return styles(text);
-  const html = strip(text, /<!--/g, "-->");
-  const attributes = [...html.matchAll(HTML_TAG)].flatMap((tag) =>
-    [...(tag[1] ?? "").matchAll(HTML_ATTRIBUTE)].flatMap(([, name = "", a, b, c]) => {
-      const to = a ?? b ?? c;
-      const used = REFERENCE_ATTRIBUTES.includes(name.toLowerCase());
-      return used && to !== undefined ? [{ from, to }] : [];
-    }),
-  );
+  const page = readPage(text);
   return [
-    ...attributes,
-    ...scriptBodies(html).flatMap((body) => scriptReferences(from, body)),
-    ...styles(html),
+    ...page.tags.flatMap(({ name, attributes }) =>
+      LOADING.has(name)
+        ? REFERENCE_ATTRIBUTES.flatMap((key) => {
+            const to = attributes.get(key);
+            return to === undefined ? [] : [{ from, to: to.trim() }];
+          })
+        : [],
+    ),
+    ...page.scripts.flatMap((body) => scriptReferences(from, body)),
+    ...page.styles.flatMap(styles),
+    // `style="…"` and SVG attributes such as `fill` can also hold `url(…)`.
+    ...page.tags.flatMap(({ attributes }) => [...attributes.values()].flatMap(styles)),
   ];
 }
 
@@ -235,6 +230,9 @@ function checkToken(
   const [hash] = all("hash");
   if (cid !== undefined && cid !== roots.bundleCid)
     findings.push(finding("metadata_wrong_release"));
+  if (typeof animation === "string" && animation.split("?", 1)[0] !== roots.renderer) {
+    findings.push(finding("metadata_wrong_renderer"));
+  }
   if (hash !== undefined && token.tokenHash !== null && hash !== token.tokenHash) {
     findings.push(finding("metadata_wrong_token"));
   }

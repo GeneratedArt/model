@@ -59,8 +59,17 @@ function retrieve(
   }
 }
 
-/** Names that differ only by case or outer space are one name. */
-const nameKey = (name: string): string => name.trim().normalize("NFC").toLowerCase();
+/** Names that differ only by case, outer space or invisible characters are one name. */
+function nameKey(name: string): string {
+  const key = name
+    .normalize("NFC")
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .trim()
+    .toLowerCase();
+  // An operator without a name cannot be told apart from another.
+  if (key === "") throw new IpfsError("parameters_invalid", "empty name");
+  return key;
+}
 
 /** Availability counts operators that returned every block of every root, each block hashed. */
 export function assessAvailability(

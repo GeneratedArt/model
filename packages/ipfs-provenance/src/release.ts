@@ -66,6 +66,11 @@ export interface PublishedRelease {
   metadataCid: string | null;
 }
 
+interface Coverage extends PublishedRelease {
+  renderer: string;
+  tokens: ExpectedToken[];
+}
+
 export type IntegrityCode =
   | "bundle_cid_differs"
   | "metadata_cid_differs"
@@ -76,7 +81,7 @@ export type IntegrityCode =
 /** Five independent answers. None is derived from another, and there is no overall verdict. */
 export interface ReleaseReport {
   /** What was checked. The answers below say nothing about any other CID or token. */
-  subject: PublishedRelease & { tokens: ExpectedToken[] };
+  subject: Coverage;
   integrity: { status: "verified" | "mismatch" | "unknown"; findings: IntegrityCode[] };
   /** Metadata for which no token was given was not checked, so the layout is then `unknown`. */
   layout: { status: "resolves" | "broken" | "unknown"; findings: LayoutFinding[] };
@@ -89,6 +94,8 @@ export interface ReleaseReport {
 export interface ReleaseInput {
   approved: ApprovedRelease;
   published: PublishedRelease;
+  /** The contract's `rendererBase`, without a query. */
+  renderer: string;
   tokens: ExpectedToken[];
   providers: ProviderObservation[];
   /** Carried through from the rights review (#7). This package never decides it. */
@@ -116,12 +123,17 @@ export function reportRelease(input: ReleaseInput): ReleaseReport {
   const findings =
     source === null
       ? []
-      : checkLayout(new VerifiedReader(source), { ...published, tokens: input.tokens });
+      : checkLayout(new VerifiedReader(source), {
+          ...published,
+          renderer: input.renderer,
+          tokens: input.tokens,
+        });
   const unchecked = published.metadataCid !== null && input.tokens.length === 0;
   return {
     subject: {
       bundleCid: published.bundleCid,
       metadataCid: published.metadataCid,
+      renderer: input.renderer,
       tokens: input.tokens.map(({ tokenId, tokenHash }) => ({ tokenId, tokenHash })),
     },
     integrity: {

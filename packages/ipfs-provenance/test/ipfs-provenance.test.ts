@@ -57,6 +57,8 @@ const known = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../fixtures/cid-known-answers.json"), "utf8"),
 ) as { cases: KnownAnswer[] };
 
+const RENDERER = "https://render.invalid/render";
+
 test("CIDs equal those of the reference importer and read back to the same bytes", () => {
   assert.ok(known.cases.length > 20);
   for (const c of known.cases) {
@@ -104,6 +106,9 @@ test("binary CIDs and nodes outside the supported subset are refused", () => {
   throwsCode(() => decodeNode(node([0x08, 1], 0x18, 1)), "block_malformed"); // an unknown field
   throwsCode(() => decodeNode(node([0x08, 1], 0x12, 0)), "block_malformed"); // an empty link
   throwsCode(() => decodeNode(node([0x08, 1]).subarray(0, -1)), "block_malformed");
+  // A length past the end, and a wire type that DAG-PB does not use.
+  throwsCode(() => decodeNode(Uint8Array.from([0x0a, 0x7f, 0x08, 5])), "block_malformed");
+  throwsCode(() => decodeNode(Uint8Array.from([0x0d, 0])), "block_malformed");
 });
 
 test("reading stops at wrong node kinds, ambiguous names and the depth limit", () => {
@@ -136,10 +141,12 @@ test("reading stops at wrong node kinds, ambiguous names and the depth limit", (
   throwsCode(() => reader({ blocks }).readFile(root), "block_malformed");
   const twice = make("directory", ["a", "a"]);
   throwsCode(() => reader(twice).readFile(twice.root, "a"), "block_malformed");
-  throwsCode(() => reader(twice).readDirectory(twice.root), "block_malformed");
+  throwsCode(() => reader(twice).readDirectory(twice.root), "path_unsafe");
   const slash = make("directory", ["a/b"]);
   throwsCode(() => reader(slash).readDirectory(slash.root), "block_malformed");
 
+  const folded = make("directory", ["A.js", "a.js"]);
+  throwsCode(() => reader(folded).readDirectory(folded.root), "path_unsafe");
   const parent = make("file", [""]);
   assert.equal(reader(parent, 1).readFile(parent.root).length, 10);
   throwsCode(() => reader(parent, 0).readFile(parent.root), "limit_exceeded");
@@ -294,9 +301,22 @@ test("ZIP reading returns exact files and refuses hostile archives", () => {
   const whole = Buffer.from(writeZip([a]));
   const loose = [whole.subarray(0, -22), utf8("?"), whole.subarray(-22)];
   throwsCode(() => readZip(Buffer.concat(loose)), "zip_malformed");
-  const commented = Buffer.concat([writeZip([a]), utf8("c")]);
-  commented.writeUInt16LE(1, commented.length - 3);
-  throwsCode(() => readZip(commented), "zip_malformed");
+  // `git archive` writes the commit ID as a comment. One that holds an end record is ambiguous.
+  const commented = (length: number, comment: Uint8Array): Buffer => {
+    const out = Buffer.concat([writeZip([a]), comment]);
+    out.writeUInt16LE(length, out.length - comment.length - 2);
+    return out;
+  };
+  assert.equal(readZip(commented(40, utf8("a".repeat(40)))).size, 1);
+  const inner = writeZip([plain]).subarray(-22);
+  for (const [length, comment] of [
+    [2, utf8("c")],
+    [0, utf8("c")],
+    [22, inner],
+    [4, inner.subarray(0, 4)],
+  ] as const) {
+    throwsCode(() => readZip(commented(length, comment)), "zip_malformed");
+  }
   refuse([{ ...a, local: deferred }], "zip_malformed");
   refuse([{ ...a, flags: 8, local: [[14, 7]] }], "zip_malformed");
   refuse([{ name: "d/", bytes: utf8("x") }], "zip_malformed");
@@ -355,7 +375,7 @@ const metadataEntry = (over: object = {}): ZipEntry => ({
     JSON.stringify({
       name: "Synthetic #0",
       image: `ipfs://${bundle.root}/preview.png`,
-      animation_url: `https://render.invalid/?cid=${bundle.root}&hash=${HASH}`,
+      animation_url: `${RENDERER}?cid=${bundle.root}&hash=${HASH}`,
       ...over,
     }),
   ),
@@ -382,6 +402,7 @@ const everything = from(bundle.blocks, metadata.blocks);
 const release = (over: Partial<ReleaseInput> = {}): ReleaseInput => ({
   approved,
   published: { bundleCid: bundle.root, metadataCid: metadata.root },
+  renderer: RENDERER,
   tokens: [{ tokenId: "0", tokenHash: HASH }],
   providers: [provider("one", everything), provider("two", everything)],
   ...over,
@@ -450,6 +471,9 @@ test("availability counts operators that returned verifiable bytes", () => {
   assert.equal(status(one, shouted).status, "single_source");
   assert.deepEqual(status(one, shouted).duplicateProviders, ["one"]);
   throwsCode(() => status(one, { ...shouted, operator: "else" }), "parameters_invalid");
+  const hidden = { ...one, provider: "two", operator: "operator-\u200bof-one" };
+  assert.equal(status(one, hidden).status, "single_source");
+  throwsCode(() => status(one, { ...one, provider: "two", operator: " " }), "parameters_invalid");
   assert.equal(status(one, provider("two", null)).status, "single_source");
   const wrong = status(
     one,
@@ -517,7 +541,7 @@ const withMetadata = (entry: ZipEntry): LayoutCode[] => {
 
 test("metadata must resolve and match the token and the release", () => {
   const url = (cid: string, hash: string) => ({
-    animation_url: `https://render.invalid/?cid=${cid}&hash=${hash}`,
+    animation_url: `${RENDERER}?cid=${cid}&hash=${hash}`,
   });
   assert.deepEqual(withMetadata(metadataEntry()), []);
   assert.deepEqual(withMetadata({ ...metadataEntry(), name: "1.json" }), ["metadata_unresolved"]);
@@ -530,7 +554,22 @@ test("metadata must resolve and match the token and the release", () => {
   // The renderer reads the first of a repeated parameter, so a later good one must not rescue it.
   const good = `cid=${bundle.root}&hash=${HASH}`;
   const animation = (rest: string): LayoutCode[] =>
-    withMetadata(metadataEntry({ animation_url: `https://render.invalid/${rest}` }));
+    withMetadata(metadataEntry({ animation_url: `${RENDERER}${rest}` }));
+  for (const elsewhere of [
+    `https://other.example/art?${good}`,
+    `data:text/html,x?${good}`,
+    `${RENDERER}/../x?${good}`,
+    `${RENDERER}#?${good}`,
+    ` ${RENDERER}?${good}`,
+  ]) {
+    const codes = withMetadata(metadataEntry({ animation_url: elsewhere }));
+    assert.ok(codes.includes("metadata_wrong_renderer"), elsewhere);
+  }
+  const once = Buffer.from(metadataEntry().bytes).toString();
+  const twice = (extra: string) => ({ name: "0.json", bytes: utf8(once.replace("{", extra)) });
+  assert.deepEqual(withMetadata(twice('{"image":"x",')), ["metadata_malformed"]);
+  assert.deepEqual(withMetadata(twice('{"im\\u0061ge":"x",')), ["metadata_malformed"]);
+  assert.deepEqual(withMetadata(twice('{"a":{"name":"image\\":","image":[{"a":1},{"a":1}]},')), []);
   assert.deepEqual(animation(`?cid=${metadata.root}&hash=0x00&${good}`), [
     "metadata_ambiguous",
     "metadata_wrong_release",
@@ -538,7 +577,7 @@ test("metadata must resolve and match the token and the release", () => {
   ]);
   assert.deepEqual(animation(`?${good}&hash=0x00`), ["metadata_ambiguous"]);
   assert.deepEqual(animation(`?${good}&%63id=x`), ["metadata_ambiguous"]);
-  assert.deepEqual(animation(`#?${good}`), ["metadata_unbound"]);
+  assert.deepEqual(animation(`#?${good}`), ["metadata_wrong_renderer", "metadata_unbound"]);
   assert.deepEqual(withMetadata(metadataEntry({ image: "https://x.invalid/a.png" })), [
     "metadata_reference_unresolved",
   ]);
@@ -552,20 +591,95 @@ test("metadata must resolve and match the token and the release", () => {
   ]);
 });
 
+// Chromium requested `gone` for every page in the first list and for none in the second.
+test("the scan sees every script that a browser loads", () => {
+  const scan = (html: string): string[] => {
+    const made = importDirectory(new Map([["index.html", utf8(html)]]), PARAMETERS);
+    const roots = { bundleCid: made.root, metadataCid: null, renderer: RENDERER, tokens: [] };
+    return checkLayout(new VerifiedReader(from(made.blocks)), roots)
+      .filter((f) => f.code !== "metadata_absent")
+      .map((f) => f.path);
+  };
+  const load = '<script src="gone"></script>';
+  for (const html of [
+    `<script>var a="<!--";</script>${load}<!-- end -->`,
+    `<!-->${load}<!-- end -->`,
+    `<!--->${load}<!-- end -->`,
+    `<!-- a --!>${load}<!-- end -->`,
+    `<title><!--</title>${load}<!-- end -->`,
+    `<img alt="<!--">${load}<!-- end -->`,
+    `<img alt=">" alt='<!--'>${load}`,
+    `<!doctype html>${load}`,
+    `</ <!-->${load}<!-- end -->`,
+    `</p title="<!--">${load}<!-- end -->`,
+    `<svg><title>${load}</title></svg>`,
+    `<svg><script href="gone"/></svg>`,
+    `<svg/><title><!--</title>${load}<!-- end -->`,
+    `<svg></svg><title><!--</title>${load}<!-- end -->`,
+    `<style>/*</style>${load}`,
+    `a < b ${load}`,
+    `<SCRIPT\nSRC = gone ></SCRIPT >`,
+    `<script>1</scripty></script>${load}`,
+    `<img src="gone" src="x">`,
+    `<p style="background:url(gone)">`,
+    "<script type=module>`\n/*`; import './gone'; /* */</script>",
+    "<script type=module>x = 1 /*\n// */ import './gone'</script>",
+    "<script type=module>a = '\\\n/*'; import './gone'; /* */</script>",
+  ]) {
+    assert.deepEqual(scan(html), ["gone"], html);
+  }
+  for (const html of [
+    `<!-- ${load} -->`,
+    `<!-- ${load}`,
+    `<textarea>${load}</textarea>`,
+    `<script src="gone"`,
+    `<img alt="<script src='gone'>">`,
+    `<a href="gone">x</a>`,
+    "<script type=module>// it's `quoted`\n/* ` */\n// import './gone'\n</script>",
+  ]) {
+    assert.deepEqual(scan(html), [], html);
+  }
+});
+
+test("checking many tokens reads their directory once", () => {
+  const tokens = Array.from({ length: 300 }, (_, i) => ({ tokenId: String(i), tokenHash: HASH }));
+  const animation = `${RENDERER}?cid=${bundle.root}&hash=${HASH}`;
+  const entry = utf8(JSON.stringify({ name: "x", animation_url: animation }));
+  const made = importDirectory(
+    new Map(tokens.map((t) => [`${t.tokenId}.json`, entry])),
+    PARAMETERS,
+  );
+  let reads = 0;
+  const reader = new VerifiedReader((cid) => {
+    if (cid === made.root) reads += 1;
+    return from(made.blocks, bundle.blocks)(cid);
+  });
+  const roots = { bundleCid: bundle.root, metadataCid: made.root, renderer: RENDERER, tokens };
+  assert.deepEqual(checkLayout(reader, roots), []);
+  assert.equal(reads, 1);
+});
+
 test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }, () => {
   // Each of these took minutes, or seconds per case, with unbounded patterns.
   for (const [name, part] of [
     ["index.html", "<!--"],
     ["index.html", '<img "'],
     ["index.html", "<script>"],
+    ["index.html", "<img "],
+    ["index.html", "<!---->"],
+    ["index.html", "</script"],
+    ["index.html", "<img a='"],
+    ["index.html", "<title></title>"],
     ["a.js", "import "],
     ["a.js", "/*\n"],
+    ["a.js", "import /*"],
+    ["a.js", "import /**/"],
     ["a.css", "url("],
   ] as const) {
     const files = new Map([["index.html", utf8("<link href=a.js><link href=a.css>")]]);
     files.set(name, utf8(part.repeat(2 ** 18 / part.length)));
     const made = importDirectory(files, PARAMETERS);
-    const roots = { bundleCid: made.root, metadataCid: null, tokens: [] };
+    const roots = { bundleCid: made.root, metadataCid: null, renderer: RENDERER, tokens: [] };
     assert.ok(checkLayout(new VerifiedReader(from(made.blocks)), roots).length > 0);
   }
 });
@@ -573,14 +687,18 @@ test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }
 test("a report names what it covers, and metadata without a token is not called resolved", () => {
   const report = reportRelease(release());
   const published = { bundleCid: bundle.root, metadataCid: metadata.root };
-  assert.deepEqual(report.subject, { ...published, tokens: [{ tokenId: "0", tokenHash: HASH }] });
+  assert.deepEqual(report.subject, {
+    ...published,
+    renderer: RENDERER,
+    tokens: [{ tokenId: "0", tokenHash: HASH }],
+  });
   const none = reportRelease(release({ tokens: [] }));
   assert.equal(none.layout.status, "unknown");
   assert.deepEqual(none.subject.tokens, []);
   const unapproved = reportRelease(release({ approved: { ...approved, metadata: null } }));
   assert.deepEqual(unapproved.integrity.findings, ["metadata_not_approved"]);
   throwsCode(() => assessAvailability([], []), "parameters_invalid");
-  const roots = { ...published, metadataCid: null, tokens: [] };
+  const roots = { ...published, metadataCid: null, renderer: RENDERER, tokens: [] };
   assert.deepEqual(
     checkLayout(new VerifiedReader(() => undefined), roots).map((f) => [f.code, f.path]),
     [
@@ -641,6 +759,8 @@ test("dependencies must resolve inside the bundle", () => {
     "import{a}from'./gone'",
     "import * as a from './gone'",
     "import a, {\n b } from './gone'",
+    "import { a /* (note) */ } from './gone'",
+    "import { a, // it's\n b } from './gone'",
     "export{a}from'./gone'",
     "import ( './gone' )",
     "const url = 'https://x.invalid'; import('./gone')",
@@ -648,6 +768,11 @@ test("dependencies must resolve inside the bundle", () => {
     assert.deepEqual(module(code), ["dependency_unresolved gone"], code);
   }
   assert.deepEqual(module("new URL('./', import.meta.url); new URL('..', import.meta.url)"), []);
+  for (const query of ["?v=/", "#/"]) {
+    assert.deepEqual(module(`new URL('./gone${query}', import.meta.url)`), [
+      "dependency_unresolved gone",
+    ]);
+  }
   assert.deepEqual(check(`<img alt=it's src="gone">`), ["dependency_unresolved gone"]);
   assert.deepEqual(check(`<img alt="a>b" title = 'c>d' src="gone">`), [
     "dependency_unresolved gone",

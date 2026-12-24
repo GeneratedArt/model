@@ -19,7 +19,7 @@ An approval records all three with the import parameters. There are no default p
 `reportRelease` answers five questions separately and gives no overall verdict. Its `subject` names the CIDs and tokens it covers, and it says nothing about others:
 
 - **Integrity**: do the published CIDs equal the approved ones, and were the bytes retrieved and hashed?
-- **Layout**: do `<bundle>/index.html`, its static dependencies and `<metadata>/<tokenId>.json` resolve? Does the metadata name this bundle and this token's hash?
+- **Layout**: do `<bundle>/index.html`, its static dependencies and `<metadata>/<tokenId>.json` resolve? Does the metadata name this bundle, this token's hash and the contract's renderer?
 - **Availability**: how many distinct _operators_ returned every block? An acknowledgement, a repeat of one provider or a second endpoint of one operator adds nothing.
 - **Rights**: carried through from the #7 review when supplied.
 - **Safety** and **replay**: always `not_assessed`. Issues #23 and #30 own them.
@@ -42,8 +42,9 @@ node --test packages/ipfs-provenance/test/*.test.ts
 
 ## Limits and rollback
 
+- A ZIP is refused when two readers could see different files in it. That includes names outside ASCII without the UTF-8 flag, which some versions of Info-ZIP write.
 - SHA-256, `raw` and `dag-pb` only. Sharded directories, symlinks and UnixFS metadata are refused, not approximated.
-- Dependencies come from a static scan of HTML, scripts and CSS. Paths built at run time are not seen, and neither are `fetch`, `srcset`, `<base>`, or a tag, import list or reference longer than 2,000 characters. Comments are skipped only where they begin a line.
+- Dependencies come from a static scan of HTML, scripts and CSS. Paths built at run time are not seen, and neither are `fetch`, `srcset`, `<base>`, or an import list or reference in a script or stylesheet longer than 2,000 characters. HTML is read tag by tag. Script comments are skipped only where they begin a line and no template string came before.
 - Metadata is bound to a token through the `cid` and `hash` in `animation_url`, following the comment in `GenArtProject.sol`. ArtworkManifest v1 (#21) should replace that when it lands.
 - All content is synthetic. No gateway, provider or token was contacted.
 

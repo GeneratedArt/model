@@ -20,10 +20,13 @@ const inBounds = (zip: Buffer, at: number, length: number): void => {
   if (at < 0 || at + length > zip.length) throw new IpfsError("zip_malformed");
 };
 
-/** An archive comment is refused, because it could hold a second end record. */
+/**
+ * The last signature in the file has to be the end record, and its comment has to reach the end. A
+ * comment that holds another end record is therefore refused.
+ */
 function findEnd(zip: Buffer): number {
-  const at = zip.length - 22;
-  if (at < 0 || zip.readUInt32LE(at) !== EOCD || zip.readUInt16LE(at + 20) !== 0) {
+  const at = zip.lastIndexOf("PK\u0005\u0006", undefined, "latin1");
+  if (at < 0 || at + 22 > zip.length || at + 22 + zip.readUInt16LE(at + 20) !== zip.length) {
     throw new IpfsError("zip_malformed");
   }
   return at;
