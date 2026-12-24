@@ -60,6 +60,11 @@ export function openPrivateFile(path: string, flags: "a" | "wx"): number {
   return fd;
 }
 
+/** Always false on Windows, whose reported permissions do not reflect who has access. */
+function isOpenToOthers(path: string): boolean {
+  return process.platform !== "win32" && (statSync(path).mode & 0o077) !== 0;
+}
+
 /**
  * Creates the directory with owner-only access. Refuses any path inside a Git work tree, and
  * an existing directory that others can use. It does not change that directory's permissions,
@@ -68,8 +73,7 @@ export function openPrivateFile(path: string, flags: "a" | "wx"): number {
 export function openDataDir(path: string = dataDirPath()): string {
   requireOutsideWorkTree(path);
   mkdirSync(path, { recursive: true, mode: 0o700 });
-  // Windows reports permissions that do not reflect who has access.
-  if (process.platform !== "win32" && (statSync(path).mode & 0o077) !== 0) {
+  if (isOpenToOthers(path)) {
     throw new Error("private data directory is open to other users; run chmod 700 on it");
   }
   return realpathSync(path);
@@ -90,6 +94,9 @@ export function openPrivateDatabase(
     requireOutsideWorkTree(path);
     // Created first so the file never exists with wider permissions.
     if (!readOnly) closeSync(openPrivateFile(path, "a"));
+    else if (isOpenToOthers(path)) {
+      throw new Error("private database is open to other users; run chmod 600 on it");
+    }
   }
   const db = new DatabaseSync(path, { readOnly, enableForeignKeyConstraints: true });
   db.exec("PRAGMA trusted_schema = OFF");
