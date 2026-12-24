@@ -29,6 +29,6 @@ The test lists defects that were reported and are not fixed. They are printed on
 
 ## Limits
 
-- Policy, grants and approvals (#67, #72, #74) are not built yet. The matrix uses a stand-in for them, so it shows that the registry and server obey a refusal, not that the policy refuses rightly.
+- `toolMatrix` uses a stand-in for policy, so it shows that the registry and server obey a refusal. That the real policy refuses rightly is checked in `access.test.ts`, for REST operations only: two projects, their accounts and zones, five states of a token and 22 wrong approvals.
 - The five made-up tools, one for each risk, stand in for writes. The catalogue has one write so far.
 - Provider permissions are names in a schema. Whether a token with one of them is enough was not tested.

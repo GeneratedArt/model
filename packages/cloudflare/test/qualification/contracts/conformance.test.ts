@@ -36,15 +36,6 @@ const OPEN = {
     "list_differs_by_page_size zones.list limit 1",
     "cursor_loop_reported_ok rulesets.zone.list",
   ],
-  "#69": [
-    "provider_id_released an ID after an underscore",
-    "provider_id_released an ID before an underscore",
-    "provider_id_released a UUID after an underscore",
-    "secret_released a signed URL",
-    "secret_released a signed key in JSON",
-    "secret_released a cookie",
-    "secret_released an old API key header",
-  ],
 } as const satisfies Record<string, readonly string[]>;
 
 function accept(
@@ -93,7 +84,7 @@ test("tools: every tool works when it may, and does nothing for each reason to r
 });
 
 test("tools: no provider ID, secret or malformed answer gets out", async (t) => {
-  accept(t, await outputFindings((ports) => new Connector(ports)), OPEN["#69"]);
+  accept(t, await outputFindings((ports) => new Connector(ports)));
 });
 
 test("tools: doubt, revocation, receipts and drift are reported as what they are", async (t) => {
