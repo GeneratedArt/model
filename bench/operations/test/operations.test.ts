@@ -194,6 +194,9 @@ test("a health page that says ok over a failed database is not ready", () => {
     ...[
       { status: "ok", readOnly: true },
       { status: "ok", service: "down" },
+      { status: "ok", service: "offline" },
+      { status: "ok", service: "notReady" },
+      { status: "ok", service: "not up" },
       { status: "ok", uptime: false },
       { status: "ok", errors: "ok" },
       { status: "ok", error: false },
@@ -202,7 +205,7 @@ test("a health page that says ok over a failed database is not ready", () => {
   for (const odd of ["<html>", { db: "hm" }, { status: "ok", db: null }, { db: 0 }, ...unclear])
     assert.equal(readiness(odd), "unknown", JSON.stringify(odd));
   for (const good of [
-    { status: "ok", db: "ok", time: 1, version: "2" },
+    { status: "ok", db: "ok", time: 1, version: "2", service: "notifications" },
     { ok: true, service: { db: "up" }, checks: ["ok", { ready: true }] },
   ])
     assert.equal(readiness(good), "ready", JSON.stringify(good));

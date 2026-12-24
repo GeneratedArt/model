@@ -52,11 +52,16 @@ try { ran = readFileSync(seen, "utf8").split("\\n"); } catch {}
 const complete = ran.includes("end") && files.every((f) => ran.includes("file /input/work/" + f));
 process.exit(complete ? (status ?? 70) : 71);
 `;
-/** Notes which files gave a result, because `node --test` drops some without a word. */
+/**
+ * Notes which files finished, because `node --test` drops some without a word. A file with tests
+ * ends in a summary. One without tests, or that crashed, is itself a result with its path as name.
+ * The place of a test says nothing: a helper may have defined it.
+ */
 const FILES = `export default async function* (events) {
   for await (const { type, data } of events) {
-    if ((type === "test:pass" || type === "test:fail") && data.file) yield "file " + data.file + "\\n";
-    if (type === "test:summary" && data.file === undefined) yield "end\\n";
+    if (type === "test:summary") yield data.file === undefined ? "end\\n" : "file " + data.file + "\\n";
+    else if ((type === "test:pass" || type === "test:fail") && data.file === "/input/work/" + data.name)
+      yield "file " + data.file + "\\n";
   }
 }
 `;

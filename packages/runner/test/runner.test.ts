@@ -619,6 +619,18 @@ test("a run without evidence never looks like a test result", needsBoundary, asy
   });
   const files = ["a.test.mjs", "node_modules/m/n.test.mjs"];
   assert.equal((await e.run(spec(dropped, { files }))).status, "blocked", "a dropped file");
+  // The place of a test is where it was written, which says nothing about the files that ran.
+  const shared = `${head} export const suite = (n) => test(n, () => {});`;
+  const helped = input({
+    "a.test.mjs": `import { suite } from "./shared.mjs"; suite("a");`,
+    "shared.mjs": shared,
+  });
+  assert.equal((await e.run(spec(helped))).status, "completed", "tests from a helper");
+  const pretend = input({
+    "a.test.mjs": `import { suite } from "./node_modules/m/n.test.mjs"; suite("a");`,
+    "node_modules/m/n.test.mjs": shared,
+  });
+  assert.equal((await e.run(spec(pretend, { files }))).status, "blocked", "imported, but not run");
   const several = input({
     "a.test.mjs": head + alone,
     "b/b.test.mjs": "",

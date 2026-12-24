@@ -102,8 +102,12 @@ const answers = (h: HealthAnswer): boolean =>
   h.httpStatus !== null && h.httpStatus >= 200 && h.httpStatus < 300;
 
 const GOOD = /^(?:ok|pass|passed|up|healthy|ready)$/i;
-const BAD = /^(?:error|fail|down|unknown|degraded|timeout|unavailable|unhealthy|not)/i;
-/** Top-level fields whose plain value describes the service and not its health. */
+const BAD =
+  /^(?:error|fail|down|unknown|degraded|timeout|unavailable|unhealthy|offline|not(?![a-z])|not_?(?:ok|ready|available|connected|found|healthy|running))/i;
+/**
+ * Top-level fields whose plain value describes the service and not its health. A word that is not
+ * known to be bad passes as a description.
+ */
 const INFORMATION = new Set(["time", "timestamp", "version", "uptime", "service", "environment"]);
 /** `true` means healthy under the first names and unhealthy under the second. */
 const GOOD_KEY = /^(?:ok|up|healthy|ready|success|connected|available)$/i;
