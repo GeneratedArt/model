@@ -4,12 +4,18 @@ import {
   structuredDigest,
   type Sha256,
 } from "@generatedart/contracts";
-import type { Environment, ResourceRef, Risk, Schema } from "../../core/contracts/index.ts";
+import type {
+  Environment,
+  Json,
+  JsonObject,
+  ProposedCall,
+  ProposedFile,
+  ResourceRef,
+  Risk,
+  Schema,
+} from "../../core/contracts/index.ts";
 
-export type Json = null | boolean | number | string | readonly Json[] | JsonObject;
-export interface JsonObject {
-  readonly [key: string]: Json;
-}
+export type { Json, JsonObject };
 
 /**
  * The state of one resource as an adapter reduced it: only the fields a change can affect,
@@ -52,24 +58,10 @@ export type Observer = (reader: Reader, target: ResourceRef) => Promise<Observat
 export type Recoverability =
   "reversible" | "compensable" | "inert" | "forward_only" | "irreversible";
 
-export interface UploadRef {
-  readonly name: string;
-  readonly contentType: string;
-  readonly digest: Sha256;
-}
+export type UploadRef = ProposedFile;
 
-/**
- * A provider call as a plan holds it. Two placeholders keep provider values out of it, and the
- * executor fills them in right before sending:
- * - `{ "$id": "zone_id", "of": ResourceRef }` is an ID from the caller's grant.
- * - `{ "$see": "versions", "of": ResourceRef, "output": "v3" }` is an output of an observer.
- */
-export interface StepCall {
-  readonly operationId: string;
-  readonly target: ResourceRef;
-  readonly params: JsonObject;
-  readonly body: JsonObject;
-  readonly files: readonly UploadRef[];
+/** A provider call as a plan holds it, and what its effect looks like. */
+export interface StepCall extends ProposedCall {
   /** Which observer sees the effect. */
   readonly observer: string;
   /** What the observer must see afterwards, at least. Null means that nothing is left. */

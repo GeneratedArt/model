@@ -201,6 +201,23 @@ describe("credentials", () => {
     assert.equal((await read(world)).sent, true);
   });
 
+  it("does not let a late answer revive a token that a newer check found disabled", async () => {
+    const world = await ready();
+    const { respond } = new Recorder();
+    let late: () => void = () => undefined;
+    world.http.respond = async (request, signal) => {
+      await new Promise<void>((resolve) => (late = resolve));
+      return respond(request, signal);
+    };
+    const first = verify(world, "alpha-read");
+    while (world.sent < 1) await new Promise((resolve) => setImmediate(resolve));
+    world.http.respond = () => Promise.resolve(verified({ status: "disabled" }));
+    assert.equal((await verify(world, "alpha-read")).state, "refused");
+    late();
+    assert.deepEqual(await first, { state: "unknown", reasons: ["newer_check_started"] });
+    assert.deepEqual(await read(world), { sent: false, reason: "credential_not_verified" });
+  });
+
   it("stops using a token as soon as a later check fails", async () => {
     const world = await ready();
     world.http.respond = () => Promise.resolve(verified({ status: "disabled" }));
@@ -296,7 +313,7 @@ describe("rotation and revocation", () => {
       end(world);
       assert.ok(lease.revoked.aborted);
       const request = { method: "GET", url: "", headers: {}, body: null } as const;
-      await assert.rejects(lease.sign(request));
+      await assert.rejects(lease.sign(request, null));
     }
   });
 
@@ -317,7 +334,7 @@ describe("what gets signed", () => {
   it("is only a request for something this caller was granted", async () => {
     const world = await ready();
     const lease = await world.identity.broker.acquire(world.context(), ops.settings);
-    assert.deepEqual(Object.keys(await lease.sign(good)), ["authorization"]);
+    assert.deepEqual(Object.keys(await lease.sign(good, null)), ["authorization"]);
     for (const change of [
       other("alpha-api-development", "beta-api-development"),
       other("alpha-api-development", "alpha-api-production"),
@@ -344,8 +361,14 @@ describe("what gets signed", () => {
       { headers: { Cookie: "a=b" } },
       { headers: { "X-Auth-Key": "other" } },
       { headers: { host: "example.test" } },
+      { headers: { accept: "application/json", Accept: "text/html" } },
+      { url: `${url}?a=1` },
     ] as Partial<HttpRequest>[]) {
-      await assert.rejects(lease.sign({ ...good, ...change }), /policy_denied/, inspect(change));
+      await assert.rejects(
+        lease.sign({ ...good, ...change }, null),
+        /policy_denied/,
+        inspect(change),
+      );
     }
   });
 
@@ -365,7 +388,7 @@ describe("what gets signed", () => {
         .replace("{account_id}", id("account shared"))
         .replace("{script_name}", "alpha-api-development");
       const request = { ...good, method: change.method ?? "GET", url: `${API_ROOT}${path}` };
-      const ask = async () => (await broker.acquire(world.context(), change)).sign(request);
+      const ask = async () => (await broker.acquire(world.context(), change)).sign(request, null);
       await assert.rejects(ask, /policy_denied|credential_lacks_permission/);
     }
   });
@@ -379,17 +402,18 @@ describe("what gets signed", () => {
       request.url = other("alpha", "beta").url;
       return direct(key);
     };
-    await lease.sign(request);
+    await lease.sign(request, null);
     assert.ok(request.url.includes("beta"));
   });
 
   it("does not sign object storage requests, which need another kind of key", async () => {
     const world = await ready();
-    const lease = await world.identity.broker.acquire(world.context(), {
-      ...ops.settings,
-      transport: "s3",
-    });
-    await assert.rejects(lease.sign(good), /transport_not_supported/);
+    const { broker } = world.identity;
+    const lease = await broker.acquire(world.context(), { ...ops.settings, transport: "s3" });
+    await assert.rejects(lease.sign(good, null), /transport_not_supported/);
+    // Nor a change in GraphQL, whatever it says.
+    const other = await broker.acquire(world.context(), { ...ops.update, transport: "graphql" });
+    await assert.rejects(other.sign({ ...good, method: "PATCH" }, null), /transport_not_supported/);
   });
 
   it("reads placeholders only from an address of the right form", () => {
@@ -424,7 +448,22 @@ describe("tokens stay in the broker", () => {
       const forms = [
         ...[secret, encodeURIComponent(secret), `${secret.slice(0, 20)} ${secret.slice(20)}`],
         ...(["base64", "hex"] as const).map((as) => Buffer.from(secret).toString(as)),
+        Buffer.from(secret).toString("hex").toUpperCase(),
+        ...["Bearer ", "a", "ab", "abc"].map((before) =>
+          Buffer.from(`${before}${secret} and more`).toString("base64"),
+        ),
+        ...[1, 2].map((times) => {
+          let text = secret;
+          for (let i = 0; i < times; i += 1) {
+            text = text.replace(/[^]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+          }
+          return text;
+        }),
       ];
+      const [start, end] = [secret.slice(0, 20), secret.slice(20)];
+      for (const split of [[start, end], { a: start, b: end }, { [start]: 1, [end]: 2 }]) {
+        await assert.rejects(lease.scrub(split), /credential/);
+      }
       for (const form of forms) {
         await assert.rejects(lease.scrub({ note: `seen ${form}` }), /credential/);
       }

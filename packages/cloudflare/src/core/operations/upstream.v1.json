@@ -591,6 +591,26 @@
       "requestDigest": "sha256:4e3347e824647669f23a5f598c2dd57dc4b00349caed72709cace091721cff16",
       "responseDigest": "sha256:0125205e256b5c9d1fa25ae51f36db3f891a0485c163b7318e58f8fef70b97d3"
     },
+    "GET /accounts/{account_id}/builds/builds/{build_uuid}": {
+      "operationId": "getBuildByUuid",
+      "deprecated": false,
+      "permissions": ["Workers Metadata Read-Only", "Workers CI Write", "Workers CI Read"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:c2aa0024c7c2762cc7663548705b498b6ef8e89baeb475db8757fe1669781193",
+      "responseDigest": "sha256:8dea92913223d9b4bdd50d45789a017426a2e15d11e8e54b74311a21ac6e4e7b"
+    },
     "GET /accounts/{account_id}/builds/builds/{build_uuid}/logs": {
       "operationId": "getBuildLogs",
       "deprecated": false,
@@ -2882,6 +2902,20 @@
       "requestDigest": "sha256:7d5b90e3aaadc92ded5826d4fd1c2597aa3f194ff95bdc83495f7465b66d13a2",
       "responseDigest": "sha256:c2daaa47c197d46411e5924cd74bb488aca4a37dd30ab3ab5f7996be1972baba"
     },
+    "GET /zones/{zone_id}/healthchecks/{healthcheck_id}": {
+      "operationId": "health-checks-health-check-details",
+      "deprecated": false,
+      "permissions": ["Health Checks Write", "Health Checks Read"],
+      "plans": ["business", "enterprise", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "check_regions",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:4e92582cb66668293e3c182bd79816afceed7b663702c6cba9b148ab9577c746",
+      "responseDigest": "sha256:3af17d69fea3d0d1c04fc7182e0e89946c6d3c2e464729414bfd01e481de9ba0"
+    },
     "GET /zones/{zone_id}/rulesets": {
       "operationId": "listZoneRulesets",
       "deprecated": false,
@@ -3166,6 +3200,20 @@
       "requestDigest": "sha256:11bd846331ba12e568daa8c1fadd7a5d54031ae8ab5ceae785ba0795da9de439",
       "responseDigest": "sha256:1e77b3803d72c7e3071006c3b5cc271bab456382577f88be9326cd34aec3b922"
     },
+    "POST /accounts/{account_id}/billable/usage": {
+      "operationId": "billable-usage-v2-query-account-usage",
+      "deprecated": false,
+      "permissions": ["Billing Write", "Billing Read"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["FilterBy", "Granularity", "GroupBy", "Metric", "TimePeriod"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:0533c8df679bb4cfe5045afd25f1afd1c00907edaf0d0464042ee005619536cf",
+      "responseDigest": "sha256:c78cb914cb54a3fe62a404b217e5a6b1e397d1a608c5709d6d4762bd940c6481"
+    },
     "POST /accounts/{account_id}/d1/database": {
       "operationId": "d1-create-database",
       "deprecated": false,
@@ -3423,6 +3471,67 @@
       "overlaps": [],
       "requestDigest": "sha256:40edc8e8b2f123e3262026f4e3d94f47a6d609fc1c96c9fb08d348b61a0ce4a1",
       "responseDigest": "sha256:153739415ff4c012d25c43b45d2093bf1545395b7f7784a380952bffd1ab22dd"
+    },
+    "POST /zones/{zone_id}/rulesets/{ruleset_id}/rules": {
+      "operationId": "createZoneRulesetRule",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Response Compression Write",
+        "Account Custom Pages Write",
+        "Custom Pages Write",
+        "Config Settings Write",
+        "Dynamic URL Redirects Write",
+        "Cache Settings Write",
+        "Custom Errors Write",
+        "Origin Write",
+        "Managed headers Write",
+        "Zone Transform Rules Write",
+        "Mass URL Redirects Write",
+        "Magic Firewall Write",
+        "L4 DDoS Managed Ruleset Write",
+        "HTTP DDoS Managed Ruleset Write",
+        "Sanitize Write",
+        "Transform Rules Write",
+        "Select Configuration Write",
+        "Bot Management Write",
+        "Zone WAF Write",
+        "Account WAF Write",
+        "Account Rulesets Write",
+        "Logs Write"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "dry_run": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": [
+        "action",
+        "action_parameters",
+        "categories",
+        "description",
+        "enabled",
+        "exposed_credential_check",
+        "expression",
+        "id",
+        "last_updated",
+        "logging",
+        "position",
+        "ratelimit",
+        "ref",
+        "version"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/rules"],
+      "requestDigest": "sha256:e78ecbc193b19a3a3283da5c796f922a2f77b50a312e9dbf729d11c0ae29d3d4",
+      "responseDigest": "sha256:7bbfc758c8ab9561f6b1221b019037efdbddc7e5c1932bd19ef049685db1ec19"
     },
     "POST /zones/{zone_id}/workers/routes": {
       "operationId": "worker-routes-create-route",

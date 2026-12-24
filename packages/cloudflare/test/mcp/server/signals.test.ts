@@ -17,7 +17,7 @@ import {
 import { SECURITY_ENTRIES } from "../../../src/signals/logs/index.ts";
 import { METRIC_ENTRIES } from "../../../src/signals/metrics/index.ts";
 import { answer, id } from "../../identity/grants/world.ts";
-import { receipt } from "../../signals/contracts/provider.ts";
+import { receipt, seconds, settingsData, zoneData } from "../../signals/contracts/provider.ts";
 import { queue, setUp } from "./hosted.ts";
 
 // Metrics, logs, cost and incidents through the whole connector. Only the provider is made up.
@@ -27,11 +27,14 @@ const enabled = (entry: ManifestEntry): ManifestEntry => ({
   ...entry,
   descriptor: { ...entry.descriptor, disabledReason: null },
 });
-/** As if somebody had checked the permissions of the metric queries. Nobody has. */
-const CHECKED = createManifest(SELECTIONS, UPSTREAM, {
-  extra: [...S3_OPERATIONS, ...METRIC_ENTRIES.map(enabled), ...SECURITY_ENTRIES],
+/** As if somebody had checked the permissions of the metric and log queries. Nobody has. */
+const LOGS = "telemetry.events.query";
+const named = SELECTIONS.map((one) => (one.id === LOGS ? { ...one, disabled: null } : one));
+const CHECKED = createManifest(named, UPSTREAM, {
+  extra: [...S3_OPERATIONS, ...[...METRIC_ENTRIES, ...SECURITY_ENTRIES].map(enabled)],
 });
 const metricOperations = METRIC_ENTRIES.map(({ descriptor }) => descriptor.id);
+const securityOperations = SECURITY_ENTRIES.map(({ descriptor }) => descriptor.id);
 
 type World = Awaited<ReturnType<typeof setUp>>;
 const lastHour = ({ world }: World) => {
@@ -157,8 +160,8 @@ test("the tools whose operations nobody has checked are not offered and send not
       .map((tool) => tool.name)
       .sort(),
     [
-      ...["create_incident_report", "inspect_incident", "inspect_service_health"],
-      "query_queue_metrics",
+      ...["create_incident_report", "inspect_billing", "inspect_incident"],
+      ...["inspect_service_health", "inspect_usage", "query_queue_metrics"],
     ],
   );
   for (const [tool, input] of [
@@ -167,6 +170,139 @@ test("the tools whose operations nobody has checked are not offered and send not
   ] as const)
     assert.notEqual((await host.invoke(tool, input)).status, "ok");
   assert.equal(host.http.requests.length, 0);
+});
+
+const DAY = 24 * 60 * MINUTE;
+const usage = async (rows: (day: (n: number) => string) => object[], ownsAccount = false) => {
+  const host = await setUp(
+    {
+      allowedToolIds: ["inspect_usage", "inspect_billing"],
+      allowedOperationIds: ["billing.usage.query"],
+    },
+    [],
+    { permissions: ["Billing Read"], ownsAccount: () => ownsAccount },
+  );
+  const start = Math.floor(host.world.clock.now() / DAY) * DAY - 10 * DAY;
+  const day = (n: number) => new Date(start + n * DAY).toISOString();
+  host.http.respond = () =>
+    Promise.resolve(answer({ success: true, errors: [], result: rows(day) }));
+  const input = { scopeAlias: "shared", window: { start: day(0), end: day(2) } };
+  const sent = () => host.http.requests.map(({ body }) => JSON.parse(String(body)) as object);
+  return { ...host, input, day, sent };
+};
+const row = (day: (n: number) => string, n: number, more: object = {}) => ({
+  ...{ ChargePeriodStart: day(n), ChargePeriodEnd: day(n + 1), ConsumedUnit: "Requests" },
+  ...{ x_BillableMetricId: "workers_requests", ConsumedQuantity: 5, ...more },
+});
+const metricKeys = ["workers_requests"];
+
+test("usage of a shared account shows only the granted zone, and its cost is not asked for", async () => {
+  const { invoke, http, input, day, sent } = await usage((at) => [
+    row(at, 0, { x_ZoneId: id("zone main") }),
+    row(at, 1, { x_ZoneId: id("zone other"), ConsumedQuantity: 987_654 }),
+  ]);
+  const got = await invoke("inspect_usage", { ...input, metricKeys });
+  assert.equal(got.status, "partial", JSON.stringify(got.error));
+  const { lines } = got.data as { lines: { attributedTo: string; quantity: number }[] };
+  assert.deepEqual(
+    lines.map((line) => [line.attributedTo, line.quantity]),
+    [["main-zone", 5]],
+  );
+  assert.deepEqual([...got.provenance.coverage.missing].sort(), [
+    "shared_usage: not_attributed",
+    "workers_requests: days_without_a_row",
+  ]);
+  assert.doesNotMatch(JSON.stringify(got), new RegExp(`987654|${id("zone other")}`));
+  assert.deepEqual(sent(), [
+    {
+      ...{ Metric: "usage", TimePeriod: { From: day(0), To: day(2) }, Granularity: "DAILY" },
+      GroupBy: [{ Type: "DIMENSION", Key: "zone_id" }],
+    },
+  ]);
+  assert.equal((await invoke("inspect_billing", input)).error?.code, "policy_denied");
+  assert.equal(http.requests.length, 1);
+});
+
+test("the cost of an account that is the project's own is read", async () => {
+  const priced = { BilledCost: 1.5, BillingCurrency: "USD" };
+  const { invoke, input, sent } = await usage(
+    (at) => [row(at, 0, priced), row(at, 1, priced)],
+    true,
+  );
+  const got = await invoke("inspect_billing", input);
+  assert.equal(got.error, null, JSON.stringify(got.error));
+  assert.equal((got.data as { lines: object[] }).lines.length, 2);
+  assert.equal((sent()[0] as { Metric: string }).Metric, "cost");
+});
+
+test("zone events and Worker logs pass the broker once their operations are on", async () => {
+  const host = await setUp(
+    {
+      allowedToolIds: ["query_worker_analytics", "query_security_events", "query_logs"],
+      allowedOperationIds: [...metricOperations, ...securityOperations, LOGS],
+    },
+    [],
+    {
+      permissions: [
+        ...["Account Analytics Read", "Analytics Read", "Zone Analytics Read"],
+        ...["Firewall Services Read", "Workers Observability Read"],
+      ],
+      manifest: CHECKED,
+    },
+  );
+  const { http, invoke } = host;
+  const window = lastHour(host);
+  const script = "alpha-api-development";
+  const time = Date.parse(window.start) + 30 * MINUTE;
+  const line = {
+    timestamp: time,
+    $metadata: { id: "event-1", level: "info", message: "SELECT private", service: script },
+    $workers: { scriptName: script, outcome: "ok" },
+  };
+  const event = { datetime: seconds(time), action: "block", source: "waf" };
+  http.respond = ({ url, body }) => {
+    if (url.endsWith("/telemetry/query"))
+      return Promise.resolve(
+        answer({ success: true, errors: [], result: { events: { count: 1, events: [line] } } }),
+      );
+    const { query } = JSON.parse(String(body)) as { query: string };
+    const data = query.includes("settings") ? settingsData(zoneData) : zoneData({ rows: [event] });
+    return Promise.resolve(answer({ data, errors: null }));
+  };
+  const events = await invoke("query_security_events", {
+    ...{ zoneAlias: "main-zone", scopeAlias: "main-zone", window, eventKinds: ["block"], limit: 5 },
+  });
+  assert.equal((events.data as { events: object[] }).events.length, 1, JSON.stringify(events));
+  assert.deepEqual(
+    http.requests.map(
+      ({ body }) =>
+        (JSON.parse(String(body)) as { variables: { zoneTag: string } }).variables.zoneTag,
+    ),
+    [id("zone main"), id("zone main")],
+  );
+
+  const asked = { resourceAlias: "api-dev", scopeAlias: "shared", window, limit: 10 };
+  const logs = await invoke("query_logs", { ...asked, level: null, cursor: null });
+  assert.equal((logs.data as { records: object[] }).records.length, 1, JSON.stringify(logs));
+  assert.doesNotMatch(JSON.stringify([events, logs]), /private|alpha-api-development/);
+  const { dry, parameters } = JSON.parse(String(http.requests[2]!.body)) as {
+    dry: boolean;
+    parameters: { filters: { key?: string; value?: string }[] };
+  };
+  assert.equal(dry, true);
+  const { key, value } = parameters.filters[1]!;
+  assert.deepEqual([key, value], ["$metadata.service", script]);
+  const foreign = { ...asked, resourceAlias: "beta-only", level: null, cursor: null };
+  assert.equal((await invoke("query_logs", foreign)).status, "denied");
+
+  // The first query for a Worker asks for the limits of the account and does not name the Worker.
+  // The grants refuse a call about one thing that reaches everything beside it.
+  const metrics = await invoke("query_worker_analytics", {
+    ...{ workerAlias: "api-dev", scopeAlias: "shared", granularity: "hour", window },
+    metricNames: ["worker.requests"],
+  });
+  assert.equal(metrics.error?.code, "policy_denied");
+  assert.equal(http.requests.length, 3);
 });
 
 test("an incident goes from a failed build to a private draft, with what nobody could read", async () => {
@@ -200,11 +336,11 @@ test("an incident goes from a failed build to a private draft, with what nobody 
   };
   assert.equal(packets.length, 1);
   assert.equal(packets[0]!.draft.posted, false);
-  // The broker signs no GraphQL yet, even if the operation is enabled and granted. The log
-  // query is not in the manifest. Both are named.
+  // The grants refuse the first query for a Worker (see above), and the log query is not granted.
+  // Both are named.
   const { missing } = made.provenance.coverage;
   assert.ok(missing.includes("worker/api-dev: policy_denied"), missing.join());
-  assert.ok(missing.includes("logs/api-dev: operation_disabled"), missing.join());
+  assert.ok(missing.includes("logs/api-dev: policy_denied"), missing.join());
   assert.equal(http.requests.length, 0);
 
   const incidentDigest = packets[0]!.report.incident.fingerprint;

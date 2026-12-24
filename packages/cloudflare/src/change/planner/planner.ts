@@ -6,6 +6,7 @@ import {
   isMutation,
   parseDescriptor,
   parseResourceRef,
+  placeholdersIn,
   refKey,
   requireContext,
   RESOURCE_REF_SCHEMA,
@@ -28,6 +29,7 @@ import {
   differences,
   isObject,
   planDigest,
+  planRef,
   stateDigest,
   type ChangeIntent,
   type ChangeKind,
@@ -244,6 +246,56 @@ export class ChangePlanner {
     return this.#store(context, decision, reader, { intent: null, recovers: ref, draft, steps });
   }
 
+  /** Throws `stale_state` unless every first state still is what the plan was made for. */
+  async requireUnchanged(context: Context, plan: Plan): Promise<void> {
+    for (const { id, before, changeKind, observer, target } of plan.steps) {
+      if (!("digest" in before)) continue;
+      const state = await this.reader(context, this.kind(changeKind)).observe(observer, target);
+      if (stateDigest(state) !== before.digest) {
+        throw new ConnectorError("stale_state", `step ${id}: the state changed since the plan`);
+      }
+    }
+  }
+
+  /**
+   * Whether a plan could be started now, for an approver to ask right before deciding: it is
+   * known, nobody tried it, it has not expired, and its targets are unchanged. Throws if the
+   * provider or policy gives no clear answer, which is not a yes.
+   */
+  async planIsCurrent(context: Context, digest: Sha256): Promise<boolean> {
+    requireContext(context);
+    const { journal, clock, manifest } = this.#ports;
+    const stored = journal.load(context.projectKey, planRef(digest));
+    const [first] = stored?.plan.steps ?? [];
+    if (stored === null || first === undefined) return false;
+    const { plan, status } = stored;
+    const isOpen = () => clock.now() < Date.parse(plan.expiresAt);
+    if (
+      plan.digest !== digest ||
+      plan.environment !== context.environment ||
+      status !== "validated" ||
+      plan.manifestDigest !== manifest.digest ||
+      !isOpen()
+    ) {
+      return false;
+    }
+    const decision = await this.#authorize(context, first.target);
+    if (
+      decision.policyRevision !== plan.policyRevision ||
+      decision.grantRevision !== plan.grantRevision
+    ) {
+      return false;
+    }
+    try {
+      await this.requireUnchanged(context, plan);
+    } catch (error) {
+      if (error instanceof ConnectorError && error.code === "stale_state") return false;
+      throw error;
+    }
+    await this.#authorize(context, first.target);
+    return isOpen();
+  }
+
   #requireTarget(context: Context, kind: ChangeKind, target: ResourceRef): void {
     if (target.environment !== context.environment) {
       throw new ConnectorError("policy_denied", "the target is in another environment");
@@ -342,6 +394,10 @@ export class ChangePlanner {
     }
     if (target.kind !== descriptor.targetKind) throw wrong(id, "its target has the wrong kind");
     this.#ports.manifest.checkQuery(call.operationId, call.params);
+    const isElsewhere = [...placeholdersIn(call.params), ...placeholdersIn(call.body)].some(
+      ({ of }) => of.environment !== context.environment,
+    );
+    if (isElsewhere) throw wrong(id, "it uses something of another environment");
     if (Object.keys(call.body).some((name) => !(body?.fields.includes(name) ?? false))) {
       throw wrong(id, "a body field is not allowed");
     }

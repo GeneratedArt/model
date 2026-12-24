@@ -17,8 +17,8 @@ import {
   fixtureRef,
   VirtualClock,
 } from "@generatedart/cloudflare/core/fixtures";
-import { MANIFEST } from "@generatedart/cloudflare/core/operations";
-import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
+import { MANIFEST, type OperationManifest } from "@generatedart/cloudflare/core/operations";
+import { CloudflareTransport, requireSignable } from "@generatedart/cloudflare/core/transport";
 import {
   approvalUse,
   ChangePlanner,
@@ -60,6 +60,16 @@ export class Refusal extends Error {
     this.status = status;
   }
 }
+
+const emptied = (result: unknown): unknown =>
+  Array.isArray(result)
+    ? []
+    : Object.fromEntries(
+        Object.entries(result as object).map(([key, value]) => [
+          key,
+          Array.isArray(value) ? [] : (value as unknown),
+        ]),
+      );
 
 export class FixtureCloud implements HttpPort {
   synthetic = true;
@@ -128,16 +138,24 @@ export class FixtureCloud implements HttpPort {
       throw error;
     }
     if (isChange) this.commits.push(key);
+    // Everything fits on the first page.
+    const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+    const total = Array.isArray(result) ? result.length + this.gap : null;
+    if (page > 1) result = emptied(result);
     if (fault?.kind === "lost_after") throw new HttpFailure(true);
     if (fault?.kind === "error_after") return this.#answer(fault.status, null);
-    return this.#answer(200, result);
+    return this.#answer(200, result, { page, total });
   }
 
-  #answer(status: number, result: unknown): HttpResponse {
+  #answer(
+    status: number,
+    result: unknown,
+    list: { readonly page: number; readonly total: number | null } = { page: 1, total: null },
+  ): HttpResponse {
     const success = status < 400;
     const errors = success ? [] : [{ code: 10_000, message: "canary-message" }];
     const info = Array.isArray(result)
-      ? { result_info: { page: 1, total_count: result.length + this.gap, count: result.length } }
+      ? { result_info: { page: list.page, total_count: list.total, count: result.length } }
       : {};
     const text = JSON.stringify({ success, errors, messages: [], result, ...info });
     return {
@@ -165,12 +183,13 @@ export function setup(
   cloud: FixtureCloud,
   options: {
     journal?: string;
+    manifest?: OperationManifest;
     manifestDigest?: Sha256;
     planMs?: number;
     environment?: Context["environment"];
   } = {},
 ) {
-  const environment = options.environment ?? "development";
+  const { environment = "development", manifest = MANIFEST } = options;
   const clock = new VirtualClock();
   const audit = new FixtureAudit();
   const broker = new FixtureBroker();
@@ -181,12 +200,18 @@ export function setup(
     .add("atlas", { ...accountRef, environment }, "account_id", ACCOUNT_ID)
     .add("atlas", { ...zoneRef, environment }, "zone_id", ZONE_ID);
   const client = new CloudflareTransport({
-    ...{ manifest: MANIFEST, http: cloud, directory, authorizer, broker, audit, clock },
+    ...{ manifest, http: cloud, directory, authorizer, broker, audit, clock },
     random: () => 0,
   });
+  // Every change in these tests also passes the check of an independent signer.
+  broker.onSign = (request, call) => {
+    if (call === null) return;
+    const now = fixtureContext({ ...{ environment, projectKey: "atlas" } });
+    requireSignable({ request, call, context: now, manifest, directory });
+  };
   const journal = new PlanJournal(options.journal ?? ":memory:");
   const planner = new ChangePlanner({
-    ...{ kinds, client, directory, authorizer, manifest: MANIFEST, journal, clock },
+    ...{ kinds, client, directory, authorizer, manifest, journal, clock },
     ...(options.planMs === undefined ? {} : { planMs: options.planMs }),
   });
   const files = new Map<string, Uint8Array>();
@@ -205,7 +230,7 @@ export function setup(
   };
   const executor = new PlanExecutor({
     ...{ planner, mutations: client, approvals, directory, journal, artifacts, audit, clock },
-    manifestDigest: options.manifestDigest ?? MANIFEST.digest,
+    manifestDigest: options.manifestDigest ?? manifest.digest,
   });
 
   let requests = 0;

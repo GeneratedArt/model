@@ -2,9 +2,9 @@
 
 <!-- Written by test/guide/reference/write.ts from the tool descriptors. Do not edit. -->
 
-60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:cfa5e45f4631fe1a50842f9061df950e611ab779f3c8c8c55d37d9c0ab148402`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
+60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:d082e4103eca773132ade891115d5bead781ef64afadfef24b964e67c1c40e85`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
 
-**None of them runs against Cloudflare.** 8 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
+**None of them runs against Cloudflare.** 7 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
 
 Try one offline:
 
@@ -29,11 +29,11 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 | [get_resource_details](#get_resource_details)                 | `READ`      | no adapter yet                                                                                            |
 | [get_worker](#get_worker)                                     | `READ`      | connected, for fixtures only                                                                              |
 | [get_worker_configuration](#get_worker_configuration)         | `READ`      | connected, for fixtures only                                                                              |
-| [get_worker_logs](#get_worker_logs)                           | `READ`      | unavailable: `signals.telemetry.query` is not in the manifest                                             |
+| [get_worker_logs](#get_worker_logs)                           | `READ`      | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions           |
 | [get_zone](#get_zone)                                         | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_access_policies](#inspect_access_policies)           | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_api_security](#inspect_api_security)                 | `READ`      | connected, for fixtures only                                                                              |
-| [inspect_billing](#inspect_billing)                           | `READ`      | unavailable: `signals.cost.by_day` is not in the manifest                                                 |
+| [inspect_billing](#inspect_billing)                           | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_d1_database](#inspect_d1_database)                   | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_d1_schema](#inspect_d1_schema)                       | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_dns_record](#inspect_dns_record)                     | `READ`      | connected, for fixtures only                                                                              |
@@ -46,7 +46,7 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 | [inspect_security_findings](#inspect_security_findings)       | `READ`      | no adapter yet                                                                                            |
 | [inspect_service_health](#inspect_service_health)             | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_tls_configuration](#inspect_tls_configuration)       | `READ`      | connected, for fixtures only                                                                              |
-| [inspect_usage](#inspect_usage)                               | `READ`      | unavailable: `signals.usage.by_day` is not in the manifest                                                |
+| [inspect_usage](#inspect_usage)                               | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_waf_rules](#inspect_waf_rules)                       | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_worker_deployment](#inspect_worker_deployment)       | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_zero_trust](#inspect_zero_trust)                     | `READ`      | connected, for fixtures only                                                                              |
@@ -62,12 +62,12 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 | [list_r2_buckets](#list_r2_buckets)                           | `READ`      | connected, for fixtures only                                                                              |
 | [list_resources](#list_resources)                             | `READ`      | no adapter yet                                                                                            |
 | [list_vectorize_indexes](#list_vectorize_indexes)             | `READ`      | connected, for fixtures only                                                                              |
-| [list_worker_builds](#list_worker_builds)                     | `READ`      | connected, for fixtures only                                                                              |
+| [list_worker_builds](#list_worker_builds)                     | `READ`      | unavailable: `workers.builds.list` is off: the provider's sources name different permissions              |
 | [list_workers](#list_workers)                                 | `READ`      | connected, for fixtures only                                                                              |
 | [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | connected, for fixtures only                                                                              |
 | [list_workflows](#list_workflows)                             | `READ`      | connected, for fixtures only                                                                              |
 | [list_zones](#list_zones)                                     | `READ`      | connected, for fixtures only                                                                              |
-| [query_logs](#query_logs)                                     | `READ`      | unavailable: `signals.telemetry.query` is not in the manifest                                             |
+| [query_logs](#query_logs)                                     | `READ`      | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions           |
 | [query_queue_metrics](#query_queue_metrics)                   | `READ`      | connected, for fixtures only                                                                              |
 | [query_security_events](#query_security_events)               | `READ`      | unavailable: `signals.security_events.settings` is off: the provider schema does not name a permission    |
 | [query_worker_analytics](#query_worker_analytics)             | `READ`      | unavailable: `signals.worker_invocations.settings` is off: the provider schema does not name a permission |
@@ -476,20 +476,20 @@ Describes a Worker's settings, bindings, routes and domains, without any value.
 
 Read a Worker's recent log entries with private fields removed.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 2                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | unavailable: `signals.telemetry.query` is not in the manifest              |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `records`, `withheld`, `signals`                                           |
+|          |                                                                                                 |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                               |
+| Risk     | `READ`                                                                                          |
+| Approval | none                                                                                            |
+| Scope    | resource                                                                                        |
+| Live     | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                      |
+| Cursor   | no                                                                                              |
+| Returns  | `records`, `withheld`, `signals`                                                                |
 
-| Operation                 | Request | Permission | Paging  | State               |
-| ------------------------- | ------- | ---------- | ------- | ------------------- |
-| `signals.telemetry.query` | unknown | unknown    | unknown | not in the manifest |
+| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------ |
+| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | off: the provider's sources name different permissions |
 
 | Input           | Required |
 | --------------- | -------- |
@@ -613,14 +613,14 @@ Read costs of one scope. Unassigned shares are named as such.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `signals.cost.by_day` is not in the manifest                  |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `basis`, `isInvoice`, `lines`, `totals`, `unpriced`, `signals`             |
 
-| Operation             | Request | Permission | Paging  | State               |
-| --------------------- | ------- | ---------- | ------- | ------------------- |
-| `signals.cost.by_day` | unknown | unknown    | unknown | not in the manifest |
+| Operation                | Request                                      | Permission                    | Paging | State |
+| ------------------------ | -------------------------------------------- | ----------------------------- | ------ | ----- |
+| `billing.usage.query` v1 | `POST /accounts/{account_id}/billable/usage` | Billing Write or Billing Read | single | on    |
 
 | Input        | Required |
 | ------------ | -------- |
@@ -1018,15 +1018,14 @@ Read named usage metrics of one scope.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `signals.usage.by_day` is not in the manifest                 |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `lines`, `hasUnassigned`, `notReported`                                    |
 
-| Operation               | Request | Permission | Paging  | State               |
-| ----------------------- | ------- | ---------- | ------- | ------------------- |
-| `signals.usage.by_day`  | unknown | unknown    | unknown | not in the manifest |
-| `signals.usage.by_zone` | unknown | unknown    | unknown | not in the manifest |
+| Operation                | Request                                      | Permission                    | Paging | State |
+| ------------------------ | -------------------------------------------- | ----------------------------- | ------ | ----- |
+| `billing.usage.query` v1 | `POST /accounts/{account_id}/billable/usage` | Billing Write or Billing Read | single | on    |
 
 | Input        | Required |
 | ------------ | -------- |
@@ -1508,20 +1507,20 @@ Lists the granted Vectorize indexes. Reads no vectors.
 
 Lists CI builds of one Worker, without logs. Does not say what is deployed.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 2                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | connected, for fixtures only                                               |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `ref`, `builds`                                                            |
+|          |                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                            |
+| Risk     | `READ`                                                                                       |
+| Approval | none                                                                                         |
+| Scope    | resource                                                                                     |
+| Live     | unavailable: `workers.builds.list` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                   |
+| Cursor   | yes, bound to the caller and the query                                                       |
+| Returns  | `ref`, `builds`                                                                              |
 
-| Operation                | Request                                                                 | Permission                                                        | Paging          | State |
-| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------- | ----- |
-| `workers.builds.list` v1 | `GET /accounts/{account_id}/builds/workers/{external_script_id}/builds` | Workers Metadata Read-Only or Workers CI Write or Workers CI Read | page, up to 200 | on    |
+| Operation                | Request                                                                 | Permission                                                        | Paging          | State                                                  |
+| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------- | ------------------------------------------------------ |
+| `workers.builds.list` v1 | `GET /accounts/{account_id}/builds/workers/{external_script_id}/builds` | Workers Metadata Read-Only or Workers CI Write or Workers CI Read | page, up to 200 | off: the provider's sources name different permissions |
 
 | Input         | Required |
 | ------------- | -------- |
@@ -1666,20 +1665,20 @@ Lists the granted zones of one account. Other zones are neither shown nor counte
 
 Search one resource's logs by level and time.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 2                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | unavailable: `signals.telemetry.query` is not in the manifest              |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `records`, `withheld`, `signals`                                           |
+|          |                                                                                                 |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                               |
+| Risk     | `READ`                                                                                          |
+| Approval | none                                                                                            |
+| Scope    | resource                                                                                        |
+| Live     | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                      |
+| Cursor   | yes, bound to the caller and the query                                                          |
+| Returns  | `records`, `withheld`, `signals`                                                                |
 
-| Operation                 | Request | Permission | Paging  | State               |
-| ------------------------- | ------- | ---------- | ------- | ------------------- |
-| `signals.telemetry.query` | unknown | unknown    | unknown | not in the manifest |
+| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------ |
+| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | off: the provider's sources name different permissions |
 
 | Input           | Required |
 | --------------- | -------- |

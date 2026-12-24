@@ -73,6 +73,10 @@ function provider(request: HttpRequest) {
     const value = setting === "ssl" ? "strict" : "1.2";
     return answer({ success: true, errors: [], result: { id: setting, value, modified_on: at } });
   }
+  if (path.endsWith("/r2/buckets/alpha-media")) {
+    const result = { name: "alpha-media", creation_date: at, storage_class: "Standard" };
+    return answer({ success: true, errors: [], result });
+  }
   return answer({ success: false, errors: [{ code: 7003, message: "no route" }] }, 404);
 }
 
@@ -97,8 +101,8 @@ export async function setUp(
   const identity = createIdentity({
     ...{ path: ":memory:", http, clock: world.clock },
     keys: [keys.issuer.trusted],
-    manifest: (name) =>
-      (parts.manifest ?? HOST_MANIFEST).list().find((e) => e.descriptor.id === name)?.descriptor,
+    manifest: parts.manifest ?? HOST_MANIFEST,
+    localOperations: [],
     vault: { read: (name, generation) => world.vaultRead(`${name}/${generation}`) },
     planIsCurrent: () => Promise.resolve(true),
   });

@@ -7,6 +7,7 @@ import {
 } from "../../core/contracts/index.ts";
 import {
   createManifest,
+  type ManifestEntry,
   S3_OPERATIONS,
   SELECTIONS,
   UPSTREAM,
@@ -54,6 +55,7 @@ import {
   type UsagePorts,
 } from "../../signals/usage/index.ts";
 import type { Adapter, OperationManifest, ToolDescriptor } from "../registry/index.ts";
+import { asName } from "./inventory.ts";
 
 /** The shared manifest with the queries of the signal lanes. Those are published as disabled. */
 export const HOST_MANIFEST = createManifest(SELECTIONS, UPSTREAM, {
@@ -139,25 +141,34 @@ const SIGNALS: Readonly<Record<string, SignalTool>> = {
 export const SIGNAL_TOOL_IDS = Object.keys(SIGNALS);
 
 /**
- * Operations that the signal lanes and the shared manifest name differently and that take the
- * same request. The telemetry query is not here: its request has fields that the manifest does
- * not allow, and the manifest does not tie it to one Worker.
+ * Operations that the signal lanes and the shared manifest name differently. The transport checks
+ * the request itself against the manifest, and it adds the filter for one Worker to a log query.
  */
 const SAME: Readonly<Record<string, string>> = {
   "signals.queue_now.get": "queues.metrics.get",
   "signals.health_checks.list": "health_checks.list",
+  "signals.telemetry.query": "telemetry.events.query",
+  "signals.usage.by_day": "billing.usage.query",
+  "signals.usage.by_zone": "billing.usage.query",
+  "signals.cost.by_day": "billing.usage.query",
 };
 const nameOf = (id: string) => SAME[id] ?? id;
 
 /** The client under the names of the manifest. */
 export const signalClient = (
   client: OperationClient,
-  isKnown: (operationId: string) => boolean,
+  entries: ReadonlyMap<string, ManifestEntry>,
 ): OperationClient => ({
-  read: async (context, call, signal) => {
-    if (!isKnown(nameOf(call.operationId)))
-      throw new ConnectorError("operation_disabled", "not in the manifest");
-    return client.read(context, { ...call, operationId: nameOf(call.operationId) }, signal);
+  read: async (context, { params = {}, ...call }, signal) => {
+    const operationId = nameOf(call.operationId);
+    const entry = entries.get(operationId);
+    if (!entry) throw new ConnectorError("operation_disabled", "not in the manifest");
+    // What the manifest sets itself, such as `dry: true`, may be asked for but not changed.
+    const fixed = entry.body?.fixed ?? {};
+    const isFixed = ([name, value]: [string, unknown]) =>
+      Object.hasOwn(fixed, name) && fixed[name] === value;
+    const own = Object.fromEntries(Object.entries(params).filter((one) => !isFixed(one)));
+    return client.read(context, { ...call, operationId, params: own }, signal);
   },
 });
 
@@ -207,7 +218,7 @@ export function withSignals(
   return catalogue.map((draft): ToolDescriptor => {
     const tool = Object.hasOwn(SIGNALS, draft.id) ? SIGNALS[draft.id] : undefined;
     if (!tool) return draft;
-    const operations = tool.operations.map(nameOf);
+    const operations = [...new Set(tool.operations.map(nameOf))];
     // What cannot be used is a gap in the answer. Only without any operation is a tool useless.
     const usable = operations.filter((id) => manifest.get(id)?.disabledReason === null);
     return {
@@ -226,7 +237,7 @@ const PART = /^(queue|worker|logs|receipt|build log) (?=[a-z0-9-]+: )/;
 function named(outcome: Outcome<unknown>): Outcome<unknown> {
   const { provenance } = outcome;
   const missing = provenance.coverage.missing.map((part) =>
-    part.replace(PART, (_, kind: string) => `${kind.replace(" ", "_")}/`),
+    asName(part.replace(PART, (_, kind: string) => `${kind.replace(" ", "_")}/`)),
   );
   const coverage = { ...provenance.coverage, missing };
   return { ...outcome, provenance: { ...provenance, coverage } };
@@ -235,9 +246,9 @@ function named(outcome: Outcome<unknown>): Outcome<unknown> {
 /** One adapter for each signal tool. */
 export function signalAdapters(
   host: SignalHost,
-  isKnown: (operationId: string) => boolean,
+  entries: ReadonlyMap<string, ManifestEntry>,
 ): (toolId: string) => Adapter | undefined {
-  const own = { ...host, client: signalClient(host.client, isKnown) };
+  const own = { ...host, client: signalClient(host.client, entries) };
   return (toolId) => {
     const tool = Object.hasOwn(SIGNALS, toolId) ? SIGNALS[toolId] : undefined;
     return tool && (async ({ context, input }) => named(await tool.run(own, context, input)));

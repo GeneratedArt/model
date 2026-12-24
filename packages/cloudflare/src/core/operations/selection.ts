@@ -1,3 +1,4 @@
+import type { Confinement } from "./manifest.ts";
 import type { DATA_CLASSES, OperationDescriptor, ResourceKind, Risk } from "../contracts/index.ts";
 
 /**
@@ -18,16 +19,22 @@ export interface Selection {
   readonly query: readonly string[];
   /** The largest page, if the schema does not say and a reviewer knows. Null otherwise. */
   readonly maxPageSize: number | null;
+  /** Items one call may return, for a list whose pages the provider sizes. Null for the usual. */
+  readonly maxItems: number | null;
   /** Top-level fields a caller may set in the body. */
   readonly bodyFields: readonly string[];
-  /** The only body that is ever sent. The caller sets nothing. */
+  /** Fields of the body that are always sent like this. Without `bodyFields` they are all of it. */
   readonly fixedBody: Readonly<Record<string, unknown>> | null;
   /** The reviewer confirmed that no permission is needed. The schema must not name one. */
   readonly anyToken: boolean;
+  /** Keeps a query over a whole account to the target. */
+  readonly confine: Confinement | null;
+  /** Why a reviewer turned it off. Null if nothing speaks against it. */
+  readonly disabled: string | null;
 }
 
 type Options = Partial<
-  Pick<Selection, "dataClass" | "query" | "maxPageSize" | "bodyFields" | "fixedBody" | "anyToken">
+  Omit<Selection, "id" | "version" | "method" | "path" | "risk" | "targetKind" | "list">
 >;
 
 const ACCOUNT = "/accounts/{account_id}";
@@ -51,13 +58,17 @@ function define(
     dataClass = "metadata",
     query = [],
     maxPageSize = null,
+    maxItems = null,
     bodyFields = [],
     fixedBody = null,
     anyToken = false,
+    confine = null,
+    disabled = null,
   }: Options = {},
 ): Selection {
   const what = { id, version: 1, method, path, risk, targetKind, dataClass, list };
-  return { ...what, query, maxPageSize, bodyFields, fixedBody, anyToken };
+  const limits = { maxPageSize, maxItems };
+  return { ...what, query, ...limits, bodyFields, fixedBody, anyToken, confine, disabled };
 }
 
 const list = (id: string, path: string, options?: Options, method: "GET" | "POST" = "GET") =>
@@ -84,6 +95,9 @@ const change = (
 
 const configuration = { dataClass: "configuration" } as const;
 const content = { dataClass: "content" } as const;
+
+/** Off until somebody asked the provider which one is right. */
+const UNCLEAR = { disabled: "the provider's sources name different permissions" } as const;
 
 /** Names, columns and indexes only. It can read no row and takes no input. */
 const D1_SCHEMA_SQL =
@@ -129,13 +143,19 @@ export const SELECTIONS: readonly Selection[] = [
     "workers.builds.list",
     `${ACCOUNT}/builds/workers/{external_script_id}/builds`,
     "worker_build",
+    UNCLEAR,
   ),
-  listOf(
-    "workers.builds.logs.list",
-    `${ACCOUNT}/builds/builds/{build_uuid}/logs`,
-    "worker_build",
-    content,
-  ),
+  // The answer has the variables of the build and the commit message.
+  get("workers.builds.get", `${ACCOUNT}/builds/builds/{build_uuid}`, "worker_build", {
+    ...content,
+    ...UNCLEAR,
+  }),
+  // An item is one line. In small steps, each call would load the same page of the log again.
+  listOf("workers.builds.logs.list", `${ACCOUNT}/builds/builds/{build_uuid}/logs`, "worker_build", {
+    maxItems: 10_000,
+    ...content,
+    ...UNCLEAR,
+  }),
   list("pages.projects.list", `${ACCOUNT}/pages/projects`),
   listOf(
     "pages.deployments.list",
@@ -194,24 +214,59 @@ export const SELECTIONS: readonly Selection[] = [
   list("api_shield.operations.list", `${ZONE}/api_gateway/operations`, configuration),
   list("gateway.rules.list", `${ACCOUNT}/gateway/rules`, content),
   list("health_checks.list", `${ZONE}/healthchecks`, configuration),
+  get("health_checks.get", `${ZONE}/healthchecks/{healthcheck_id}`, "health_check", configuration),
 
   // Logs and cost
   define(
     "READ",
     false,
-    ["telemetry.events.query", "POST", `${ACCOUNT}/workers/observability/telemetry/query`, null],
-    { ...content, bodyFields: ["queryId", "timeframe", "parameters", "view", "limit"] },
+    [
+      "telemetry.events.query",
+      "POST",
+      `${ACCOUNT}/workers/observability/telemetry/query`,
+      "worker",
+    ],
+    {
+      ...{ ...content, ...UNCLEAR },
+      bodyFields: [
+        ...["queryId", "timeframe", "parameters", "view", "limit"],
+        ...["offset", "offsetDirection"],
+      ],
+      // Otherwise the provider stores the results, and a read would leave something behind.
+      fixedBody: { dry: true },
+      // The provider asks for exactly these two filters to keep tenants apart.
+      confine: {
+        parameters: [
+          ...["calculations", "filterCombination", "filters", "groupBys", "havings"],
+          ...["limit", "needle", "orderBy"],
+        ],
+        equals: { dataset: "cloudflare-workers" },
+        targetKey: "$metadata.service",
+        targetId: "script_name",
+        // Traces and agents also show what other Workers did.
+        views: ["events", "calculations", "invocations"],
+      },
+    },
   ),
   get("billing.usage.get", `${ACCOUNT}/billing/usage`, null, {
     query: ["metrics", "since", "until", "time_delta", "limit"],
   }),
+  // Reads quantities or rated cost. It is a POST only because the filter is in the body.
+  define("READ", false, ["billing.usage.query", "POST", `${ACCOUNT}/billable/usage`, null], {
+    bodyFields: ["Metric", "Granularity", "TimePeriod", "GroupBy", "FilterBy"],
+  }),
   list("billing.subscriptions.list", `${ACCOUNT}/subscriptions`),
 
   // Worker changes
-  change("DEV_WRITE", "POST", "workers.versions.create", `${SCRIPT}/versions`, "worker", [
-    "metadata",
-    "files",
-  ]),
+  change(
+    "DEV_WRITE",
+    "POST",
+    "workers.versions.create",
+    `${SCRIPT}/versions`,
+    "worker",
+    ["metadata", "files"],
+    { query: ["bindings_inherit"] },
+  ),
   change("DEV_WRITE", "POST", "workers.deployments.create", `${SCRIPT}/deployments`, "worker", [
     "strategy",
     "versions",
@@ -340,6 +395,15 @@ export const SELECTIONS: readonly Selection[] = [
     `${ZONE}/settings/{setting_id}`,
     "zone_setting",
     ["value"],
+  ),
+  // Adds one rule. Replacing the whole list could undo what somebody else just added.
+  change(
+    "HIGH",
+    "POST",
+    "rulesets.zone.rules.create",
+    `${ZONE}/rulesets/{ruleset_id}/rules`,
+    "ruleset",
+    ["ref", "description", "expression", "action", "enabled"],
   ),
   change("HIGH", "PUT", "rulesets.zone.update", `${ZONE}/rulesets/{ruleset_id}`, "ruleset", [
     "description",

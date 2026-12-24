@@ -1,0 +1,450 @@
+import {
+  canonicalize,
+  isPlainObject,
+  structuredDigest,
+  type Sha256,
+} from "@generatedart/contracts";
+import {
+  effectiveRisk,
+  RISKS,
+  type Context,
+  type ResourceKind,
+  type ResourceRef,
+  type Risk,
+} from "../../core/contracts/index.ts";
+import { parseJsonc } from "./parse.ts";
+import {
+  checkArtifact,
+  invalid,
+  PROVIDER_ID,
+  REVIEW_OPERATIONS,
+  ReviewDesk,
+  type PlanArtifact,
+  type Problem,
+} from "./review.ts";
+
+export type IacAction = "none" | "read" | "create" | "update" | "delete" | "replace";
+
+export interface IacChange {
+  /** Address in the tool's own terms, without provider IDs. */
+  readonly address: string;
+  readonly kind: ResourceKind | null;
+  readonly action: IacAction;
+  /** Null for something new, and for something the grant does not know. */
+  readonly alias: string | null;
+  /** Names of the settings that change. Their values stay out. */
+  readonly changed: readonly string[];
+  /** Settings that are only known after the tool ran. */
+  readonly unknown: readonly string[];
+  readonly dependsOn: readonly string[];
+  readonly risk: Risk;
+}
+
+export interface IacPlanReview {
+  readonly schema: "IacPlanReview";
+  readonly version: 1;
+  readonly tool: PlanArtifact["tool"];
+  readonly commit: string;
+  readonly artifactDigest: Sha256;
+  readonly sourceDigest: Sha256;
+  readonly lockDigest: Sha256;
+  readonly changes: readonly IacChange[];
+  /** Addresses in the order they could be done. Null if they go round in a circle. */
+  readonly order: readonly string[] | null;
+  /** Addresses that differ from what the tool last saw. */
+  readonly drift: readonly string[];
+  readonly risk: Risk;
+  /** Any of these stops it. */
+  readonly problems: readonly Problem[];
+  readonly isBlocked: boolean;
+  /** Always false. A change is planned again with the connector's own planner. */
+  readonly isApplicable: false;
+  readonly evidenceClass: "synthetic";
+  readonly digest: Sha256;
+}
+
+/** Names of the Terraform resources. Pulumi's follow from them. */
+const KINDS: Readonly<Record<string, ResourceKind>> = {
+  ...{ account: "account", zone: "zone", workers_script: "worker" },
+  ...{ worker_version: "worker_version", workers_deployment: "worker_deployment" },
+  ...{ workers_custom_domain: "worker_domain", workers_route: "worker_route" },
+  ...{ pages_project: "pages_project", d1_database: "d1_database", r2_bucket: "r2_bucket" },
+  ...{ workers_kv_namespace: "kv_namespace", queue: "queue", queue_consumer: "queue_consumer" },
+  ...{ workflow: "workflow", dns_record: "dns_record", zone_setting: "zone_setting" },
+  ...{ ruleset: "ruleset", zero_trust_access_application: "access_app" },
+  zero_trust_access_policy: "access_policy",
+};
+const camel = (name: string) => name.replace(/_([a-z0-9])/g, (_, one: string) => one.toUpperCase());
+const TERRAFORM = new Map(
+  Object.entries(KINDS).map(([name, kind]) => [`cloudflare_${name}`, kind]),
+);
+const PULUMI = new Map(
+  Object.entries(KINDS).map(([name, kind]) => {
+    const token = camel(name);
+    const type = `${token.slice(0, 1).toUpperCase()}${token.slice(1)}`;
+    return [`cloudflare:index/${token}:${type}`, kind];
+  }),
+);
+/** The provider ID of these is a name. */
+const NAMED: Partial<Record<ResourceKind, string>> = { worker: "script_name" };
+const IN_ZONE = new Set<ResourceKind>(["dns_record", "zone_setting", "worker_route"]);
+/** A mistake in one of these is felt by everybody at once. */
+const HIGH = new Set<ResourceKind>([
+  ...(["account", "zone", "zone_setting", "dns_record", "ruleset"] as const),
+  ...(["access_app", "access_policy", "worker_domain", "worker_route"] as const),
+]);
+
+type Table = Readonly<Record<string, unknown>>;
+const isTable = (value: unknown): value is Table => isPlainObject(value);
+
+/** One entry of either tool, before it is judged. */
+interface Entry {
+  readonly address: string;
+  readonly kind: ResourceKind | null;
+  readonly action: IacAction;
+  readonly before: Table | null;
+  readonly after: Table | null;
+  readonly unknown: readonly string[];
+  readonly dependsOn: readonly string[];
+  readonly hidden: boolean;
+}
+
+const unclean = () => invalid("the export holds state or a secret; clean it and review it again");
+
+/** The key that marks an encrypted value. */
+const PULUMI_SECRET = "4dabf18193072939515e22adb298388d";
+/** What both tools print for a value they hide. */
+const HIDDEN = "[secret]";
+const SECRET_KEY = /secret|token|password|passwd|private|credential|api_?key|access_?key/i;
+const SECRET_TEXT =
+  /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,}\.[\w-]{10,}\./;
+
+/** Refuses a value that should have been removed before anybody reviewed the export. */
+function requireClean(value: unknown, key = ""): void {
+  if (typeof value === "string") {
+    const isNamed = SECRET_KEY.test(key) && value !== "" && value !== HIDDEN;
+    if (isNamed || SECRET_TEXT.test(value)) throw unclean();
+  } else if (Array.isArray(value)) for (const one of value) requireClean(one, key);
+  else if (isTable(value)) {
+    const isSecret = value["type"] === "secret_text" || value["type"] === "secret_key";
+    const places = Object.hasOwn(value, PULUMI_SECRET)
+      ? ["ciphertext", "plaintext", "value"]
+      : isSecret
+        ? ["text", "keyBase64", "key_base64", "keyJwk", "key_jwk"]
+        : [];
+    if (places.some((name) => (value[name] ?? HIDDEN) !== HIDDEN)) throw unclean();
+    for (const [name, one] of Object.entries(value)) {
+      requireClean(one, SECRET_KEY.test(key) ? key : name);
+    }
+  }
+}
+
+/** Whether a tree of marks holds `true` anywhere. */
+const isMarked = (marks: unknown): boolean =>
+  marks === true ||
+  (typeof marks === "object" && marks !== null && Object.values(marks).some(isMarked));
+
+/** A marked value must be gone. */
+function requireHidden(value: unknown, marks: unknown): void {
+  if (marks === true) {
+    if ((value ?? HIDDEN) !== HIDDEN) throw unclean();
+  } else if (typeof marks === "object" && marks !== null) {
+    const inside = typeof value === "object" && value !== null ? (value as Table) : {};
+    for (const [key, mark] of Object.entries(marks)) requireHidden(inside[key], mark);
+  }
+}
+
+function only(table: Table, allowed: readonly string[]): void {
+  // `prior_state`, `variables` and `configuration` end here.
+  if (Object.keys(table).some((key) => !allowed.includes(key))) throw unclean();
+}
+
+const list = (value: unknown): readonly unknown[] => {
+  if (value === undefined) return [];
+  if (Array.isArray(value)) return value;
+  throw invalid("the export is malformed");
+};
+const tables = (value: unknown): readonly Table[] =>
+  list(value).map((one) => {
+    if (isTable(one)) return one;
+    throw invalid("the export is malformed");
+  });
+const strings = (value: unknown): readonly string[] =>
+  list(value).map((one) => {
+    if (typeof one === "string") return one;
+    throw invalid("the export is malformed");
+  });
+const orNothing = (value: unknown): Table | null => {
+  if (value === undefined || value === null) return null;
+  if (isTable(value)) return value;
+  throw invalid("the export is malformed");
+};
+
+const TERRAFORM_ACTIONS: Readonly<Record<string, IacAction>> = {
+  ...{ "no-op": "none", read: "read", create: "create", update: "update", delete: "delete" },
+  ...{ "delete,create": "replace", "create,delete": "replace" },
+};
+
+function terraform(root: Table): { entries: Entry[]; drift: string[] } {
+  only(root, [
+    ...["format_version", "terraform_version", "resource_changes", "resource_drift"],
+    ...["complete", "errored", "applyable"],
+  ]);
+  if (root["complete"] !== true || root["errored"] === true) {
+    throw invalid("the export does not say that the plan is complete");
+  }
+  if (!/^1\.\d+$/.test(String(root["format_version"]))) {
+    throw invalid("this format of the export is not known");
+  }
+  const entries = tables(root["resource_changes"]).map((one): Entry => {
+    only(one, [
+      ...["address", "module_address", "mode", "type", "name", "index", "provider_name"],
+      ...["change", "action_reason", "previous_address", "depends_on"],
+    ]);
+    const change = orNothing(one["change"]) ?? {};
+    only(change, [
+      ...["actions", "before", "after", "after_unknown", "before_sensitive", "after_sensitive"],
+      "replace_paths",
+    ]);
+    const [before, after] = [orNothing(change["before"]), orNothing(change["after"])];
+    requireHidden(before, change["before_sensitive"]);
+    requireHidden(after, change["after_sensitive"]);
+    const action = TERRAFORM_ACTIONS[strings(change["actions"]).join()];
+    if (action === undefined) throw invalid("an action is not known");
+    const provider = one["provider_name"];
+    const isOurs = provider === "registry.terraform.io/cloudflare/cloudflare";
+    const pending = orNothing(change["after_unknown"]) ?? {};
+    return {
+      ...{ address: String(one["address"]), action, before, after },
+      kind: isOurs ? (TERRAFORM.get(String(one["type"])) ?? null) : null,
+      unknown: Object.keys(pending).filter((key) => isMarked(pending[key])),
+      dependsOn: strings(one["depends_on"]),
+      hidden: isMarked(change["after_sensitive"]),
+    };
+  });
+  return { entries, drift: tables(root["resource_drift"]).map((one) => String(one["address"])) };
+}
+
+const PULUMI_ACTIONS: Readonly<Record<string, IacAction>> = {
+  ...{ same: "none", read: "read", refresh: "read", create: "create", update: "update" },
+  ...{ delete: "delete", replace: "replace", "create-replacement": "replace" },
+  "delete-replaced": "replace",
+};
+/** What Pulumi writes in place of a value it does not know yet. */
+const PULUMI_UNKNOWN = "04da6b54-80e4-46f7-96ec-b56ff0331ba9";
+
+function pulumi(root: Table): { entries: Entry[]; drift: string[] } {
+  only(root, ["steps", "changeSummary"]);
+  const found = new Map<string, Entry>();
+  const drift: string[] = [];
+  for (const step of tables(root["steps"])) {
+    only(step, [
+      "op",
+      "urn",
+      "oldState",
+      "newState",
+      "detailedDiff",
+      "diffReasons",
+      "replaceReasons",
+    ]);
+    const states = [orNothing(step["oldState"]), orNothing(step["newState"])] as const;
+    for (const state of states) {
+      only(state ?? {}, ["type", "urn", "id", "inputs", "dependencies", "custom", "parent"]);
+    }
+    const urn = String(step["urn"]);
+    const named = (states[1] ?? states[0])?.["type"];
+    const type = typeof named === "string" ? named : "";
+    // A stack or a provider is only a frame for the others.
+    if (type === "pulumi:pulumi:Stack" || type.startsWith("pulumi:providers:")) continue;
+    const action = PULUMI_ACTIONS[String(step["op"])];
+    if (action === undefined) throw invalid("an action is not known");
+    if (step["op"] === "refresh") drift.push(urn);
+    const settings = (state: Table | null): Table | null => {
+      if (state === null) return null;
+      const inputs = orNothing(state["inputs"]) ?? {};
+      const names = Object.entries(inputs).map(([key, value]) => [snake(key), value] as const);
+      return { ...Object.fromEntries(names), ...("id" in state ? { id: state["id"] } : {}) };
+    };
+    const [before, after] = [settings(states[0]), settings(states[1])];
+    const text = JSON.stringify([before, after]);
+    const entry: Entry = {
+      ...{ address: urn, kind: PULUMI.get(type) ?? null, action, before, after },
+      unknown: Object.keys(after ?? {}).filter((key) =>
+        JSON.stringify(after?.[key] ?? null).includes(PULUMI_UNKNOWN),
+      ),
+      dependsOn: strings((states[1] ?? states[0])?.["dependencies"]),
+      hidden: text.includes(PULUMI_SECRET) || text.includes(HIDDEN),
+    };
+    // A replacement comes in up to three steps about the same thing.
+    const other = found.get(urn);
+    if (other !== undefined && (other.action !== "replace" || action !== "replace")) {
+      throw invalid("a resource is listed twice");
+    }
+    found.set(urn, {
+      ...entry,
+      ...{ before: other?.before ?? before, after: after ?? other?.after ?? null },
+      unknown: [...new Set([...(other?.unknown ?? []), ...entry.unknown])],
+      dependsOn: [...new Set([...(other?.dependsOn ?? []), ...entry.dependsOn])],
+      hidden: entry.hidden || other?.hidden === true,
+    });
+  }
+  return { entries: [...found.values()], drift };
+}
+const snake = (name: string) => name.replace(/[A-Z]/g, (one) => `_${one.toLowerCase()}`);
+
+/** An address as a review shows it. One that could hold an ID or a sentence is only counted. */
+function shown(address: string, position: number): string {
+  const [, , type, name] = address.startsWith("urn:pulumi:") ? address.split("::") : [];
+  const text = type === undefined || name === undefined ? address : `${type} ${name}`;
+  const isPlain = /^[A-Za-z0-9_.:/[\]" -]{1,200}$/.test(text) && text.search(PROVIDER_ID) === -1;
+  return isPlain ? text : `(resource ${position + 1})`;
+}
+
+/** Dependencies first. Something is deleted before the things it depends on. */
+function inOrder(entries: readonly Entry[]): string[] | null {
+  const known = new Map(entries.map((entry) => [entry.address, entry]));
+  const waits = new Map(entries.map(({ address }) => [address, new Set<string>()]));
+  for (const { address, action, dependsOn } of entries) {
+    for (const other of dependsOn) {
+      if (!known.has(other)) continue;
+      const [first, second] = action === "delete" ? [address, other] : [other, address];
+      waits.get(second)?.add(first);
+    }
+  }
+  const order: string[] = [];
+  while (waits.size > 0) {
+    const ready = [...waits].filter(([, others]) => others.size === 0).map(([one]) => one);
+    if (ready.length === 0) return null;
+    for (const one of ready.toSorted()) {
+      order.push(one);
+      waits.delete(one);
+      for (const others of waits.values()) others.delete(one);
+    }
+  }
+  return order;
+}
+
+export class PlanInspector extends ReviewDesk {
+  /** What an exported plan would do, in the connector's own terms, and what stops it. */
+  inspect(context: Context, planArtifactRef: string): Promise<IacPlanReview> {
+    return this.run(context, REVIEW_OPERATIONS.inspect, async () => {
+      const { store } = this.ports;
+      const artifact = await this.find(planArtifactRef, (ref) => store.plan(ref), checkArtifact);
+      return { target: artifact.account, work: () => this.#review(context, artifact) };
+    });
+  }
+
+  #review(context: Context, artifact: PlanArtifact): IacPlanReview {
+    const { pinned } = this.ports;
+    const { tool, account } = artifact;
+    if (account.kind !== "account") throw invalid("a plan belongs to an account");
+    if (artifact.exportedBy === artifact.reviewedBy) {
+      throw invalid("nobody else reviewed the export");
+    }
+    const root = parseJsonc(this.text(artifact.digest));
+    if (!isTable(root)) throw invalid("the export is malformed");
+    requireClean(root);
+    const { entries, drift } = tool === "terraform" ? terraform(root) : pulumi(root);
+    if (new Set(entries.map(({ address }) => address)).size !== entries.length) {
+      throw invalid("a resource is listed twice");
+    }
+
+    const names = new Map(entries.map(({ address }, i) => [address, shown(address, i)]));
+    const name = (address: string) => names.get(address) ?? "(not in the plan)";
+    const problems: Problem[] = [];
+    if (artifact.toolVersion !== pinned[tool]) {
+      problems.push({ at: "/", what: `it was made with another version of ${tool}` });
+    }
+    if (artifact.providerVersion !== pinned.providers[tool]) {
+      problems.push({ at: "/", what: "it was made with another version of the provider" });
+    }
+    const changes = entries.map((entry): IacChange => {
+      const at = name(entry.address);
+      const report = (what: string) => problems.push({ at, what });
+      const { kind, action, before, after } = entry;
+      const isIdle = action === "none" || action === "read";
+      // This is also where a resource that runs a command ends.
+      if (kind === null) report("this type of resource is not supported");
+      const alias = kind === null ? null : this.#check(context, account, entry, report);
+      if (entry.hidden && !isIdle) report("it sets a secret; rotate it by reference instead");
+      for (const other of entry.dependsOn) {
+        if (!names.has(other)) report("it depends on something that is not in the plan");
+      }
+      const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+      const changed = [...keys].filter(
+        (key) => canonicalize(before?.[key] ?? null) !== canonicalize(after?.[key] ?? null),
+      );
+      const isLoss = action === "delete" || action === "replace";
+      const isWide = kind === null || HIGH.has(kind);
+      const risk = isIdle
+        ? "READ"
+        : isLoss
+          ? "DESTRUCTIVE"
+          : effectiveRisk(isWide ? "HIGH" : "DEV_WRITE", context.environment);
+      return {
+        ...{ address: at, kind, action, alias, risk },
+        changed: isIdle ? [] : changed.filter(isPlainName).toSorted(),
+        unknown: entry.unknown.filter(isPlainName).toSorted(),
+        dependsOn: entry.dependsOn.map(name),
+      };
+    });
+    const order = inOrder(entries);
+    if (order === null)
+      problems.push({ at: "/", what: "the resources depend on each other in a circle" });
+    if (drift.length > 0) {
+      problems.push({ at: "/", what: `${drift.length} resources changed outside the tool` });
+    }
+    const review: Omit<IacPlanReview, "digest"> = {
+      ...{ schema: "IacPlanReview", version: 1, tool, commit: artifact.commit },
+      ...{ artifactDigest: artifact.digest, sourceDigest: artifact.sourceDigest },
+      ...{ lockDigest: artifact.lockDigest, changes, order: order?.map(name) ?? null },
+      drift: drift.map((address, i) => names.get(address) ?? shown(address, i)),
+      risk: changes
+        .map((change) => change.risk)
+        .reduce<Risk>((a, b) => (RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b), "READ"),
+      ...{ problems, isBlocked: problems.length > 0, isApplicable: false },
+      evidenceClass: "synthetic",
+    };
+    return { ...review, digest: structuredDigest("iac-plan-review/v1", review) };
+  }
+
+  /** Checks account, zone and ID against the grant. Returns the alias of what exists. */
+  #check(
+    context: Context,
+    account: ResourceRef,
+    { kind, action, before, after, unknown }: Entry,
+    report: (what: string) => void,
+  ): string | null {
+    const { directory, zones } = this.ports;
+    if (kind === null) return null;
+    const accountId = directory.resolve(context, account)?.pathIds["account_id"];
+    const zoneOfId = (id: unknown) =>
+      zones.find(({ ref }) => directory.resolve(context, ref)?.pathIds["zone_id"] === id);
+    let scope = account.alias;
+    for (const [state, isNew] of [
+      [before, false],
+      [after, true],
+    ] as const) {
+      if (state === null) continue;
+      for (const key of ["account_id", "zone_id"] as const) {
+        const id = state[key] ?? null;
+        if (isNew && unknown.includes(key)) report(`its ${key} is not known yet`);
+        else if (id === null) continue;
+        else if (key === "account_id" && id !== accountId) report("it is in another account");
+        else if (key === "zone_id") {
+          const zone = zoneOfId(id);
+          if (zone === undefined) report("it is in a zone that is not granted");
+          else if (IN_ZONE.has(kind)) scope = zone.ref.alias;
+        }
+      }
+    }
+    if (action === "create") return null;
+    const id = before?.["id"] ?? before?.[NAMED[kind] ?? "id"];
+    const alias =
+      typeof id === "string" ? directory.aliasOf(context, kind, scope, id)?.alias : undefined;
+    if (alias === undefined) report("its ID is not confirmed by the grant");
+    return alias ?? null;
+  }
+}
+
+const isPlainName = (name: string) => /^[A-Za-z][A-Za-z0-9_]{0,60}$/.test(name);

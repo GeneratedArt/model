@@ -9,6 +9,7 @@ import {
   type ErrorCode,
   parseResourceRef,
   refKey,
+  requestDigest,
   requireContext,
   type Risk,
   RISKS,
@@ -608,7 +609,11 @@ export class Workflow {
       requestedBy: plannedBy,
       environment: incident.resource.environment,
       risk: plan.risk,
-      steps: plan.steps,
+      // A step here has no values yet, so what is approved is the bare call.
+      steps: plan.steps.map(({ operationId, target }) => ({
+        ...{ operationId, target },
+        requestDigest: requestDigest({ operationId, target, params: {}, body: {}, files: [] }),
+      })),
       policyRevision: this.#ports.policyRevision(),
       grantRevision: this.#ports.grantRevision(),
       expiresAt,

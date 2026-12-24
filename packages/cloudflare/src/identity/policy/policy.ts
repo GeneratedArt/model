@@ -16,7 +16,7 @@ import {
 import type { ActivityLog } from "../audit/log.ts";
 import type { GrantRegistry } from "../grants/registry.ts";
 import type { IdentityStore } from "../grants/store.ts";
-import { type ApprovalStore, requestKey, sameBinding } from "./approvals.ts";
+import { type ApprovalStore, callerKey, sameBinding } from "./approvals.ts";
 import {
   type AccessPolicy,
   approvalProblems,
@@ -34,6 +34,7 @@ export interface PolicyParts {
   readonly approvals: ApprovalStore;
   readonly log: ActivityLog;
   readonly manifest: Manifest;
+  readonly namedInBody: Facts["namedInBody"];
   readonly policy: AccessPolicy;
   /** Whether the provider is a fixture. */
   readonly synthetic: boolean;
@@ -59,7 +60,8 @@ export interface Signing {
   readonly descriptor: OperationDescriptor;
   /** What the request's own path names, among the things that were granted. */
   readonly targets: readonly ResourceRef[];
-  readonly requestDigest: string;
+  /** Of the call as it was proposed. Null for a read. */
+  readonly requestDigest: string | null;
 }
 
 /** Decides from what is stored now. It keeps no state of its own and trusts no caller. */
@@ -74,11 +76,12 @@ export class Policy implements Authorizer, ApprovalGate {
 
   #facts(given: Context): Facts {
     const context = requireContext(given);
-    const { grants, manifest, policy, synthetic, clock } = this.#p;
+    const { grants, manifest, namedInBody, policy, synthetic, clock } = this.#p;
     return {
       context,
       held: grants.holdings(context),
       manifest,
+      namedInBody,
       policy,
       synthetic,
       now: clock.now(),
@@ -152,7 +155,7 @@ export class Policy implements Authorizer, ApprovalGate {
       if (this.#p.log.open(facts.context.projectKey).some((c) => targets.has(c.target))) {
         reasons.push("change_unsettled");
       }
-      if (reasons.length === 0 && !this.#p.approvals.consume(use.approvalRef, requestKey(context)))
+      if (reasons.length === 0 && !this.#p.approvals.consume(use.approvalRef, callerKey(context)))
         reasons.push("approval_used");
       return this.#decision(facts, reasons);
     });
@@ -186,7 +189,14 @@ export class Policy implements Authorizer, ApprovalGate {
     if (!isMutation(descriptor.risk)) return null;
     const keys = new Set(fine.map(refKey));
     let reason = "approval_required";
-    for (const ref of this.#p.approvals.consumedBy(requestKey(context))) {
+    // The stored intent says which approval this request is about. Without one it can only fail,
+    // and the last approval says why.
+    const stored = this.#p.log
+      .open(context.projectKey)
+      .filter((c) => c.requestId === context.requestId && keys.has(c.target))
+      .map((c) => c.approvalRef);
+    const refs = stored.length > 0 ? stored : this.#p.approvals.lastConsumedBy(callerKey(context));
+    for (const ref of refs) {
       const found = this.#p.approvals.look(ref);
       const [problem] = approvalProblems(facts, found);
       if (problem !== undefined || found.state !== "consumed") {
@@ -202,6 +212,8 @@ export class Policy implements Authorizer, ApprovalGate {
         reason = "not_the_next_step";
         continue;
       }
+      // One approval is one request per step. Whatever became of it, a second one needs another.
+      if (this.#p.log.signed(ref) !== this.#p.log.done(ref)) return "step_already_sent";
       const target = refKey(step.target);
       const intent = this.#p.log
         .open(context.projectKey)
