@@ -17,7 +17,7 @@ import { parseJsonl, resolveEvidence, sealRecord, validateRecord } from "@genera
 ## Rules
 
 - **Closed.** Unknown properties, record types and versions fail. Every property is required. An unknown value is an explicit `null`.
-- **Canonical.** Records are stored as RFC 8785 JSON, one per line, each line ending in a newline. Input that is not byte-identical to its canonical form is rejected. That covers duplicate keys, byte-order marks and lossy numbers.
+- **Canonical.** Records are stored as RFC 8785 JSON, one per line, each line ending in a newline. A record has at most 1 MiB, when it is written as well as when it is read. Input that is not byte-identical to its canonical form is rejected. That covers duplicate keys, byte-order marks and lossy numbers.
 - **Digested.** `digest` is SHA-256 over `generatedart:record/<schema>/v<version>`, a newline, and the canonical record without `digest`. The prefix stops one kind of digest being passed off as another. Raw content digests have no prefix.
 - **Identity and content are separate.** `id` names a thing across versions. `digest` names one exact version. Links carry both, so a changed target is `stale_reference`.
 - **Pinned.** Git evidence needs a full commit SHA, blob SHA and path. A line range digests the bytes of those lines, terminators included (`sliceLines`).

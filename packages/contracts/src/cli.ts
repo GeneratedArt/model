@@ -30,12 +30,16 @@ export function validateFiles(files: readonly string[]): { ok: boolean; lines: s
       return [];
     }
   });
+  // An ID belongs to its project. Another project's source is kept to name that mistake.
   const sources = new Map<string, SourceRef>();
+  const anywhere = new Map<string, SourceRef>();
   for (const record of records) {
     if (record.schema !== "SourceRef") continue;
-    const other = sources.get(record.id);
+    anywhere.set(record.id, record);
+    const key = `${record.project}/${record.id}`;
+    const other = sources.get(key);
     // The newest version is current, whatever order the lines are in.
-    if (other === undefined || other.createdAt < record.createdAt) sources.set(record.id, record);
+    if (other === undefined || other.createdAt < record.createdAt) sources.set(key, record);
     else if (other.createdAt === record.createdAt && other.digest !== record.digest) {
       ok = false;
       lines.push(`FAIL  ${record.id}: two versions have the same createdAt`);
@@ -44,7 +48,7 @@ export function validateFiles(files: readonly string[]): { ok: boolean; lines: s
   for (const record of records) {
     if (record.schema !== "Claim") continue;
     try {
-      resolveEvidence(record, (id) => sources.get(id));
+      resolveEvidence(record, (id) => sources.get(`${record.project}/${id}`) ?? anywhere.get(id));
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
       ok = false;

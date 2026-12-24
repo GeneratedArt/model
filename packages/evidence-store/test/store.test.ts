@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import {
+import fs, {
   closeSync,
   appendFileSync,
   chmodSync,
@@ -15,9 +15,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { dirname, join } from "node:path";
+import { after, before, describe, it, mock } from "node:test";
 import {
   type Claim,
   type Draft,
@@ -48,6 +49,30 @@ const claim = (overrides: Partial<Draft<Claim>>) => {
 };
 const isStoreError = (code: string) => (error: unknown) =>
   error instanceof StoreError && error.code === code;
+
+/** The paths that `action` asked the system to make durable, in order. */
+function synced(action: () => void): string[] {
+  const paths: string[] = [];
+  const names = new Map<number, string>();
+  const { openSync: open, fsyncSync: sync } = fs;
+  mock.method(fs, "openSync", (...args: Parameters<typeof open>) => {
+    const fd = open(...args);
+    names.set(fd, String(args[0]));
+    return fd;
+  });
+  mock.method(fs, "fsyncSync", (fd: number) => {
+    paths.push(names.get(fd) ?? "");
+    sync(fd);
+  });
+  syncBuiltinESMExports();
+  try {
+    action();
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  return paths;
+}
 
 let dir: string;
 let n = 0;
@@ -203,6 +228,40 @@ describe("digest store", () => {
     assert.throws(() => store.get(digest), isStoreError("not_found"));
   });
 
+  it("deletes what an interrupted write of the object left behind", () => {
+    const root = fresh();
+    const store = new DigestStore(root);
+    const digest = store.put(Buffer.from("synthetic"));
+    const folder = join(root, digest.slice(7, 9));
+    const other = "0".repeat(62);
+    writeFileSync(join(folder, `${digest.slice(9)}.1.tmp`), "synth");
+    writeFileSync(join(folder, other), "another object");
+    store.delete(digest);
+    assert.deepEqual(readdirSync(folder), [other]);
+    store.delete(sha256("never stored"));
+  });
+
+  it("makes every new or removed name durable", () => {
+    const root = join(fresh(), "deep", "objects");
+    let digest = sha256("");
+    const put = synced(() => {
+      digest = new DigestStore(root).put(Buffer.from("synthetic"));
+    });
+    const folder = join(root, digest.slice(7, 9));
+    for (const path of [dir, dirname(dirname(root)), dirname(root), root, folder]) {
+      assert.ok(put.includes(path), path);
+    }
+    assert.ok(put.some((path) => path.endsWith(".tmp")));
+    assert.equal(statSync(folder).mode & 0o777, 0o700);
+    const store = new DigestStore(root);
+    assert.deepEqual(
+      synced(() => {
+        store.delete(digest);
+      }),
+      [folder],
+    );
+  });
+
   it("detects changed bytes and repairs them on the next put", () => {
     const root = fresh();
     const store = new DigestStore(root);
@@ -227,6 +286,31 @@ describe("record log", () => {
     assert.equal(log.append(golden).length, 5);
     assert.deepEqual(log.append(golden), []);
     assert.deepEqual(log.read(), golden);
+  });
+
+  it("makes the note durable before the records", () => {
+    const log = new RecordLog(fresh());
+    const paths = synced(() => log.append(golden));
+    assert.deepEqual(paths, [`${log.path}.pending`, dir, log.path, dir]);
+  });
+
+  it("refuses a record too large to be read again, and stays usable", () => {
+    const log = new RecordLog(fresh());
+    log.append(golden);
+    const task = golden.find((record) => record.schema === "Task")!;
+    const { digest: _, ...draft } = task;
+    const fileScopes = Array.from({ length: 1000 }, (_, i) => `${i}/${"艺".repeat(500)}`);
+    const large = sealRecord<"Task">({ ...draft, id: "tsk_large", fileScopes });
+    assert.throws(() => log.append([large]), /too_large/);
+    assert.equal(log.append([claim({ id: "clm_after" })]).length, 1);
+    assert.equal(log.read().length, golden.length + 1);
+  });
+
+  it("refuses a changed record that still carries its old digest", () => {
+    const log = new RecordLog(fresh());
+    const approved = claim({ id: "clm_one", status: "approved" });
+    log.append([approved]);
+    assert.throws(() => log.append([{ ...approved, status: "revoked" }]), /digest_mismatch/);
   });
 
   it("reports a torn append and recovers only the tail", () => {
@@ -378,6 +462,43 @@ describe("record index", () => {
     ]);
     const current = index.getCurrent("synthetic", "clm_revoked");
     assert.equal(current?.schema === "Claim" && current.status, "revoked");
+  });
+
+  it("finds words in text without spaces", () => {
+    const index = RecordIndex.inMemory([
+      claim({ id: "clm_cjk", status: "approved", statement: "生成艺术作品 uses p5" }),
+      claim({ id: "clm_apart", status: "approved", statement: "生 and later 成" }),
+    ]);
+    assert.deepEqual(ids(index, "生成"), ["clm_cjk"]);
+    assert.deepEqual(ids(index, "艺术作品 p5"), ["clm_cjk"]);
+    assert.deepEqual(ids(index, "成生"), []);
+  });
+
+  it("ends a claim at the instant it expires", () => {
+    const expiresAt = "2026-02-01T00:00:00.000Z";
+    const index = RecordIndex.inMemory([claim({ status: "approved", expiresAt })]);
+    assert.equal(ids(index, "seed", { now: "2026-01-31T23:59:59.999Z" }).length, 1);
+    assert.deepEqual(ids(index, "seed", { now: expiresAt }), []);
+  });
+
+  it("limits the terms of a query, not counting repeats", () => {
+    const index = RecordIndex.inMemory([approved]);
+    assert.deepEqual(ids(index, "seed ".repeat(1000)), ["clm_approved"]);
+    const many = Array.from({ length: 65 }, (_, i) => `w${i}`).join(" ");
+    assert.throws(() => ids(index, many), /too many terms/);
+  });
+
+  it("finds the current version without reading the old ones", () => {
+    const path = fresh();
+    RecordIndex.rebuild(path, golden).close();
+    const db = openPrivateDatabase(path);
+    const plan = db
+      .prepare(
+        "EXPLAIN QUERY PLAN UPDATE records SET current = 0 WHERE project = ? AND id = ? AND current = 1",
+      )
+      .all("p", "i");
+    db.close();
+    assert.match(JSON.stringify(plan), /current_by_id/);
   });
 
   it("needs a real instant to judge expiry by", () => {

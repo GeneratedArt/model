@@ -1,8 +1,6 @@
 import {
   closeSync,
   fsyncSync,
-  mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -10,9 +8,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { type Sha256, sha256 } from "@generatedart/contracts";
-import { openDataDir, openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
+import {
+  makePrivateDirectory,
+  openDataDir,
+  openPrivateFile,
+  requireOutsideWorkTree,
+  syncDirectory,
+} from "./data-dir.ts";
 
 export type StoreErrorCode =
   "not_found" | "corrupt" | "invalid_digest" | "torn_log" | "older_version" | "invalid_time";
@@ -28,23 +32,6 @@ export class StoreError extends Error {
 
 export function isNotFound(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
-/** Makes a created, renamed or removed name durable. Some systems cannot open a directory. */
-export function syncDirectory(path: string): void {
-  let fd: number;
-  try {
-    fd = openSync(path, "r");
-  } catch {
-    return;
-  }
-  try {
-    fsyncSync(fd);
-  } catch {
-    // Not supported here.
-  } finally {
-    closeSync(fd);
-  }
 }
 
 /** Writes through a temporary file so readers see the old content or the new, never a part. */
@@ -88,7 +75,7 @@ export class DigestStore {
     const digest = sha256(bytes);
     if (!this.verify(digest)) {
       const path = this.#path(digest);
-      mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+      makePrivateDirectory(dirname(path));
       writeAtomic(path, bytes);
     }
     return digest;
@@ -117,8 +104,21 @@ export class DigestStore {
     }
   }
 
+  /** Also removes what an interrupted `put` of the same object left behind. */
   delete(digest: Sha256): void {
-    rmSync(this.#path(digest), { force: true });
+    const path = this.#path(digest);
+    const directory = dirname(path);
+    let names: string[];
+    try {
+      names = readdirSync(directory);
+    } catch (error) {
+      if (isNotFound(error)) return;
+      throw error;
+    }
+    for (const name of names) {
+      if (name.startsWith(basename(path))) rmSync(join(directory, name), { force: true });
+    }
+    syncDirectory(directory);
   }
 
   /** Digests by file name, sorted. Presence only: use `verify` for integrity. */

@@ -4,13 +4,16 @@ import { type EvidenceRecord, validateRecord } from "./validate.ts";
 
 export const MAX_RECORD_BYTES = 1024 * 1024;
 
+function requireSize(bytes: number): void {
+  if (bytes > MAX_RECORD_BYTES) throw new ContractError("too_large", "record exceeds 1 MiB");
+}
+
 /**
  * Parses one stored record. The input must be byte-identical to its canonical form, which
  * also rejects duplicate keys, byte-order marks, and numbers that lose precision.
  */
 export function parseRecord(input: string | Uint8Array): EvidenceRecord {
-  const size = typeof input === "string" ? Buffer.byteLength(input) : input.byteLength;
-  if (size > MAX_RECORD_BYTES) throw new ContractError("too_large", "record exceeds 1 MiB");
+  requireSize(typeof input === "string" ? Buffer.byteLength(input) : input.byteLength);
   const text = typeof input === "string" ? input : decodeUtf8(input);
   let value: unknown;
   try {
@@ -25,8 +28,11 @@ export function parseRecord(input: string | Uint8Array): EvidenceRecord {
   return validateRecord(value);
 }
 
+/** Refuses what `parseRecord` would refuse, so nothing is stored that cannot be read again. */
 export function serializeRecord(record: EvidenceRecord): string {
-  return canonicalize(validateRecord(record));
+  const text = canonicalize(validateRecord(record));
+  requireSize(Buffer.byteLength(text));
+  return text;
 }
 
 export class JsonlError extends Error {

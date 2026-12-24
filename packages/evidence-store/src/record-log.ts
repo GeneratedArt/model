@@ -14,11 +14,11 @@ import { dirname } from "node:path";
 import {
   type EvidenceRecord,
   parseJsonl,
-  serializeJsonl,
+  serializeRecord,
   type Sha256,
 } from "@generatedart/contracts";
-import { openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
-import { isNotFound, StoreError, syncDirectory } from "./digest-store.ts";
+import { openPrivateFile, requireOutsideWorkTree, syncDirectory } from "./data-dir.ts";
+import { isNotFound, StoreError } from "./digest-store.ts";
 
 /**
  * Append-only canonical JSONL. This is the durable form of evidence. Indexes are derived.
@@ -71,6 +71,8 @@ export class RecordLog {
       known.add(record.digest);
       newest.set(`${record.project}/${record.id}`, record.createdAt);
     };
+    // Before any digest is trusted: a changed record can still carry its old one.
+    const texts = new Map(records.map((record) => [record, serializeRecord(record)]));
     this.read().forEach(note);
     const added = records.filter((record) => {
       if (known.has(record.digest)) return false;
@@ -81,7 +83,7 @@ export class RecordLog {
       return true;
     });
     if (added.length === 0) return [];
-    const bytes = serializeJsonl(added);
+    const bytes = added.map((record) => `${texts.get(record) ?? ""}\n`).join("");
     const before = statSync(this.path, { throwIfNoEntry: false })?.size ?? 0;
     const pending = openPrivateFile(this.#pending, "wx");
     try {

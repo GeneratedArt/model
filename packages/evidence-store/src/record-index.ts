@@ -26,7 +26,7 @@ const SCHEMA = `
     current INTEGER NOT NULL,
     body TEXT NOT NULL
   ) STRICT;
-  CREATE INDEX records_by_id ON records (project, id, seq);
+  CREATE UNIQUE INDEX current_by_id ON records (project, id) WHERE current = 1;
   CREATE VIRTUAL TABLE claim_text USING fts5(statement, tokenize = 'unicode61');
 `;
 
@@ -37,6 +37,13 @@ export interface SearchOptions {
   readonly now: string;
   readonly limit?: number;
 }
+
+/** More terms than this make one query hold up the process. */
+const MAX_TERMS = 64;
+
+/** These scripts put no spaces between words, so each character is a word of its own. */
+const spaced = (text: string): string =>
+  text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu, " $& ");
 
 /**
  * A disposable SQLite view of a record log. The last record for an ID is its current version.
@@ -52,7 +59,9 @@ export class RecordIndex {
   static #fill(db: DatabaseSync, records: Iterable<EvidenceRecord>): void {
     db.exec("BEGIN");
     db.exec(SCHEMA);
-    const retire = db.prepare("UPDATE records SET current = 0 WHERE project = ? AND id = ?");
+    const retire = db.prepare(
+      "UPDATE records SET current = 0 WHERE project = ? AND id = ? AND current = 1",
+    );
     const insert = db.prepare(
       "INSERT INTO records (digest, schema, id, project, classification, current, body) VALUES (?, ?, ?, ?, ?, 1, ?)",
     );
@@ -68,7 +77,7 @@ export class RecordIndex {
         classificationRank(record.classification),
         body,
       );
-      if (record.schema === "Claim") insertText.run(lastInsertRowid, record.statement);
+      if (record.schema === "Claim") insertText.run(lastInsertRowid, spaced(record.statement));
     }
     db.exec("COMMIT");
   }
@@ -134,8 +143,9 @@ export class RecordIndex {
     const limit = options.limit ?? 20;
     // SQLite reads a negative limit as none.
     if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError("limit is not a count");
-    const terms = query.match(/[\p{L}\p{N}_]+/gu);
-    if (terms === null) return [];
+    const terms = [...new Set(query.match(/[\p{L}\p{N}_]+/gu))];
+    if (terms.length === 0) return [];
+    if (terms.length > MAX_TERMS) throw new RangeError("the query has too many terms");
     const rows = this.#db
       .prepare(
         `SELECT r.body FROM claim_text
@@ -148,7 +158,7 @@ export class RecordIndex {
           LIMIT ?`,
       )
       .all(
-        terms.map((term) => `"${term}"`).join(" "),
+        terms.map((term) => `"${spaced(term)}"`).join(" "),
         options.project,
         CLASSIFICATIONS.indexOf(options.maxClassification),
         options.now,

@@ -283,6 +283,25 @@ describe("offline command", () => {
     }
   });
 
+  it("keeps the same source ID in two projects apart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ga-contracts-"));
+    try {
+      const file = join(dir, "evidence.jsonl");
+      const elsewhere = source({ project: "platform" });
+      for (const records of [
+        [source(), elsewhere, claim()],
+        [elsewhere, source(), claim()],
+      ]) {
+        writeFileSync(file, serializeJsonl(records));
+        assert.deepEqual(validateFiles([file]).ok, true);
+      }
+      writeFileSync(file, serializeJsonl([elsewhere, claim()]));
+      assert.match(validateFiles([file]).lines.join("\n"), /project_mismatch/);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it("passes on golden examples and fails on anything else", () => {
     assert.equal(run("validate").status, 0);
     const bad = run(

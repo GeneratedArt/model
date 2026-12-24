@@ -2,6 +2,7 @@ import {
   closeSync,
   existsSync,
   fchmodSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -63,6 +64,33 @@ export function openPrivateFile(path: string, flags: "a" | "wx"): number {
   return fd;
 }
 
+/** Makes a created, renamed or removed name durable. Some systems cannot open a directory. */
+export function syncDirectory(path: string): void {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return;
+  }
+  try {
+    fsyncSync(fd);
+  } catch {
+    // Not supported here.
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Creates a private directory and any missing parents, so that they outlast a power failure. */
+export function makePrivateDirectory(path: string): void {
+  const first = mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (first === undefined) return;
+  for (let dir = resolve(path); ; dir = dirname(dir)) {
+    syncDirectory(dirname(dir));
+    if (dir === resolve(first) || dirname(dir) === dir) return;
+  }
+}
+
 /** Always false on Windows, whose reported permissions do not reflect who has access. */
 function isOpenToOthers(path: string): boolean {
   return process.platform !== "win32" && (statSync(path).mode & 0o077) !== 0;
@@ -75,7 +103,7 @@ function isOpenToOthers(path: string): boolean {
  */
 export function openDataDir(path: string = dataDirPath()): string {
   requireOutsideWorkTree(path);
-  mkdirSync(path, { recursive: true, mode: 0o700 });
+  makePrivateDirectory(path);
   if (isOpenToOthers(path)) {
     throw new Error("private data directory is open to other users; run chmod 700 on it");
   }
