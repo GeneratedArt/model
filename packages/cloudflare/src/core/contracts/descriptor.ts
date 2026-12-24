@@ -1,5 +1,5 @@
 import { ConnectorError } from "./errors.ts";
-import { RESOURCE_KINDS, type ResourceKind } from "./resource.ts";
+import { RESOURCE_KINDS, type Environment, type ResourceKind } from "./resource.ts";
 import { compileSchema, type Schema } from "./schema.ts";
 
 /** What an operation can do, in rising order. It follows the purpose and not the HTTP verb. */
@@ -12,6 +12,10 @@ export type ApprovalClass = (typeof APPROVAL_CLASSES)[number];
 
 export const approvalFor = (risk: Risk): ApprovalClass =>
   risk === "READ" || risk === "PLAN" ? "none" : risk === "DEV_WRITE" ? "operator" : "owner";
+
+/** The risk in an environment. Nothing in production is ordinary development work. */
+export const effectiveRisk = (risk: Risk, environment: Environment): Risk =>
+  risk === "DEV_WRITE" && environment === "production" ? "HIGH" : risk;
 
 export const isMutation = (risk: Risk): boolean => approvalFor(risk) !== "none";
 

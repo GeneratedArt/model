@@ -1,0 +1,61 @@
+# Plans
+
+Every change goes through a plan: propose, approve, carry out, check, and undo if needed. This is [#83](https://github.com/GeneratedArt/model/issues/83). It works only against a fixture provider, because the [transport](../../core/transport/README.md) refuses to change a live one.
+
+```ts
+import { ChangePlanner, PlanExecutor, PlanJournal } from "@generatedart/cloudflare/change/planner";
+
+const { baselineRef } = await planner.baseline(context, "queue.configure", target);
+const { ref, plan } = await planner.plan(context, {
+  changeKind: "queue.configure",
+  target,
+  desiredSpec,
+  baselineRef,
+  findingRef: null,
+});
+// Somebody else approves exactly `approvalUse(plan, approvalRef).binding`.
+const receipt = await executor.execute(context, { planRef: ref, approvalRef });
+const recovery = await planner.planRecovery(context, ref); // another plan, another approval
+```
+
+## Adding a kind of change
+
+A lane registers a `ChangeKind`: a closed schema for what is wanted, observers that reduce the provider's answer to a small state, and a `plan` function that returns steps. The planner rejects a step unless
+
+- its operation is in the manifest, enabled, really a change and not one that carries a secret;
+- it has an effect that an observer can see;
+- it says what can be done afterwards. `reversible` and `compensable` steps bring their recovery call along. A `reversible` one must lead back to exactly the state before it. `forward_only` and `irreversible` steps have none;
+- it holds no provider ID. `{ "$id": "zone_id", "of": ref }` and `{ "$from": "upload", "output": "version_id" }` stand in for provider values until the request is sent.
+
+An observer always returns the same fields, with null for what is not set.
+
+## States
+
+| Status                               | Meaning                                              | Next                                        |
+| ------------------------------------ | ---------------------------------------------------- | ------------------------------------------- |
+| `validated`                          | Checked and stored. A refused start leaves it here   | approve and `execute`                       |
+| `approved`, `executing`, `verifying` | Running, or its executor was interrupted             | `execute` continues, `reconcile` only reads |
+| `succeeded`                          | Every effect was seen                                | `planRecovery` can undo it                  |
+| `failed`                             | None of it is in place, or it was undone             | make a new plan                             |
+| `recovery_required`                  | Some steps are in place and the rest will not follow | `planRecovery`                              |
+| `unknown`                            | A step was sent and its effect cannot be told        | `reconcile`                                 |
+
+## What is guaranteed
+
+- **Nothing is sent twice.** A step is stored before its request leaves. After that it is only read, also after a restart.
+- **Nothing is sent on old facts.** Before each step the executor checks the plan's expiry (one hour by default), the approval, the policy and grant revisions and the state of the target.
+- **One plan at a time per resource.** A stopped plan keeps its resources until it is cleared up. An executor that was replaced can store nothing more.
+- **Doubt stays doubt.** If an unanswered request shows no effect for five minutes, the step counts as never made. An accepted one that shows no effect, or any other state, stays `unknown` until a person decides.
+
+`execute` throws a `ConnectorError` if nothing was tried. Otherwise the receipt tells how it ended, step by step.
+
+## Limits
+
+- Five minutes is an assumption, not a promise by the provider. A lease ends 30 seconds after the deadline of the request.
+- The provider has no conditional writes for most operations. Somebody else can still change a target between the last check and the request.
+- The journal is SQLite on one machine, in a private directory outside every Git work tree. It holds provider values such as version IDs, and receipts do not.
+- There is no way yet to close an `unknown` plan by hand.
+
+```bash
+node --test "packages/cloudflare/test/change/planner/*.test.ts"
+```
