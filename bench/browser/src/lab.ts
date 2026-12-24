@@ -29,6 +29,10 @@ export interface Page {
   goto(url: string, options: { waitUntil: "load"; timeout: number }): Promise<unknown>;
   evaluate<T>(script: string): Promise<T>;
   evaluate<T, A>(run: (arg: A) => T | Promise<T>, arg: A): Promise<T>;
+  exposeBinding(
+    name: string,
+    run: (source: unknown, kind: string, what: string) => void,
+  ): Promise<void>;
   addInitScript<A>(run: (arg: A) => void, arg: A): Promise<void>;
   screenshot(options: {
     type: "png";
@@ -153,16 +157,25 @@ export class LabPage {
   readonly #context: Context;
   /** Documents the page went to, or opened, where nothing is watched. */
   readonly #left: string[];
+  /** What closed-off frames reported, whose counts nobody can read. */
+  readonly #apart: { inputs: Set<string>; lost: boolean };
   #frame = 0;
 
   constructor(
     page: Page,
     context: Context,
-    logs: { missing: string[]; errors: string[]; console: string[]; left: string[] },
+    logs: {
+      missing: string[];
+      errors: string[];
+      console: string[];
+      left: string[];
+      apart: { inputs: Set<string>; lost: boolean };
+    },
   ) {
     this.page = page;
     this.#context = context;
     this.#left = logs.left;
+    this.#apart = logs.apart;
     this.missing = logs.missing;
     this.errors = logs.errors;
     this.console = logs.console;
@@ -210,14 +223,21 @@ export class LabPage {
       workers: number;
       network: string[];
     }>("__lab.used");
-    return [
+    const all = [
       ...(used.mathRandom > 0 ? ["math.random"] : []),
       ...(used.wallClock > 0 ? ["wall-clock"] : []),
       // Nothing inside a worker is watched, so its use is itself reported.
       ...(used.workers > 0 ? ["unwatched-worker"] : []),
       ...new Set(this.#left),
       ...new Set([...this.missing, ...used.network].map((url) => `network:${url}`)),
+      ...this.#apart.inputs,
     ];
+    return [...new Set(all)];
+  }
+
+  /** Whether any canvas ever lost its graphics context. Its pictures are then no evidence. */
+  async contextLost(): Promise<boolean> {
+    return (await this.page.evaluate<boolean>("__lab.contextLost()")) || this.#apart.lost;
   }
 
   /** Calls libraries made while loading, or only to name objects. Reported, not held against the work. */
@@ -307,12 +327,15 @@ export class BrowserLab {
         errors: [] as string[],
         console: [] as string[],
         left: [] as string[],
+        apart: { inputs: new Set<string>(), lost: false },
       };
       wentAway = () => logs.left.length > 0;
       const page = await context.newPage();
       limitCalls(page, options.deadlineMs ?? 30_000);
       let entered = false;
       let leftEarly = () => {};
+      let replaced = false;
+      const isReplaced = () => replaced;
       const entry = options.entrypoint ?? "index.html";
       await context.route("**/*", async (route) => {
         const request = route.request();
@@ -320,7 +343,11 @@ export class BrowserLab {
         try {
           top &&= request.frame().parentFrame() === null;
         } catch {
-          // The frame of a new window is not there yet.
+          // The frame of a new window is not there yet. An error page makes the window
+          // appear, and then it is closed. Otherwise it would stay open, unseen.
+          logs.left.push("unwatched-window");
+          await route.abort("blockedbyclient");
+          return;
         }
         if (top && entered) {
           // Going on would discard the record of what the page did, so it stays.
@@ -361,10 +388,27 @@ export class BrowserLab {
       });
       // Blob and blank documents need no request, so they show only once they are there.
       page.on("framenavigated", (frame) => {
-        if (entered && frame.parentFrame() === null && !frame.url().startsWith(ORIGIN))
+        if (entered && frame.parentFrame() === null && !frame.url().startsWith(ORIGIN)) {
           logs.left.push("unwatched-navigation");
+          replaced = true;
+        }
       });
-      page.on("pageerror", (e) => logs.errors.push(e.message));
+      // Errors come twice: from the browser, which leaves out those the work suppressed, and
+      // from the lab's own listener, which `document.open` removes. Each is kept once.
+      const [byBrowser, byPage] = [new Map<string, number>(), new Map<string, number>()];
+      const hear = (mine: Map<string, number>, other: Map<string, number>, message: string) => {
+        const times = (mine.get(message) ?? 0) + 1;
+        mine.set(message, times);
+        if (times > (other.get(message) ?? 0)) logs.errors.push(message);
+      };
+      page.on("pageerror", (e) => {
+        hear(byBrowser, byPage, e.message);
+      });
+      await page.exposeBinding("__labTell", (_source, kind, what) => {
+        if (kind === "error") hear(byPage, byBrowser, what);
+        else if (kind === "input") logs.apart.inputs.add(what);
+        else logs.apart.lost = true;
+      });
       page.on("console", (m) => logs.console.push(`${m.type()}: ${m.text()}`));
       await page.addInitScript(installLab, {
         clock: options.clock ?? "controlled",
@@ -392,6 +436,7 @@ export class BrowserLab {
         await g.document.fonts.ready;
         for (let i = 0; i < 5; i++) await g.__lab.settle();
       }, null);
+      if (isReplaced()) throw new Error("another document took the place of the page");
       return new LabPage(page, context, logs);
     } catch (error) {
       await context.close();

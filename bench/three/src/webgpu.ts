@@ -1,5 +1,5 @@
 import type { BrowserLab, Raster } from "@generatedart/bench-browser";
-import { GL_CENSUS_SCRIPT, probeWebGpu } from "@generatedart/bench-browser";
+import { probeWebGpu } from "@generatedart/bench-browser";
 import type { Edit } from "./scenes.ts";
 import { SCENES, sceneFiles, webgpuLibrary } from "./scenes.ts";
 
@@ -16,6 +16,7 @@ export type NodeRun =
 export async function runNodeRenderer(
   lab: BrowserLab,
   want: "webgpu" | "webgl2",
+  edits: Edit[] = [],
 ): Promise<NodeRun> {
   if (want === "webgpu") {
     const { outcome, reason } = await probeWebGpu(lab);
@@ -39,11 +40,12 @@ export async function runNodeRenderer(
       find: "const renderer = stage({ camera, draw });",
       replace: "const renderer = stage({ camera, draw });\nawait renderer.init();",
     },
+    ...edits,
   ]);
   files.delete("vendor/three.module.js");
   for (const [path, bytes] of webgpuLibrary()) files.set(path, bytes);
   const { width, height } = SCENES.swatches;
-  const page = await lab.open({ files, width, height, headScript: GL_CENSUS_SCRIPT });
+  const page = await lab.open({ files, width, height });
   try {
     for (let i = 0; i < 500 && page.errors.length + page.missing.length === 0; i++) {
       if (await page.page.evaluate<boolean>("Boolean(window.__three)")) break;
@@ -56,7 +58,7 @@ export async function runNodeRenderer(
     const reasons = [
       ...(backend === null ? ["scene_did_not_start"] : []),
       ...(backend !== null && backend !== want ? ["another_backend_ran"] : []),
-      ...((await page.page.evaluate<boolean>("__gl.lost()")) ? ["context_lost"] : []),
+      ...((await page.contextLost()) ? ["context_lost"] : []),
       // Three.js reports a lost WebGPU device on the console and draws on.
       ...(page.console.some((line) => line.startsWith("error: THREE")) ? ["renderer_error"] : []),
       ...(page.errors.length > 0 ? ["page_error"] : []),

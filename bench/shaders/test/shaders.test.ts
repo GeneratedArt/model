@@ -299,26 +299,35 @@ for (const [configuration, args] of [
         assert.ok(seen.frameTime.p95Ms >= seen.frameTime.p50Ms);
       }
     });
-    it("gives no frame times once the context is lost", async () => {
-      const losing = `(() => {
+    for (const [when, fault, expected] of [
+      [
+        "the context is lost",
+        'this.getExtension("WEBGL_lose_context").loseContext()',
+        ["context_lost", null],
+      ],
+      ["a call fails", "this.enable(0)", ["gl_error", "1280"]],
+    ] as const)
+      it(`gives no frame times once ${when}`, async () => {
+        const losing = `(() => {
         const proto = WebGL2RenderingContext.prototype, real = proto.drawArrays;
         let draws = 0;
         proto.drawArrays = function (...a) {
-          if (++draws === 25) this.getExtension("WEBGL_lose_context").loseContext();
+          if (++draws === 25) ${fault};
           return real.apply(this, a);
         };
       })();`;
-      const wrapped = {
-        open: (o: OpenOptions) => browser.open({ ...o, headScript: losing + (o.headScript ?? "") }),
-      } as unknown as BrowserLab;
-      const doomed = await ShaderLab.open(wrapped);
-      try {
-        const seen = await doomed.time(shaderJob("fbm", { width: 64, height: 64 }));
-        assert.deepEqual(seen, { outcome: "context_lost", detail: null });
-      } finally {
-        await doomed.close();
-      }
-    });
+        const wrapped = {
+          open: (o: OpenOptions) =>
+            browser.open({ ...o, headScript: losing + (o.headScript ?? "") }),
+        } as unknown as BrowserLab;
+        const doomed = await ShaderLab.open(wrapped);
+        try {
+          const seen = await doomed.time(shaderJob("fbm", { width: 64, height: 64 }));
+          assert.deepEqual(seen, { outcome: expected[0], detail: expected[1] });
+        } finally {
+          await doomed.close();
+        }
+      });
     it("refuses work that will not fit the budget", async () => {
       const job = shaderJob("heavy", { width: 512, height: 512 });
       job.uniforms["u_steps"] = { type: "int", value: 50_000 };
@@ -416,6 +425,14 @@ describe("WebGPU (experimental)", async () => {
         outcome: "uniform_error",
         detail,
       });
+    for (const name of ["gradient", "value-noise"] as const) {
+      const unsized = shaderJob(name);
+      delete unsized.uniforms["u_resolution"];
+      assert.deepEqual(await lab.runWebGpu(unsized), {
+        outcome: "uniform_error",
+        detail: "u_resolution is not set",
+      });
+    }
     const plain = shaderJob("gradient");
     plain.uniforms["u_seed"] = { type: "uint", value: 1 };
     assert.equal((await lab.runWebGpu(plain)).outcome, "uniform_error");

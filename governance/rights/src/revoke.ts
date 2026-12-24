@@ -1,6 +1,6 @@
 import { sha256 } from "@generatedart/contracts";
 import { activeEvents, evaluateValidGraph, graphDigest } from "./evaluate.ts";
-import { dependencies, dependents, graphProblems, isInstant } from "./graph.ts";
+import { dependencies, dependents, graphProblems, isInstant, resolvesOwnGrant } from "./graph.ts";
 import { PURPOSES } from "./types.ts";
 import type { Grant, Outcome, Purpose, RightsEvent, RightsGraph } from "./types.ts";
 
@@ -24,6 +24,8 @@ export function applyEvent(
 ): { graph: RightsGraph; receipt: RevocationReceipt } {
   const next: RightsGraph = { ...graph, events: [...graph.events, event] };
   const problems = [...graphProblems(graph), ...graphProblems(next)];
+  if (event.kind === "resolve" && resolvesOwnGrant(graph, event))
+    problems.push(`event ${event.id} is resolved by the actor who recorded the grant`);
   if (problems.length) throw new RightsGraphError(problems.join("; "));
 
   // Validation above guarantees that every target exists.

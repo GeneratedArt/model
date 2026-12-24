@@ -119,19 +119,23 @@ export function compareRasters(a: Uint8Array, b: Uint8Array, maxChannelDelta: nu
   if (a.length !== b.length || a.length === 0 || a.length % 4 !== 0) {
     throw new RangeError("rasters must be non-empty RGBA data of the same size");
   }
-  const colors = new Map<number, number>();
   let changed = 0;
   let largestDelta = 0;
   for (let p = 0; p < a.length; p += 4) {
     let delta = 0;
-    const color = a.slice(p, p + 4).reduce((sum, v) => sum * 256 + v, 0);
-    colors.set(color, (colors.get(color) ?? 0) + 1);
     for (let c = p; c < p + 4; c++) delta = Math.max(delta, Math.abs((a[c] ?? 0) - (b[c] ?? 0)));
     if (delta > maxChannelDelta) changed++;
     largestDelta = Math.max(largestDelta, delta);
   }
+  // Equal colors stand together once sorted, so the longest run is the ground.
+  const colors = new Uint32Array(a.slice().buffer).sort();
   let ground = 0;
-  for (const count of colors.values()) ground = Math.max(ground, count);
+  let start = 0;
+  for (let i = 1; i <= colors.length; i++) {
+    if (i < colors.length && colors[i] === colors[start]) continue;
+    ground = Math.max(ground, i - start);
+    start = i;
+  }
   const drawn = Math.max(a.length / 4 - ground, 1);
   return { changedPixelRatio: Math.min(changed / drawn, 1), largestDelta };
 }

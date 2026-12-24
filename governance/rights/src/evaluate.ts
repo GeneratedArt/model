@@ -1,5 +1,12 @@
 import { canonicalize, structuredDigest } from "@generatedart/contracts";
-import { decisionProblems, graphProblems, isInstant, links, reach } from "./graph.ts";
+import {
+  decisionProblems,
+  graphProblems,
+  isInstant,
+  links,
+  reach,
+  resolvesOwnGrant,
+} from "./graph.ts";
 import { PURPOSES } from "./types.ts";
 import type {
   EligibilityDecision,
@@ -15,7 +22,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.5.0";
+export const POLICY_VERSION = "rights-policy/1.6.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -40,7 +47,9 @@ export function activeEvents(
   at: string,
 ): RightsEvent[] {
   const resolved = new Set(
-    g.events.filter((e) => e.kind === "resolve" && e.at <= at).map((e) => e.target.id),
+    g.events
+      .filter((e) => e.kind === "resolve" && e.at <= at && !resolvesOwnGrant(g, e))
+      .map((e) => e.target.id),
   );
   return g.events.filter(
     (e) => e.target.type === type && e.target.id === id && e.at <= at && !resolved.has(e.id),

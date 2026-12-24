@@ -152,6 +152,7 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
       }
     }
     if (page.errors.length > 0) reasons.push("page_error");
+    if (await page.contextLost()) reasons.push("context_lost");
     if (page.missing.length > 0) reasons.push("file_missing");
 
     const logs = { errors: [...page.errors], missing: [...page.missing] };
@@ -174,6 +175,7 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
             // Every viewing is evidence, so trouble in any of them counts.
             reasons.push(...missingFonts(seen, fonts));
             if (again.errors.length > 0) reasons.push("page_error");
+            if (await again.contextLost()) reasons.push("context_lost");
             if (again.missing.length > 0) reasons.push("file_missing");
             for (const input of await again.externalInputs()) externalInputs.add(input);
             logs.errors.push(...again.errors);

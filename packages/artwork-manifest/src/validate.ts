@@ -138,6 +138,11 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
     );
     need(approval.approvedAt !== null, "/intentApproval/approvedAt", "required once approved");
     need(
+      approval.approvedAt === null || approval.approvedAt <= m.provenance.createdAt,
+      "/intentApproval/approvedAt",
+      "is later than the record",
+    );
+    need(
       approval.evidenceDigest !== null,
       "/intentApproval/evidenceDigest",
       "required once approved",
@@ -325,6 +330,17 @@ function checkClass(m: ArtworkManifest, need: Need): void {
       "/runtime/pinnedEnvironment",
       "exact pixels need a pinned environment",
     );
+    const seen = new Map<string, string | null>();
+    m.outputs.forEach((o, i) => {
+      const key = canonicalize([o.frame, o.environment]);
+      const before = seen.get(key);
+      need(
+        o.frame === null || before == null || o.rgbaDigest === null || before === o.rgbaDigest,
+        `/outputs/${i}/rgbaDigest`,
+        "differs from another output of this frame",
+      );
+      if (before == null) seen.set(key, o.rgbaDigest);
+    });
     const pinned = m.runtime.pinnedEnvironment;
     if (pinned === null) return;
     need(

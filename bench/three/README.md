@@ -37,7 +37,7 @@ Each is one edit to a scene, and an edit that matches nothing is an error. Refer
 
 A lost graphics context ends the count with an error and makes a scene `failed`, because a lost context creates nothing and reports nothing.
 
-The tolerance of a replay is a share of the pixels a scene draws, not of the canvas, so a missing mark breaks the promise.
+The tolerance of a replay is a share of the pixels a scene draws, not of the canvas, so in these scenes a missing mark breaks the promise. Over a gradient or photograph a small one might not.
 
 Live objects are counted by watching WebGL create and delete calls, so the library's own counters are not taken on trust.
 

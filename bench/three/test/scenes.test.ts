@@ -290,6 +290,16 @@ describe("Three.js scenes", { concurrency: 3 }, async () => {
     const gl = await runNodeRenderer(lab, "webgl2");
     assert.ok(gl.outcome === "completed", JSON.stringify(gl));
     assert.deepEqual(differs(gl.raster), expected);
+    for (const [line, reason] of [
+      ['renderer.getContext().getExtension("WEBGL_lose_context").loseContext();', "context_lost"],
+      ['console.error("THREE.WebGPURenderer: WebGPU Device Lost");', "renderer_error"],
+    ] as const) {
+      const find = "await renderer.init();";
+      const bad = await runNodeRenderer(lab, "webgl2", [
+        { file: "scene.js", find, replace: `${find}\n${line}` },
+      ]);
+      assert.ok(bad.outcome === "failed" && bad.reasons.includes(reason), JSON.stringify(bad));
+    }
 
     const gpuLab = await BrowserLab.launch({ args: [...SOFTWARE_WEBGPU_ARGS] });
     assert.ok(gpuLab instanceof BrowserLab);

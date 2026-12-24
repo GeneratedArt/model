@@ -354,6 +354,34 @@ describe("replay", { concurrency: 3 }, async () => {
     assert.deepEqual(seen.logs.errors, ["rare"]);
   });
 
+  it("a font missing in one extra viewing fails the run", async () => {
+    let opened = 0;
+    const fontless = workFiles(workNamed("type"));
+    fontless.set("sketch.js", utf8.encode(sketch("type").replaceAll("Lab Boxes", "serif")));
+    const html = Buffer.from(fontless.get("index.html")!).toString("utf8");
+    fontless.set("index.html", utf8.encode(html.replace(/@font-face\s*{[^}]*}/, "")));
+    const rare = {
+      environment: lab.environment.bind(lab),
+      open: (options: OpenOptions) =>
+        lab.open(++opened === 2 ? { ...options, files: fontless } : options),
+    } as unknown as BrowserLab;
+    const work = workNamed("type");
+    const seen = await replay(rare, {
+      ...requestFor(work, recordedManifest(work)),
+      variationSamples: 2,
+    });
+    assert.deepEqual(seen.reasons, ["font_missing"]);
+  });
+
+  it("a lost graphics context fails the run", async () => {
+    const seen = await run("still", (r) => {
+      const lose = `const gl = document.createElement("canvas").getContext("webgl2");
+        gl.getExtension("WEBGL_lose_context").loseContext();`;
+      r.files = edit("still", `${sketch("still")}\n${lose}`);
+    });
+    assert.deepEqual([seen.outcome, seen.reasons], ["failed", ["context_lost"]]);
+  });
+
   it("a missing letter breaks the promise although most of the page is the same", async () => {
     const seen = await run("type", (r) => {
       const code = sketch("type");

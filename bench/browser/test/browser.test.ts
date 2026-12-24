@@ -293,7 +293,9 @@ describe("browser", async () => {
     const started = performance.now();
     await using({ files: files(html), deadlineMs: 1000 }, async (p) => {
       await assert.rejects(() => p.toFrame(1), /did not finish in time/);
+      const missed = performance.now();
       await assert.rejects(() => p.capture(), /did not finish in time/);
+      assert.ok(performance.now() - missed < 500, "later calls fail at once");
     });
     assert.ok(performance.now() - started < 10_000);
   });
@@ -311,9 +313,16 @@ describe("browser", async () => {
       await new Promise((done) => setTimeout(done, 1500));
       assert.ok((await p.externalInputs()).includes("unwatched-navigation"));
     });
-    await using({ files: files("<script>open('?window')</script>") }, async (p) => {
-      assert.ok((await p.externalInputs()).some((name) => name.startsWith("unwatched-")));
+    await using({ files: files("<script>window.w = open('?window')</script>") }, async (p) => {
+      assert.deepEqual(await p.externalInputs(), ["unwatched-window"]);
+      await new Promise((done) => setTimeout(done, 300));
+      assert.equal(await p.page.evaluate("!w || w.closed"), true);
     });
+    const early = `<script>onload = () => { Math.random(); ${blob} }</script>`;
+    await assert.rejects(
+      () => using({ files: files(early), clock: "real" }, () => Promise.resolve()),
+      /went elsewhere/,
+    );
     await assert.rejects(
       () => using({ files: files(`<script>${random}</script>`) }, () => Promise.resolve()),
       /went elsewhere/,
@@ -321,7 +330,8 @@ describe("browser", async () => {
   });
 
   it("runs chained timers and cancelled frames as a browser does", async () => {
-    const script = `window.log = []; let n = 0;
+    const script = `window.log = []; let n = 0, every = 0;
+      setInterval(() => every++, 1);
       const again = () => { n++; setTimeout(again, 0); }; again();
       let second;
       requestAnimationFrame(() => { log.push("first"); cancelAnimationFrame(second); });
@@ -340,6 +350,8 @@ describe("browser", async () => {
       // Five at once, then one every four milliseconds until 60.
       const n = await p.page.evaluate<number>("n");
       assert.ok(n >= 15 && n <= 25, String(n));
+      const every = await p.page.evaluate<number>("every");
+      assert.ok(every >= 15 && every <= 25, String(every));
     });
   });
 
@@ -364,6 +376,58 @@ describe("browser", async () => {
   it("reports page errors", async () => {
     await using({ files: files("<script>throw new Error('deliberate')</script>") }, async (p) => {
       assert.deepEqual(p.errors, ["deliberate"]);
+    });
+    const fail = "throw new Error('hidden')";
+    for (const script of [
+      `window.onerror = () => true; ${fail}`,
+      `addEventListener('error', (e) => e.preventDefault()); ${fail}`,
+      `addEventListener('error', (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true); ${fail}`,
+      "addEventListener('unhandledrejection', (e) => e.preventDefault()); Promise.reject(new Error('hidden'))",
+      "Promise.reject(new Error('hidden'))",
+      `document.open(); document.write('<script>${fail.replaceAll("'", "`")}<\\/script>'); document.close()`,
+    ])
+      await using({ files: files(`<script>${script}</script>`) }, async (p) => {
+        assert.deepEqual(p.errors, ["hidden"], script);
+        assert.equal(await p.page.evaluate("typeof __labTell"), "undefined");
+      });
+    const twice = `<script>${fail}</script>`.repeat(2);
+    await using({ files: files(twice) }, async (p) => {
+      assert.deepEqual(p.errors, ["hidden", "hidden"]);
+      await p.page.evaluate("1");
+    });
+    await using({ files: files('<img src="gone.png">') }, async (p) => {
+      assert.deepEqual(p.errors, []);
+      await p.page.evaluate("1");
+    });
+  });
+
+  it("hears from frames that are closed off", async () => {
+    const inside =
+      "<script>Math.random(); Date.now(); new Worker('data:text/javascript,0')</script>";
+    for (const frame of [
+      `<iframe src="data:text/html,${encodeURIComponent(inside)}"></iframe>`,
+      `<iframe sandbox="allow-scripts" srcdoc="${inside}"></iframe>`,
+    ])
+      await using({ files: files(frame) }, async (p) => {
+        assert.deepEqual((await p.externalInputs()).sort(), [
+          "math.random",
+          "unwatched-worker",
+          "wall-clock",
+        ]);
+      });
+  });
+
+  it("remembers a lost context after it is restored", async () => {
+    const script = `const gl = document.createElement("canvas").getContext("webgl2");
+      gl.canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+      const control = gl.getExtension("WEBGL_lose_context");
+      window.back = new Promise((done) => gl.canvas.addEventListener("webglcontextrestored", done));
+      window.cycle = async () => { control.loseContext(); await __lab.settle(); await __lab.settle();
+        control.restoreContext(); await back; return gl.isContextLost(); };`;
+    await using({ files: files(`<script>${script}</script>`) }, async (p) => {
+      assert.equal(await p.contextLost(), false);
+      assert.equal(await p.page.evaluate("cycle()"), false);
+      assert.equal(await p.contextLost(), true);
     });
   });
 });

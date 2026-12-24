@@ -56,7 +56,7 @@ Version 1 of this digest would have asked for a new approval for every token. Ve
 
 ## States
 
-A `draft` may be incomplete. A `released` record needs a commit, tree, tag, bundle CID with its import settings, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). That decision must be about this project, made by the day the record is created and still in force then, so the work's node in the rights graph carries the project ID. Each use lists what it owes: attribution, AI disclosure and conditions. The record cannot tell whether the rights still hold today, so ask `decide` again before showing or selling the work. A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
+A `draft` may be incomplete. A `released` record needs a commit, tree, tag, bundle CID with its import settings, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). That decision must be about this project, made by the day the record is created and still in force then, so the work's node in the rights graph carries the project ID. Each use lists what it owes: attribution, AI disclosure and conditions. Obligations and policy version are copied in and not checked here: `decide` is the authority for both. The record cannot tell whether the rights still hold today, so ask `decide` again before showing or selling the work. A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
 
 Corrections are new manifests that link to the old digest with `supersedes`. A correction keeps the project, artist, class of evidence, token and mint, and is not older than the record it corrects.
 
@@ -70,7 +70,7 @@ Mapping names are permanent. `ga-first8-mulberry32/1` is the product's current r
 pnpm test packages/artwork-manifest
 ```
 
-Seven valid fixtures, 81 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
+Seven valid fixtures, 82 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
 
 ## Limits
 

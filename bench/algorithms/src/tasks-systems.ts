@@ -338,16 +338,21 @@ const lsystem = defineTask<
     c.rejects("stops-explosive-growth", () => run("A", { A: "A".repeat(10) }, 60, 1000));
     // One step makes 2³⁰ symbols, more than a string can hold. Code that builds the string
     // before checking its length meets the engine's own limit, which is a RangeError too.
-    let refusal: unknown = null;
-    try {
-      run("A".repeat(2 ** 10), { A: "A".repeat(2 ** 20) }, 1, 1000);
-    } catch (error) {
-      refusal = error;
-    }
+    // Code that uses those words for a small overflow chose them itself.
+    const refusal = (axiom: string, rule: string) => {
+      try {
+        run(axiom, { A: rule }, 1, 1000);
+        return "accepted";
+      } catch (error) {
+        return error instanceof RangeError ? error.message : "another error";
+      }
+    };
+    const engine = (words: string) => /invalid (string|array) length/i.test(words);
+    const large = refusal("A".repeat(2 ** 10), "A".repeat(2 ** 20));
     c.ok(
       "checks-before-building",
-      refusal instanceof RangeError && !/invalid (string|array) length/i.test(refusal.message),
-      () => String(refusal),
+      !engine(large) || engine(refusal("A".repeat(20), "A".repeat(100))),
+      () => large,
     );
   },
   defects: {
@@ -487,10 +492,21 @@ const lyapunov = defineTask<(r: number, x0: number, steps: number, burnIn: numbe
     // One step from x0 is ln|r(1 − 2·x0)|, whatever the map does later.
     for (const x of [0, 0.1, 0.3, 0.45, 0.8, 1])
       c.near("starts-at-x0", run(3.7, x, 1, 0), Math.log(Math.abs(3.7 * (1 - 2 * x))), 1e-12);
+    for (const x of [0.1, 0.3, 0.45]) {
+      const next = 3.7 * x * (1 - x);
+      c.near(
+        "burn-in-starts-at-x0",
+        run(3.7, x, 1, 1),
+        Math.log(Math.abs(3.7 * (1 - 2 * next))),
+        1e-12,
+      );
+    }
     for (const bad of [-0.1, 1.1, NaN]) c.rejects("rejects-bad-x0", () => run(3, bad, 10, 0));
     for (const bad of [-0.1, 4.1, NaN]) c.rejects("rejects-bad-r", () => run(bad, 0.5, 10, 0));
   },
   defects: {
+    "ignores-x0-after-burn-in": (r, x, n, b) =>
+      logisticLyapunov(r, b > 0 && x !== 0.5 ? 0.3 : x, n, b),
     "ignores-x0": (r, x, n, b) => logisticLyapunov(r, x === 0.5 ? x : 0.3, n, b),
     "wrong-logarithm": (r, x, n, b) => logisticLyapunov(r, x, n, b) / Math.LN2,
     "missing-absolute-value": (r, x, n, b) => {
@@ -538,8 +554,14 @@ const rhythm = defineTask<(pulses: number, steps: number) => number[]>({
     c.rejects("rejects-too-many-pulses", () => run(5, 4));
     c.rejects("rejects-empty-cycle", () => run(0, 0));
     for (const bad of [-1, 1.5, NaN]) c.rejects("rejects-bad-pulses", () => run(bad, 4));
+    for (const bad of [-1, 4.5, NaN]) {
+      c.rejects("rejects-bad-steps", () => run(1, bad));
+      c.rejects("rejects-bad-steps", () => run(0, bad));
+    }
   },
   defects: {
+    "accepts-fractional-steps": (k, n) => euclideanRhythm(k, n > 1 ? Math.floor(n) : n),
+    "accepts-negative-steps": (k, n) => (n < 0 ? [] : euclideanRhythm(k, n)),
     "accepts-negative-pulses": (k, n) => euclideanRhythm(k < 0 ? 0 : k, n),
     "front-loaded": (k, n) => {
       if (k > n || n < 1) throw new RangeError("domain");

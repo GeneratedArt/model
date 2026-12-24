@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import type { RightsGraph } from "./types.ts";
+import type { RightsEvent, RightsGraph } from "./types.ts";
 
 const ajv = new Ajv2020({
   allErrors: true,
@@ -82,17 +82,23 @@ export function graphProblems(value: unknown): string[] {
       } else if (prior.at > e.at) out.push(`event ${e.id} predates the event it resolves`);
       else if (prior.actor === e.actor)
         out.push(`event ${e.id} is resolved by the actor who raised it`);
-      else if (
-        g.grants.some(
-          (x) =>
-            x.recordedBy === e.actor &&
-            (prior.target.type === "grant" ? x.id : x.subject) === prior.target.id,
-        )
-      )
-        out.push(`event ${e.id} is resolved by the actor who recorded the grant`);
     }
   }
   return out;
+}
+
+/**
+ * Whoever recorded a grant cannot settle a dispute over it, or over its node. Such a
+ * resolution has no effect, also when the grant was recorded later. The dispute then stands
+ * until somebody else resolves it, and the rest of the graph is not touched.
+ */
+export function resolvesOwnGrant(g: RightsGraph, resolution: RightsEvent): boolean {
+  const target = g.events.find((e) => e.id === resolution.target.id)?.target;
+  return g.grants.some(
+    (x) =>
+      x.recordedBy === resolution.actor &&
+      (target?.type === "grant" ? x.id : x.subject) === target?.id,
+  );
 }
 
 /** Neighbours by node, so that a walk touches each edge once. */

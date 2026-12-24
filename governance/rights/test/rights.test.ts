@@ -331,6 +331,42 @@ test("a graph with broken references or times is refused", () => {
   }
 });
 
+test("a grant recorded after a settlement reopens that dispute and nothing else", () => {
+  const other = "reviewer:elsewhere";
+  const settle = (g: RightsGraph, id: string, actor: string) =>
+    applyEvent(
+      g,
+      event({
+        id,
+        kind: "resolve",
+        target: { type: "event", id: "ev-1" },
+        at: APRIL,
+        actor,
+        evidenceDigest: `sha256:${"b".repeat(64)}`,
+      }),
+    ).graph;
+  const target = { type: "node", id: "font-synth" } as const;
+  let g = settle(applyEvent(gallery(), event({ kind: "dispute", target })).graph, "ev-2", other);
+  assert.equal(outcome(g, "font-synth", "display", APRIL), "eligible");
+  const first = g.grants.find((x) => x.id === "g-font")!;
+  g = { ...g, grants: [...g.grants, { ...first, id: "g-font-2", recordedBy: other }] };
+  assert.deepEqual(graphProblems(g), []);
+  assert.equal(outcome(g, "font-synth", "display", APRIL), "pending_review");
+  assert.equal(outcome(g, "lib-p5", "display", APRIL), "eligible");
+  g = settle(g, "ev-3", "reviewer:third");
+  assert.equal(outcome(g, "font-synth", "display", APRIL), "eligible");
+});
+
+test("two nodes that ask for the same words are both listed", () => {
+  const g = gallery();
+  const attribution = { required: true, text: "The same words" };
+  for (const x of g.grants) x.attribution = attribution;
+  const { obligations } = decide(g, { subject: "out-lattice", purpose: "display", at: MARCH });
+  const owed = obligations.filter((o) => o.kind === "attribution").map((o) => o.node);
+  assert.ok(owed.length > 1);
+  assert.equal(new Set(owed).size, owed.length);
+});
+
 test("an altered decision is not current", () => {
   const g = gallery();
   const show = {
@@ -353,6 +389,16 @@ test("an altered decision is not current", () => {
     { graphDigest: `sha256:${"0".repeat(64)}` },
   ])
     assert.ok(!isCurrent({ ...good, ...change }, g, show), JSON.stringify(change));
+});
+
+test("a decision stops at the exact end of its grant", () => {
+  const g = gallery();
+  for (const x of g.grants) x.expiresAt = APRIL;
+  const use = { subject: "out-lattice", purpose: "display", at: MARCH } as const;
+  const held = decide(g, use);
+  assert.equal(held.validUntil, APRIL);
+  assert.ok(isCurrent(held, g, { ...use, at: "2026-03-31T23:59:59.999Z" }));
+  assert.ok(!isCurrent(held, g, { ...use, at: APRIL }));
 });
 
 test("copies kept past the year 9999 are not purged early", () => {
@@ -470,7 +516,7 @@ function randomGraph(rand: () => number): RightsGraph {
       return {
         id: `${n.id}-g${i}`,
         subject: n.id,
-        recordedBy: "recorder:a",
+        recordedBy: pick(["recorder:a", "recorder:a", "recorder:c"]),
         permits,
         prohibits: PURPOSES.filter((p) => !permits.includes(p) && chance(0.3)),
         basis: {
@@ -538,7 +584,7 @@ function randomGraph(rand: () => number): RightsGraph {
           id: "ev-2",
           kind: "resolve",
           at: "2026-04-01T00:00:00.000Z",
-          actor: "reviewer:b",
+          actor: pick(["reviewer:b", "reviewer:b", "recorder:c"]),
           target: { type: "event", id: "ev-1" },
           evidenceDigest: `sha256:${"d".repeat(64)}`,
         }),

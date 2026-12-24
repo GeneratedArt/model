@@ -358,6 +358,7 @@ describe("lineage", () => {
     second.intentApproval.sampleDigest = other;
     assert.deepEqual(rules(first, second), ["changes the approved sample"]);
     second.intentApproval.approvedAt = slightlyLater;
+    second.provenance.createdAt = slightlyLater;
     assert.deepEqual(rules(first, second), ["changes the approved sample"]);
     second.intentApproval.evidenceDigest = other;
     assert.deepEqual(rules(first, second), []);
@@ -462,6 +463,17 @@ describe("replay", () => {
       { samples: 31, distinct: 31 },
     ])
       assert.equal(judge(m, { variation }), "inconclusive:variation_not_measured");
+  });
+  it("a frozen frame has one picture, also without a checkpoint", () => {
+    const m = load("frozen");
+    const first = { ...m.outputs[0]!, name: "late-a", frame: 77 };
+    m.outputs.push(first, { ...first, name: "late-b" });
+    assert.deepEqual(manifestProblems(reseal(m)), []);
+    m.outputs.at(-1)!.rgbaDigest = `sha256:${"7".repeat(64)}`;
+    assert.deepEqual(
+      manifestProblems(m).map((p) => p.rule),
+      ["differs from another output of this frame"],
+    );
   });
   it("measures raster differences", () => {
     // Five colors, so one is the ground and four are drawn.

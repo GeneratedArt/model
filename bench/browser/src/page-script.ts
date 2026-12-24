@@ -16,17 +16,87 @@ export function installLab(options: {
     setTimeout: (run: () => void, ms: number) => number;
     performance: { now: () => number };
   };
+  /**
+   * A line to the lab that the page cannot reach: the name is gone before its code runs. It
+   * must come first, or the work's own handler could stop an error before it is seen.
+   */
+  const tell = page["__labTell"] as
+    ((kind: "error" | "input" | "lost", what: string) => void) | undefined;
+  delete page["__labTell"];
+  const target = globalThis as unknown as EventTarget;
+  if (tell) {
+    const words = (thrown: unknown) =>
+      thrown instanceof Object && "message" in thrown ? String(thrown.message) : String(thrown);
+    target.addEventListener(
+      "error",
+      (event) => {
+        const { error, message } = event as Event & { error?: unknown; message?: string };
+        // A file that did not load is an event too, but it has no message.
+        if (event.isTrusted && message !== undefined)
+          tell("error", error == null ? message : words(error));
+      },
+      true,
+    );
+    target.addEventListener(
+      "unhandledrejection",
+      (event) => {
+        if (event.isTrusted) tell("error", words((event as Event & { reason: unknown }).reason));
+      },
+      true,
+    );
+  }
+  interface Shared {
+    used: typeof own;
+    graphics: typeof ownGraphics;
+  }
   /** A frame inside the page reports to the page, because the frame may be gone by the end. */
   const shared = (() => {
     try {
-      const above = (globalThis as unknown as { parent: { __lab?: { used: typeof own } } }).parent;
-      return above.__lab?.used;
+      const above = (globalThis as unknown as { parent: { __lab?: Shared } }).parent;
+      return above.__lab;
     } catch {
-      return undefined; // Another origin. Such a page has no route to load here.
+      return undefined; // A data or sandboxed frame.
     }
   })();
   const own = { mathRandom: 0, wallClock: 0, workers: 0, network: [] as string[] };
-  const used = shared ?? own;
+  const ownGraphics = { losses: 0, contexts: new Set<{ isContextLost(): boolean }>() };
+  const used = shared?.used ?? own;
+  const graphics = shared?.graphics ?? ownGraphics;
+  // Nobody can read the counts of a frame that is closed off, so it tells the lab itself.
+  const alone = !shared && page["top"] !== globalThis;
+  const note = (input: "mathRandom" | "wallClock" | "workers") => {
+    used[input]++;
+    if (alone)
+      tell?.(
+        "input",
+        { mathRandom: "math.random", wallClock: "wall-clock", workers: "unwatched-worker" }[input],
+      );
+  };
+  const noteNetwork = (to: string) => {
+    used.network.push(to);
+    if (alone) tell?.("input", `network:${to}`);
+  };
+  // A lost context accepts every call and draws nothing.
+  for (const name of ["HTMLCanvasElement", "OffscreenCanvas"]) {
+    const canvas = (page[name] as { prototype: object } | undefined)?.prototype;
+    const real = canvas && (Reflect.get(canvas, "getContext") as unknown);
+    if (!canvas || typeof real !== "function") continue;
+    Reflect.set(canvas, "getContext", function (this: EventTarget, ...args: unknown[]) {
+      const context: unknown = Reflect.apply(real, this, args);
+      const known = context as { isContextLost(): boolean } | null;
+      if (known && "isContextLost" in known && !graphics.contexts.has(known)) {
+        graphics.contexts.add(known);
+        for (const type of ["webglcontextlost", "contextlost"])
+          this.addEventListener(type, () => {
+            graphics.losses++;
+            if (alone) tell?.("lost", "");
+          });
+      }
+      return context;
+    });
+  }
+  const contextLost = () =>
+    graphics.losses > 0 || [...graphics.contexts].some((c) => c.isContextLost());
   const libraryStartup = { mathRandom: 0, wallClock: 0, ids: 0 };
   /** True only when a library file's named id function called Math.random directly. */
   const callerMakesIds = () => {
@@ -53,7 +123,8 @@ export function installLab(options: {
       libraryStartup.ids++;
       return;
     }
-    (starting ? libraryStartup : used)[input]++;
+    if (starting) libraryStartup[input]++;
+    else note(input);
   };
   const realTimeout = page.setTimeout.bind(globalThis);
   const settle = () => new Promise<void>((done) => realTimeout(done, 0));
@@ -242,7 +313,10 @@ export function installLab(options: {
     if ((bag as { lastModified?: number } | undefined)?.lastModified === undefined)
       count("wallClock");
   });
-  for (const name of ["Worker", "SharedWorker"]) construct(name, () => used.workers++);
+  for (const name of ["Worker", "SharedWorker"])
+    construct(name, () => {
+      note("workers");
+    });
   // These do not pass through request routing. The browser is started without a way out, so
   // they fail, and here they are recorded.
   const { href } = (globalThis as unknown as { location: { href: string } }).location;
@@ -255,10 +329,12 @@ export function installLab(options: {
       } catch {
         // The constructor will refuse this address itself.
       }
-      used.network.push(to);
+      noteNetwork(to);
     });
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"])
-    construct(name, () => used.network.push("webrtc"));
+    construct(name, () => {
+      noteNetwork("webrtc");
+    });
 
   const getter = (owner: object, name: string, wrapped: (real: () => number) => number) => {
     const found = Object.getOwnPropertyDescriptor(owner, name);
@@ -343,6 +419,15 @@ export function installLab(options: {
     };
   }
   Object.defineProperty(globalThis, "__lab", {
-    value: Object.freeze({ step, settle, openInput, used, libraryStartup, time: () => now }),
+    value: Object.freeze({
+      step,
+      settle,
+      openInput,
+      used,
+      graphics,
+      contextLost,
+      libraryStartup,
+      time: () => now,
+    }),
   });
 }

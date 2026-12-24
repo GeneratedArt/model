@@ -22,13 +22,14 @@
 
   // The committed shaders all read one block named `u`, and WebGPU does not check its content.
   const FIELDS = { u_resolution: ["resolution", "vec2"], u_seed: ["seed", "uint"], u_scale: ["scale", "float"] };
-  function uniformProblem({ wgsl, uniforms = {} }) {
+  function uniformProblem({ fragment, wgsl, uniforms = {} }) {
     for (const name of Object.keys(uniforms)) if (!FIELDS[name]) return `${name} is not used`;
     for (const [name, [field, type]] of Object.entries(FIELDS)) {
       const [read, given] = [new RegExp(`\\bu\\.${field}\\b`).test(wgsl), uniforms[name]];
-      // Row order differs from WebGL, so WGSL may need the size where GLSL does not.
-      if (name === "u_resolution" && !given) continue;
-      if (read && !given) return `${name} is not set`;
+      // Row order differs from WebGL, so WGSL may need the size where GLSL does not. The
+      // runner then fills it in.
+      const filled = name === "u_resolution" && !fragment.includes(name);
+      if (read && !given && !filled) return `${name} is not set`;
       if (!read && given) return `${name} is not used`;
       if (given && given.type !== type) return `${name} is not a ${given.type}`;
     }
