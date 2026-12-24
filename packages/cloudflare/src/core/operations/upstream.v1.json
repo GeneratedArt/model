@@ -185,6 +185,64 @@
       "requestDigest": "sha256:25d8eff441e09f1373f7f18ceb4e6ee3284c9e32026964aa64fce360806b12c7",
       "responseDigest": "sha256:c66b157404f64b2780cb5f51f4fa58067eb6e0bb0718ba3254dd067094877b7c"
     },
+    "GET /accounts/{account_id}": {
+      "operationId": "accounts-account-details",
+      "deprecated": false,
+      "permissions": [
+        "Observability Write",
+        "Observability Read",
+        "Account Security Insights Partner Integrations Write",
+        "Account Security Insights Partner Integrations Read",
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Account Abuse Protection PII Read",
+        "Workers R2 Storage Metadata Read",
+        "AI Search Index Engine",
+        "Account Security Center Insights Write",
+        "Account Security Center Insights Read",
+        "Auto Rag Write Run Engine",
+        "Trust and Safety Write",
+        "Trust and Safety Read",
+        "DNS View Write",
+        "DNS View Read",
+        "SCIM Provisioning",
+        "Load Balancers Account Write",
+        "Load Balancers Account Read",
+        "Zero Trust: PII Read",
+        "DDoS Botnet Feed Write",
+        "DDoS Botnet Feed Read",
+        "Workers R2 Storage Write",
+        "Workers R2 Storage Read",
+        "DDoS Protection Write",
+        "DDoS Protection Read",
+        "Workers Tail Read",
+        "Workers KV Storage Write",
+        "Workers KV Storage Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Load Balancing: Monitors and Pools Write",
+        "Load Balancing: Monitors and Pools Read",
+        "Account Firewall Access Rules Write",
+        "Account Firewall Access Rules Read",
+        "DNS Firewall Write",
+        "DNS Firewall Read",
+        "Billing Write",
+        "Billing Read",
+        "Account Settings Write",
+        "Account Settings Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:b2255c1c61e98dd912ea93a3bcaa99dcd808a1f0185152e916498d3e2893d0a0",
+      "responseDigest": "sha256:06f3a28217eb0c7d9e68dabbcb56b7a122b27d3972f2d33190bb6d122df45215"
+    },
     "GET /accounts/{account_id}/access/apps": {
       "operationId": "access-applications-list-access-applications",
       "deprecated": false,
@@ -385,6 +443,93 @@
       "overlaps": [],
       "requestDigest": "sha256:f004b790c22f3b3679f103080ab345993f826b849f98f7737de1511ac2e9d01b",
       "responseDigest": "sha256:596b6906c04099111f31d3c38e6b544c9972e5fc849ac37767b7cfa4b7dd87a5"
+    },
+    "GET /accounts/{account_id}/ai/models/search": {
+      "operationId": "workers-ai-search-model",
+      "deprecated": false,
+      "permissions": [
+        "Workers AI Metadata Read",
+        "AI Search Index Engine",
+        "Auto Rag Write Run Engine",
+        "Workers AI Write",
+        "Workers AI Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "task": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "author": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number"
+          }
+        },
+        "hide_experimental": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "include_deprecated": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "format": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["openrouter"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:fd13126156fe8b8ef7f67ad8bd51a37a7cc6e0872e6cdb0d5c726a3c233d9659",
+      "responseDigest": "sha256:5e724ac8bd3541a5685a9e5cba70e5de814cd193e43ba7a73069361b6ef20614"
     },
     "GET /accounts/{account_id}/billing/usage": {
       "operationId": "usage-analytics-get-account-billing-usage",
