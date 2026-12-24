@@ -607,6 +607,11 @@ test("a run without evidence never looks like a test result", needsBoundary, asy
     process.kill(process.ppid, "SIGKILL"); await new Promise((r) => setTimeout(r, 500)); });`;
   for (const signal of ["SIGKILL", "SIGTERM", "SIGINT"])
     assert.equal(await status(killer.replace("SIGKILL", signal)), "blocked", signal);
+  // The file has reported a pass when the run is stopped, and its failure is still to come.
+  const early = `test("first", () => {});
+    test("stop", async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await wait(500); process.kill(process.ppid, "SIGTERM"); await wait(500); assert.fail(); });`;
+  assert.equal(await status(early), "blocked", "stopped after a result");
   // Node ignores test files in this directory.
   const dropped = input({
     "a.test.mjs": head + alone,
