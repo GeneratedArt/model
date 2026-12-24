@@ -3,9 +3,11 @@ import { test } from "node:test";
 import { sha256 } from "@generatedart/contracts";
 import { ConnectorError } from "../../../src/core/contracts/index.ts";
 import { VirtualClock } from "../../../src/core/fixtures/index.ts";
+import { sealEvent } from "../../../src/supervision/workflow/index.ts";
 import {
   type Allowlist,
   allowlistDigest,
+  AUTONOMY_LOG,
   type AutonomyEvent,
   parseAllowlist,
   ShadowController,
@@ -25,6 +27,16 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const owner = person(OWNER);
 const observer = person("agent:observer");
+
+/** The same facts as a new, intact log. */
+function resealed(events: readonly AutonomyEvent[]): AutonomyEvent[] {
+  let previous: AutonomyEvent["previous"] = null;
+  return events.map(({ digest: _, ...rest }, sequence) => {
+    const event = sealEvent<AutonomyEvent>(AUTONOMY_LOG, { ...rest, sequence, previous });
+    previous = event.digest;
+    return event;
+  });
+}
 
 const refusal = (code: string, reason?: RegExp) => (error: unknown) => {
   assert.ok(error instanceof ConnectorError, String(error));
@@ -297,23 +309,32 @@ test("days without readings are not days in shadow", async () => {
     });
     await clock.drive(controller.watch(15 * MINUTE, end.signal));
   };
-  const report = () => shadowReport(world.events, [], 15 * MINUTE);
+  const report = () => shadowReport("atlas", world.events, [], 15 * MINUTE);
   await watch(30);
   assert.deepEqual([report().unbrokenDays, report().incompleteLooks], [0, report().looks]);
   world.value = 1;
   await watch(3);
   assert.equal(report().unbrokenDays, 2);
   assert.equal(report().evidenceClass, "synthetic");
-  const real = world.events.map((e) => ({ ...e, evidenceClass: "observed" as const }));
-  assert.equal(shadowReport(real, [], MINUTE).evidenceClass, "observed");
-  assert.equal(shadowReport([...real, world.events[0]!], [], MINUTE).evidenceClass, "synthetic");
-  assert.equal(shadowReport([], [], MINUTE).evidenceClass, "synthetic");
+  const edited = world.events.map((e) => ({ ...e, evidenceClass: "observed" as const }));
+  const real = resealed(edited);
+  assert.equal(shadowReport("atlas", real, [], MINUTE).evidenceClass, "observed");
+  assert.equal(
+    shadowReport("atlas", resealed([...edited, world.events[0]!]), [], MINUTE).evidenceClass,
+    "synthetic",
+  );
+  assert.equal(shadowReport("atlas", [], [], MINUTE).evidenceClass, "synthetic");
+  // An edit, a gap and another project are refused.
+  const without = world.events.filter((_, index) => index !== 2);
+  for (const events of [edited, without, world.events.slice(1)])
+    assert.throws(() => shadowReport("atlas", events, [], MINUTE), refusal("conflict", /intact/));
+  assert.throws(() => shadowReport("borealis", world.events, [], MINUTE), refusal("conflict"));
   // One rule of two with a reading is not enough either.
   const half = world.events.map((e) => ({
     ...e,
     happened: e.happened.kind === "looked" ? { ...e.happened, decided: 1, unknown: 1 } : e.happened,
   }));
-  assert.equal(shadowReport(half, [], 15 * MINUTE).unbrokenDays, 0);
+  assert.equal(shadowReport("atlas", resealed(half), [], 15 * MINUTE).unbrokenDays, 0);
   // With no rule left there is nothing to watch.
   await controller.revoke(observer, "resume_queue");
   await watch(5);
@@ -372,11 +393,25 @@ test("a port that never answers holds nothing up for ever", async () => {
   world.readings = null;
   await restart();
   const [proposal] = (await controller.look()).proposals;
-  world.run = never;
+  let finish: (result: "done" | "failed") => void = () => undefined;
+  world.run = () => new Promise((resolve) => (finish = resolve));
   assert.equal(await clock.drive(controller.rehearse(proposal!.id)), "action_uncertain");
   assert.deepEqual([world.leases.size, clock.pending], [1, 0]);
-  world.seen = "not_applied";
+  // It can still take effect, so no reading is final and nothing starts again.
+  for (const seen of ["not_applied", "applied"] as const) {
+    world.seen = seen;
+    assert.equal(await controller.reconcile(observer), false);
+    assert.deepEqual(controller.status(observer).uncertain, [proposal!.id]);
+    assert.equal(world.leases.size, 1);
+    await assert.rejects(restart(), refusal("conflict", /no known result/));
+  }
+  world.seen = null;
+  finish("done");
+  await new Promise((resolve) => setImmediate(resolve));
+  world.postcheck = false;
   assert.equal(await controller.reconcile(observer), true);
+  assert.equal(controller.status(observer).stopped, "postcheck_failed", "it was applied after all");
+  assert.deepEqual(world.ran, [proposal!.id]);
 
   // The lease comes after nobody waits for it any more.
   for (const slow of ["lease", "approvalOf", "allows"] as const) {
@@ -597,7 +632,7 @@ test("thirty days in shadow give proposals and no action", async () => {
   );
   assert.deepEqual([proposed.length, world.ran.length, clock.pending], [days, 0, 0]);
   const labels = proposed.slice(1).map((proposalId, i) => ({ proposalId, correct: i > 0 }));
-  const report = shadowReport(world.events, labels, 15 * MINUTE);
+  const report = shadowReport("atlas", world.events, labels, 15 * MINUTE);
   assert.equal(report.unbrokenDays, 30);
   assert.deepEqual([report.correct, report.wrong, report.unlabelled], [days - 2, 1, 1]);
   assert.equal(report.looks, days * 96);
@@ -606,7 +641,7 @@ test("thirty days in shadow give proposals and no action", async () => {
     const age = Date.parse(e.at) - from;
     return age < 10 * DAY || age > 10 * DAY + 60 * MINUTE;
   });
-  assert.equal(shadowReport(gap, labels, 15 * MINUTE).unbrokenDays, 20);
+  assert.equal(shadowReport("atlas", resealed(gap), labels, 15 * MINUTE).unbrokenDays, 20);
 });
 
 test("twenty stops and restores leave no timer and no lease", async () => {
@@ -621,7 +656,7 @@ test("twenty stops and restores leave no timer and no lease", async () => {
     await restart();
   }
   const events: readonly AutonomyEvent[] = world.events;
-  const { stops, restores } = shadowReport(events, [], MINUTE);
+  const { stops, restores } = shadowReport("atlas", events, [], MINUTE);
   assert.deepEqual([stops, restores, world.leases.size], [{ emergency: 20 }, 21, 0]);
   await assert.rejects(
     controller.watch(10, new AbortController().signal),
