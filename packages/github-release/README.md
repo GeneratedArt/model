@@ -16,6 +16,18 @@ Each step is `satisfied`, `failed` (evidence shows it is wrong) or `missing` (no
 
 The tag's commit must be the merge commit of a pull request. The merge commit's tree must equal the tree of the reviewed head. Reviews and the `validate-bundle` run must be on that same head. The release's CIDs must be the ones retrieved and published.
 
+## Order
+
+`at` is when the event happened, such as `submitted_at`, `completed_at` or `merged_at`. For state without an event time (a tag, code owners, branch protection) it is when that state was read.
+
+- An approval or a passing check counts only if it was in force at the merge. One that came later is `review_after_merge` or `check_after_merge`.
+- Code owners and protection need a reading from before the merge. A later reading alone is `missing`.
+- A tag or release dated before the merge fails, and so does a publish dated before its release.
+- An objection, a dismissal or a failed rerun still counts after the merge.
+- Trees and retrievals have no order, because a commit SHA or a CID fixes their content.
+
+Every job of the `validate-bundle` workflow has to pass, and one of them has to be the validating job. Branch protection has to require that job by name.
+
 ## Deliveries
 
 - The same delivery ID with the same content is one event. With different content, every copy is refused.
@@ -34,7 +46,7 @@ The caller chooses which one decides, and `reviewByPolicy` always shows both. Ch
 
 ## How this compares with the pinned product
 
-The exercised behaviour is in [`research/product-map`](../../research/product-map/README.md). In short, the bot publishes a release without looking at review, validation, tag target or repository owner, and handles a repeated delivery again. The template's job is called `validate` while branch protection requires `validate-bundle`. That mismatch is read from source and was not tried on GitHub. Here it is `required_check_never_reported`.
+The exercised behaviour is in [`research/product-map`](../../research/product-map/README.md). In short, the bot calls publish without looking at the validation result, tag target or repository owner, and handles a repeated delivery again. The API answers 409 unless the project is `approved` or `live`, but that approval names no revision, so it does not show that the released content is what was reviewed. The template's job is called `validate` while branch protection requires `validate-bundle`. That mismatch is read from source and was not tried on GitHub. Here it is `required_check_never_reported`.
 
 ## Commands, limits and rollback
 

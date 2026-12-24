@@ -12,6 +12,7 @@ import {
   type ReleaseQuery,
   STEPS,
   type StepName,
+  traceDigest,
   traceRelease,
 } from "../src/index.ts";
 
@@ -28,6 +29,7 @@ const query: ReleaseQuery = {
   policy: DOCUMENTED_POLICY,
 };
 const OTHER = "f".repeat(40);
+const OTHER_CID = "QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH";
 
 type Kind = Observation["kind"];
 const without = (...kinds: Kind[]): Evidence[] =>
@@ -66,6 +68,8 @@ test("a complete release is verified and labelled synthetic", () => {
   assert.deepEqual(problems(complete), []);
   assert.equal(trace.verdict, "verified");
   assert.equal(trace.evidenceClass, "synthetic");
+  assert.equal(traceDigest(trace), trace.digest);
+  assert.notEqual(traceDigest({ ...trace, tag: "v2.0.0" }), trace.digest);
   assert.ok(STEPS.every((s) => trace.steps[s].evidence.length > 0));
 });
 
@@ -160,6 +164,117 @@ test("validation must be the right workflow, on the approved head, finished and 
   assert.deepEqual(problems([...complete, tie]), ["validation:failed:check_not_successful"]);
 });
 
+const HEAD = find("check").head;
+/** The fixture merges at 09:00. */
+const at = (hour: string): string => `2026-01-01T${hour}:00.000Z`;
+const shift = (kind: Kind, time: string): Evidence[] =>
+  complete.map((e) => (e.observation.kind === kind ? { ...e, at: time } : e));
+
+test("another job of the validation workflow can neither hide a failure nor stand in for it", () => {
+  const upload = (conclusion: string | null): Evidence =>
+    snapshot("u", at("06:30"), { ...find("check"), name: "upload-report", conclusion });
+  const failed = change("check", { conclusion: "failure" });
+  assert.deepEqual(problems([...failed, upload("success")]), [
+    "validation:failed:check_not_successful",
+  ]);
+  assert.deepEqual(problems([...complete, upload("failure")]), [
+    "validation:failed:check_not_successful",
+  ]);
+  assert.deepEqual(problems([...complete, upload(null)]), ["validation:missing:check_unfinished"]);
+  assert.deepEqual(problems([...complete, upload("success")]), []);
+  assert.ok(
+    problems([...without("check"), upload("success")]).includes(
+      "validation:missing:validation_job_absent",
+    ),
+  );
+});
+
+test("branch protection has to require review, code owners and the validating job", () => {
+  const cases: [object, string][] = [
+    [{ requiredChecks: [] }, "no_required_check"],
+    [{ requiredApprovals: 0 }, "no_required_review"],
+    [{ codeOwnerReviews: false }, "code_owner_review_optional"],
+  ];
+  for (const [over, reason] of cases) {
+    assert.deepEqual(problems(change("protection", over)), [`protection:failed:${reason}`]);
+  }
+  const lint = snapshot("l", at("06:00"), {
+    kind: "check",
+    workflow: "lint",
+    name: "lint",
+    head: HEAD,
+    conclusion: "success",
+  });
+  assert.deepEqual(problems([...change("protection", { requiredChecks: ["lint"] }), lint]), [
+    "protection:failed:validation_not_required",
+  ]);
+  assert.deepEqual(problems(change("codeowners", { curatorsOwnWorkflows: false })), [
+    "codeowners:failed:workflows_not_curator_owned",
+  ]);
+  // Two readings at one instant: the worse one decides, whichever ID sorts last.
+  for (const id of ["a", "z"]) {
+    const tie = snapshot(id, at("04:00"), { ...find("protection"), requiredApprovals: 0 });
+    assert.deepEqual(problems([...complete, tie]), ["protection:failed:no_required_review"]);
+    const open = snapshot(id, at("03:00"), { kind: "codeowners", curatorsOwnWorkflows: false });
+    assert.deepEqual(problems([...complete, open]), [
+      "codeowners:failed:workflows_not_curator_owned",
+    ]);
+  }
+});
+
+test("a review or check has to be in force when the change is merged", () => {
+  assert.deepEqual(problems(shift("review", LATE)), [
+    "review:failed:approvals_insufficient,review_after_merge",
+  ]);
+  assert.deepEqual(problems(shift("check", LATE)), ["validation:failed:check_after_merge"]);
+  assert.deepEqual(problems(shift("review", at("09:00"))), []);
+  assert.deepEqual(problems(shift("check", at("09:00"))), []);
+  const redone = [
+    ...change("check", { conclusion: "failure" }),
+    snapshot("c", LATE, find("check")),
+  ];
+  assert.deepEqual(problems(redone), ["validation:failed:check_after_merge"]);
+  // Repeating a good result later takes nothing away.
+  const approval = snapshot("r", LATE, find("review"));
+  assert.deepEqual(problems([...complete, approval, snapshot("c", LATE, find("check"))]), []);
+  // Nor does reading the merged pull request again move the merge.
+  const reread = snapshot("m", LATE, find("pull_request"));
+  assert.deepEqual(problems([...shift("check", at("10:00")), reread]), [
+    "validation:failed:check_after_merge",
+  ]);
+  const withdrawn = snapshot("w", at("08:30"), { ...find("review"), state: "changes_requested" });
+  assert.deepEqual(problems([...complete, withdrawn, approval]), [
+    "review:failed:approvals_insufficient,review_after_merge",
+  ]);
+});
+
+test("protection and code owners read only after the merge do not show what applied", () => {
+  assert.deepEqual(problems(shift("protection", LATE)), [
+    "protection:missing:protection_after_merge",
+  ]);
+  assert.deepEqual(problems(shift("codeowners", LATE)), [
+    "codeowners:missing:codeowners_after_merge",
+  ]);
+  const weakened = snapshot("p", LATE, { ...find("protection"), requiredApprovals: 0 });
+  assert.deepEqual(problems([...complete, weakened]), []);
+});
+
+test("a tag, release or publish out of order fails", () => {
+  assert.deepEqual(problems(shift("tag", at("08:00"))), ["tag:failed:tag_before_merge"]);
+  assert.deepEqual(problems(shift("release", at("08:00"))), [
+    "release:failed:released_before_merge",
+  ]);
+  assert.deepEqual(problems(shift("publish", at("12:00"))), [
+    "publish:failed:published_before_release",
+  ]);
+});
+
+test("a review of another pull request does not count", () => {
+  assert.deepEqual(problems(change("review", { number: 8 })), [
+    "review:missing:approvals_insufficient",
+  ]);
+});
+
 test("a required check that no job reports is found, as in the pinned template", () => {
   // The API requires `validate-bundle`. The template's job is called `validate`.
   assert.deepEqual(problems(change("check", { name: "validate" })), [
@@ -251,6 +366,11 @@ test("release notes need a real bundle CID that metadata does not reuse", () => 
   assert.deepEqual(problems(change("release", { metadataCid: bundleCid })), [
     "release:failed:metadata_reuses_bundle",
   ]);
+  const edited = snapshot("e", at("13:30"), { ...find("release"), bundleCid: OTHER_CID });
+  assert.ok(problems([...complete, edited])[0]?.startsWith("release:failed:release_cid_changed"));
+  assert.deepEqual(problems(change("publish", { bundleCid: OTHER_CID })), [
+    "publish:failed:published_other_cid",
+  ]);
 });
 
 test("a pin acknowledgement is not a retrieval", () => {
@@ -302,5 +422,6 @@ test("evidence that is not exactly the known shape is rejected without echoing i
       (e) => e instanceof EvidenceError && !e.message.includes("private-text"),
     );
   }
+  assert.throws(() => parseEvidence([null]), EvidenceError);
   assert.throws(() => parseEvidence({}), EvidenceError);
 });

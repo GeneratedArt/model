@@ -20,3 +20,9 @@ export const DOCUMENTED_POLICY: ReviewPolicy = {
 };
 
 export const VALIDATION_WORKFLOW = "validate-bundle";
+
+/**
+ * Jobs that validate a bundle: the check name branch protection asks for, and the job name in the
+ * pinned template. Another job of the same workflow, such as an upload, does not validate anything.
+ */
+export const VALIDATION_JOBS: readonly string[] = ["validate-bundle", "validate"];

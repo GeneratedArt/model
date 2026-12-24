@@ -6,6 +6,7 @@ import {
   DOCUMENTED_POLICY,
   IMPLEMENTED_POLICY,
   type ReviewPolicy,
+  VALIDATION_JOBS,
   VALIDATION_WORKFLOW,
 } from "./policy.ts";
 
@@ -139,37 +140,64 @@ function repositoryStep(view: View): Step {
   return settle(seen, bare ? ["bare_repository"] : [], []);
 }
 
-function codeowners(view: View): Step {
-  const now = latest(view.all("codeowners"));
-  if (now === undefined) return step("missing", [], "codeowners_absent");
-  return settle([now], now.value.curatorsOwnWorkflows ? [] : ["workflows_not_curator_owned"], []);
+/**
+ * State in force at the merge. A reading taken only afterwards cannot show what applied then. Without
+ * a merge, the latest reading is used.
+ */
+function atMerge<T extends { at: string }>(items: T[], { mergedAt }: Source): T[] {
+  return latestAll(mergedAt === null ? items : items.filter((i) => i.at <= mergedAt));
 }
 
-function protection(view: View): Step {
-  const now = latest(view.all("protection"));
-  if (now === undefined) return step("missing", [], "protection_absent");
+function codeowners(view: View, source: Source): Step {
+  const seen = view.all("codeowners");
+  const now = atMerge(seen, source);
+  if (now.length === 0) {
+    return step("missing", seen, seen.length > 0 ? "codeowners_after_merge" : "codeowners_absent");
+  }
+  const owned = now.every((s) => s.value.curatorsOwnWorkflows);
+  return settle(now, owned ? [] : ["workflows_not_curator_owned"], []);
+}
+
+function protection(view: View, source: Source): Step {
+  const seen = view.all("protection");
+  const now = atMerge(seen, source);
+  if (now.length === 0) {
+    return step("missing", seen, seen.length > 0 ? "protection_after_merge" : "protection_absent");
+  }
   const checks = view.all("check");
-  const required = now.value.requiredChecks;
-  const failed: string[] = [];
-  if (required.length === 0) failed.push("no_required_check");
-  if (now.value.requiredApprovals < 1) failed.push("no_required_review");
-  if (!now.value.codeOwnerReviews) failed.push("code_owner_review_optional");
   // GitHub matches a required context against the job name. One that no job reports cannot pass.
   const reported = new Set(checks.map((c) => c.value.name));
-  if (checks.length > 0 && required.some((name) => !reported.has(name))) {
-    failed.push("required_check_never_reported");
+  const failed: string[] = [];
+  for (const { value } of now) {
+    const required = value.requiredChecks;
+    if (required.length === 0) failed.push("no_required_check");
+    else if (!required.some((name) => VALIDATION_JOBS.includes(name))) {
+      failed.push("validation_not_required");
+    }
+    if (value.requiredApprovals < 1) failed.push("no_required_review");
+    if (!value.codeOwnerReviews) failed.push("code_owner_review_optional");
+    if (checks.length > 0 && required.some((name) => !reported.has(name))) {
+      failed.push("required_check_never_reported");
+    }
   }
-  return settle([now], failed, []);
+  return settle(now, failed, []);
 }
 
 /** The merged pull request whose merge commit is the tag's commit. */
 interface Source {
   pull: Seen<"pull_request"> | undefined;
+  /** When it was merged. A later copy of the same fact does not move this. */
+  mergedAt: string | null;
   tagCommit: string | null;
 }
 
-function review(view: View, query: ReleaseQuery, { pull }: Source, policy: ReviewPolicy): Step {
-  if (pull === undefined) return step("missing", [], "pull_request_unknown");
+function review(
+  view: View,
+  query: ReleaseQuery,
+  { pull, mergedAt }: Source,
+  policy: ReviewPolicy,
+): Step {
+  if (pull === undefined || mergedAt === null) return step("missing", [], "pull_request_unknown");
   const reviews = view.all(
     "review",
     (r) => r.number === pull.value.number && r.state !== "commented",
@@ -191,8 +219,15 @@ function review(view: View, query: ReleaseQuery, { pull }: Source, policy: Revie
     if (current.value.state === "changes_requested") failed.push("changes_requested");
     else if (same(reviewer, pull.value.author) || same(reviewer, query.artist)) {
       failed.push("self_review");
-    } else if (current.value.commit !== pull.value.head) failed.push("stale_review");
-    else approvals += 1;
+    } else {
+      // The approval that counts is the one in force at the merge. A later one came too late.
+      const before = latestAll(own.filter((r) => r.at <= mergedAt));
+      if (before.length === 0 || before.some((r) => r.value.state !== "approved")) {
+        failed.push("review_after_merge");
+      } else if (before.some((r) => r.value.commit !== pull.value.head)) {
+        failed.push("stale_review");
+      } else approvals += 1;
+    }
   }
   if (approvals < policy.approvals) missing.push("approvals_insufficient");
   // An extra stale or self review does no harm once enough valid approvals exist.
@@ -201,23 +236,41 @@ function review(view: View, query: ReleaseQuery, { pull }: Source, policy: Revie
   return settle([pull, ...reviews], harmful, missing);
 }
 
-function validation(view: View, { pull }: Source): Step {
-  if (pull === undefined) return step("missing", [], "pull_request_unknown");
+/** Every job of the validation workflow counts. A later success of one job never hides another. */
+function validation(view: View, { pull, mergedAt }: Source): Step {
+  if (pull === undefined || mergedAt === null) {
+    return step("missing", [], "pull_request_unknown");
+  }
   const runs = view.all("check", (c) => c.workflow === VALIDATION_WORKFLOW);
   const atHead = runs.filter((c) => c.value.head === pull.value.head);
-  const now = latestAll(atHead);
-  const current = now.find((c) => c.value.conclusion !== "success") ?? now[0];
-  if (current === undefined) {
+  if (atHead.length === 0) {
     return step("missing", runs, runs.length > 0 ? "check_on_other_commit" : "check_absent");
   }
-  const { conclusion } = current.value;
-  if (conclusion === null) return step("missing", [current], "check_unfinished");
-  if (conclusion === "success") return step("satisfied", [current]);
-  return step(
-    "failed",
-    [current],
-    conclusion === "skipped" ? "check_skipped" : "check_not_successful",
-  );
+  const used: Seen<"check">[] = [];
+  const failed: string[] = [];
+  const missing: string[] = [];
+  const judge = (check: Seen<"check">): void => {
+    const { conclusion } = check.value;
+    if (conclusion === null) missing.push("check_unfinished");
+    else if (conclusion === "skipped") failed.push("check_skipped");
+    else if (conclusion !== "success") failed.push("check_not_successful");
+  };
+  for (const own of Map.groupBy(atHead, (c) => c.value.name).values()) {
+    const now = latestAll(own);
+    const before = latestAll(own.filter((c) => c.at <= mergedAt));
+    used.push(...now, ...before);
+    now.forEach(judge);
+    // What counts is the result when the change was merged, not one obtained later.
+    if (now.every((c) => c.value.conclusion === "success")) {
+      if (before.length === 0 || before.some((c) => c.value.conclusion !== "success")) {
+        failed.push("check_after_merge");
+      }
+    }
+  }
+  if (!atHead.some((c) => VALIDATION_JOBS.includes(c.value.name))) {
+    missing.push("validation_job_absent");
+  }
+  return settle(used, failed, missing);
 }
 
 function sourceStep(view: View, { pull, tagCommit }: Source): Step {
@@ -242,12 +295,13 @@ function sourceStep(view: View, { pull, tagCommit }: Source): Step {
   );
 }
 
-function tagStep(view: View, tag: string): Step {
+function tagStep(view: View, tag: string, { mergedAt }: Source): Step {
   const seen = view.all("tag", (t) => t.tag === tag);
   if (seen.length === 0) return step("missing", [], "tag_absent");
   const failed: string[] = [];
   if (seen.some((s) => s.value.commit === null)) failed.push("tag_deleted");
   if (new Set(seen.flatMap((s) => s.value.commit ?? [])).size > 1) failed.push("tag_moved");
+  if (mergedAt !== null && seen.some((s) => s.at < mergedAt)) failed.push("tag_before_merge");
   return settle(seen, failed, versionOf(tag) === null ? ["tag_not_semver"] : []);
 }
 
@@ -261,13 +315,14 @@ const validCid = (cid: string): boolean => {
   }
 };
 
-function releaseStep(view: View, tag: string): Step {
+function releaseStep(view: View, tag: string, { mergedAt }: Source): Step {
   const seen = view.all("release", (r) => r.tag === tag);
   if (seen.length === 0) return step("missing", [], "release_absent");
   const failed: string[] = [];
   const missing: string[] = [];
   const bundles = new Set(seen.flatMap((s) => s.value.bundleCid ?? []));
   if (bundles.size > 1) failed.push("release_cid_changed");
+  if (mergedAt !== null && seen.some((s) => s.at < mergedAt)) failed.push("released_before_merge");
   for (const { value } of seen) {
     if (value.bundleCid === null) missing.push("bundle_cid_absent");
     else if (!validCid(value.bundleCid)) failed.push("bundle_cid_invalid");
@@ -316,6 +371,10 @@ function publish(view: View, tag: string): Step {
   if (cids.size > 1) failed.push("published_cid_changed");
   const cid = releaseCid(view, tag);
   if (cid !== null && !cids.has(cid)) failed.push("published_other_cid");
+  const released = view.all("release", (r) => r.tag === tag).map((r) => r.at);
+  if (released.length > 0 && accepted.some((p) => released.every((at) => p.at < at))) {
+    failed.push("published_before_release");
+  }
   // The API stores one release per project, so an older tag published later replaces a newer one.
   const later = latest(accepted) ?? first;
   const overtaken = all.filter(
@@ -323,6 +382,12 @@ function publish(view: View, tag: string): Step {
   );
   if (overtaken.length > 0) failed.push("published_out_of_order");
   return settle([...own, ...overtaken], failed, []);
+}
+
+/** The digest a trace must carry. It shows an edit, not who made the trace. */
+export function traceDigest(trace: ReleaseTrace): string {
+  const body = Object.entries(trace).filter(([key]) => key !== "digest");
+  return structuredDigest("release-trace/v1", Object.fromEntries(body));
 }
 
 /**
@@ -339,21 +404,24 @@ export function traceRelease(query: ReleaseQuery, evidence: readonly Evidence[])
   );
   const [only = null] = commits;
   const tagCommit = commits.size === 1 ? only : null;
-  const pull = latest(
-    view.all("pull_request", (p) => p.mergeCommit !== null && p.mergeCommit === tagCommit),
+  const merges = view.all(
+    "pull_request",
+    (p) => p.mergeCommit !== null && p.mergeCommit === tagCommit,
   );
-  const source: Source = { pull, tagCommit };
+  const pull = latest(merges);
+  const mergedAt = merges.map((m) => m.at).sort()[0] ?? null;
+  const source: Source = { pull, mergedAt, tagCommit };
 
   const steps: Record<StepName, Step> = {
     onboarding: onboarding(view, query),
     repository: repositoryStep(view),
-    codeowners: codeowners(view),
-    protection: protection(view),
+    codeowners: codeowners(view, source),
+    protection: protection(view, source),
     review: review(view, query, source, query.policy),
     validation: validation(view, source),
     source: sourceStep(view, source),
-    tag: tagStep(view, tag),
-    release: releaseStep(view, tag),
+    tag: tagStep(view, tag, source),
+    release: releaseStep(view, tag, source),
     pin: pin(view, tag),
     publish: publish(view, tag),
   };

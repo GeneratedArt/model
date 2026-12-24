@@ -40,6 +40,10 @@ export interface Evidence {
   evidenceClass: "observed" | "synthetic";
   /** Full name and immutable ID, because a name can be reused. */
   repository: { id: number; fullName: string };
+  /**
+   * When the event happened according to GitHub, such as `submitted_at`, `completed_at` or
+   * `merged_at`. For state that has no event time (a tag, code owners, protection), when it was read.
+   */
   at: string;
   observation: Observation;
 }
