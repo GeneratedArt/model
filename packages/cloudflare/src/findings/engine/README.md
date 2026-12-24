@@ -24,7 +24,7 @@ findings = applyExceptions(advance(findings, report), profile, now);
 
 Two things are left to the adapter:
 
-- **Never put a secret, an address or a provider ID into a field.** The check goes by shape. A short random word looks like any other word, and a host such as `acme.io` like a package.
+- **Never put a secret, an address or a provider ID into a field.** The check goes by shape. A short random word looks like any other word, a host such as `acme.io` like a package, an address such as `203.0.113-a7` like a version, and a phone number like a code. The other way round, `1.0.0-0` becomes unknown.
 - Set `itemRef` to `itemRefOf(projectKey, kind, providerId)` for WAF rules and whatever else can be there several times for one resource. Without it the items cannot be told apart, and the fix of one of them stays `unknown`.
 
 ## The answer

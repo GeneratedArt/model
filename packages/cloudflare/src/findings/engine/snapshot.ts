@@ -104,14 +104,15 @@ const PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]{0,59}\/)?[a-z0-9][a-z0-9._-]{0,99}$/i;
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 /** How keys of well-known providers begin, at the start of any part of a text. */
 const KEYS = [
-  /(?:^|[^a-z0-9])(?:(?:sk|pk|rk|whsec)[_-]|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|cf(?:ut|at|k)_|aiza|eyj)/i,
+  /(?:^|[^a-z0-9])(?:(?:sk|pk|rk)[_-](?:live|test|proj|ant)[_-]|whsec_|dop_v1_|shpat_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|cf(?:ut|at|k)_|aiza|eyj)/i,
   // Written exactly like this, because `NPM_TOKEN` and `asia` are harmless.
   /(?:^|[^A-Za-z0-9])(?:npm_[A-Za-z0-9]{8}|A[KS]IA[A-Z0-9]{8})/,
 ];
 /** Four groups of digits, whatever sign stands between them: an address or the number of a card. */
 const FOUR_NUMBERS = /(?:^|[^0-9])[0-9]{1,4}(?:[^0-9A-Za-z]{1,3}[0-9]{1,4}){3}(?![0-9])/;
-/** Three names with dots, or an ending that only a host has. Packages have neither. */
-const HOST = /\..*\.|\.(?:com|net|org|internal|local|localhost|lan|example)$/i;
+/** Three names with dots, or an ending that only a host has. Only `x.prototype.y` is a package. */
+const HOST =
+  /^(?!@?[a-z./-]*\.prototype\.[a-z]+$).*\..*\.|\.(?:com|net|org|internal|local|localhost|lan|example)$/i;
 /** Where a word goes from letters to digits or from small to capital letters, or back. */
 const TURNS = /(?<=[a-z])(?=[A-Z0-9])|(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])/g;
 const turns = (text: string) => [...text.matchAll(TURNS)].length;
