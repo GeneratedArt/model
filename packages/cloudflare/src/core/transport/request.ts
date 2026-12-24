@@ -29,6 +29,18 @@ function variables(document: string, pathIds: Readonly<Record<string, string>>, 
 
 const refuse = (reason: string) => new ConnectorError("invalid_request", reason);
 
+/**
+ * A copy that nobody else holds. It keeps only plain data and bytes: getters are read once, and
+ * methods such as `toJSON`, hidden or not, are left behind or refused.
+ */
+export function plainCopy<T>(value: T): T {
+  try {
+    return structuredClone(value);
+  } catch {
+    throw refuse("the call is not plain data");
+  }
+}
+
 export const placeholders = (path: string): string[] =>
   [...path.matchAll(/\{([a-z_]+)\}/g)].map((match) => match[1] ?? "");
 

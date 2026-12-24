@@ -37,7 +37,7 @@ import {
 import type { ManifestEntry, OperationManifest } from "../operations/index.ts";
 import { decode, statusError, type Page } from "./decode.ts";
 import { backoff, Pacer, parseRetryAfter, sleep } from "./pace.ts";
-import { buildRequest, type RequestInput } from "./request.ts";
+import { buildRequest, plainCopy, type RequestInput } from "./request.ts";
 import { pathOwner } from "./verify.ts";
 
 export interface TransportLimits {
@@ -157,12 +157,13 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
         throw new ConnectorError("invalid_request", `the limit is 1 to ${MAX_PAGE}`);
       }
-      const input = this.#splitParams(entry, call.params ?? {});
-      const isFiltered = Object.keys(call.params ?? {}).length > 0;
+      const params = plainCopy(call.params ?? {});
+      const input = this.#splitParams(entry, params);
+      const isFiltered = Object.keys(params).length > 0;
       const decision = await this.#authorize(state);
       const binding = {
         ...{ context: state.context, operationId: entry.descriptor.id },
-        query: { target: refKey(state.target), params: call.params ?? {}, limit },
+        query: { target: refKey(state.target), params, limit },
         revision: `${decision.grantRevision}/${this.#ports.manifest.digest}`,
       };
       const now = this.#ports.clock.now();
@@ -202,9 +203,16 @@ export class CloudflareTransport implements OperationClient, MutationClient {
 
   async mutate(
     context: Context,
-    call: MutationCall,
+    given: MutationCall,
     signal?: AbortSignal,
   ): Promise<Outcome<unknown>> {
+    let call: MutationCall;
+    try {
+      // What is checked, approved and recorded is what is sent, whatever the caller does meanwhile.
+      call = plainCopy(given);
+    } catch (error) {
+      return fail(asError(error), this.#provenance(null, COMPLETE));
+    }
     return this.#run(context, call, call.approval, call.beforeDigest, async (state) => {
       const { entry } = state;
       const { risk, dataClass } = entry.descriptor;
@@ -557,11 +565,12 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       const used = Math.min(all.length, position.skip + room);
       const seen = position.before + all.length;
       const isLast = this.#isLast(state.entry, position, page, seen);
-      if (page.incomplete !== null) {
-        return finish(null, { why: "provider errors", reason: page.incomplete });
-      }
-      if (used < all.length) return finish({ ...position, skip: used });
+      // An incomplete page still has items, and the cursor leads to those that did not fit.
+      const gap =
+        page.incomplete === null ? undefined : { why: "provider errors", reason: page.incomplete };
+      if (used < all.length) return finish({ ...position, skip: used }, gap);
       if (isLast) {
+        if (gap !== undefined) return finish(null, gap);
         // Some totals ignore filters, so with a filter a higher total proves nothing.
         return !isFiltered && page.total !== null && page.total > seen
           ? finish(null, {
@@ -581,7 +590,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         ...{ skip: 0, before: seen, previous: digest, pages: position.pages + 1 },
         tokens: token === null ? [] : [...position.tokens, token].slice(-REMEMBERED),
       };
-      if (items.length >= limit) return finish(position);
+      if (items.length >= limit || gap !== undefined) return finish(position, gap);
       if (state.requests >= this.#limits.requests) {
         return finish(position, { why: "later pages", reason: "the request budget is used up" });
       }

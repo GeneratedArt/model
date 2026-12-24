@@ -76,6 +76,37 @@ void test("a change is recorded before it is sent, and sent once", async () => {
   assert.equal(clock.pending, 0);
 });
 
+void test("what the caller does to its objects after the call changes nothing", async () => {
+  const settings: Record<string, unknown> = { delivery_delay: 5 };
+  const files: MutationCall["files"] = [];
+  const call = { ...change({ body: { settings } }), files };
+  const { http, clock, client, audit } = setup();
+  const append = audit.append.bind(audit);
+  audit.append = (event) => {
+    settings["delivery_delay"] = 9;
+    // Everything that belongs together is changed together.
+    Object.assign(call, change({ body: { settings: { delivery_delay: 9 } } }));
+    return append(event);
+  };
+  http.answers.push(ok({}));
+  assert.equal((await clock.drive(client.mutate(fixtureContext(), call))).status, "ok");
+  assert.equal(http.requests[0]?.body, '{"settings":{"delivery_delay":5}}');
+
+  // A hidden method would decide what JSON says. It is not data, so it stays behind.
+  const sly = Object.defineProperty({ delivery_delay: 5 }, "toJSON", {
+    value: () => ({ delivery_delay: 98 }),
+  });
+  http.answers.push(ok({}));
+  await clock.drive(client.mutate(fixtureContext(), change({ body: { settings: sly } })));
+  assert.equal(http.requests[1]?.body, '{"settings":{"delivery_delay":5}}');
+  const open = { settings: { toJSON: () => 98 } };
+  const refusedCall = await clock.drive(
+    client.mutate(fixtureContext(), { ...change(), body: open }),
+  );
+  assert.equal(code(refusedCall), "invalid_request");
+  assert.equal(http.requests.length, 2);
+});
+
 void test("only a clear refusal proves that nothing changed", async () => {
   const cases: [string, Answer, ErrorCode][] = [
     ["not sent", "unsent", "network_failure"],
@@ -364,6 +395,33 @@ void test("only the approved request is sent, with nothing but its placeholders 
     const call = { ...good, approval: { ...good.approval, binding } };
     assert.equal(await tryOut(call), "plan_mismatch");
   }
+});
+
+void test("a signer gets back the request it checked, and one story from every object", () => {
+  const { manifest, directory } = setup();
+  const context = fixtureContext();
+  const url = "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef";
+  const request = {
+    method: "PATCH" as const,
+    url: `${url}/queues/queue-1`,
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: '{"settings":{"delivery_delay":5}}',
+  };
+  const own = { ...request };
+  const checked = requireSignable({ context, manifest, directory, call: change(), request: own });
+  assert.deepEqual(checked, request);
+  own.url = "https://api.cloudflare.com/client/v4/other";
+  assert.equal(checked.url, request.url);
+
+  let asked = 0;
+  const settings = {
+    get delivery_delay() {
+      return (asked += 1) === 1 ? 5 : 9;
+    },
+  };
+  const call = { ...change(), body: { settings } };
+  assert.deepEqual(requireSignable({ context, manifest, directory, call, request }), request);
+  assert.equal(asked, 1);
 });
 
 void test("a signer can check the bytes itself, and gets no call for a read", async () => {

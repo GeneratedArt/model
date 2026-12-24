@@ -29,6 +29,8 @@ A lane registers a `ChangeKind`: a closed schema for what is wanted, observers t
 
 Undoing is a change of its own. A recovery call can carry a `risk` above that of its step, and `notes` for whoever approves it: undoing a longer retention deletes messages. If a kind gives no notes, the recovery plan says that they are missing.
 
+A kind can also have a `recheck` for what no observer sees, such as the proof of a backup. The executor asks it before it uses the approval and again before each step.
+
 An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. A recovery does not stop for it: once the former state is back, the recovery `succeeded`, its reason names the problem, and the resources are free for another plan. An observer always returns the same fields, with null for what is not set.
 
 ## States
@@ -55,8 +57,8 @@ An observer can also report a `problem`, such as a failed health check. The plan
 
 - The binding of an approval has a `requestDigest` for each step. It covers operation, target, parameters, body and files, with the placeholders still in place.
 - The transport refuses a call unless its approval has the digest and filling in the placeholders is the only difference. An ID must be the one the directory gives. A value from an observer is only known to be one line of text, so a reviewer should read `$see` as "whatever the provider or the policy file says at that moment".
-- `CredentialLease.sign(request, call)` gets the approved call for a change and null for a read. `requireSignable` of `core/transport` builds the request again and compares every byte. It is pure, so a signer in another process can use it with its own manifest and directory.
-- `planner.planIsCurrent(context, digest)` tells an approver whether the plan is untried, not expired and still fits its targets. If that cannot be told, it throws.
+- `CredentialLease.sign(request, call)` gets the approved call for a change and null for a read. `requireSignable` of `core/transport` builds the request again and compares every byte. It returns a copy of the request, and a signer should sign that copy. It is pure, so a signer in another process can use it with its own manifest and directory.
+- `planner.planIsCurrent(context, digest)` tells an approver whether the plan is untried, not expired and still fits its targets, `recheck` included. If that cannot be told, it throws.
 - Making a plan asks policy about `PLAN_OPERATION` (`change.plan`). It is local, so a host that only knows the provider's operations must add it.
 - An interrupted plan is continued with the same approval. A gate that also binds the `requestId` needs the one the plan was started with.
 
