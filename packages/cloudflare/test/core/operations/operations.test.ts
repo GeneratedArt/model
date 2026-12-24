@@ -90,6 +90,7 @@ const PATH = "/accounts/{account_id}/widgets";
 const select = (fields: Partial<Selection> = {}): Selection => ({
   ...{ id: "widgets.list", version: 1, method: "GET", path: PATH, risk: "READ" },
   ...{ targetKind: null, dataClass: "metadata", list: true, query: ["name"], bodyFields: [] },
+  maxPageSize: null,
   ...{ fixedBody: null, anyToken: false },
   ...fields,
 });
@@ -127,7 +128,12 @@ void test("a manifest holds only what was selected, and says where it came from"
   const { descriptor, paging, query: schema } = manifest.get("widgets.list");
   assert.equal(descriptor.sourceRevision, REVISION);
   assert.deepEqual(descriptor.pagination, { mode: "page", maxPageSize: 50 });
-  assert.deepEqual(paging, { parameter: "page", sizeParameter: "per_page", nextAt: null });
+  assert.deepEqual(paging, {
+    parameter: "page",
+    sizeParameter: "per_page",
+    minPageSize: 1,
+    nextAt: null,
+  });
   assert.deepEqual(Object.keys(schema["properties"] as object), ["name"]);
   assert.deepEqual(manifest.checkQuery("widgets.list", { name: "a" }), { name: "a" });
   for (const bad of [{ page: 2 }, { url: "x" }, { name: 1 }, { name: "x".repeat(501) }, "name"]) {
@@ -356,8 +362,26 @@ void test("every change to DNS, routes, access, rules and secrets needs the owne
 
 void test("DNS records are read by page number, which comes with a total", () => {
   assert.deepEqual(MANIFEST.get("dns.records.list").paging, {
-    ...{ parameter: "page", sizeParameter: "per_page", nextAt: null },
+    ...{ parameter: "page", sizeParameter: "per_page", minPageSize: 1, nextAt: null },
   });
+});
+
+void test("a permission has the name that a token carries", () => {
+  assert.deepEqual(MANIFEST.get("zones.list").descriptor.permissionCandidates, ["Zone Read"]);
+  assert.ok(MANIFEST.get("accounts.get").descriptor.permissionCandidates.length > 0);
+});
+
+void test("page sizes stay within what the provider accepts", () => {
+  const sizes = (id: string) => {
+    const { paging, descriptor } = MANIFEST.get(id);
+    return [paging?.minPageSize, descriptor.pagination.maxPageSize];
+  };
+  assert.deepEqual(sizes("zones.list"), [5, 50]);
+  assert.deepEqual(sizes("d1.databases.list"), [10, 10_000]);
+  assert.deepEqual(sizes("pages.deployments.list"), [1, 25]);
+  // A reviewer cannot overrule a size that the schema names.
+  const wrong = BOTH.map((one) => (one.list ? { ...one, maxPageSize: 7 } : one));
+  assert.throws(() => createManifest(wrong, pin), /names its own page size/);
 });
 
 void test("the fixed D1 query returns the schema and no row", () => {
