@@ -79,13 +79,16 @@ export const OUTCOMES = [
 const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
 const optional = (value: unknown) => value === null || count(value);
 
+/** A real calendar day, written YYYY-MM-DD. */
+export const isDay = (v: unknown): v is string =>
+  typeof v === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  !Number.isNaN(Date.parse(v)) &&
+  new Date(v).toISOString().startsWith(v);
+
 const FIELDS: Readonly<Record<keyof Sample, (value: unknown, allowed: Dimensions) => boolean>> = {
   version: (v) => v === 1,
-  day: (v) =>
-    typeof v === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(v) &&
-    !Number.isNaN(Date.parse(v)) &&
-    new Date(v).toISOString().startsWith(v),
+  day: isDay,
   route: (v) => (ROUTES as readonly unknown[]).includes(v),
   operation: (v) => OPERATIONS.includes(v as string),
   workload: (v, allowed) => allowed.workloads.includes(v as string),

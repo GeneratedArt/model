@@ -1,11 +1,12 @@
-import { CLASSIFICATIONS } from "@generatedart/contracts";
 import { type Clock, systemClock } from "./clock.ts";
 import { chatUpperBound, tokenUpperBound } from "./context.ts";
 import { AdapterError, type Attempt, GatewayError } from "./errors.ts";
+import { isCount, readRequest, requireValid } from "./request.ts";
 import { type Candidate, selectCandidates } from "./routing.ts";
 import { Slots, untilAborted } from "./slots.ts";
 import { ToolRegistry } from "./tools.ts";
 import {
+  type AdapterEvent,
   type ChatCall,
   type GatewayEvent,
   type GatewayRequest,
@@ -16,14 +17,14 @@ import {
   type PolicyPort,
   type ProposedCall,
   type RoutePolicy,
-  ROUTES,
   type Timing,
   type ToolDefinition,
   type Usage,
 } from "./types.ts";
 
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+/** How long a finished answer waits for trailing usage before it is returned without it. */
+const USAGE_GRACE_MS = 1000;
 const UNKNOWN_USAGE: Usage = { inputTokens: null, outputTokens: null };
 
 export const denyAll: PolicyPort = () => ({
@@ -54,52 +55,25 @@ interface Output {
   readonly firstTokenMs: number | null;
 }
 
-const isCount = (value: number) => Number.isSafeInteger(value) && value > 0;
+/** Calls back without letting a late rejection escape. Type checks allow async callbacks. */
+function notify(callback: () => unknown, onRejection: () => void): void {
+  const returned = callback();
+  if (returned instanceof Promise) returned.catch(onRejection);
+}
+
+function requireUsage({ inputTokens, outputTokens }: Usage): Usage {
+  for (const tokens of [inputTokens, outputTokens]) {
+    if (tokens !== null && !(Number.isSafeInteger(tokens) && tokens >= 0)) {
+      throw new AdapterError("malformed", "usage");
+    }
+  }
+  return { inputTokens, outputTokens };
+}
 
 function uniqueById<T extends { readonly id: string }>(items: readonly T[], what: string) {
   const map = new Map(items.map((item) => [item.id, item]));
   if (map.size !== items.length) throw new Error(`${what} identifiers must be unique`);
   return map;
-}
-
-function requireValid(request: GatewayRequest): void {
-  const { input, budget, sampling } = request;
-  const bad = (reason: string): never => {
-    throw new GatewayError("invalid_request", reason);
-  };
-  if (!ROUTES.includes(request.route)) bad("unknown_route");
-  if (!CLASSIFICATIONS.includes(request.classification)) bad("unknown_classification");
-  if (!isCount(request.contextLimit)) bad("context_limit");
-  // Timers take a signed 32-bit delay and fire immediately beyond it.
-  if (!(request.deadlineMs > 0 && request.deadlineMs <= 0x7fffffff)) bad("deadline");
-  if (!isCount(budget.maxOutputTokens)) bad("output_budget");
-  if (!isCount(budget.maxAttempts) || budget.maxAttempts > 10) bad("attempt_budget");
-  if (sampling?.temperature !== undefined && !(sampling.temperature >= 0)) bad("temperature");
-  if (sampling?.seed !== undefined && !Number.isSafeInteger(sampling.seed)) bad("seed");
-  switch (input.operation) {
-    case "embed":
-      if (input.inputs.length === 0) bad("empty_input");
-      break;
-    case "rerank":
-      if (input.documents.length === 0) bad("empty_input");
-      break;
-    case "generate":
-    case "propose_tool":
-    case "inspect_image":
-      if (input.messages.length === 0) bad("empty_input");
-      if (input.operation === "propose_tool" && input.tools.length === 0) bad("no_tools");
-      if (input.operation === "inspect_image") {
-        if (input.images.length === 0) bad("no_images");
-        for (const { bytes, mediaType } of input.images) {
-          if (bytes.length > MAX_IMAGE_BYTES) bad("image_too_large");
-          const magic = mediaType === "image/png" ? [0x89, 0x50, 0x4e, 0x47] : [0xff, 0xd8, 0xff];
-          if (!magic.every((byte, i) => bytes[i] === byte)) bad("image_type_mismatch");
-        }
-      }
-      break;
-    default:
-      bad("unknown_operation");
-  }
 }
 
 function fromAdapter(error: unknown): GatewayError {
@@ -146,19 +120,27 @@ export class Gateway {
   readonly #onEvent: (event: GatewayEvent) => void;
 
   constructor(options: GatewayOptions) {
+    for (const { id, concurrency } of options.adapters) {
+      if (!isCount(concurrency)) throw new Error(`adapter ${id} has no usable concurrency`);
+    }
+    const maxQueue = options.maxQueue ?? 16;
+    if (!Number.isSafeInteger(maxQueue) || maxQueue < 0) throw new Error("maxQueue is not usable");
     this.#models = uniqueById(options.models, "model");
     this.#adapters = uniqueById(options.adapters, "adapter");
     this.#routes = new Map(options.routes.map((route) => [route.route, route]));
     if (this.#routes.size !== options.routes.length) throw new Error("a route is defined twice");
     this.#tools = new ToolRegistry(options.tools ?? []);
-    this.#slots = new Map(
-      options.adapters.map((a) => [a.id, new Slots(a.concurrency, options.maxQueue ?? 16)]),
-    );
+    this.#slots = new Map(options.adapters.map((a) => [a.id, new Slots(a.concurrency, maxQueue)]));
     this.#policy = options.policy ?? denyAll;
     this.#hosted = options.hosted === "enabled";
     this.#clock = options.clock ?? systemClock;
     this.#today = options.today ?? (() => new Date().toISOString());
     this.#onEvent = options.onEvent ?? (() => undefined);
+  }
+
+  /** Whether any adapter is synthetic, which is known even when every request fails. */
+  get synthetic(): boolean {
+    return [...this.#adapters.values()].some((adapter) => adapter.synthetic);
   }
 
   /** Returns the complete result. A failed attempt leaves no partial output behind. */
@@ -179,10 +161,11 @@ export class Gateway {
   }
 
   async #execute(
-    request: GatewayRequest,
+    input: GatewayRequest,
     outer: AbortSignal | undefined,
     onText: ((text: string) => void) | null,
   ): Promise<GatewayResult> {
+    const request = readRequest(input);
     const started = this.#clock.now();
     const attempts: Attempt[] = [];
     const meter = { busyMs: 0 };
@@ -216,7 +199,7 @@ export class Gateway {
         attempts: attempts.length,
       };
       try {
-        this.#onEvent(event);
+        notify(this.#onEvent.bind(null, event), () => undefined);
       } catch {
         // An observer's failure never changes a result.
       }
@@ -233,14 +216,14 @@ export class Gateway {
       signal.throwIfAborted();
 
       const tools = this.#authorizeTools(request);
-      const { candidates, rejections, policyDenied } = selectCandidates(request, {
-        routes: this.#routes,
-        models: this.#models,
-        adapters: this.#adapters,
-        policy: this.#policy,
-        hostedEnabled: this.#hosted,
-        today: this.#today(),
-      });
+      const { candidates, rejections, policyDenied } = this.#select(request);
+      // Timers wait while a busy adapter keeps the event loop, so the clock is also read.
+      const checkTime = () => {
+        if (this.#clock.now() - started > request.deadlineMs) {
+          controller.abort(new GatewayError("deadline_exceeded", "deadline"));
+        }
+        signal.throwIfAborted();
+      };
       if (candidates.length === 0) {
         throw policyDenied
           ? new GatewayError("policy_denied", "no_permitted_model", rejections)
@@ -261,12 +244,16 @@ export class Gateway {
             signal,
             started,
             meter,
+            checkTime,
             (text) => {
               if (onText === null) return;
               progress.shown = true;
-              onText(text);
+              notify(onText.bind(null, text), () => {
+                controller.abort(new GatewayError("cancelled", "stream_consumer_failed"));
+              });
             },
           );
+          checkTime();
           attempts.push({ modelId: candidate.model.id, outcome: "ok" });
           const complete = { ...result, attempts };
           emit("ok", null, complete);
@@ -298,6 +285,17 @@ export class Gateway {
     }
   }
 
+  #select(request: GatewayRequest) {
+    return selectCandidates(request, {
+      routes: this.#routes,
+      models: this.#models,
+      adapters: this.#adapters,
+      policy: this.#policy,
+      hostedEnabled: this.#hosted,
+      today: this.#today(),
+    });
+  }
+
   #authorizeTools(request: GatewayRequest): ToolDefinition[] {
     if (request.input.operation !== "propose_tool") return [];
     return request.input.tools.map((name) => {
@@ -322,6 +320,7 @@ export class Gateway {
     signal: AbortSignal,
     started: number,
     meter: { busyMs: number },
+    checkTime: () => void,
     onText: (text: string) => void,
   ): Promise<Omit<GatewayResult, "attempts">> {
     const slots = this.#slots.get(adapter.id);
@@ -334,6 +333,13 @@ export class Gateway {
     const linked = AbortSignal.any([signal, work.signal]);
     try {
       const queueMs = acquired - queued;
+      if (queueMs > 0) {
+        // Rights or policy may have changed while this waited.
+        this.#authorizeTools(request);
+        if (!this.#select(request).candidates.some((c) => c.model === model)) {
+          throw new GatewayError("policy_denied", "permission_ended_while_queued");
+        }
+      }
       const { input } = request;
       const call: ChatCall | null =
         input.operation === "embed" || input.operation === "rerank"
@@ -352,7 +358,7 @@ export class Gateway {
       const output =
         call === null
           ? await untilAborted(this.#vectors(input, model, adapter, linked), signal)
-          : await this.#chat(call, adapter, signal, linked, dispatched, onText);
+          : await this.#chat(call, adapter, signal, linked, dispatched, checkTime, onText);
       const ended = this.#clock.now();
       const timing: Timing = {
         queueMs,
@@ -369,7 +375,7 @@ export class Gateway {
           quantization: model.quantization,
         },
         output: output.output,
-        usage: output.usage,
+        usage: requireUsage(output.usage),
         promptTokens,
         timing,
         evidenceClass: adapter.synthetic ? "synthetic" : "observed",
@@ -453,6 +459,7 @@ export class Gateway {
     signal: AbortSignal,
     linked: AbortSignal,
     dispatched: number,
+    checkTime: () => void,
     onText: (text: string) => void,
   ): Promise<Output> {
     const events = adapter.chat(call, linked)[Symbol.asyncIterator]();
@@ -463,8 +470,15 @@ export class Gateway {
     let usage = UNKNOWN_USAGE;
     let firstTokenMs: number | null = null;
     let finish: "stop" | "length" | "refusal" | null = null;
+    // Ends the wait when a runtime finishes its answer and then holds the connection open.
+    const grace: { stop?: () => void; ended?: Promise<IteratorResult<AdapterEvent>> } = {};
     for (;;) {
-      const next = await untilAborted(events.next(), signal);
+      const pending: Promise<IteratorResult<AdapterEvent>> = events.next();
+      const next = await untilAborted(
+        grace.ended === undefined ? pending : Promise.race([pending, grace.ended]),
+        signal,
+      );
+      checkTime();
       if (next.done === true) break;
       const event = next.value;
       if (finish !== null && event.type !== "usage") {
@@ -484,15 +498,21 @@ export class Gateway {
           proposedCalls.push(this.#tools.check(offered, event.name, event.argumentsJson));
           break;
         case "usage":
-          usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
+          usage = requireUsage(event);
           break;
         case "done":
           finish = event.finish;
+          grace.ended = new Promise((resolve) => {
+            grace.stop = this.#clock.after(USAGE_GRACE_MS, () => {
+              resolve({ done: true, value: undefined });
+            });
+          });
           break;
         case "progress":
           break;
       }
     }
+    grace.stop?.();
     if (finish === null) throw new AdapterError("interrupted", "no end marker");
     if (usage.outputTokens !== null && usage.outputTokens > call.maxOutputTokens) {
       throw new GatewayError("output_limit", "output_tokens");

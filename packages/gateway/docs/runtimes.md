@@ -19,6 +19,7 @@ Where no exact count exists, the gateway uses a byte-based upper bound. It is sa
 - **Ollama can relay to its cloud.** A signed-in local server runs cloud models through the same loopback address. Set `OLLAMA_NO_CLOUD=1` or `disable_ollama_cloud`. The adapter also refuses names ending in `cloud`, but a name check is not proof.
 - **Ollama's context is a server setting.** Its FAQ gives 4096 tokens as the default, and another page says the default depends on VRAM. Register the configured value, never the model's maximum.
 - **MLX-LM and Transformers can download models.** MLX-LM fetches a repository that is not in the local cache. Start servers from already approved local files, with outbound access blocked by the host.
+- **The reported model name must match.** The adapter refuses an answer whose `model` field differs from `runtimeName`. Whether each runtime echoes the requested name has not been checked, so set `runtimeName` to what the server reports.
 - **MLX-LM** says its server has only basic security checks and is not recommended for production.
 - **vLLM's `--api-key` does not protect every endpoint.** Its own documentation says not to rely on it.
 - **Every server here is reachable by any local process.** Binding to loopback is not authentication.

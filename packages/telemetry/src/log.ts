@@ -1,9 +1,17 @@
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "@generatedart/contracts";
-import { type Dimensions, type Sample, TelemetryError, validateSample } from "./sample.ts";
+import { type Dimensions, isDay, type Sample, TelemetryError, validateSample } from "./sample.ts";
 
-const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.(jsonl|dropped)$/;
 
 export interface Retention {
   /** Days to keep, counting the current one. */
@@ -12,15 +20,22 @@ export interface Retention {
   readonly maxBytes: number;
 }
 
-/** Local daily files with bounded age and size. Nothing is sent anywhere. */
+/** Local daily files with bounded age and size, applied on every write. Nothing is sent anywhere. */
 export class TelemetryLog {
   readonly #dir: string;
   readonly #allowed: Dimensions;
   readonly #retention: Retention;
-  /** Samples refused by the size cap since this object was created. */
-  dropped = 0;
+  readonly #today: () => string;
 
-  constructor(dir: string, allowed: Dimensions, retention: Retention) {
+  constructor(
+    dir: string,
+    allowed: Dimensions,
+    retention: Retention,
+    today: () => string = () => new Date().toISOString().slice(0, 10),
+  ) {
+    if (!Number.isSafeInteger(retention.maxBytes) || retention.maxBytes < 0) {
+      throw new TelemetryError("maxBytes", "the size cap must be a whole number of bytes");
+    }
     if (!Number.isSafeInteger(retention.days) || retention.days < 1) {
       throw new TelemetryError("days", "retention must keep at least one day");
     }
@@ -28,6 +43,7 @@ export class TelemetryLog {
     this.#dir = dir;
     this.#allowed = allowed;
     this.#retention = retention;
+    this.#today = today;
   }
 
   #files(): string[] {
@@ -36,34 +52,56 @@ export class TelemetryLog {
       .sort();
   }
 
+  /**
+   * Samples the size cap refused on the days still kept. It is stored, so a restart does not
+   * hide that the totals are incomplete. Pass it to `report`.
+   */
+  get dropped(): number {
+    return this.#files()
+      .filter((name) => name.endsWith(".dropped"))
+      .reduce((n, name) => n + Number(readFileSync(join(this.#dir, name), "utf8")), 0);
+  }
+
+  #drop(day: string): void {
+    const path = join(this.#dir, `${day}.dropped`);
+    const before = this.#files().includes(`${day}.dropped`) ? readFileSync(path, "utf8") : "0";
+    writeFileSync(path, String(Number(before) + 1), { mode: 0o600 });
+  }
+
   /** Returns false if the size cap dropped the sample. */
   append(sample: Sample): boolean {
     const line = `${canonicalize(validateSample(sample, this.#allowed))}\n`;
+    this.#prune();
     const size = this.#files().reduce((n, name) => n + statSync(join(this.#dir, name)).size, 0);
     if (size + Buffer.byteLength(line) > this.#retention.maxBytes) {
-      this.dropped++;
+      this.#drop(sample.day);
       return false;
     }
     appendFileSync(join(this.#dir, `${sample.day}.jsonl`), line, { mode: 0o600 });
     return true;
   }
 
-  /** Deletes files older than the retention window. Returns how many. */
-  prune(today: string): number {
+  /** Deletes files older than the retention window. */
+  #prune(): void {
+    const today = this.#today();
+    if (!isDay(today)) throw new TelemetryError("today", "not a calendar day");
     const cutoff = new Date(Date.parse(today) - (this.#retention.days - 1) * 86_400_000)
       .toISOString()
       .slice(0, 10);
-    const old = this.#files().filter((name) => name.slice(0, 10) < cutoff);
-    for (const name of old) rmSync(join(this.#dir, name));
-    return old.length;
+    for (const name of this.#files()) {
+      if (name.slice(0, 10) < cutoff) rmSync(join(this.#dir, name));
+    }
   }
 
   read(): Sample[] {
-    return this.#files().flatMap((name) =>
-      readFileSync(join(this.#dir, name), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => validateSample(JSON.parse(line), this.#allowed)),
-    );
+    this.#prune();
+    return this.#files()
+      .filter((name) => name.endsWith(".jsonl"))
+      .flatMap((name) =>
+        readFileSync(join(this.#dir, name), "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => validateSample(JSON.parse(line), this.#allowed)),
+      );
   }
 }

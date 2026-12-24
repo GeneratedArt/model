@@ -74,12 +74,19 @@ const rate: DeviceRate = {
   sourceDate: "2026-01-01",
   source: "synthetic rate for tests",
 };
-const target = { route: "code", device: "synthetic-host", workload: "repair" } as const;
+const target = {
+  route: "code",
+  device: "synthetic-host",
+  workload: "repair",
+  evidenceClass: "synthetic",
+} as const;
+const AT = "2026-01-03T00:00:00.000Z";
 const review = (
   n: number,
   verdict: Decision["verdict"],
   minute = 0,
   kind: Decision["kind"] = "review",
+  overrides: Partial<Draft<Decision>> = {},
 ) =>
   sealRecord<"Decision">({
     schema: "Decision",
@@ -103,6 +110,7 @@ const review = (
     reasons: ["synthetic"],
     evidence: [{ id: "rcp_synthetic", digest: sha256("receipt") }],
     expiresAt: null,
+    ...overrides,
   } satisfies Draft<Decision>);
 const locate = (digest: Sha256) =>
   [0, 1, 2].some((n) => sha256(`patch ${n}`) === digest) ? target : undefined;
@@ -157,12 +165,17 @@ describe("jobs replayed through the gateway", () => {
   const setup = (scripts: FakeStep[][], allow = true) => {
     const clock = new VirtualClock();
     const events: GatewayEvent[] = [];
+    const adapter = new FakeAdapter({ clock, script: (_, n) => scripts[n - 1]! });
     const gateway = new Gateway({
       clock,
       onEvent: (event) => events.push(event),
       policy: () => ({ allow, reason: "SENTINEL", policyVersion: "p" }),
-      adapters: [new FakeAdapter({ clock, script: (_, n) => scripts[n - 1]! })],
-      routes: [{ route: "code", models: ["synthetic-coder"], fallback: false }],
+      adapters: [adapter],
+      routes: (["code", "embedding", "reranking"] as const).map((route) => ({
+        route,
+        models: ["synthetic-coder"],
+        fallback: false,
+      })),
       models: [
         {
           id: "synthetic-coder",
@@ -172,8 +185,8 @@ describe("jobs replayed through the gateway", () => {
           weightsDigest: null,
           tokenizer: "words",
           quantization: "none",
-          operations: ["generate"],
-          routes: ["code"],
+          operations: ["generate", "embed", "rerank"],
+          routes: ["code", "embedding", "reranking"],
           contextTokens: 100,
           maxOutputTokens: 50,
           imageTokens: null,
@@ -197,7 +210,7 @@ describe("jobs replayed through the gateway", () => {
           allowed,
         ),
       );
-    return { clock, gateway, samples };
+    return { adapter, clock, gateway, samples };
   };
 
   it("totals canceled, retried, concurrent and partly measured jobs exactly", async () => {
@@ -253,6 +266,34 @@ describe("jobs replayed through the gateway", () => {
     assert.equal(samples().length, 2);
   });
 
+  it("reserves the context limit for every embedded or ranked item", async () => {
+    const items = ["a", "b", "c"];
+    for (const [route, input] of [
+      ["embedding", { operation: "embed", inputs: items }],
+      ["reranking", { operation: "rerank", query: "q", documents: items }],
+    ] as const) {
+      const { clock, gateway, adapter } = setup([]);
+      const limits = { requests: null, tokens: 599, busyMs: null, costMicros: null };
+      const call = () => request({ route, input });
+      // Three items of up to 100 tokens, twice.
+      await assert.rejects(runWithinBudget(gateway, new Budget(limits), call()), BudgetExhausted);
+      const budget = new Budget({ ...limits, tokens: 600 });
+      const usage = { inputTokens: 250, outputTokens: null };
+      adapter.embed = async () => ({ vectors: [[1], [1], [1]], usage });
+      adapter.rerank = async () => ({ scores: [1, 1, 1], usage });
+      await clock.drive(runWithinBudget(gateway, budget, call()));
+      assert.equal(budget.held.tokens, 250, "input use is complete without an output count");
+    }
+  });
+
+  it("keeps the reservation when a chat reports only part of its use", async () => {
+    const partial: FakeStep = { type: "usage", inputTokens: 4, outputTokens: null };
+    const { clock, gateway } = setup([[partial, done]]);
+    const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
+    await clock.drive(runWithinBudget(gateway, budget, request()));
+    assert.equal(budget.held.tokens, 100);
+  });
+
   it("charges failed work in full and stops running work", async () => {
     const { clock, gateway } = setup([[{ type: "crash" }], [{ type: "hang" }]]);
     const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
@@ -284,6 +325,18 @@ describe("budget", () => {
     assert.equal(budget.signal.aborted, true);
   });
 
+  it("does not let an unusable amount disable the cap", () => {
+    const budget = new Budget(limits);
+    const reservation = budget.reserve(amount(60));
+    for (const busyMs of [NaN, -1, Infinity]) {
+      assert.throws(() => {
+        reservation.settle({ busyMs });
+      }, RangeError);
+    }
+    assert.equal(budget.held.busyMs, 60);
+    assert.throws(() => budget.reserve(amount(60)), BudgetExhausted);
+  });
+
   it("refuses unknown cost under a spend cap and unusable numbers", () => {
     const budget = new Budget({ ...limits, costMicros: 5 });
     assert.throws(() => budget.reserve(amount(1)), /unknown_cost/);
@@ -296,7 +349,7 @@ describe("cost per accepted result", () => {
   it("is null with zero accepted results and without a rate", () => {
     const samples = [sample()];
     assert.equal(report(samples)[0]?.cost, null);
-    const rejected = countReviews([review(0, "reject")], locate);
+    const rejected = countReviews([review(0, "reject")], locate, AT);
     const [group] = report(samples, rejected, [rate]);
     assert.deepEqual(group?.review, { accepted: 0, rejected: 1 });
     assert.equal(group.cost?.microsPerAccepted, null);
@@ -313,6 +366,7 @@ describe("cost per accepted result", () => {
     const reviews = countReviews(
       [review(0, "approve"), review(1, "approve"), review(2, "reject")],
       locate,
+      AT,
     );
     const [group] = report(samples, reviews, [rate]);
     assert.deepEqual(group?.busyUs, { firstRun: 3_000_000, steady: 3_000_000 });
@@ -326,7 +380,7 @@ describe("cost per accepted result", () => {
 
   it("uses the latest decision and withdraws revoked approvals", () => {
     const accepted = (...decisions: Decision[]) =>
-      countReviews(decisions, locate).filter((r) => r.accepted).length;
+      countReviews(decisions, locate, AT).filter((r) => r.accepted).length;
     assert.equal(accepted(review(0, "approve"), review(0, "approve", 1)), 1);
     assert.equal(accepted(review(0, "reject", 2), review(0, "approve", 1)), 0);
     assert.equal(accepted(review(0, "approve"), review(0, "revoke", 1, "revocation")), 0);
@@ -337,7 +391,7 @@ describe("cost per accepted result", () => {
 
   it("does not let synthetic reviews count toward observed work", () => {
     const observed = [sample({ evidenceClass: "observed" })];
-    const reviews = countReviews([review(0, "approve")], locate);
+    const reviews = countReviews([review(0, "approve")], locate, AT);
     assert.throws(() => report(observed, reviews, [rate]), /matches no recorded jobs/);
     const groups = report([sample(), ...observed], reviews, [rate]);
     assert.deepEqual(
@@ -349,7 +403,42 @@ describe("cost per accepted result", () => {
     );
   });
 
+  it("ignores abstentions and expired or future decisions", () => {
+    const accepted = (at: string, ...decisions: Decision[]) =>
+      countReviews(decisions, locate, at).filter((r) => r.accepted).length;
+    assert.equal(accepted(AT, review(0, "approve"), review(0, "abstain", 1)), 1);
+    const expiresAt = "2026-01-02T12:00:00.000Z";
+    const brief = review(0, "approve", 0, "review", { expiresAt });
+    assert.equal(accepted("2026-01-02T11:00:00.000Z", brief), 1);
+    assert.equal(accepted(expiresAt, brief), 0);
+    assert.equal(accepted("2026-01-01T00:00:00.000Z", brief), 0);
+  });
+
+  it("refuses a unit cost when some of the work is missing", () => {
+    const both = countReviews([review(0, "approve"), review(1, "approve")], locate, AT);
+    assert.throws(() => report([sample()], both, [rate]), /more results were reviewed/);
+    const failed = sample({ outcome: "cancelled", reason: "cancelled_by_caller" });
+    assert.throws(() => report([sample(), failed], both, [rate]), /more results were reviewed/);
+    const [group] = report([sample(), sample()], both, [rate], 1);
+    assert.equal(group?.missingSamples, 1);
+    assert.equal(group.cost?.microsPerAccepted, null);
+  });
+
+  it("does not let synthetic work count toward observed work", () => {
+    const observed = review(0, "approve", 0, "review", {
+      provenance: { ...review(0, "approve").provenance, evidenceClass: "observed" },
+    });
+    const [counted] = countReviews([observed], locate, AT);
+    assert.equal(counted?.target.evidenceClass, "synthetic");
+  });
+
+  it("reports a large log", () => {
+    const many = Array.from({ length: 150_000 }, () => sample({ peakMemoryBytes: 5 }));
+    assert.equal(report(many)[0]?.peakMemoryBytes, 5);
+  });
+
   it("requires a dated source for a rate", () => {
+    assert.throws(() => report([], [], [{ ...rate, sourceDate: "2026-02-30" }]), /dated source/);
     assert.throws(() => report([], [], [{ ...rate, sourceDate: "recently" }]), /dated source/);
     assert.throws(() => report([], [], [{ ...rate, source: " " }]), /dated source/);
     assert.throws(() => report([], [], [rate, rate]), /two rates/);
@@ -372,10 +461,10 @@ describe("local log", () => {
   });
 
   it("keeps a bounded window and leaves other files alone", () => {
-    const log = new TelemetryLog(join(dir, "a"), allowed, { days: 2, maxBytes: 1e6 });
-    for (const day of ["2026-01-01", "2026-01-02", "2026-01-03"]) log.append(sample({ day }));
+    let today = "2026-01-01";
+    const log = new TelemetryLog(join(dir, "a"), allowed, { days: 2, maxBytes: 1e6 }, () => today);
     writeFileSync(join(dir, "a", "notes.txt"), "");
-    assert.equal(log.prune("2026-01-03"), 1);
+    for (today of ["2026-01-01", "2026-01-02", "2026-01-03"]) log.append(sample({ day: today }));
     assert.deepEqual(
       log.read().map((s) => s.day),
       ["2026-01-02", "2026-01-03"],
@@ -384,10 +473,16 @@ describe("local log", () => {
   });
 
   it("counts what the size cap drops and refuses unlisted values", () => {
-    const log = new TelemetryLog(join(dir, "b"), allowed, { days: 1, maxBytes: 700 });
+    const open = () =>
+      new TelemetryLog(join(dir, "b"), allowed, { days: 1, maxBytes: 700 }, () => "2026-01-02");
+    const log = open();
     assert.equal(log.append(sample()), true);
     assert.equal(log.append(sample()), false);
-    assert.equal(log.dropped, 1);
+    assert.equal(open().append(sample()), false);
+    assert.equal(open().dropped, 2, "the count survives a restart");
+    for (const maxBytes of [NaN, Infinity, -1]) {
+      assert.throws(() => new TelemetryLog(join(dir, "c"), allowed, { days: 1, maxBytes }));
+    }
     assert.throws(() => log.append(sample({ workload: "SENTINEL" })), /workload/);
     assert.equal(log.read().length, 1);
   });

@@ -29,6 +29,7 @@ async function gatewayFor(runtime: Runtime, handler: Handler, runtimeName = "syn
       model({
         adapterId: "local",
         runtimeName,
+        routes: ["code", "vision", "embedding", "reranking"],
         operations: ["generate", "propose_tool", "embed", "rerank", "inspect_image"],
         imageTokens: 100,
       }),
@@ -41,7 +42,11 @@ async function gatewayFor(runtime: Runtime, handler: Handler, runtimeName = "syn
         attestedLocal: true,
       }),
     ],
-    routes: [{ route: "code", models: ["synthetic-coder"], fallback: false }],
+    routes: (["code", "vision", "embedding", "reranking"] as const).map((route) => ({
+      route,
+      models: ["synthetic-coder"],
+      fallback: false,
+    })),
     tools: [readFile],
     policy: allowAll,
   });
@@ -179,6 +184,55 @@ describe("loopback adapter", () => {
     await assert.rejects(gateway.run(request()), code("model_unavailable"));
   });
 
+  it("reads every legal event framing", async () => {
+    const text = JSON.stringify(delta({ content: "ok" }));
+    const end = JSON.stringify(delta({}, "stop"));
+    const streams = {
+      "multi-line data": `data: ${text.slice(0, 1)}\ndata: ${text.slice(1)}\n\ndata: ${end}\n\n`,
+      "empty data and comments": `data:\n\n: ping\n\ndata:${text}\n\nevent: x\ndata: ${end}\n\n`,
+      "no final newline": `data: ${text}\n\ndata: ${end}`,
+    };
+    for (const [name, stream] of Object.entries(streams)) {
+      const gateway = await gatewayFor("mlx-lm", (_, response) => response.end(stream));
+      const { output } = await gateway.run(request());
+      assert.ok(output.kind === "text" && output.text === "ok", name);
+      await new Promise((resolve) => server!.close(resolve));
+    }
+  });
+
+  it("separates tool calls that have no index", async () => {
+    const part = (fn: object) => delta({ tool_calls: [{ function: fn }] });
+    const gateway = await gatewayFor("mlx-lm", (_, response) => {
+      sse(
+        response,
+        part({ name: "read_file", arguments: '{"path":' }),
+        part({ arguments: '"a"}' }),
+        part({ name: "read_file", arguments: '{"path":"b"}' }),
+        delta({}, "tool_calls"),
+        "[DONE]",
+      );
+      response.end();
+    });
+    const { output } = await gateway.run(request({ input: proposeInput }));
+    assert.ok(output.kind === "text");
+    assert.deepEqual(
+      output.proposedCalls.map((c) => c.arguments["path"]),
+      ["a", "b"],
+    );
+  });
+
+  it("refuses an answer from another model", async () => {
+    const answer = (reported: string) => (_: unknown, response: ServerResponse) => {
+      sse(response, { model: reported, ...delta({ content: "x" }, "stop") }, "[DONE]");
+      response.end();
+    };
+    let gateway = await gatewayFor("mlx-lm", answer("synthetic"));
+    assert.ok(await gateway.run(request()));
+    await new Promise((resolve) => server!.close(resolve));
+    gateway = await gatewayFor("mlx-lm", answer("other-model"));
+    await assert.rejects(gateway.run(request()), code("adapter_failure"));
+  });
+
   it("closes the connection when cancelled", async () => {
     const controller = new AbortController();
     let closed!: () => void;
@@ -205,6 +259,10 @@ describe("loopback adapter", () => {
     const gateway = await gatewayFor("ollama", () => calls++, "some-model:120b-cloud");
     await assert.rejects(gateway.run(request()), code("adapter_failure"));
     assert.equal(calls, 0);
+    await new Promise((resolve) => server!.close(resolve));
+    const spaced = await gatewayFor("ollama", () => calls++, "some-model:cloud ");
+    await assert.rejects(spaced.run(request()), code("adapter_failure"));
+    assert.equal(calls, 0);
   });
 
   it("sends images inline on the last message", async () => {
@@ -217,6 +275,7 @@ describe("loopback adapter", () => {
     const bytes = Buffer.from("89504e47", "hex");
     await gateway.run(
       request({
+        route: "vision",
         input: {
           operation: "inspect_image",
           messages: [{ role: "user", content: "look" }],
@@ -242,7 +301,7 @@ describe("loopback adapter", () => {
       { index: 0, embedding: [1, 1] },
     ];
     let gateway = await gatewayFor("ollama", reply({ data }));
-    const embedded = await gateway.run(request({ input: embed }));
+    const embedded = await gateway.run(request({ route: "embedding", input: embed }));
     assert.deepEqual(embedded.output, {
       kind: "embeddings",
       vectors: [
@@ -255,15 +314,21 @@ describe("loopback adapter", () => {
     const rerank = { operation: "rerank", query: "q", documents: ["a", "b"] } as const;
     const score = (index: number) => ({ index, relevance_score: index });
     gateway = await gatewayFor("vllm", reply({ results: [score(1), score(0)] }));
-    const ranked = await gateway.run(request({ input: rerank }));
+    const ranked = await gateway.run(request({ route: "reranking", input: rerank }));
     assert.deepEqual(ranked.output, { kind: "scores", scores: [0, 1] });
     await new Promise((resolve) => server!.close(resolve));
 
     gateway = await gatewayFor("vllm", reply({ results: [score(1), score(1)] }));
-    await assert.rejects(gateway.run(request({ input: rerank })), code("malformed_response"));
+    await assert.rejects(
+      gateway.run(request({ route: "reranking", input: rerank })),
+      code("malformed_response"),
+    );
     await new Promise((resolve) => server!.close(resolve));
 
     gateway = await gatewayFor("mlx-lm", reply({}));
-    await assert.rejects(gateway.run(request({ input: embed })), code("adapter_failure"));
+    await assert.rejects(
+      gateway.run(request({ route: "embedding", input: embed })),
+      code("adapter_failure"),
+    );
   });
 });

@@ -1,6 +1,5 @@
 import { type Decision, type Sha256, validateRecord } from "@generatedart/contracts";
-import type { Sample } from "./sample.ts";
-import { TelemetryError } from "./sample.ts";
+import { isDay, type Sample, TelemetryError } from "./sample.ts";
 
 /** A sum that keeps track of what it does not include. */
 export interface Total {
@@ -37,7 +36,10 @@ export interface Cost {
   readonly sourceDate: string;
   /** Rounded up to a whole micro-unit. */
   readonly micros: number;
-  /** Null when nothing was accepted. Zero accepted results have no unit cost. */
+  /**
+   * Null when nothing was accepted, because zero accepted results have no unit cost. Also
+   * null when samples were dropped, because the missing work would make it look cheaper.
+   */
   readonly microsPerAccepted: number | null;
 }
 
@@ -60,25 +62,31 @@ export interface GroupReport extends GroupKey {
     readonly firstToken: Percentiles | null;
     readonly total: Percentiles | null;
   };
+  /** Samples missing from the whole report. Above zero, every total here is a minimum. */
+  readonly missingSamples: number;
   readonly review: { readonly accepted: number; readonly rejected: number };
   /** Null when the device has no rate. */
   readonly cost: Cost | null;
 }
 
-export type ReviewTarget = Pick<GroupKey, "route" | "device" | "workload">;
+/** The recorded job that produced the reviewed output. */
+export type ReviewTarget = GroupKey;
 
 /**
- * Counts independent review outcomes. The latest decision on each target stands, a revocation
- * withdraws it, and contract validation has already ruled out self-approval.
+ * Counts independent review outcomes as of one instant. The latest verdict on each target
+ * stands until it expires. A revocation withdraws it and an abstention changes nothing.
+ * Contract validation has already ruled out self-approval.
  */
 export function countReviews(
   decisions: readonly Decision[],
   locate: (target: Sha256) => ReviewTarget | undefined,
-): { target: ReviewTarget; accepted: boolean; synthetic: boolean }[] {
+  at: string,
+): { target: ReviewTarget; accepted: boolean }[] {
   const latest = new Map<Sha256, Decision>();
   for (const decision of decisions) {
     validateRecord(decision);
     if (decision.kind !== "review" && decision.kind !== "revocation") continue;
+    if (decision.verdict === "abstain" || decision.createdAt > at) continue;
     const previous = latest.get(decision.target.digest);
     if (previous?.createdAt === decision.createdAt && previous.digest !== decision.digest) {
       throw new TelemetryError("decisions", "two decisions on one target have the same time");
@@ -89,13 +97,15 @@ export function countReviews(
   }
   return [...latest.values()].flatMap((decision) => {
     if (decision.verdict !== "approve" && decision.verdict !== "reject") return [];
+    if (decision.expiresAt !== null && decision.expiresAt <= at) return [];
     const target = locate(decision.target.digest);
     if (target === undefined) return [];
+    // Work counts as observed only if both the job and its review are.
+    const synthetic = decision.provenance.evidenceClass === "synthetic";
     return [
       {
-        target,
+        target: synthetic ? { ...target, evidenceClass: "synthetic" as const } : target,
         accepted: decision.verdict === "approve",
-        synthetic: decision.provenance.evidenceClass === "synthetic",
       },
     ];
   });
@@ -130,7 +140,7 @@ function checkRates(rates: readonly DeviceRate[]): Map<string, DeviceRate> {
     if (!Number.isSafeInteger(rate.microsPerHour) || rate.microsPerHour < 0) {
       throw new TelemetryError("microsPerHour", "rate must be a whole number of micro-units");
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rate.sourceDate) || rate.source.trim() === "") {
+    if (!isDay(rate.sourceDate) || rate.source.trim() === "") {
       throw new TelemetryError("sourceDate", "a rate needs a dated source");
     }
   }
@@ -139,6 +149,8 @@ function checkRates(rates: readonly DeviceRate[]): Map<string, DeviceRate> {
   return map;
 }
 
+const succeeded = (job: Sample) => job.outcome === "ok";
+
 const divideUp = (a: bigint, b: bigint) => Number((a + b - 1n) / b);
 
 /** Aggregates by route, device, workload and evidence class. Synthetic data stays separate. */
@@ -146,6 +158,8 @@ export function report(
   samples: readonly Sample[],
   reviews: ReturnType<typeof countReviews> = [],
   rates: readonly DeviceRate[] = [],
+  /** Samples known to be missing, from `TelemetryLog.dropped`. They fit no group. */
+  missingSamples = 0,
 ): GroupReport[] {
   const rateFor = checkRates(rates);
   const keyOf = (key: GroupKey) =>
@@ -158,8 +172,7 @@ export function report(
     group.samples.push(sample);
     groups.set(keyOf(key), group);
   }
-  const reviewKey = (r: (typeof reviews)[number]) =>
-    keyOf({ ...r.target, evidenceClass: r.synthetic ? "synthetic" : "observed" });
+  const reviewKey = (r: (typeof reviews)[number]) => keyOf(r.target);
   if (reviews.some((r) => !groups.has(reviewKey(r)))) {
     // Dropping it would quietly change a unit cost.
     throw new TelemetryError("reviews", "a review matches no recorded jobs");
@@ -169,6 +182,10 @@ export function report(
     .map(([id, { key, samples: jobs }]) => {
       const reviewed = reviews.filter((r) => reviewKey(r) === id);
       const accepted = reviewed.filter((r) => r.accepted).length;
+      if (reviewed.length > jobs.length || accepted > jobs.filter(succeeded).length) {
+        // Some of the work behind these results is not in the samples, so cost would be low.
+        throw new TelemetryError("reviews", "more results were reviewed than jobs recorded");
+      }
       const failed = jobs.filter((job) => job.outcome !== "ok");
       const typical = jobs.filter((job) => job.outcome === "ok" && job.phase === "steady");
       const latency = (pick: (s: Sample) => number | null) =>
@@ -193,12 +210,13 @@ export function report(
         outputTokens: total(jobs, (job) => job.outputTokens),
         energyMillijoules: total(jobs, (job) => job.energyMillijoules),
         renderUs: total(jobs, (job) => job.renderUs),
-        peakMemoryBytes: memory.length === 0 ? null : Math.max(...memory),
+        peakMemoryBytes: memory.length === 0 ? null : memory.reduce((a, b) => Math.max(a, b)),
         latencyUs: {
           queue: latency((job) => job.queueUs),
           firstToken: latency((job) => job.firstTokenUs),
           total: latency((job) => job.totalUs),
         },
+        missingSamples,
         review: { accepted, rejected: reviewed.length - accepted },
         cost:
           rate === undefined
@@ -207,7 +225,10 @@ export function report(
                 currency: rate.currency,
                 sourceDate: rate.sourceDate,
                 micros: divideUp(spend, hour),
-                microsPerAccepted: accepted === 0 ? null : divideUp(spend, hour * BigInt(accepted)),
+                microsPerAccepted:
+                  accepted === 0 || missingSamples > 0
+                    ? null
+                    : divideUp(spend, hour * BigInt(accepted)),
               },
       };
     });

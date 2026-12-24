@@ -25,7 +25,8 @@ export class BudgetExhausted extends Error {
 export interface Reservation {
   /**
    * Replaces the reservation with what was used. An omitted or null amount was not measured
-   * and is charged as reserved. Calling it again has no effect.
+   * and is charged as reserved. Calling it again has no effect. An unusable number throws
+   * and leaves the reservation in place.
    */
   settle(actual: Partial<Amounts>): void;
 }
@@ -92,6 +93,12 @@ export class Budget {
     return {
       settle: (actual) => {
         if (!open) return;
+        for (const resource of RESOURCES) {
+          const used = actual[resource] ?? 0;
+          if (!(used >= 0 && Number.isFinite(used))) {
+            throw new RangeError(`${resource} use is not a usable number`);
+          }
+        }
         open = false;
         for (const resource of RESOURCES) {
           const used = actual[resource];
@@ -111,6 +118,24 @@ export class Budget {
   }
 }
 
+/** The most tokens one attempt can use. Vectors apply the context limit to each item. */
+function tokensPerAttempt({ input, contextLimit }: GatewayRequest): number {
+  if (input.operation === "embed") return contextLimit * input.inputs.length;
+  if (input.operation === "rerank") return contextLimit * input.documents.length;
+  return contextLimit;
+}
+
+/**
+ * Tokens to charge for one attempt. Vectors have no output, so their input count is complete.
+ * When a chat reports only part of its use, that part can raise the charge but not lower it.
+ */
+function tokensUsed({ output, usage }: GatewayResult, reserved: number): number {
+  const { inputTokens, outputTokens } = usage;
+  const known = (inputTokens ?? 0) + (outputTokens ?? 0);
+  const complete = inputTokens !== null && (outputTokens !== null || output.kind !== "text");
+  return complete ? known : Math.max(known, reserved);
+}
+
 /**
  * Runs a gateway request inside a budget. The reservation covers every allowed attempt. A
  * failed request is charged in full because its real use is not known.
@@ -122,22 +147,20 @@ export async function runWithinBudget(
   costOf: (busyMs: number) => number | null = () => null,
 ): Promise<GatewayResult> {
   const { maxAttempts } = request.budget;
+  const perAttempt = tokensPerAttempt(request);
   const reservation = budget.reserve({
     requests: 1,
-    tokens: request.contextLimit * maxAttempts,
+    tokens: perAttempt * maxAttempts,
     busyMs: request.deadlineMs,
     costMicros: costOf(request.deadlineMs),
   });
   const result = await gateway.run(request, budget.signal);
-  const { inputTokens, outputTokens } = result.usage;
   // Only a single attempt has fully known use. Earlier attempts reported nothing.
   if (result.attempts.length === 1) {
     reservation.settle({
       busyMs: result.timing.totalMs,
       costMicros: costOf(result.timing.totalMs),
-      ...(inputTokens === null || outputTokens === null
-        ? {}
-        : { tokens: inputTokens + outputTokens }),
+      tokens: tokensUsed(result, perAttempt),
     });
   } else reservation.settle({});
   return result;

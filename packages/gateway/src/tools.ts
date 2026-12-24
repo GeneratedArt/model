@@ -3,6 +3,38 @@ import { GatewayError } from "./errors.ts";
 import type { ProposedCall, ToolDefinition } from "./types.ts";
 
 /**
+ * Whether a schema fixes everything a value may contain, at every depth. An open object or
+ * an untyped value inside a closed one would let a model pass arguments nobody declared.
+ */
+function isClosed(schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return false;
+  const s = schema as Record<string, unknown>;
+  if ("const" in s || Array.isArray(s["enum"])) return true;
+  for (const key of ["anyOf", "oneOf"]) {
+    const options = s[key];
+    if (Array.isArray(options)) return options.length > 0 && options.every(isClosed);
+  }
+  switch (s["type"]) {
+    case "object":
+      return (
+        s["additionalProperties"] === false &&
+        s["patternProperties"] === undefined &&
+        Object.values(s["properties"] ?? {}).every(isClosed)
+      );
+    case "array":
+      return s["prefixItems"] === undefined && isClosed(s["items"]);
+    case "string":
+    case "number":
+    case "integer":
+    case "boolean":
+    case "null":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
  * The tools a model may propose. Models never supply schemas, and requests name tools that
  * are already registered here.
  */
@@ -15,8 +47,8 @@ export class ToolRegistry {
       const { name, parameters } = definition;
       if (!/^[a-z][a-z0-9_]{0,63}$/.test(name)) throw new Error("tool name is not valid");
       if (this.#tools.has(name)) throw new Error(`tool ${name} is registered twice`);
-      if (parameters["type"] !== "object" || parameters["additionalProperties"] !== false) {
-        throw new Error(`tool ${name} must take a closed object`);
+      if (parameters["type"] !== "object" || !isClosed(parameters)) {
+        throw new Error(`tool ${name} must take a closed object at every depth`);
       }
       this.#tools.set(name, { definition, validate: ajv.compile(parameters) });
     }

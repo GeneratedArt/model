@@ -32,7 +32,7 @@ export interface LoopbackOptions {
 }
 
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
-const MAX_LINE_BYTES = 8 * 1024 * 1024;
+const MAX_EVENT_LENGTH = 8 * 1024 * 1024;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -92,10 +92,21 @@ export class LoopbackAdapter implements ModelAdapter {
 
   #name(model: ModelDescriptor): string {
     // Ollama relays models with a cloud tag through the local server.
-    if (this.#runtime === "ollama" && /[:-]cloud$/i.test(model.runtimeName)) {
+    if (this.#runtime === "ollama" && /[:-]cloud\s*$/i.test(model.runtimeName)) {
       throw new AdapterError("rejected", "cloud model on a local adapter");
     }
     return model.runtimeName;
+  }
+
+  /**
+   * A runtime that names another model did not run the registered revision. Set `runtimeName`
+   * to the name the runtime reports. Ollama adds its default tag.
+   */
+  #requireServed(reported: unknown, model: ModelDescriptor): void {
+    const name = model.runtimeName;
+    if (reported === undefined || reported === name) return;
+    if (this.#runtime === "ollama" && reported === `${name}:latest`) return;
+    throw new AdapterError("rejected", "another model answered");
   }
 
   /** Sends one request. Redirects are never followed. */
@@ -197,12 +208,13 @@ export class LoopbackAdapter implements ModelAdapter {
       },
       signal,
     );
-    const tools = new Map<number, { name: string; args: string }>();
+    const tools: { index: number | null; name: string; args: string }[] = [];
     let finished = false;
     for await (const data of this.#events(response)) {
       if (data === "[DONE]") return;
       const chunk = parse(data);
       if (chunk["error"] !== undefined) throw new AdapterError("transient", "error in stream");
+      this.#requireServed(chunk["model"], call.model);
       if (isObject(chunk["usage"])) yield { type: "usage", ...readUsage(chunk["usage"]) };
       const choice: unknown = Array.isArray(chunk["choices"]) ? chunk["choices"][0] : undefined;
       if (!isObject(choice)) continue;
@@ -213,21 +225,24 @@ export class LoopbackAdapter implements ModelAdapter {
         yield { type: "text", text: delta["content"] };
       }
       if (Array.isArray(delta["tool_calls"])) {
-        for (const [position, part] of (delta["tool_calls"] as unknown[]).entries()) {
+        for (const part of delta["tool_calls"] as unknown[]) {
           if (!isObject(part) || !isObject(part["function"])) throw malformed();
-          const index = count(part["index"]) ?? position;
-          const tool = tools.get(index) ?? { name: "", args: "" };
+          const index = count(part["index"]);
           const { name, arguments: args } = part["function"];
+          // Without an index, a name starts a new call and anything else continues the last.
+          const starts = typeof name === "string" && name !== "";
+          let tool = index === null ? undefined : tools.find((t) => t.index === index);
+          if (index === null && !starts) tool = tools.at(-1);
+          if (tool === undefined) tools.push((tool = { index, name: "", args: "" }));
           if (typeof name === "string") tool.name += name;
           if (typeof args === "string") tool.args += args;
-          tools.set(index, tool);
         }
         yield { type: "progress" };
       }
       const reason = choice["finish_reason"];
       if (typeof reason === "string" && !finished) {
         finished = true;
-        for (const [, tool] of [...tools].sort(([a], [b]) => a - b)) {
+        for (const tool of [...tools].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))) {
           yield { type: "tool_call", name: tool.name, argumentsJson: tool.args };
         }
         if (reason === "stop" || reason === "tool_calls") yield { type: "done", finish: "stop" };
@@ -242,6 +257,17 @@ export class LoopbackAdapter implements ModelAdapter {
   async *#events(response: IncomingMessage): AsyncGenerator<string> {
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let buffer = "";
+    let data: string[] = [];
+    // An event is its data lines joined, ended by a blank line. An empty one is ignored.
+    const take = (line: string): string | null => {
+      if (line === "") {
+        const event = data.join("\n");
+        data = [];
+        return event === "" ? null : event;
+      }
+      if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      return null;
+    };
     try {
       for await (const chunk of response as AsyncIterable<Buffer>) {
         try {
@@ -250,12 +276,17 @@ export class LoopbackAdapter implements ModelAdapter {
           throw malformed();
         }
         for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
-          const line = buffer.slice(0, end).replace(/\r$/, "");
+          const event = take(buffer.slice(0, end).replace(/\r$/, ""));
           buffer = buffer.slice(end + 1);
-          if (line.startsWith("data:")) yield line.slice(5).trimStart();
+          if (event !== null) yield event;
         }
-        if (buffer.length > MAX_LINE_BYTES) throw malformed();
+        const held = data.reduce((n, line) => n + line.length, buffer.length);
+        if (held > MAX_EVENT_LENGTH) throw malformed();
       }
+      // The response ended cleanly, so what is left is complete even without a blank line.
+      take(buffer.replace(/\r$/, ""));
+      const last = take("");
+      if (last !== null) yield last;
     } catch (error) {
       if (error instanceof AdapterError) throw error;
       throw new AdapterError("interrupted", "stream ended early");
@@ -286,6 +317,7 @@ export class LoopbackAdapter implements ModelAdapter {
       { model: this.#name(model), input: inputs, encoding_format: "float" },
       signal,
     );
+    this.#requireServed(body["model"], model);
     const vectors = this.#ordered(body["data"], inputs.length, (item) => item["embedding"]);
     if (!vectors.every((v): v is number[] => Array.isArray(v))) throw malformed();
     return { vectors, usage: readUsage(body["usage"]) };
@@ -305,6 +337,7 @@ export class LoopbackAdapter implements ModelAdapter {
       { model: this.#name(model), query, documents, top_n: documents.length },
       signal,
     );
+    this.#requireServed(body["model"], model);
     const scores = this.#ordered(
       body["results"],
       documents.length,
