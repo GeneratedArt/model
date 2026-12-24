@@ -113,6 +113,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/research-inventory':
+        specifier: workspace:*
+        version: link:../../research/inventory
 
   packages/memory:
     dependencies:

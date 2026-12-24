@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  DriveError,
+  DriveIndex,
+  GoogleDriveProvider,
+  sync,
+  type DriveFile,
+  type RightsPort,
+} from "@generatedart/ingest-drive";
+
+/** Synthetic responses in the documented shape. No request leaves the process. */
+type Reply = { status?: number; body: unknown };
+const folder = "application/vnd.google-apps.folder";
+const meta = (id: string, mimeType: string, parents: string[], version = "7") => ({
+  id,
+  name: `title ${id}`,
+  mimeType,
+  parents,
+  modifiedTime: "2026-01-02T03:04:05Z",
+  version,
+});
+
+function provider(answer: (url: URL) => Reply) {
+  const seen: { url: URL; init: RequestInit | undefined }[] = [];
+  const fake = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    seen.push({ url, init });
+    const { status = 200, body } = answer(url);
+    return Promise.resolve(new Response(JSON.stringify(body), { status }));
+  };
+  const drive = new GoogleDriveProvider({ fetch: fake, token: () => Promise.resolve("t") });
+  return { drive, seen };
+}
+
+const doc: DriveFile = {
+  fileId: "doc1",
+  title: "",
+  kind: "document",
+  parentId: "root",
+  modifiedAt: "",
+  revision: "7",
+  trashed: false,
+  shortcutTarget: null,
+};
+const code = (expected: string) => (e: unknown) => e instanceof DriveError && e.code === expected;
+
+function workspace(url: URL): Reply {
+  const p = url.pathname;
+  const native = "application/vnd.google-apps";
+  if (p.endsWith("/startPageToken")) return { body: { startPageToken: "10" } };
+  if (p.endsWith("/changes")) return { body: { changes: [], newStartPageToken: "11" } };
+  if (p.endsWith("/files")) {
+    return {
+      body: {
+        files: [
+          meta("doc1", `${native}.document`, ["root"]),
+          meta("sheet1", `${native}.spreadsheet`, ["root"]),
+          meta("pdf1", "application/pdf", ["root"]),
+          meta("both", `${native}.document`, ["root", "elsewhere"]),
+        ],
+      },
+    };
+  }
+  if (p.endsWith("/files/root")) return { body: meta("root", folder, []) };
+  if (p.endsWith("/files/doc1")) {
+    return { body: meta("doc1", `${native}.document`, ["root"]) };
+  }
+  if (p.endsWith("/files/sheet1")) {
+    return { body: meta("sheet1", `${native}.spreadsheet`, ["root"]) };
+  }
+  if (p.endsWith("/documents/doc1")) {
+    const paragraph = (content: string, namedStyleType = "NORMAL_TEXT") => ({
+      paragraph: { elements: [{ textRun: { content } }], paragraphStyle: { namedStyleType } },
+    });
+    const cell = (content: string) => ({ content: [paragraph(content)] });
+    return {
+      body: {
+        tabs: [
+          {
+            tabProperties: { title: "Main" },
+            documentTab: {
+              body: {
+                content: [
+                  { sectionBreak: {} },
+                  paragraph("Heading\n", "HEADING_1"),
+                  paragraph("Truchet tiles.\n"),
+                  { table: { tableRows: [{ tableCells: [cell("a\n"), cell("b\n")] }] } },
+                ],
+              },
+            },
+            childTabs: [
+              {
+                tabProperties: { title: "Child" },
+                documentTab: { body: { content: [paragraph("Moire.\n")] } },
+              },
+            ],
+          },
+        ],
+      },
+    };
+  }
+  if (p.endsWith("/values:batchGet")) {
+    return { body: { valueRanges: [{ values: [[], ["Koch", 4]] }] } };
+  }
+  if (p.endsWith("/spreadsheets/sheet1")) {
+    return { body: { sheets: [{ properties: { title: "It's", sheetType: "GRID" } }] } };
+  }
+  return { status: 404, body: {} };
+}
+
+describe("GoogleDriveProvider", () => {
+  it("syncs a synthetic workspace with GET requests to known hosts only", async () => {
+    const { drive, seen } = provider(workspace);
+    const rights: RightsPort = {
+      decide: () => ({ outcome: "eligible", policyVersion: "test/1", validUntil: null }),
+    };
+    const index = new DriveIndex(":memory:");
+    const at = "2026-03-01T00:00:00.000Z";
+    const r = await sync(index, drive, { rootId: "root", rights, now: () => at });
+    assert.equal(r.outcome, "complete");
+    assert.equal(r.evidenceClass, "observed");
+    assert.equal(r.counts.fetched, 2);
+    // A file with two parents is not provably inside the tree.
+    assert.equal(index.file("both"), null);
+    const hit = (q: string) => index.search(q, { rights, purpose: "index", at })[0];
+    assert.equal(hit("truchet")?.tab, "Main");
+    assert.equal(hit("moire")?.tab, "Child");
+    assert.equal(hit("koch")?.range, "A2:B2");
+    for (const { url, init } of seen) {
+      assert.equal(init?.method, "GET");
+      assert.equal(init.redirect, "error");
+      assert.match(url.hostname, /^(www|docs|sheets)\.googleapis\.com$/);
+      assert.ok(!url.href.includes("access_token"));
+    }
+    const batch = seen.find((s) => s.url.pathname.endsWith("batchGet"));
+    assert.equal(batch?.url.searchParams.get("ranges"), "'It''s'");
+  });
+
+  it("maps failures to distinct results", async () => {
+    const cases: [number, unknown, string][] = [
+      [401, {}, "access_denied"],
+      [403, {}, "access_denied"],
+      [403, { error: { errors: [{ reason: "userRateLimitExceeded" }] } }, "rate_limited"],
+      [404, {}, "not_found"],
+      [410, {}, "cursor_expired"],
+      [429, {}, "rate_limited"],
+      [503, {}, "unavailable"],
+      [400, {}, "unexpected_response"],
+      [200, {}, "unexpected_response"],
+    ];
+    for (const [status, body, expected] of cases) {
+      const { drive } = provider(() => ({ status, body }));
+      await assert.rejects(drive.listChildren("root", null), code(expected));
+    }
+  });
+
+  it("rejects a partial listing, a strange ID and an edit during export", async () => {
+    const partial = provider(() => ({ body: { files: [], incompleteSearch: true } }));
+    await assert.rejects(partial.drive.listChildren("root", null), code("unavailable"));
+
+    const { drive, seen } = provider(() => ({ body: {} }));
+    await assert.rejects(drive.getFile("x' or 'a' in parents"), code("unexpected_response"));
+    assert.equal(seen.length, 0);
+
+    let version = 7;
+    const moving = provider((url) => {
+      const reply = workspace(url);
+      if (!url.pathname.endsWith("/files/doc1")) return reply;
+      version += 1;
+      return { body: { ...(reply.body as object), version: String(version) } };
+    });
+    await assert.rejects(moving.drive.export(doc), code("unavailable"));
+  });
+
+  it("keeps the token and response out of errors", async () => {
+    const drive = new GoogleDriveProvider({
+      fetch: () => Promise.reject(new Error("secret-token at https://host/private-id")),
+      token: () => Promise.resolve("secret-token"),
+    });
+    await assert.rejects(
+      drive.getFile("private-id"),
+      (e: Error) => e.message === "drive provider: unavailable",
+    );
+  });
+});

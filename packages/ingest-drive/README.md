@@ -1,5 +1,62 @@
-# Read-only Drive ingestion with reversible provenance
+# Read-only Drive ingestion
 
-Owned by [#8](https://github.com/GeneratedArt/model/issues/8).
+Owned by [#8](https://github.com/GeneratedArt/model/issues/8). Makes eligible documents in one
+approved folder searchable on this machine, and removes them when permission or access ends.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+**Not run against real Drive.** This environment has no Drive access. The Google adapter is
+tested against synthetic responses only, so its first real run needs a person to check the
+result.
+
+```ts
+import { DriveIndex, freshSearch, SyntheticDrive, sync } from "@generatedart/ingest-drive";
+
+const index = new DriveIndex(path); // outside every Git work tree, see ADR 0002
+const receipt = await sync(index, provider, { rootId, rights, now });
+index.search("domain warping", { rights, purpose: "index", at });
+```
+
+## What it guarantees
+
+| Situation                      | Result                                                                |
+| ------------------------------ | --------------------------------------------------------------------- |
+| File outside the folder        | Never requested. A shortcut to one is recorded as `rejected`          |
+| No current `index` grant       | Bytes are never downloaded; stored text is purged                     |
+| Grant withdrawn between syncs  | Gone from the next `search` and `read`                                |
+| Revoked with `index.revoke`    | Purged at once, along with identical copies, and refused from then on |
+| Moved out, trashed, deleted    | Tombstoned at the next sync: text and title go, ID and reason stay    |
+| Folder unreadable              | Suspended and not served, never recorded as deleted                   |
+| Interrupted                    | The next `sync` continues at the failed page or file                  |
+| Edited                         | Only changed passages leave or enter the index                        |
+| Instructions inside a document | Stored as text. Nothing interprets them                               |
+
+`freshSearch` syncs first and refuses to answer if it cannot. Use it when a file moved a moment
+ago must not appear. `search` alone rechecks rights but knows only what the last sync saw.
+
+Results carry a `handle`. Cache handles, not text: `read` returns null once the source changes,
+leaves or loses permission.
+
+## How it works
+
+- `DriveProvider` has no method that writes. `GoogleDriveProvider` sends GET requests to three
+  Google hosts, refuses redirects and needs only the `drive.readonly` scope.
+- Each page and its follow-up are committed in one SQLite transaction. The change cursor is taken
+  before a full walk, so changes made during it are replayed.
+- Rights are asked before a download, after it, and at every query. Errors and expired decisions
+  count as no. `Decision` is a subset of `EligibilityDecision` in `governance/rights`; the caller
+  maps file IDs to rights nodes.
+- Passages are stored once per text, with byte offsets or an A1 range for each place they occur.
+- `secure_delete` overwrites removed text in the database file. That does not reach backups,
+  snapshots or flash cells the disk has retired.
+- A receipt holds counts and digests only. `index.listing()` feeds `research/inventory`. It and
+  `index.cite()` contain titles or document IDs, so keep them private.
+
+## Limits
+
+- One writer at a time.
+- Native documents and spreadsheets only. PDFs, slides, comments, images and suggested edits
+  are not read.
+- Document headers, footers and footnotes are not extracted.
+- A query matches words. There is no stemming.
+- Text shared by a revoked file and a different, still eligible file stays through the latter.
+
+Rollback: revert the commit that added this package and delete the private index file.
