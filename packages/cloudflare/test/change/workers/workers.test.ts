@@ -530,6 +530,18 @@ void test("a rollback that the provider would refuse is not planned", async () =
       (w) => bind(w, { type: "d1", name: "DB", database_id: uuid(901) }),
     ],
     [
+      "Worker gone",
+      "conflict",
+      "api-v1",
+      (w) => bind(w, { type: "service", name: "MAIL", service: "removed" }),
+    ],
+    [
+      "bindings that are not told",
+      ...(["malformed_response", "api-v1"] as const),
+      (w) => Object.assign(w.state.versions[0] ?? {}, { bindings: undefined }),
+    ],
+    ["more than 100 newer versions", "conflict", "api-v1", (w) => w.uploadMore(99)],
+    [
       "expired version",
       "conflict",
       "api-v1",
@@ -561,6 +573,94 @@ void test("a rollback that the provider would refuse is not planned", async () =
   const less = await w.plan("worker.rollback", w.target, { knownVersionAlias: "api-v1" });
   assert.match(less.plan.impact.notes.join(), /bindings removed: CACHE/);
   assert.equal(less.plan.risk, "HIGH");
+  assert.doesNotMatch(less.plan.impact.notes.join(), /not checked/);
+
+  bind(w, { type: "service", name: "MAIL", service: "mail" });
+  bind(w, { type: "hyperdrive", name: "SQL", id: "x" });
+  bind(w, { type: "durable_object_namespace", name: "OWN", class_name: "Room" });
+  bind(w, {
+    type: "durable_object_namespace",
+    name: "ROOM",
+    class_name: "Room",
+    script_name: "mail",
+  });
+  const more = await w.plan("worker.rollback", w.target, { knownVersionAlias: "api-v1" });
+  assert.match(more.plan.impact.notes.join(), /not checked whether .*: ROOM, SQL$/);
+});
+
+void test("only the 100 newest versions get traffic, also on the way back", async () => {
+  const back = { knownVersionAlias: "api-v1" };
+  const w = world();
+  w.uploadMore(98);
+  assert.equal((await w.run(await w.plan("worker.rollback", w.target, back))).status, "succeeded");
+  // An upload would push version 1 out, and then nothing leads back to it.
+  await assert.rejects(w.deploy(100), code("conflict", /100 newest/));
+  // The version to return to is recent, but the one that has traffic is not.
+  const far = world();
+  far.uploadMore(100);
+  const recent = { knownVersionAlias: "elsewhere" };
+  await assert.rejects(
+    far.plan("worker.rollback", far.target, recent),
+    code("conflict", /100 newest/),
+  );
+  const other = world();
+  other.uploadMore(98);
+  assert.equal((await other.run(await other.deploy(100))).status, "succeeded");
+  // The release is the newest one, and version 2 is just recent enough.
+  assert.deepEqual(other.live(), [[101, 100]]);
+});
+
+void test("what a version needs is checked again before anything is sent", async () => {
+  type W = ReturnType<typeof world>;
+  const lost: [string, (w: W) => unknown, RegExp][] = [
+    ["a class change", (w) => (w.state.migrationTag = "v2"), /Durable Object/],
+    ["newer versions", (w) => w.uploadMore(99), /100 newest/],
+  ];
+  const plans: [string, (w: W) => ReturnType<W["plan"]>, typeof lost][] = [
+    [
+      "rollback",
+      (w) => w.plan("worker.rollback", w.target, { knownVersionAlias: "api-v1" }),
+      [...lost, ["a namespace", (w) => (w.state.kv = []), /kv_namespace/]],
+    ],
+    // The digest of the first step sees new versions already.
+    ["deploy", (w) => w.deploy(100), lost.slice(0, 1)],
+  ];
+  for (const [kind, plan, cases] of plans) {
+    for (const [name, lose, reason] of cases) {
+      const w = world();
+      const stored = await plan(w);
+      lose(w);
+      await assert.rejects(w.run(stored), code("conflict", reason), `${kind}: ${name}`);
+      assert.deepEqual(w.cloud.changes, [], `${kind}: ${name}`);
+    }
+  }
+  // Between the upload and the traffic.
+  const w = world();
+  const stored = await w.deploy(100);
+  w.cloud.faults.push({
+    ...{ on: "POST /accounts", kind: "run" },
+    run: () => {
+      w.state.migrationTag = "v2";
+    },
+  });
+  const receipt = await w.run(stored);
+  assert.notEqual(receipt.status, "succeeded");
+  assert.match(receipt.reason ?? "", /Durable Object/);
+  assert.deepEqual(w.live(), [[2, 100]]);
+});
+
+void test("the newest deployment is found whatever the precision of its time", async () => {
+  const w = world();
+  w.state.deployments.push({
+    ...{ created_on: "2026-01-01T00:00:00.500Z" },
+    versions: [{ version_id: uuid(1), percentage: 100 }],
+  });
+  const stored = await w.deploy(100);
+  await w.run(stored);
+  await w.run(await w.recover(stored.ref));
+  assert.deepEqual(w.live(), [[1, 100]]);
+  Object.assign(w.state.deployments[0] ?? {}, { created_on: undefined });
+  await assert.rejects(w.deploy(100), code("malformed_response"));
 });
 
 void test("log settings are changed and restored", async () => {
@@ -574,4 +674,7 @@ void test("log settings are changed and restored", async () => {
   await assert.rejects(w.plan("worker.configure", w.target, spec), code("invalid_request"));
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
   assert.equal(w.state.logs.logpush, false);
+  // A request without them could remove them for good.
+  Object.assign(w.state.logs.observability, { traces: { enabled: true } });
+  await assert.rejects(w.plan("worker.configure", w.target, spec), code("conflict", /not know/));
 });
