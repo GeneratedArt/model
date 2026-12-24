@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 /** Location of private local data. See docs/adr/0002-private-storage.md. */
 export function dataDirPath(
@@ -39,4 +40,27 @@ export function openDataDir(path: string = dataDirPath()): string {
   }
   mkdirSync(path, { recursive: true, mode: 0o700 });
   return realpathSync(path);
+}
+
+/**
+ * Opens a SQLite file for tables a package owns. The file must be outside every Git work
+ * tree, unless it is `:memory:`. Databases are derived data: keep the source records too.
+ */
+export function openPrivateDatabase(
+  path: string,
+  options: { readOnly?: boolean } = {},
+): DatabaseSync {
+  const readOnly = options.readOnly ?? false;
+  if (path !== ":memory:") {
+    // Resolves a symlink at the file itself, then checks where it really points.
+    openDataDir(dirname(path));
+    if (isInsideWorkTree(path)) {
+      throw new Error("private database must be outside every Git work tree");
+    }
+    // Created first so the file never exists with wider permissions.
+    if (!readOnly) closeSync(openSync(path, "a", 0o600));
+  }
+  const db = new DatabaseSync(path, { readOnly, enableForeignKeyConstraints: true });
+  db.exec("PRAGMA trusted_schema = OFF");
+  return db;
 }

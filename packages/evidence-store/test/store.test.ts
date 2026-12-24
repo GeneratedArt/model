@@ -25,6 +25,7 @@ import {
   dataDirPath,
   DigestStore,
   openDataDir,
+  openPrivateDatabase,
   RecordIndex,
   RecordLog,
   StoreError,
@@ -69,6 +70,33 @@ describe("data directory", () => {
       assert.throws(() => openDataDir(inside), /outside every Git work tree/);
     }
     assert.throws(() => openDataDir(import.meta.dirname));
+  });
+});
+
+describe("private database", () => {
+  it("opens outside work trees with owner-only access", () => {
+    const path = join(fresh(), "own.sqlite");
+    const db = openPrivateDatabase(path);
+    db.exec("CREATE TABLE t (x INTEGER) STRICT");
+    db.close();
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    const reader = openPrivateDatabase(path, { readOnly: true });
+    assert.throws(() => {
+      reader.exec("INSERT INTO t VALUES (1)");
+    });
+    reader.close();
+    openPrivateDatabase(":memory:").close();
+  });
+
+  it("refuses a path that leads into a work tree", () => {
+    const repo = fresh();
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, "inside.sqlite"), "");
+    const outside = fresh();
+    mkdirSync(outside);
+    symlinkSync(join(repo, "inside.sqlite"), join(outside, "link.sqlite"));
+    assert.throws(() => openPrivateDatabase(join(repo, "a.sqlite")), /outside every Git/);
+    assert.throws(() => openPrivateDatabase(join(outside, "link.sqlite")), /outside every Git/);
   });
 });
 
