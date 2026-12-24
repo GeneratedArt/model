@@ -41,7 +41,9 @@ export function loadGitRevision(
     if (blobSha === undefined || path === undefined || !include(path)) continue;
     files.set(path, { path, blobSha, bytes: git(dir, ["cat-file", "blob", blobSha]) });
   }
-  const seconds = Number(git(dir, ["show", "-s", "--format=%ct", revision]).toString().trim());
+  // Read from the object itself, because `git show` obeys the checkout's configuration.
+  const [header = ""] = git(dir, ["cat-file", "commit", revision]).toString().split("\n\n", 1);
+  const seconds = Number(/^committer .* (\d+) [+-]\d{4}$/m.exec(header)?.[1]);
   return {
     repository,
     revision,

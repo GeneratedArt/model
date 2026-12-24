@@ -331,6 +331,10 @@ describe("toml", () => {
     }
     assert.throws(() => parseToml("\na = [1 2]"), /toml line 2: expected , or \]/);
     assert.throws(() => parseToml("a = 1.5"), /unsupported syntax/);
+    for (const twice of ["a = 1\na = 2", "[t]\n[t]", "a = { b = 1, b = 2 }"]) {
+      assert.throws(() => parseToml(twice), /duplicate/);
+    }
+    assert.equal(parseToml("[[t]]\na = 1\n[[t]]\na = 1").length, 4);
   });
 });
 

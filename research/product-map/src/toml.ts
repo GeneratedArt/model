@@ -79,6 +79,7 @@ class Reader {
         this.skip(false);
         this.expect("=");
         this.skip(false);
+        if (Object.hasOwn(table, key)) return this.fail("duplicate key");
         table[key] = this.value();
         this.skip(false);
         if (!this.take(",") && this.peek() !== "}") return this.fail("expected , or }");
@@ -95,6 +96,12 @@ export function parseToml(source: string): TomlEntry[] {
   const entries: TomlEntry[] = [];
   const counts = new Map<string, number>();
   let table = "";
+  const seen = new Set<string>();
+  /** TOML forbids repeats. Here one of the two values would silently win. */
+  const once = (name: string, line: number): void => {
+    if (seen.has(name)) throw new Error(`toml line ${line}: duplicate ${name}`);
+    seen.add(name);
+  };
   for (reader.skip(true); !reader.done(); reader.skip(true)) {
     const line = reader.line();
     if (reader.take("[[")) {
@@ -107,12 +114,14 @@ export function parseToml(source: string): TomlEntry[] {
     } else if (reader.take("[")) {
       table = reader.match(/[A-Za-z0-9_.-]+/);
       reader.expect("]");
+      once(`[${table}]`, line);
       entries.push({ table, key: "", value: true, line });
     } else {
       const key = reader.match(/[A-Za-z0-9_-]+/);
       reader.skip(false);
       reader.expect("=");
       reader.skip(false);
+      once(`${table}/${key}`, line);
       entries.push({ table, key, value: reader.value(), line });
     }
     reader.skip(false);

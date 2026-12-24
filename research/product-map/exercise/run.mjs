@@ -24,6 +24,8 @@ const arg = (n) => {
   if (i < 0) throw new Error(`missing --${n}`);
   return path.resolve(process.argv[i + 1]);
 };
+// Product code runs in this process and its children. It gets no variable, token or home of ours.
+for (const name of Object.keys(process.env)) if (name !== "PATH") delete process.env[name];
 const product = arg("product"),
   deps = arg("deps"),
   tools = arg("tools"),
@@ -55,6 +57,7 @@ const only = process.argv.includes("--only")
   ? process.argv[process.argv.indexOf("--only") + 1]
   : null;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "ga-exercise-"));
+process.env.HOME = work;
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const read = (p) => fs.readFileSync(path.join(product, p), "utf8");
 const migration = read("workers/api/migrations/0001_init.sql");
