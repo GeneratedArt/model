@@ -130,7 +130,9 @@ function checkMetadata(
   out: Findings,
 ): void {
   if (artifact === null || tokenId === null) return;
-  const codes = [...artifact.layout.findings.map((f) => f.code), ...artifact.integrity.findings];
+  // A finding about another token's file says nothing about this one.
+  const own = artifact.layout.findings.filter((f) => ["", `${tokenId}.json`].includes(f.path));
+  const codes = [...own.map((f) => f.code), ...artifact.integrity.findings];
   const broken = codes.filter(isMetadata);
   if (broken.length > 0) {
     const absent = broken.every((code) => code === "metadata_absent");
@@ -144,10 +146,9 @@ function checkMetadata(
   const covered = artifact.subject.tokens.filter((t) => t.tokenId === tokenId);
   if (covered.length === 0) {
     out.add("missing", "metadata_not_checked", ["display"], "artifact");
-  } else if (
-    ledger.tokenHash !== null &&
-    covered.some((t) => t.tokenHash !== null && t.tokenHash !== ledger.tokenHash)
-  ) {
+  } else if (ledger.tokenHash === null) {
+    out.add("missing", "metadata_unconfirmed", ["display"], "artifact", "index");
+  } else if (covered.some((t) => t.tokenHash !== null && t.tokenHash !== ledger.tokenHash)) {
     out.add("diverged", "metadata_broken", ["display"], "artifact", "index");
   }
 }

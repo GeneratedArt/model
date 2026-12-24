@@ -112,15 +112,15 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "finality evidence from another fork",
     { index: { state: index(chain), finality: [finalAt(reorganised, 103)], reads: [] } },
-    "dMRP",
-    "finality_conflict",
+    "DMRP",
+    "finality_conflict,metadata_unconfirmed",
   ],
-  ["no index", { index: null }, "dMRP", "index_absent"],
+  ["no index", { index: null }, "DMRP", "index_absent,metadata_unconfirmed"],
   [
     "index of Base Sepolia",
     { index: { ...indexed(build(plan(), 84532)).index!, reads: [] } },
-    "dMRP",
-    "chain_differs",
+    "DMRP",
+    "chain_differs,metadata_unconfirmed",
   ],
   [
     "contract on Base Sepolia",
@@ -145,8 +145,8 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
   [
     "contract not from the factory",
     { contract: { ...contract, address: A } },
-    "dMRP",
-    "contract_not_indexed,request_absent,token_absent",
+    "DMRP",
+    "contract_not_indexed,metadata_unconfirmed,request_absent,token_absent",
   ],
   [
     "contract names another artist",
@@ -234,7 +234,26 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "dmrp",
     "",
   ],
-  ["contract not read", { contract: null }, "dMrP", "contract_absent,request_absent"],
+  [
+    "another token's metadata is broken",
+    {
+      artifact: {
+        ...artifact(),
+        layout: {
+          status: "broken",
+          findings: [{ code: "metadata_malformed", path: "1.json", cause: null }],
+        },
+      },
+    },
+    "dmrp",
+    "",
+  ],
+  [
+    "contract not read",
+    { contract: null },
+    "DMrP",
+    "contract_absent,metadata_unconfirmed,request_absent",
+  ],
   [
     "verified release of another bundle",
     { release: resealed({ bundleCid: otherBundle().subject.bundleCid }) },
@@ -268,7 +287,12 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "DMRp",
     "artifact_differs,artwork_broken,metadata_broken",
   ],
-  ["event and contract read disagree", { index: disputed() }, "dmRP", "token_hash_conflict"],
+  [
+    "event and contract read disagree",
+    { index: disputed() },
+    "DmRP",
+    "metadata_unconfirmed,token_hash_conflict",
+  ],
   ["artifact not checked", { artifact: null }, "DMRp", "artifact_absent"],
   [
     "metadata not published",
@@ -293,7 +317,12 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "Dmrp",
     "metadata_broken",
   ],
-  ["token hash unresolved", { index: unhashed() }, "dmRP", "cache_differs,token_hash_unresolved"],
+  [
+    "token hash unresolved",
+    { index: unhashed() },
+    "DmRP",
+    "cache_differs,metadata_unconfirmed,token_hash_unresolved",
+  ],
   ["no render receipt", { render: null }, "dmrP", "render_absent"],
   [
     "render of another token",
