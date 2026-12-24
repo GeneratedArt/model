@@ -165,7 +165,15 @@ function edgeVerdict(
       return other && known ? say("mismatch", "another_target") : say("unknown", current.reason);
     }
     if (!settled(current)) return say("unknown", current.reason);
-    return say(...judge(baseline, current));
+    // Every limit of a link has a value at the provider, so an answer without it is not whole.
+    const limits = Object.entries(current.attributes).filter(([, value]) => value === null);
+    return say(
+      ...judge(
+        baseline,
+        current,
+        limits.map(([field]) => field),
+      ),
+    );
   }
   if (baseline !== undefined) {
     const read = wasRead(baseline, sides.baseline, sides.current);

@@ -504,6 +504,96 @@ describe("snapshots", () => {
     ]);
   });
 
+  it("does not compare a version that it cannot name", async () => {
+    const path = `${A}/workers/scripts/demo-api`;
+    for (const list of [[{ error: "forbidden" } as const], single({ items: [] })]) {
+      const w = world();
+      w.host.client.answers.set(`${path}/versions`, list);
+      const deploy = (version: string) => {
+        const strategy = "percentage";
+        const versions = [{ version_id: version, percentage: 100 }];
+        const deployments = [{ id: "d1", created_on: "2026-01-01T00:00:00Z", strategy, versions }];
+        w.host.client.answers.set(`${path}/deployments`, single({ deployments }));
+      };
+      deploy("11111111-aaaa-4aaa-8aaa-000000000001");
+      const first = await w.inventory.refresh(w.host, context());
+      deploy("11111111-aaaa-4aaa-8aaa-000000000002");
+      w.host.clock.advance(1000);
+      const o = await compare(await refreshed(w), first);
+      const found = o.data?.differences.find((d) => d.subject === "main/worker/api");
+      assert.deepEqual([found?.verdict, found?.reason], ["unknown", "not_compared"]);
+      assert.deepEqual(
+        found?.fields.map((f) => f.field),
+        ["versions"],
+      );
+      const about = o.provenance.coverage.missing.filter((m) => m.includes("deployment api"));
+      assert.equal(about.length, 1, about.join());
+    }
+  });
+
+  it("does not match a link whose limits the provider left out", async () => {
+    const w = world();
+    const link = "main/queue/render-jobs consumed_by main/worker/capture";
+    const { max_retries: _, ...limits } = consumer.settings;
+    setQueue(w.host, 0, [{ ...consumer, settings: limits }]);
+    const first = await w.inventory.refresh(w.host, context());
+    w.host.clock.advance(1000);
+    const o = await compare(await refreshed(w), first);
+    const found = o.data?.differences.find((d) => d.subject === link);
+    assert.deepEqual(
+      [found?.reason, found?.fields],
+      ["not_compared", [{ field: "maxRetries", baseline: null, current: null }]],
+    );
+  });
+
+  it("does not call two values equal that it does not recognise", async () => {
+    const w = world();
+    const deploy = (strategy: string) => {
+      const versions = [{ version_id: "v2", percentage: 100 }];
+      const deployments = [{ id: "d1", created_on: "2026-01-01T00:00:00Z", strategy, versions }];
+      w.host.client.answers.set(
+        `${A}/workers/scripts/demo-api/deployments`,
+        single({ deployments }),
+      );
+    };
+    deploy("by-region");
+    const first = await w.inventory.refresh(w.host, context());
+    deploy("by-hour");
+    w.host.clock.advance(1000);
+    const o = await compare(await refreshed(w), first);
+    const found = o.data?.differences.find((d) => d.subject === "main/worker/api");
+    assert.deepEqual(
+      [found?.reason, found?.fields],
+      ["not_compared", [{ field: "traffic", baseline: null, current: null }]],
+    );
+  });
+
+  it("does not count consumers in a list that was cut off", async () => {
+    const w = world();
+    const id = QUEUES[0] ?? "";
+    w.host.client.answers.set(`${A}/queues/${id}`, single({ queue_id: id, producers: [] }));
+    w.host.client.answers.set(`${A}/queues/${id}/consumers`, [{ result: [consumer], cut: true }]);
+    const first = await w.inventory.refresh(w.host, context());
+    w.host.clock.advance(1000);
+    const o = await compare(await refreshed(w), first);
+    const found = o.data?.differences.find((d) => d.subject === "main/queue/render-jobs");
+    assert.deepEqual(
+      found?.fields.filter((f) => f.field === "consumers"),
+      [{ field: "consumers", baseline: null, current: null }],
+    );
+  });
+
+  it("says that the repository was not read whole", async () => {
+    const broken = source({ edit: (path, text) => (path.includes("indexer") ? "{" : text) });
+    const o = await compare(await refreshed(world(broken)));
+    assert.ok(o.provenance.coverage.missing.some((m) => m.startsWith("source files: ")));
+    assert.equal(o.status, "partial");
+    const w = world(broken);
+    const first = await w.inventory.refresh(w.host, context());
+    const { missing } = (await compare(w, first)).provenance.coverage;
+    assert.deepEqual(missing, []);
+  });
+
   it("believes neither of two tools that contradict each other", async () => {
     const w = world();
     const other = [{ id: "demo-api", compatibility_date: "2020-01-01" }];
