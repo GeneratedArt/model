@@ -197,6 +197,23 @@ export interface ActivityEvent {
 /** Resolves once the event is durable. If it throws, nothing may be changed. */
 export interface AuditSink {
   append(event: ActivityEvent): Promise<{ readonly eventId: string; readonly digest: Sha256 }>;
+  /**
+   * For a change whose sender was interrupted. True only if the log proves that no request was
+   * signed for it, and that none can be from now on: in one step it closes an intent that is
+   * still open. Also true if the intent was closed like that before, or never arrived. False if
+   * one was signed. A log that cannot tell throws, or leaves this method out.
+   */
+  closeUnsent?(change: UnsentChange): Promise<boolean>;
+}
+
+/** One step of an approved plan, as its intent names it. */
+export interface UnsentChange {
+  readonly context: Context;
+  readonly approvalRef: string;
+  readonly planDigest: Sha256;
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly beforeDigest: Sha256 | null;
 }
 
 // Calling the provider (#76 implements, the other lanes use)

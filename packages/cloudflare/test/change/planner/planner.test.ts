@@ -1138,3 +1138,68 @@ void test("states are compared by what a change expects", () => {
   ]);
   assert.deepEqual(differences({ a: 1 }, null), [{ path: "/", before: { a: 1 }, after: null }]);
 });
+
+void test("a request that provably never left ends its step, whatever the target looks like", async () => {
+  /** The process stops right after the record of step `at` was stored. */
+  const interrupted = async (at: number) => {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    const { append, finish } = w.journal;
+    let intents = 0;
+    w.journal.append = (lease, now, event) => {
+      append.call(w.journal, lease, now, event);
+      if (event.kind === "intent" && (intents += 1) === at) throw new Error("crash");
+    };
+    w.journal.finish = () => {
+      throw new Error("crash");
+    };
+    await assert.rejects(w.run(stored), /crash/);
+    Object.assign(w.journal, { append, finish });
+    w.clock.advance(100_000);
+    // Somebody made the same change by hand.
+    w.delays.set(`queue-${at}`, at === 1 ? 5 : 6);
+    return { w, stored };
+  };
+
+  const { w, stored } = await interrupted(1);
+  const sent = w.cloud.changes.length;
+  w.audit.isUnsent = true;
+  const receipt = await w.reconcile(stored.ref);
+  assert.equal(receipt.status, "failed");
+  assert.match(receipt.reason ?? "", /never sent/);
+  assert.deepEqual(states(receipt), ["not_applied", "not_started"]);
+  assert.equal(w.cloud.changes.length, sent);
+  const [asked] = w.audit.asked;
+  assert.deepEqual(
+    [asked?.approvalRef, asked?.planDigest, asked?.operationId, asked?.target],
+    [`apr_${stored.ref}`, stored.plan.digest, "queues.update", queueRef],
+  );
+  assert.deepEqual({ digest: asked?.beforeDigest }, stored.plan.steps[0]?.before);
+  // The resources are free again.
+  const next = await w.plan("queue.pair", queueRef, { delay: 7 });
+  assert.equal((await w.run(next)).status, "succeeded");
+
+  // An earlier step is in place, so there is something to undo.
+  const second = await interrupted(2);
+  second.w.audit.isUnsent = true;
+  const half = await second.w.reconcile(second.stored.ref);
+  assert.equal(half.status, "recovery_required");
+  assert.deepEqual(states(half), ["verified", "not_applied"]);
+
+  // Signed, or not known: only the provider can tell.
+  for (const isUnsent of [false, null, undefined, "yes"] as const) {
+    const again = await interrupted(2);
+    if (isUnsent === undefined) Object.assign(again.w.audit, { closeUnsent: undefined });
+    else again.w.audit.isUnsent = isUnsent as boolean | null;
+    const read = await again.w.reconcile(again.stored.ref);
+    assert.equal(read.status, "succeeded", String(isUnsent));
+  }
+});
+
+void test("a step that has an answer is never called unsent", async () => {
+  const w = world();
+  w.audit.isUnsent = true;
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  assert.equal((await w.run(stored)).status, "succeeded");
+  assert.deepEqual(w.audit.asked, []);
+});
