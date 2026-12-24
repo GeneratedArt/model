@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { ConnectorError, type ErrorCode, type ResourceRef } from "@generatedart/cloudflare";
 import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
-import { networkKinds, type NetworkPolicy } from "@generatedart/cloudflare/change/network";
+import {
+  networkKinds,
+  valuesOf,
+  type NetworkPolicy,
+} from "@generatedart/cloudflare/change/network";
 import { FixtureCloud, setup, ZONE_ID } from "../support/cloud.ts";
 
 type Item = Record<string, unknown>;
@@ -25,6 +32,7 @@ const shield = ref("api_shield", "sessions");
 
 const RULE = { action: "block", expression: '(http.request.uri.path eq "/x")', description: "x" };
 const POLICY: NetworkPolicy = {
+  salt: "canary-salt-0123456789-0123456789",
   records: [
     { ref: api, label: "api", type: "A" },
     { ref: www, label: "www", type: "CNAME" },
@@ -55,7 +63,28 @@ const record = (id: number, name: string, type: string, content: string, proxied
   ...{ id: hex(id), name, type, content, proxied, ttl: proxied ? 1 : 300 },
 });
 
-function world() {
+/** With `from`, another process that has the same provider and journal but another policy. */
+function world(
+  policy = POLICY,
+  journal = ":memory:",
+  from?: { cloud: FixtureCloud; state: ReturnType<typeof provider>["state"] },
+) {
+  const { cloud, state } = from ?? provider();
+  const w = setup(networkKinds(policy), cloud, { journal });
+  const app = ref("access_app", "studio");
+  w.directory
+    .add("atlas", api, "dns_record_id", hex(1))
+    .add("atlas", route, "route_id", hex(21))
+    .add("atlas", ref("worker", "api"), "script_name", "api")
+    .add("atlas", ref("worker", "web"), "script_name", "web")
+    .add("atlas", ssl, "setting_id", "ssl")
+    .add("atlas", firewall, "ruleset_id", hex(30))
+    .add("atlas", app, "app_id", hex(41))
+    .add("atlas", access, "policy_id", hex(40), app);
+  return { ...w, state };
+}
+
+function provider() {
   const state = {
     records: [record(1, "api.atlas.example", "A", "93.184.216.34")] as Item[],
     routes: [{ id: hex(20), pattern: "*.other.example/*", script: "web" }] as Item[],
@@ -126,18 +155,7 @@ function world() {
       return {};
     },
   });
-  const w = setup(networkKinds(POLICY), cloud);
-  const app = ref("access_app", "studio");
-  w.directory
-    .add("atlas", api, "dns_record_id", hex(1))
-    .add("atlas", route, "route_id", hex(21))
-    .add("atlas", ref("worker", "api"), "script_name", "api")
-    .add("atlas", ref("worker", "web"), "script_name", "web")
-    .add("atlas", ssl, "setting_id", "ssl")
-    .add("atlas", firewall, "ruleset_id", hex(30))
-    .add("atlas", app, "app_id", hex(41))
-    .add("atlas", access, "policy_id", hex(40), app);
-  return { ...w, state };
+  return { cloud, state };
 }
 type W = ReturnType<typeof world>;
 type Case = [string, ErrorCode, RegExp, (w: W) => unknown, ResourceRef, Item];
@@ -173,6 +191,92 @@ void test("a record is moved to another target and back", async () => {
   await assert.rejects(w.plan("dns.record", api, spec), code("invalid_request", /already/));
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
   assert.equal(w.state.records[0]["content"], "93.184.216.34");
+});
+
+void test("an entry that was edited after the approval is not sent", async () => {
+  const edit = <T extends { alias: string }>(list: readonly T[], alias: string, value: string) =>
+    list.map((one) => (one.alias === alias ? { ...one, value } : one));
+  const [first, ...records] = POLICY.records;
+  const [path] = POLICY.routes;
+  const [name] = POLICY.domains;
+  assert.ok(first && path && name);
+  const spare = { targetAlias: "spare", ttl: 1, proxied: true };
+  const some = { include: ["team"], exclude: ["guest"], require: ["office"] };
+  const cases: [string, ResourceRef, Item, Partial<NetworkPolicy>][] = [
+    [
+      ...(["dns.record", api, spare] as const),
+      { targets: edit(POLICY.targets, "spare", "93.184.216.77") },
+    ],
+    [
+      ...(["access.policy", access, some] as const),
+      { audiences: edit(POLICY.audiences, "office", "93.184.0.0/16") },
+    ],
+    ["worker.route", route, { worker: "api" }, { routes: [{ ...path, path: "/*" }] }],
+    ["worker.domain", domain, { worker: "api" }, { domains: [{ ...name, label: "shop" }] }],
+    [
+      ...(["dns.record", proof, { targetAlias: "token", ttl: 300, proxied: false }] as const),
+      {
+        records: [
+          first,
+          ...records.map((one) => (one.ref === proof ? { ...one, label: "x" } : one)),
+        ],
+      },
+    ],
+  ];
+  for (const [kind, target, spec, change] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), "plans-"));
+    try {
+      const journal = join(dir, "plans.db");
+      const w = world(POLICY, journal);
+      const stored = await w.plan(kind, target, spec as never);
+      const edited = { ...POLICY, ...change };
+      const other = world(edited, journal, w);
+      const receipt = await other.run(stored);
+      assert.equal(receipt.status, "failed", kind);
+      assert.match(receipt.reason ?? "", /stale_state/, kind);
+      assert.deepEqual(w.cloud.changes, [], kind);
+      if (change.targets !== undefined || change.audiences !== undefined) {
+        assert.throws(() => valuesOf(edited, stored.plan), code("plan_mismatch"));
+      }
+      const same = await w.plan(kind, target, spec as never);
+      assert.equal((await world(POLICY, journal, w).run(same)).status, "succeeded", kind);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+void test("an approver can see what the aliases in a plan stand for", async () => {
+  const w = world();
+  const { plan } = await w.plan("dns.record", api, { targetAlias: "spare", ttl: 1, proxied: true });
+  assert.deepEqual(valuesOf(POLICY, plan), [{ alias: "spare", type: "A", value: "93.184.216.35" }]);
+  const spec = { include: ["team"], exclude: [], require: ["office"] };
+  const restrict = await w.plan("access.policy", access, spec);
+  assert.deepEqual(
+    valuesOf(POLICY, restrict.plan).map(({ alias }) => alias),
+    ["team", "office"],
+  );
+  assert.ok(!JSON.stringify([plan, restrict.plan]).includes("canary-salt"));
+  // The digest depends on the salt, so it cannot be found by trying every address.
+  assert.throws(() => valuesOf({ ...POLICY, salt: "x".repeat(32) }, plan), code("plan_mismatch"));
+});
+
+void test("a record without the proxy says that its target becomes visible", async () => {
+  const w = world();
+  w.state.records = [];
+  const spec = { targetAlias: "origin", ttl: 300, proxied: false };
+  const open = await w.plan("dns.record", api, spec);
+  assert.match(open.plan.impact.notes.join(), /without the zone's protection/);
+  assert.equal(open.plan.risk, "HIGH");
+  const text = await w.plan("dns.record", proof, { ...spec, targetAlias: "token" });
+  assert.doesNotMatch(text.plan.impact.notes.join(), /protection/);
+  // Going back from a proxied record to one without publishes the target again.
+  w.state.records = [record(1, "api.atlas.example", "A", "93.184.216.34", false)];
+  const close = await w.plan("dns.record", api, { ...spec, ttl: 1, proxied: true });
+  assert.doesNotMatch(close.plan.impact.notes.join(), /protection/);
+  assert.equal((await w.run(close)).status, "succeeded");
+  const back = await w.recover(close.ref);
+  assert.match(back.plan.impact.notes.join(), /without the zone's protection/);
 });
 
 void test("records are created once, also when the answer is lost", async () => {
@@ -550,7 +654,19 @@ void test("a network policy with a mistake in it is not accepted", () => {
   });
   const audience = (type: string, value: string) => ({ audiences: [{ alias: "t", type, value }] });
   const rule = (expression: string) => ({ wafRules: [{ alias: "t", ...RULE, expression }] });
+  const two = (type: "A" | "CNAME" | "TXT", ...values: string[]) => ({
+    targets: values.map((value, i) => ({ alias: `t${i}`, type, value })),
+  });
   const bad: object[] = [
+    ...[{ salt: "" }, { salt: "x".repeat(31) }, { salt: undefined }],
+    ...[two("A", "93.184.216.34", "93.184.216.34"), two("TXT", "a", '"a"')],
+    two("CNAME", "a.example", "a.example"),
+    {
+      audiences: [
+        ...POLICY.audiences,
+        { alias: "u", type: "email_domain", value: "Atlas.Example" },
+      ],
+    },
     ...["*", "*.api", "-a", "a..b", "a b", "a.", ""].map((label) => ({
       records: [{ ...first, label }, ...others],
     })),

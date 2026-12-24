@@ -52,7 +52,10 @@ const APPLIED_ELSEWHERE = [
 const LOCAL = ["$schema", "minify", "keep_names", "upload_source_maps", "dev", "no_bundle"];
 const KNOWN = new Set([...NOT_INHERITED, ...INHERITED, ...APPLIED_ELSEWHERE, ...LOCAL]);
 
-const SECRET_NAME = /SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY/i;
+const SECRET_NAME = /SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE|CREDENTIAL|KEY$|_KEY_/i;
+/** A URL with a password, a key file, or the usual start of a token. */
+const SECRET_VALUE =
+  /:\/\/[^/\s@]*:[^/\s@]+@|-----BEGIN|^(sk|rk|whsec|gh[a-z]|github_pat|xox[a-z]|AKIA|eyJ)[\w-]{12}/;
 const BINDING_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 
 type Table = Readonly<Record<string, unknown>>;
@@ -182,7 +185,7 @@ function readBindings(
   };
 
   for (const [name, text] of Object.entries(table_("vars"))) {
-    if (SECRET_NAME.test(name)) {
+    if (SECRET_NAME.test(name) || (typeof text === "string" && SECRET_VALUE.test(text))) {
       error(`${at}/vars/${shown(name)}`, "looks like a secret; declare it under secrets.required");
     } else if (typeof text !== "string") error(`${at}/vars/${shown(name)}`, "is not text");
     else add(`${at}/vars`, { type: "plain_text", name, text });
