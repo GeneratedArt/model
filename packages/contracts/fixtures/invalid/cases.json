@@ -54,6 +54,24 @@
     "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:4622c89463dc91903c87e600a2c040d8c8aad200235a4a13e1754d00b1d9ff5b\",\"id\":\"src_example-seed\",\"origin\":{\"documentId\":\"synthetic\",\"kind\":\"document\",\"locator\":{\"endOffset\":null,\"range\":null,\"startOffset\":null,\"tab\":null},\"provider\":\"drive\",\"revision\":\"1\"},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
   },
   {
+    "name": "source-synthetic-as-observed",
+    "code": "semantic_violation",
+    "path": "/provenance/evidenceClass",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:dfcc9cef5d4b30c68b892eadc97df76877b27d08af053ae0db2a741eaea4583b\",\"id\":\"src_example-seed\",\"origin\":{\"documentId\":\"example\",\"kind\":\"document\",\"locator\":{\"endOffset\":null,\"range\":null,\"startOffset\":null,\"tab\":null},\"provider\":\"synthetic\",\"revision\":\"1\"},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"observed\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-moving-revision",
+    "code": "semantic_violation",
+    "path": "/origin/revision",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:b32dc6ddaf1877c4158899e0502364df0b87ec282e61cf9b822436ba990334c7\",\"id\":\"src_example-seed\",\"origin\":{\"documentId\":\"example\",\"kind\":\"document\",\"locator\":{\"endOffset\":null,\"range\":null,\"startOffset\":null,\"tab\":null},\"provider\":\"synthetic\",\"revision\":\"latest\"},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-content-outside-range",
+    "code": "semantic_violation",
+    "path": "/content/byteLength",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:428e87cbcab878d6f6b573e05453e86282881a6b59d817a68a863ce20ab58eaa\",\"id\":\"src_example-seed\",\"origin\":{\"documentId\":\"example\",\"kind\":\"document\",\"locator\":{\"endOffset\":10,\"range\":null,\"startOffset\":0,\"tab\":null},\"provider\":\"synthetic\",\"revision\":\"1\"},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
     "name": "claim-without-evidence",
     "code": "semantic_violation",
     "path": "/evidence",

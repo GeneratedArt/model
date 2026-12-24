@@ -117,7 +117,7 @@ export interface DocumentOrigin {
    */
   revision: string;
   /**
-   * Offsets are half-open byte offsets into the content named by contentDigest.
+   * Half-open byte offsets into the exported document. When set, content describes only those bytes.
    */
   locator: {
     tab: string | null;
