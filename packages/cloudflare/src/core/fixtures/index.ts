@@ -123,14 +123,30 @@ export function fixtureProvenance(
   };
 }
 
+interface Row {
+  readonly ref: ResourceRef;
+  readonly providerId: string;
+  readonly path: string;
+  readonly parent: ResourceRef | null;
+}
+
 /** An alias directory over a table. Each project sees only its own rows. */
 export class FixtureDirectory implements AliasDirectory {
-  readonly #rows = new Map<string, { ref: ResourceRef; providerId: string; path: string }>();
+  readonly #rows = new Map<string, Row>();
   revision = "grant-1";
 
-  /** `path` is the placeholder the provider ID fills, such as `script_name`. */
-  add(projectKey: string, ref: ResourceRef, path: string, providerId: string): this {
-    this.#rows.set(`${projectKey}/${refKey(ref)}`, { ref, providerId, path });
+  /**
+   * `path` is the placeholder the provider ID fills, such as `script_name`. `parent` is what
+   * the resource belongs to besides its scope, such as the Worker of a version.
+   */
+  add(
+    projectKey: string,
+    ref: ResourceRef,
+    path: string,
+    providerId: string,
+    parent: ResourceRef | null = null,
+  ): this {
+    this.#rows.set(`${projectKey}/${refKey(ref)}`, { ref, providerId, path, parent });
     return this;
   }
 
@@ -148,6 +164,8 @@ export class FixtureDirectory implements AliasDirectory {
     const row = this.#row(context.projectKey, ref);
     if (row === undefined) return null;
     const pathIds: Record<string, string> = { [row.path]: row.providerId };
+    const parent = row.parent === null ? undefined : this.#row(context.projectKey, row.parent);
+    if (parent !== undefined) pathIds[parent.path] = parent.providerId;
     for (const kind of ["account", "zone"] as const) {
       const scope = this.#row(context.projectKey, { ...ref, kind, alias: ref.scopeAlias });
       if (scope !== undefined) pathIds[scope.path] = scope.providerId;

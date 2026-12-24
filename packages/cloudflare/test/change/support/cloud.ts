@@ -61,6 +61,16 @@ export class Refusal extends Error {
   }
 }
 
+const emptied = (result: unknown): unknown =>
+  Array.isArray(result)
+    ? []
+    : Object.fromEntries(
+        Object.entries(result as object).map(([key, value]) => [
+          key,
+          Array.isArray(value) ? [] : (value as unknown),
+        ]),
+      );
+
 export class FixtureCloud implements HttpPort {
   synthetic = true;
   readonly routes: readonly (readonly [RegExp, Handler])[];
@@ -128,16 +138,24 @@ export class FixtureCloud implements HttpPort {
       throw error;
     }
     if (isChange) this.commits.push(key);
+    // Everything fits on the first page.
+    const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
+    const total = Array.isArray(result) ? result.length + this.gap : null;
+    if (page > 1) result = emptied(result);
     if (fault?.kind === "lost_after") throw new HttpFailure(true);
     if (fault?.kind === "error_after") return this.#answer(fault.status, null);
-    return this.#answer(200, result);
+    return this.#answer(200, result, { page, total });
   }
 
-  #answer(status: number, result: unknown): HttpResponse {
+  #answer(
+    status: number,
+    result: unknown,
+    list: { readonly page: number; readonly total: number | null } = { page: 1, total: null },
+  ): HttpResponse {
     const success = status < 400;
     const errors = success ? [] : [{ code: 10_000, message: "canary-message" }];
     const info = Array.isArray(result)
-      ? { result_info: { page: 1, total_count: result.length + this.gap, count: result.length } }
+      ? { result_info: { page: list.page, total_count: list.total, count: result.length } }
       : {};
     const text = JSON.stringify({ success, errors, messages: [], result, ...info });
     return {

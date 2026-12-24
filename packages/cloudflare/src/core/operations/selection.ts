@@ -202,10 +202,15 @@ export const SELECTIONS: readonly Selection[] = [
   list("billing.subscriptions.list", `${ACCOUNT}/subscriptions`),
 
   // Worker changes
-  change("DEV_WRITE", "POST", "workers.versions.create", `${SCRIPT}/versions`, "worker", [
-    "metadata",
-    "files",
-  ]),
+  change(
+    "DEV_WRITE",
+    "POST",
+    "workers.versions.create",
+    `${SCRIPT}/versions`,
+    "worker",
+    ["metadata", "files"],
+    { query: ["bindings_inherit"] },
+  ),
   change("DEV_WRITE", "POST", "workers.deployments.create", `${SCRIPT}/deployments`, "worker", [
     "strategy",
     "versions",
