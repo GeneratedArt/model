@@ -11,7 +11,7 @@ import { createIndex, ingest, reportDrift, tokenReceipt } from "@generatedart/be
 - **Identity.** An event is `chain : block hash : transaction hash : log index`. Base 8453 and Base Sepolia 84532 never share state.
 - **Supply.** Supply is the number of tokens, never a counter. A repeated or overlapping read has nothing to add to.
 - **Atomic.** `ingest` returns a new state or throws. State and checkpoint are stored as one text with one digest, so neither can be saved without the other.
-- **Reorganisation.** A different block at a known height rewinds to the shared parent. If the read starts above that parent, it fails with `ancestor_unknown` and the caller steps back.
+- **Reorganisation.** A different block at a known height rewinds to the shared parent. If the read starts above that parent, it fails with `ancestor_unknown` and the caller steps back. Nothing stops a rewind while no finality was ever declared.
 - **Missing logs.** Tokens are minted in sequence and each transfer names the current owner. A break is `history_inconsistent`. A block that returns different logs the second time is `log_set_changed`.
 - **Token hashes.** They come from `Minted` or from a contract read at a canonical block. A failed read leaves the hash unresolved and never replaces a known one.
 

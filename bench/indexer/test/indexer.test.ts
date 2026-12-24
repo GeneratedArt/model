@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { structuredDigest } from "@generatedart/contracts";
 import { ACTORS, ARTIST, seededRandom, ZERO_ADDRESS } from "@generatedart/bench-contracts";
 import {
   checkpointOf,
@@ -109,6 +110,9 @@ test("a two-block reorganisation removes orphaned mints and transfers", () => {
     throwsCode(() => ingest(state, range(fork, 102, 105), 5), "finality_violation");
   }
   assert.equal(stateDigest(settled), stateDigest(before));
+  for (const height of [NaN, 1.5, -2, Infinity]) {
+    throwsCode(() => ingest(before, range(old, 103, 103), height), "range_invalid");
+  }
 });
 
 test("random overlaps, repeats, shuffles, failures and reorganisations equal a clean replay", () => {
@@ -215,6 +219,11 @@ test("a torn or edited snapshot is refused", () => {
     "checkpoint_corrupt",
   );
   throwsCode(() => deserialize("null"), "checkpoint_corrupt");
+  // A snapshot from before finality was stored.
+  const { body } = JSON.parse(stored) as { body: { finalized?: number } };
+  delete body.finalized;
+  const old = JSON.stringify({ body, digest: structuredDigest("index-snapshot/v1", body) });
+  throwsCode(() => deserialize(old), "checkpoint_corrupt");
 });
 
 test("ranges must be contiguous, linked and connected to the checkpoint", () => {
@@ -381,6 +390,11 @@ test("the cache is rebuilt from events, and unresolved hashes are kept apart", (
     reportDrift(state, { ...rows, editions: [...rows.editions, twin] }).map((d) => d.code),
     ["edition_duplicated", "owner_differs", "token_id_differs"],
   );
+  const louder = rows.projects.map((p) => ({
+    ...p,
+    contract_address: p.contract_address.toUpperCase(),
+  }));
+  assert.deepEqual(reportDrift(state, { ...rows, projects: louder }), []);
   const mixedCase = {
     ...row,
     id: row.id.toUpperCase(),

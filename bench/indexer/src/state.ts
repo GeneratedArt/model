@@ -214,6 +214,7 @@ class Draft {
  * it, so leaving it out later does not lift the limit.
  */
 export function ingest(state: IndexState, range: Range, declared = -1): IndexState {
+  if (!Number.isSafeInteger(declared) || declared < -1) throw new IndexError("range_invalid");
   const finalized = Math.max(state.finalized, declared);
   if (range.chainId !== state.chainId) throw new IndexError("chain_mismatch");
   const [first] = range.blocks;
@@ -269,10 +270,13 @@ export function stateDigest(state: IndexState): string {
   });
 }
 
+/** Version 1 had no `finalized`, so restoring one would lift the finality limit. It is refused. */
+const SNAPSHOT = "index-snapshot/v2";
+
 /** State and checkpoint as one text with one digest, so that they cannot be stored apart. */
 export function serialize(state: IndexState): string {
   const body = { ...state, projects: [...state.projects], tokens: [...state.tokens] };
-  return canonicalize({ body, digest: structuredDigest("index-snapshot/v1", body) });
+  return canonicalize({ body, digest: structuredDigest(SNAPSHOT, body) });
 }
 
 /** Restores a snapshot written by `serialize`. A truncated or edited one is refused. */
@@ -286,7 +290,7 @@ export function deserialize(text: string): IndexState {
   };
   try {
     parsed = JSON.parse(text) as typeof parsed;
-    if (structuredDigest("index-snapshot/v1", parsed.body) !== parsed.digest) throw new Error();
+    if (structuredDigest(SNAPSHOT, parsed.body) !== parsed.digest) throw new Error();
   } catch {
     throw new IndexError("checkpoint_corrupt");
   }
