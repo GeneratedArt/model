@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "source-over",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Source-over with premultiplied alpha",
@@ -48,7 +48,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Associativity on random layers, plus clear and opaque layers.",
+    "checks": "Associativity on random layers, clear and opaque layers, and two blends worked out by hand.",
     "independence": "Associativity fails for the usual mistakes and needs no expected colours.",
     "counterexample": "Colour multiplied by alpha twice."
   },

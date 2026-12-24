@@ -1,3 +1,4 @@
+import { isSafeRelativePath } from "@generatedart/contracts";
 import { extractMarkdown, extractMarkup } from "./extract-markup.ts";
 import {
   extractDeployment,
@@ -12,7 +13,7 @@ import { extractScript } from "./extract-ts.ts";
 import { FactSink, type Fact } from "./facts.ts";
 
 /** Bump when any extractor changes. Cached facts from another version are never reused. */
-export const EXTRACTOR_VERSION = "repo-graph/2";
+export const EXTRACTOR_VERSION = "repo-graph/3";
 
 export const MAX_BYTES = 400_000;
 
@@ -44,6 +45,7 @@ const LANGUAGES: Record<string, string> = {
 export function admit(path: string, size: number): Admission {
   const no = (reason: string): Admission => ({ admitted: false, reason });
   const base = path.split("/").at(-1) ?? path;
+  if (!isSafeRelativePath(path)) return no("path that a citation cannot hold");
   if (/^\.env|\.pem$|\.key$|^id_rsa|\.p12$/i.test(base)) return no("credential-like file name");
   if (/^attached_assets\//.test(path)) return no("pasted logs and prompts");
   if (/(^|\/)(node_modules|_site|dist|out|coverage)\//.test(path))

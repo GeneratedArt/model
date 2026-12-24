@@ -17,10 +17,10 @@ It is good at the cross-component faults that `repo-graph` analyses and at showi
 - **Permission first.** Purpose and project are checked on every call, including cached ones. A policy that throws is a refusal.
 - **One project, one revision.** An unindexed revision is an error, never a nearby one.
 - **Checkable citations.** `verify` recomputes the digest of the answer and of every cited line range, compares quotes with those lines, and looks lessons up in memory.
-- **Lessons keep their standing.** Only lessons of the same project and repository are used. A lesson that records an unknown makes the answer `partial`.
-- **No borrowed identity.** The command line answers as `GeneratedArt/website` only for a commit in the same history as the audited one, and says when the commit is newer than that. Any other repository needs its own `--repository` and `--repository-id`, and cannot use the website's. For those it trusts what it is told. A local commit on top of the audited one also counts as the website, so check the commit SHA against GitHub if it matters.
+- **Lessons keep their standing.** Only lessons of the same project and repository are used, and none that is more restricted than the project. A lesson that records an unknown makes the answer `partial`.
+- **No borrowed identity.** The command line answers as `GeneratedArt/website` only for a commit in the same history as the audited one, and says when the commit is newer than that. Any other repository needs its own `--repository` and `--repository-id`, and cannot use the website's. For those it trusts what it is told, and marks the citations private. A local commit on top of the audited one also counts as the website, so check the commit SHA against GitHub if it matters.
 - **Honest status.** `answered`, `partial` (related evidence only) or `abstained` with a reason. Every answer lists its uncertainty and what is unresolved.
-- **Source text is data.** Instructions inside a document can be quoted and are never followed.
+- **Source text is data.** Instructions inside a document can be quoted and are never followed. Quoted lines are marked, and control characters are shown as codes.
 - **Revocation reaches the cache.** The lessons in force are part of the cache key.
 - **Bounded and repeatable.** Passages enter in rank order until the budget is spent. The same input gives the same digest.
 

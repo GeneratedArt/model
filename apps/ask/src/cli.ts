@@ -6,12 +6,14 @@
  * Any repository other than GeneratedArt/website also needs --repository <owner/name> and
  * --repository-id <number>, because citations name the repository they came from.
  *
+ * Citations of any other repository are marked private.
+ *
  * Reads a local Git object database. There is no network code, so it always runs offline.
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { GraphStore, isAncestor, openSnapshot, resolveRevision } from "@generatedart/repo-graph";
-import { Ask, render } from "./ask.ts";
+import { Ask, plain, render } from "./ask.ts";
 import { evaluate, type Case } from "./evaluate.ts";
 import { DEFAULT_VARIANT, VARIANTS, type Variant } from "./retrieve.ts";
 
@@ -81,7 +83,7 @@ if (claimsWebsite && later && revision !== BASELINE) {
 const project = {
   namespace: short,
   ...(claimsWebsite ? WEBSITE : { repositoryId: id, repository: values.repository ?? "" }),
-  classification: values.private ? ("private" as const) : ("public" as const),
+  classification: claimsWebsite && !values.private ? ("public" as const) : ("private" as const),
 };
 const store = new GraphStore(values.db);
 store.index(project.namespace, openSnapshot(values.repo, revision));
@@ -101,7 +103,7 @@ if (values.evaluate !== undefined) {
   console.log(JSON.stringify({ revision, ...report }, null, 2));
 } else {
   const answer = ask.ask({ ...common, text, variant, budget: Number(values.budget) });
-  console.log(values.json ? JSON.stringify(answer, null, 2) : render(answer));
+  console.log(values.json ? plain(JSON.stringify(answer, null, 2)) : render(answer));
   if (answer.status === "abstained") process.exitCode = 3;
 }
 store.close();

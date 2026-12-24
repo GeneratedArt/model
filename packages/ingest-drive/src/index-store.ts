@@ -338,8 +338,9 @@ export class DriveIndex {
     const now = this.#clock().toISOString();
     const at = Date.parse(asked) > Date.parse(now) ? asked : now;
     return this.#all(
-      `SELECT fileId, contentDigest FROM files
-       WHERE presence = 'present' AND content = 'indexed' ORDER BY fileId`,
+      // Text of an older revision waits until the new one was read, however long that takes.
+      `SELECT fileId, contentDigest FROM files WHERE presence = 'present'
+         AND content = 'indexed' AND indexedRevision = revision ORDER BY fileId`,
     )
       .filter((r) => {
         const id = String(r["fileId"]);

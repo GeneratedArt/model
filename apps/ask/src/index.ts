@@ -1,4 +1,4 @@
-export { Ask, NotPermitted, render } from "./ask.ts";
+export { Ask, NotPermitted, plain, render } from "./ask.ts";
 export type { Answer, AskOptions, Citation, ProjectGrants, Question, Statement } from "./ask.ts";
 export { evaluate, type Case, type Report, type Scores } from "./evaluate.ts";
 export { DEFAULT_VARIANT, Retriever, VARIANTS } from "./retrieve.ts";

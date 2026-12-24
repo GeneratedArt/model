@@ -136,7 +136,7 @@ function decision(
     verdict: "approve",
     target: { digest: target.digest, authoredBy: target.provenance.producer },
     decidedBy: { id: "librarian", role: "verifier" },
-    reasons: ["evidence_checked"],
+    reasons: ["evidence_checked", "test_definition_checked"],
     evidence: evidence.map(({ id, digest }) => ({ id, digest })),
     expiresAt: null,
     ...extra,
@@ -226,6 +226,159 @@ describe("failure, repair and rerun", () => {
       assert.equal(got.state, "quarantined");
       assert.equal(memory.decide(decision(c, [s]), at(110)).applied, false);
     }
+  });
+});
+
+describe("what Session 01 found", () => {
+  const plainClaim = () => {
+    const { memory, sources, claims } = filled(["a"]);
+    const [s, c] = [sources[0], claims[0]];
+    assert.ok(s && c);
+    return { memory, s, c };
+  };
+
+  it("applies a revocation later that was refused for clock skew", () => {
+    const { memory, c } = plainClaim();
+    const ahead = { ...withdraw(c) };
+    Reflect.deleteProperty(ahead, "digest");
+    const d = sealRecord<"Decision">({ ...ahead, createdAt: at(301) });
+    for (const replayed of [false, true]) {
+      const got = memory.decide(d, at(300));
+      assert.deepEqual(
+        [got.applied, got.replayed, got.reasons],
+        [false, replayed, ["decision_not_current"]],
+      );
+    }
+    const refusals = memory.history().filter((h) => h.reason.startsWith("refused:"));
+    assert.equal(refusals.length, 1, "written down once");
+    assert.equal(memory.decide(d, at(305)).applied, true);
+    assert.deepEqual(ids(memory), []);
+    assert.deepEqual(memory.verify(), []);
+  });
+
+  it("does not report success for a record it has never seen", () => {
+    const { memory, s } = plainClaim();
+    const body = { ...s };
+    Reflect.deleteProperty(body, "digest");
+    const again = sealRecord<"SourceRef">({ ...body, createdAt: at(5) });
+    assert.notEqual(again.digest, s.digest);
+    const got = memory.decide(withdraw(again), at(300));
+    assert.deepEqual([got.applied, got.reasons], [false, ["unknown_target"]]);
+    assert.deepEqual(memory.verify(), []);
+
+    // Once the source itself is withdrawn, no other seal of it is accepted, not even after a
+    // restore that only has the list of revocations.
+    const backup = memory.snapshot();
+    memory.decide(withdraw(s), at(301));
+    const restored = Memory.restore(":memory:", options(), backup, memory.revocations(), at(302));
+    for (const m of [memory, restored]) {
+      assert.deepEqual(ids(m), []);
+      m.observeSource(s.id, again.digest, at(303));
+      const c = claim("new", "Another lesson about capture", [again]);
+      const input = { claim: c, topic: "n", sources: [again], repair: null, participants: [] };
+      assert.deepEqual(m.submit(input, at(304)).reasons, ["source_revoked"]);
+      assert.deepEqual(m.verify(), []);
+    }
+  });
+
+  it("withdraws every seal of a source that it holds", () => {
+    const { memory, s } = plainClaim();
+    const body = { ...s };
+    Reflect.deleteProperty(body, "digest");
+    const again = sealRecord<"SourceRef">({ ...body, createdAt: at(5) });
+    memory.observeSource(s.id, again.digest, at(201));
+    const c = claim("new", "Another lesson about capture", [again]);
+    const input = { claim: c, topic: "n", sources: [again], repair: null, participants: [] };
+    assert.equal(memory.submit(input, at(202)).state, "pending");
+    memory.decide(withdraw(s), at(300));
+    assert.equal(memory.state(c.digest)?.state, "revoked");
+  });
+
+  it("asks for a grant even when a claim rests on nothing", () => {
+    const seen: string[] = [];
+    let open = false;
+    const memory = new Memory(
+      ":memory:",
+      options({ grants: { permits: ({ sourceId }) => (seen.push(sourceId), open) } }),
+    );
+    const c = claim("gap", "Nobody knows how capture fails", [], {
+      kind: "gap",
+      basis: "unknown",
+      confidence: "low",
+    });
+    // An approval needs evidence. The runs are that, and nobody grants anything for a run.
+    const r = repair();
+    memory.submit({ claim: c, topic: "g", sources: [], repair: r, participants: [] }, at(20));
+    assert.equal(memory.decide(decision(c, [r.rerun]), at(110)).state, "approved");
+    memory.publish(at(200));
+    assert.deepEqual(ids(memory), []);
+    assert.deepEqual([...new Set(seen)], [c.id]);
+    open = true;
+    assert.deepEqual(ids(memory), ["clm_gap"]);
+  });
+
+  it("keeps the restriction of receipts and parents", () => {
+    const secret = (r: Receipt): Receipt => {
+      const body = { ...r };
+      Reflect.deleteProperty(body, "digest");
+      return sealRecord<"Receipt">({ ...body, classification: "restricted" });
+    };
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const r = repair({ failure: secret(repair().failure) });
+    const c = claim("a", "Lesson about capture", [s]);
+    const input = { topic: "t", sources: [s], participants: [] };
+    assert.deepEqual(memory.submit({ claim: c, repair: r, ...input }, at(20)).reasons, [
+      "less_restricted_than_receipt",
+    ]);
+    const parent = claim("p", "Private lesson", [s], { classification: "restricted" });
+    admit(memory, parent, [s]);
+    const child = claim("q", "Public lesson", [s], {
+      provenance: { ...base("", "author").provenance, derivedFrom: [parent.digest] },
+    });
+    memory.submit({ claim: child, repair: null, ...input }, at(120));
+    assert.deepEqual(memory.decide(decision(child, [s]), at(130)).reasons, [
+      "less_restricted_than_parent",
+    ]);
+  });
+
+  it("wants a reviewer to look at runs that settled nothing, and at the test", () => {
+    for (const outcome of ["skip", "timeout", "missing", "cancelled"] as const) {
+      const body = { ...run("odd", "ci", FIXED, 8, "pass") };
+      Reflect.deleteProperty(body, "digest");
+      const odd = sealRecord<"Receipt">({
+        ...body,
+        outcome: "incomplete",
+        reasonCode: "unsettled",
+        checks: [{ id: "capture-preview", required: true, outcome }],
+      });
+      const memory = new Memory(":memory:", options());
+      const s = source("a");
+      const c = claim("a", "Lesson about capture", [s]);
+      const r = repair({ others: [odd] });
+      const input = { claim: c, topic: "t", sources: [s], repair: r, participants: [] };
+      assert.equal(memory.submit(input, at(20)).state, "pending");
+      const unread = decision(c, [s, r.rerun, odd], { reasons: ["evidence_checked"] });
+      assert.deepEqual(memory.decide(unread, at(110)).reasons, ["test_change_not_reviewed"]);
+      assert.deepEqual(memory.decide(decision(c, [s, r.rerun]), at(110)).reasons, [
+        "unsettled_run_not_reviewed",
+      ]);
+      assert.equal(memory.decide(decision(c, [s, r.rerun, odd]), at(110)).state, "approved");
+    }
+    const failed = run("patch", "fixer", FIXED, 3, "fail", true);
+    assert.ok(repairProblems(repair({ repair: failed })).includes("conflicting_rerun"));
+  });
+
+  it("compares topics without regard to case", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    admit(memory, claim("a", "Capture waits 5 s", [s]), [s], { topic: "capture.timeout" });
+    const c = claim("b", "Capture waits 9 s", [s]);
+    const input = { claim: c, sources: [s], repair: null, participants: [] };
+    memory.submit({ ...input, topic: "Capture.Timeout" }, at(120));
+    assert.deepEqual(memory.decide(decision(c, [s]), at(130)).reasons, [
+      "conflicts_with_active_claim",
+    ]);
   });
 });
 
@@ -547,12 +700,19 @@ describe("standing", () => {
       assert.deepEqual(memory.verify(), []);
     }
     const memory = new Memory(":memory:", options());
-    memory.decide(withdraw(r.rerun), at(105));
-    const got = memory.submit(
-      { claim: c, topic: "t", sources: [s], repair: r, participants: [] },
-      at(106),
+    const input = { topic: "t", sources: [s], repair: r, participants: [] };
+    const early = withdraw(r.rerun);
+    assert.deepEqual(memory.decide(early, at(105)).reasons, ["unknown_target"]);
+    memory.submit({ claim: c, ...input }, at(106));
+    assert.equal(
+      memory.decide(early, at(107)).applied,
+      true,
+      "the same decision, once it is known",
     );
-    assert.deepEqual(got.reasons, ["receipt_revoked"]);
+    const next = claim("next", "Another lesson on the same run", [s]);
+    assert.deepEqual(memory.submit({ claim: next, ...input }, at(108)).reasons, [
+      "receipt_revoked",
+    ]);
   });
 
   it("does not let an older version replace a newer one", () => {

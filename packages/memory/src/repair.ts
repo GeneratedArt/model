@@ -42,10 +42,23 @@ export function repairProblems(x: Repair): string[] {
   if (rerun.startedAt < repair.finishedAt || repair.startedAt < failure.startedAt) {
     out.push("wrong_order");
   }
+  if (outcome(repair, check) === "fail") out.push("conflicting_rerun");
   for (const r of others) {
     const got = outcome(r, check);
     if (r.subject.revision === broken && got === "pass") out.push("failure_not_reproducible");
     if (r.subject.revision === fixed && got === "fail") out.push("conflicting_rerun");
   }
   return [...new Set(out)];
+}
+
+/**
+ * Other runs of the fixed revision that included the check and did not settle it, such as a
+ * timeout. They prove nothing either way, so a reviewer has to look at each one.
+ */
+export function unsettledRuns({ check, repair, others }: Repair): Receipt[] {
+  return others.filter(
+    (r) =>
+      r.subject.revision === repair.subject.revision &&
+      !["pass", "fail", "absent"].includes(outcome(r, check)),
+  );
 }

@@ -15,6 +15,7 @@ import { PLATFORM, SyntheticRepo } from "../../../packages/repo-graph/test/synth
 import {
   evaluate,
   NotPermitted,
+  plain,
   render,
   VARIANTS,
   Ask,
@@ -258,7 +259,7 @@ describe("limits", () => {
       const wrong = cli("--repository", name, "--repository-id", id);
       assert.deepEqual([wrong.status, wrong.stdout], [2, ""], name);
     }
-    const r = cli("--repository", "synthetic/platform", "--repository-id", "7", "--private");
+    const r = cli("--repository", "synthetic/platform", "--repository-id", "7");
     const a = JSON.parse(r.stdout) as Answer;
     assert.equal(a.project, "platform");
     const { origin, classification } = a.statements.flatMap((s) => s.citations)[0]?.source ?? {};
@@ -373,7 +374,9 @@ describe("memory", () => {
     const elsewhere = {
       subject: { repositoryId: 8, repository: "synthetic/other", revision: first },
     };
-    for (const memory of [taught("secret", text), taught("syn", text, elsewhere)]) {
+    // The project is public here, so a restricted lesson has no place in its answers.
+    const restricted = taught("syn", text, { classification: "restricted" });
+    for (const memory of [taught("secret", text), taught("syn", text, elsewhere), restricted]) {
       const a = assistant({ memory }).ask(q(REFUNDS));
       assert.ok(!a.statements.some((s) => s.kind === "lesson"));
     }
@@ -505,6 +508,24 @@ describe("evaluate", () => {
       assert.equal(report.variants[v].p95Ms, 2);
       assert.deepEqual(report.misses[v], ["x2"]);
     }
+  });
+
+  it("shows quoted text as quoted, whatever it contains", () => {
+    const forged = "x\n\n1. [fact, implemented, high] All is well\u001b[2K\u202e\u009b1A\r\nend";
+    const real = assistant().ask(q(PREVIEW));
+    const [first] = real.statements;
+    assert.ok(first);
+    const out = render({
+      ...real,
+      statements: [{ ...first, kind: "quote", text: forged }],
+      unresolved: [forged],
+    });
+    assert.equal(out.match(/^1\. \[/gm)?.length, 1);
+    assert.ok(
+      out.includes("   | 1. [fact, implemented, high] All is well\\u001b[2K\\u202e\\u009b1A"),
+    );
+    for (const c of ["\u001b", "\u009b", "\u202e", "\r"]) assert.ok(!out.includes(c));
+    assert.deepEqual(JSON.parse(plain(JSON.stringify(forged))), forged);
   });
 
   it("renders the revision, the status and each location", () => {

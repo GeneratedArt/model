@@ -214,6 +214,7 @@ describe("safety", () => {
     );
     assert.ok(!JSON.stringify([...store.graph("syn", sha).nodes.values()]).includes(token));
     assert.equal(admit("big.ts", 10_000_000).admitted, false);
+    assert.equal(admit("src/odd\\name.ts", 10).admitted, false, "no citation can hold this path");
   });
 
   it("accepts only a full commit SHA and rejects option-like refs", () => {

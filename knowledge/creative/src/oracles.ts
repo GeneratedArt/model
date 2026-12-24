@@ -729,6 +729,9 @@ const over = experiment<typeof graphics.sourceOver>(
     return [mix(s[0], d[0]), mix(s[1], d[1]), mix(s[2], d[2]), s[3] + d[3] * k];
   },
   (f) => {
+    // Half-covering red over green, worked out by hand. Colours are multiplied by alpha.
+    each(f([0.5, 0, 0, 0.5], [0, 1, 0, 1]), [0.5, 0.5, 0, 1], 1e-12, "over an opaque colour");
+    each(f([0.5, 0, 0, 0.5], [0, 0.5, 0, 0.5]), [0.5, 0.25, 0, 0.75], 1e-12, "over a clear one");
     const r = inputs(8);
     const colour = (): graphics.Rgba => {
       const a = r();

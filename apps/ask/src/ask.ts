@@ -1,4 +1,5 @@
 import {
+  CLASSIFICATIONS,
   structuredDigest,
   verifyContent,
   type Claim,
@@ -220,6 +221,8 @@ export class Ask {
           (c.subject.revision === q.revision && c.subject.repositoryId === project.repositoryId);
         return (
           c.project === project.namespace &&
+          CLASSIFICATIONS.indexOf(c.classification) <=
+            CLASSIFICATIONS.indexOf(project.classification) &&
           applies &&
           asked.filter((w) => has.has(w)).length * 2 >= asked.length
         );
@@ -570,17 +573,36 @@ function uncertainty(all: readonly Statement[], best: number, unknown: boolean):
   return out;
 }
 
+/**
+ * Source text can hold terminal commands and characters that reorder or hide text. They are shown
+ * as codes. The result is also valid inside JSON strings.
+ */
+export function plain(text: string): string {
+  return text
+    .replaceAll("\r\n", "\n")
+    .replace(/[^\P{C}\n\t]|[\u2028\u2029]/gu, (c) =>
+      Array.from(
+        { length: c.length },
+        (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`,
+      ).join(""),
+    );
+}
+
+/** Every line after the first is marked, so quoted text cannot pass for part of the answer. */
+const marked = (text: string): string => plain(text).replaceAll("\n", "\n   | ");
+
 export function render(a: Answer): string {
   const out = [`${a.project} @ ${a.revision}`, `Status: ${a.status}`];
   if (a.reason !== null) out.push(a.reason);
   a.statements.forEach((s, i) => {
-    out.push("", `${i + 1}. [${s.kind}, ${s.basis}, ${s.confidence}] ${s.text}`);
+    out.push("", `${i + 1}. [${s.kind}, ${s.basis}, ${s.confidence}] ${marked(s.text)}`);
     if (s.lesson !== null) out.push(`   lesson ${s.lesson.id} ${s.lesson.digest}`);
     if (s.kind !== "quote") {
-      for (const c of s.citations) out.push(`   ${c.path}:${c.start}-${c.end}  ${c.shows}`);
+      for (const c of s.citations) out.push(marked(`   ${c.path}:${c.start}-${c.end}  ${c.shows}`));
     }
   });
-  if (a.unresolved.length > 0) out.push("", "Unresolved:", ...a.unresolved.map((u) => `- ${u}`));
+  if (a.unresolved.length > 0)
+    out.push("", "Unresolved:", ...a.unresolved.map((u) => `- ${marked(u)}`));
   if (a.uncertainty.length > 0) {
     out.push("", "Uncertainty:", ...a.uncertainty.map((u) => `- ${u}`));
   }

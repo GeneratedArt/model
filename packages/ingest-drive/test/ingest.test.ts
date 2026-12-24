@@ -117,6 +117,21 @@ describe("walk", () => {
     assert.deepEqual(find("koch"), ["methods"]);
   });
 
+  it("does not serve the old text of an edited file while a rate limit lasts", async () => {
+    const { provider, index, options, find, rights } = setup();
+    await sync(index, provider, options);
+    const use = { rights, purpose: "index", at: AT };
+    const [hit] = index.search("quasar", use);
+    assert.ok(hit);
+    provider.edit("notes", text("Pulsar dithering."));
+    provider.fail("export", "rate_limited", 0, 3);
+    assert.equal((await sync(index, provider, options)).outcome, "interrupted");
+    assert.deepEqual(find("quasar"), []);
+    assert.equal(index.read(hit.handle, use), null);
+    await sync(index, provider, options);
+    assert.deepEqual(find("pulsar"), ["notes"]);
+  });
+
   it("retries a passing failure", async () => {
     const { provider, index, options } = setup();
     provider.fail("listChildren", "rate_limited", 0, 2);
