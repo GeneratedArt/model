@@ -39,6 +39,11 @@ export function createIdentity(options: IdentityOptions) {
     }
     operations.set(one.id, one);
   }
+  const entries = new Map(manifest.list().map((entry) => [entry.descriptor.id, entry]));
+  const namedInBody = (operationId: string) => {
+    const confine = entries.get(operationId)?.body?.confine;
+    return confine === undefined ? [] : [confine.targetId];
+  };
   const keys = new KeyRing(options.keys);
   const store = new IdentityStore(path);
   const grants = new GrantRegistry(store, keys, clock);
@@ -46,7 +51,7 @@ export function createIdentity(options: IdentityOptions) {
   const log = new ActivityLog(store, grants, clock, cursors ?? new CursorSealer());
   const policy = new Policy({
     ...{ store, grants, approvals, log, clock, planIsCurrent },
-    manifest: (operationId) => operations.get(operationId),
+    ...{ manifest: (operationId: string) => operations.get(operationId), namedInBody },
     ...{ policy: FIXTURE_POLICY, synthetic: http.synthetic },
   });
   const broker = new Broker({ store, grants, policy, manifest, vault, http, clock });

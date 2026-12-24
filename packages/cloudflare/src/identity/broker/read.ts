@@ -1,5 +1,6 @@
+import { canonicalize, isPlainObject } from "@generatedart/contracts";
 import type { HttpRequest } from "../../core/contracts/index.ts";
-import type { ManifestEntry, OperationManifest } from "../../core/operations/index.ts";
+import type { Confinement, ManifestEntry, OperationManifest } from "../../core/operations/index.ts";
 
 /**
  * What a read sends beyond its address, compared with the reviewed operation. Nobody approves a
@@ -33,17 +34,50 @@ export function readProblem(
   const { body: allowed } = entry;
   if (type?.[1] !== allowed?.contentType) return "content_type_differs";
   if (allowed === null) return body === null ? null : "body_not_expected";
-  if (typeof body !== "string") return "body_differs";
-  if (allowed.fixed !== null) return body === JSON.stringify(allowed.fixed) ? null : "body_differs";
+  const content = plain(body);
+  if (content === null) return "body_differs";
+  const { fixed, fields } = allowed;
+  const always = Object.entries(fixed ?? {});
+  const isRight =
+    always.every(([name, value]) => canonicalize(content[name] ?? null) === canonicalize(value)) &&
+    Object.keys(content).every((name) => fields.includes(name) || Object.hasOwn(fixed ?? {}, name));
+  return isRight ? null : "body_differs";
+}
+
+/** A JSON object in the one spelling that says the same to every reader. */
+function plain(body: HttpRequest["body"]): Record<string, unknown> | null {
+  if (typeof body !== "string") return null;
   try {
     const content: unknown = JSON.parse(body);
-    const isPlain = typeof content === "object" && content !== null && !Array.isArray(content);
     // Written back it is the same text, so no name is there twice.
-    const fits = isPlain && JSON.stringify(content) === body;
-    return fits && Object.keys(content).every((name) => allowed.fields.includes(name))
-      ? null
-      : "body_differs";
+    return isPlainObject(content) && JSON.stringify(content) === body ? content : null;
   } catch {
-    return "body_differs";
+    return null;
   }
+}
+
+/**
+ * The provider ID that a query over a whole account is kept to. Null unless its filters are
+ * exactly those that the transport puts around the ones of a caller, all joined with "and".
+ */
+export function confinedTo(
+  { parameters: allowed, equals, targetKey, views }: Confinement,
+  body: HttpRequest["body"],
+): string | null {
+  const { parameters, view } = plain(body) ?? {};
+  if (!isPlainObject(parameters) || typeof view !== "string" || !views.includes(view)) return null;
+  if (Object.keys(parameters).some((name) => !allowed.includes(name))) return null;
+  const { filters, filterCombination } = parameters;
+  if (filterCombination !== "and" || !Array.isArray(filters)) return null;
+  const wanted = [...Object.entries(equals), [targetKey, null] as const];
+  const [own, rest] = [filters.slice(0, wanted.length), filters.slice(wanted.length)];
+  const last: unknown = own.at(-1);
+  const target = isPlainObject(last) ? last["value"] : null;
+  if (typeof target !== "string" || rest.length > 1) return null;
+  const isOwn = wanted.every(([key, value], i) => {
+    const filter = { kind: "filter", key, operation: "eq", type: "string", value: value ?? target };
+    return canonicalize(own[i] ?? null) === canonicalize(filter);
+  });
+  const isInside = rest.every((one) => isPlainObject(one) && one["kind"] === "group");
+  return isOwn && isInside ? target : null;
 }

@@ -32,7 +32,7 @@ import {
 } from "../grants/shape.ts";
 import type { IdentityStore, Row } from "../grants/store.ts";
 import type { Policy } from "../policy/policy.ts";
-import { readProblem } from "./read.ts";
+import { confinedTo, readProblem } from "./read.ts";
 import { type Json, redact } from "./redact.ts";
 
 /** Where tokens live. The broker reads one for a single signature and keeps no copy. */
@@ -413,17 +413,25 @@ export class Broker implements CredentialBroker {
     if (names === null || rest.length > 0 || !/^[\x21-\x7e]*$/.test(query) || query.includes("#")) {
       throw denied("address_differs");
     }
+    const { manifest, grants } = this.#p;
+    const entry = manifest.list().find((one) => one.descriptor.id === descriptor.id);
+    if (entry === undefined) throw denied("unknown_operation");
+    const confine = entry.body?.confine;
+    if (confine !== undefined) {
+      // The address names only the account. Which part of it this is about is in the body.
+      const id = confinedTo(confine, request.body);
+      if (id === null) throw denied("body_differs");
+      names.set(confine.targetId, id);
+    }
+    const inBody = confine === undefined ? [] : [confine.targetId];
     const targets = held.items
-      .filter((item) => fits(descriptor, item))
+      .filter((item) => fits(descriptor, item, inBody))
       .filter((item) => [...names].every(([name, value]) => item.pathIds[name] === value))
       .map((item) => item.ref);
     if (targets.length === 0) throw denied("not_granted");
-    const { manifest, grants } = this.#p;
     if (!isMutation(descriptor.risk)) {
       if (call !== null) throw denied("call_not_expected");
-      const entry = manifest.list().find((one) => one.descriptor.id === descriptor.id);
-      const problem =
-        entry === undefined ? "unknown_operation" : readProblem(manifest, entry, query, request);
+      const problem = readProblem(manifest, entry, query, request);
       if (problem !== null) throw denied(problem);
       return { context, descriptor, targets, requestDigest: null };
     }

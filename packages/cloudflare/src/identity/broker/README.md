@@ -41,7 +41,7 @@ What the caller says about its approval is never used. It checks all of this aga
 
 ## Limits
 
-- A read with fields that the caller fills in, such as a telemetry query, is checked for its field names and not for its values. The adapter has to limit it to what was granted.
+- A telemetry query is over a whole account. The broker signs it only with the filters that keep it to one Worker the caller holds, and with the caller's own filters inside them. That the provider applies the outer filters to every view is an assumption. The operation is turned off in the manifest.
 - Only REST. Operations over GraphQL and S3 are refused with `transport_not_supported`. GraphQL names its account inside the body, and S3 needs another kind of signature.
 - Only a fixture provider. A live `HttpPort` is refused with `live_not_enabled`.
 - Stopping running calls works inside one process. Another process notices at its next signature.

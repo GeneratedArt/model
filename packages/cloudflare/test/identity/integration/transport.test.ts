@@ -6,7 +6,7 @@ import {
   type MutationCall,
   type ResourceRef,
 } from "@generatedart/cloudflare";
-import { MANIFEST } from "@generatedart/cloudflare/core/operations";
+import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
 import { readProblem } from "../../../src/identity/broker/read.ts";
 import { createIdentity } from "@generatedart/cloudflare/identity/policy";
@@ -40,20 +40,20 @@ class Connected extends World {
   override readonly identity: World["identity"];
   readonly client: CloudflareTransport;
 
-  constructor() {
+  constructor(manifest = MANIFEST) {
     const http = new Recorder();
     super({ http });
     this.identity = createIdentity({
       ...{ path: ":memory:", http, clock: this.clock },
       keys: [keys.issuer.trusted, keys.operator.trusted, keys.owner.trusted],
-      manifest: MANIFEST,
+      manifest,
       localOperations: [],
       vault: { read: (name, generation) => this.vaultRead(`${name}/${generation}`) },
       planIsCurrent: () => Promise.resolve(true),
     });
     const { grants, policy, broker, log } = this.identity;
     this.client = new CloudflareTransport({
-      ...{ manifest: MANIFEST, http, clock: this.clock, random: () => 1 },
+      ...{ manifest, http, clock: this.clock, random: () => 1 },
       ...{ directory: grants, authorizer: policy, broker, audit: log },
     });
   }
@@ -66,8 +66,8 @@ class Connected extends World {
   }
 }
 
-async function connected(): Promise<Connected> {
-  const world = new Connected();
+async function connected(manifest = MANIFEST): Promise<Connected> {
+  const world = new Connected(manifest);
   for (const map of Object.values(maps)) {
     world.identity.grants.loadMap(keys.issuer.seal("resource-map", map));
   }
@@ -103,6 +103,16 @@ const call = (approval: ApprovalUse, over: Partial<MutationCall> = {}): Mutation
   ...{ proposed: proposal, beforeDigest: null },
   ...over,
 });
+
+const TELEMETRY = "telemetry.events.query";
+/** It is off until somebody asked the provider. This is what happens once it is on. */
+const ENABLED = new OperationManifest(
+  MANIFEST.list().map((entry) =>
+    entry.descriptor.id === TELEMETRY
+      ? { ...entry, descriptor: { ...entry.descriptor, disabledReason: null } }
+      : entry,
+  ),
+);
 
 describe("with the real transport", () => {
   it("reads what was granted, and lets an adapter name only that", async () => {
@@ -248,18 +258,91 @@ describe("with the real transport", () => {
     ]);
   });
 
+  it("signs a query over an account only for a Worker that the caller holds", async () => {
+    const world = await connected(ENABLED);
+    const { broker } = world.identity;
+    world.load(
+      grant({ revision: 2, allowedOperationIds: [TELEMETRY], resourceAliases: ["api-dev"] }),
+    );
+    broker.revoke("alpha-read");
+    const { descriptor } = ENABLED.get(TELEMETRY);
+    await world.credential("alpha-telemetry", "read", {
+      permissions: [...descriptor.permissionCandidates],
+    });
+    world.http.requests.length = 0;
+    let built: HttpRequest | undefined;
+    world.http.respond = (request) => {
+      built = request;
+      return Promise.resolve(answer({ success: true, errors: [], result: {} }));
+    };
+    const caller = { kind: "filter", key: "x", operation: "eq", type: "string", value: "y" };
+    const ask = (target: ResourceRef) =>
+      world.clock.drive(
+        world.client.read(world.context(), {
+          ...{ operationId: TELEMETRY, target },
+          params: { parameters: { filterCombination: "or", filters: [caller] }, limit: 5 },
+        }),
+      );
+    assert.equal((await ask(ref({ alias: "beta-only" }))).data, null);
+    assert.equal((await ask(ref({ alias: "jobs-dev" }))).data, null, "mapped and not granted");
+    assert.equal(world.sent, 0);
+    assert.equal((await ask(ref())).error, null);
+    assert.equal(world.sent, 1);
+    const { headers, ...rest } = built as HttpRequest;
+    const { authorization: _secret, ...own } = headers;
+    const content = JSON.parse(String(rest.body)) as {
+      parameters: { filters: Record<string, unknown>[] };
+    };
+    const [dataset, worker, group] = content.parameters.filters;
+    assert.equal(group?.["kind"], "group");
+    const lease = await broker.acquire(world.context(), descriptor);
+    const sign = (changes: object, parameters: object = {}) => {
+      const changed = { ...content, ...changes };
+      if (!("parameters" in changes)) {
+        changed.parameters = { ...content.parameters, ...parameters };
+      }
+      return lease.sign({ ...rest, headers: own, body: JSON.stringify(changed) }, null);
+    };
+    assert.ok(await sign({}));
+    assert.ok(await sign({}, { filters: [dataset, worker] }), "without filters of the caller");
+    const named = (value: unknown) => ({ filters: [dataset, { ...worker, value }, group] });
+    for (const [changes, parameters] of [
+      ...["beta-only", "alpha-jobs-development", "", null].map((name) => [{}, named(name)]),
+      ...[[worker, group], [dataset, group], [dataset], [], null].map((f) => [{}, { filters: f }]),
+      [{}, { filters: [dataset, worker, group, group] }],
+      [{}, { filters: [dataset, worker, caller] }],
+      [{}, { filters: [{ ...group, filters: [dataset, worker] }] }],
+      [{}, { filters: [dataset, { ...worker, operation: "neq" }, group] }],
+      [{}, { filters: [{ ...dataset, value: "other" }, worker, group] }],
+      [{}, { filterCombination: "or" }],
+      [{}, { datasets: ["everything"] }],
+      [{ parameters: undefined }],
+      [{ parameters: [] }],
+      [{ view: "traces" }],
+      [{ view: undefined }],
+      [{ dry: false }],
+      [{ dry: undefined }],
+      [{ other: 1 }],
+    ] as [object, object?][]) {
+      const label = JSON.stringify([changes, parameters]);
+      await assert.rejects(sign(changes, parameters), /policy_denied/, label);
+    }
+  });
+
   it("compares the fields of a read that a caller may fill in", () => {
-    const entry = MANIFEST.get("telemetry.events.query");
+    const entry = ENABLED.get(TELEMETRY);
     const headers = { "content-type": "application/json" };
-    const problem = (body: string) => readProblem(MANIFEST, entry, "", { headers, body });
-    assert.equal(problem('{"queryId":"q","limit":5}'), null);
+    const problem = (body: string) => readProblem(ENABLED, entry, "", { headers, body });
+    assert.equal(problem('{"queryId":"q","limit":5,"dry":true}'), null);
     for (const body of [
-      '{"other":1}',
-      '{"limit":1,"limit":2}',
+      '{"other":1,"dry":true}',
+      '{"limit":5}',
+      '{"limit":5,"dry":false}',
+      '{"limit":1,"limit":2,"dry":true}',
       "[]",
       "null",
       "{",
-      '{ "limit":1}',
+      '{ "limit":1,"dry":true}',
     ]) {
       assert.equal(problem(body), "body_differs", body);
     }

@@ -34,6 +34,7 @@ export interface PolicyParts {
   readonly approvals: ApprovalStore;
   readonly log: ActivityLog;
   readonly manifest: Manifest;
+  readonly namedInBody: Facts["namedInBody"];
   readonly policy: AccessPolicy;
   /** Whether the provider is a fixture. */
   readonly synthetic: boolean;
@@ -75,11 +76,12 @@ export class Policy implements Authorizer, ApprovalGate {
 
   #facts(given: Context): Facts {
     const context = requireContext(given);
-    const { grants, manifest, policy, synthetic, clock } = this.#p;
+    const { grants, manifest, namedInBody, policy, synthetic, clock } = this.#p;
     return {
       context,
       held: grants.holdings(context),
       manifest,
+      namedInBody,
       policy,
       synthetic,
       now: clock.now(),

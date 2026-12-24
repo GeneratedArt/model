@@ -67,12 +67,16 @@ export const placeholders = (path: string | null): string[] =>
  * Whether an operation is about this thing. Its path must need nothing the thing lacks, and must
  * name the thing itself: otherwise a call about one resource would act on everything beside it.
  */
-export function fits(descriptor: OperationDescriptor, holding: Holding): boolean {
+export function fits(
+  descriptor: OperationDescriptor,
+  holding: Holding,
+  inBody: readonly string[] = [],
+): boolean {
   const { targetKind, scope, path } = descriptor;
   // It runs here and is about whatever it is given, such as making a plan. Nothing is sent.
   if (descriptor.transport === "local" && scope === "none" && targetKind === null) return true;
   const kind = targetKind ?? (scope === "zone" ? "zone" : "account");
-  const names = placeholders(path);
+  const names = [...placeholders(path), ...inBody];
   return (
     holding.ref.kind === kind &&
     names.every((name) => holding.pathIds[name] !== undefined) &&

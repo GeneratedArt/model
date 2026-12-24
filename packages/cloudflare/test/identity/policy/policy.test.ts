@@ -808,6 +808,7 @@ describe("the rules", () => {
       context,
       held: world.identity.grants.holdings(context),
       manifest: () => ops.settings,
+      namedInBody: () => [],
       policy: FIXTURE_POLICY,
       synthetic: true,
       now: world.clock.now(),
