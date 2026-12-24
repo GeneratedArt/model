@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Graph, Passage } from "@generatedart/repo-graph";
-import { questionWords, words } from "./words.ts";
+import { terms as readTerms, words, type Term } from "./words.ts";
 
 export const VARIANTS = ["lexical", "graph", "vector", "rerank", "hybrid"] as const;
 export type Variant = (typeof VARIANTS)[number];
@@ -23,10 +23,13 @@ function kindWeight(path: string, question: string): number {
       question,
     )
       ? 1.1
-      : 0.75;
+      : 0.65;
   }
   if (/\.html$/i.test(path)) {
     return /\b(?:page|site|jekyll|layout|html|navigation|menu)\b/i.test(question) ? 0.9 : 0.65;
+  }
+  if (/(?:^|\/)(?:_\w+\/[^/]+\.\w+|seed[^/]*|package\.json|assets\/.*)$/i.test(path)) {
+    return /_layouts|_includes/.test(path) ? 0.9 : 0.6;
   }
   if (/(?:^|\/)tests?\//i.test(path)) return /\btest\w*\b/i.test(question) ? 1.15 : 0.8;
   return 1;
@@ -58,20 +61,28 @@ function grams(tokens: readonly string[]): string[] {
   });
 }
 
+/** What an embedding of a passage is made from. */
+export const describe = (p: Passage): string => `${p.path} ${p.label}\n${p.text}`;
+
 /**
  * Search over the passages of one project at one revision. Nothing from another project or
  * revision is ever loaded, so no ranking can return it.
  */
+/** Turns text into a vector. Return null for text that was not prepared. */
+export type Embed = (text: string) => Float32Array | null;
+
 export class Retriever {
   readonly passages: readonly Passage[];
   readonly #db = new DatabaseSync(":memory:");
   readonly #tokens: { body: Set<string>; label: Set<string>; path: Set<string>; list: string[] }[];
   readonly #frequency = new Map<string, number>();
   readonly #vectors: Float32Array[];
+  readonly #embed: Embed | null;
   readonly #neighbours: Map<number, Set<number>>;
 
-  constructor(passages: readonly Passage[], graph: Graph) {
+  constructor(passages: readonly Passage[], graph: Graph, embed: Embed | null = null) {
     this.passages = passages;
+    this.#embed = embed;
     this.#tokens = passages.map((p) => {
       const list = words(p.text);
       return {
@@ -93,7 +104,10 @@ export class Retriever {
       insert.run(i + 1, words(p.path).join(" "), words(p.label).join(" "), words(p.text).join(" "));
     });
     this.#db.exec("COMMIT");
-    this.#vectors = this.#tokens.map((t) => this.#vector([...t.list, ...t.label, ...t.path]));
+    this.#vectors = this.#tokens.map((t, i) => {
+      const text = passages[i] === undefined ? "" : describe(passages[i]);
+      return embed?.(text) ?? this.#vector([...t.list, ...t.label, ...t.path]);
+    });
     this.#neighbours = this.#connect(graph);
   }
 
@@ -173,8 +187,8 @@ export class Retriever {
         ]);
   }
 
-  #similar(terms: readonly string[]): number[] {
-    const q = this.#vector(terms);
+  #similar(question: string, terms: readonly string[]): number[] {
+    const q = this.#embed?.(question) ?? this.#vector(terms);
     return this.#vectors
       .map((v, i) => ({ i, s: v.reduce((sum, x, k) => sum + x * (q[k] ?? 0), 0) }))
       .sort((a, b) => b.s - a.s || a.i - b.i)
@@ -192,37 +206,51 @@ export class Retriever {
     return [...score].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([i]) => i);
   }
 
-  /** Share of the question's weight that a passage contains, with a bonus for close words. */
-  relevance(i: number, asked: readonly string[], related: readonly string[]): number {
-    const t = this.#tokens[i];
-    if (t === undefined || asked.length === 0) return 0;
+  /** How much one term says, whether by its own name or a related one. */
+  termWeight(t: Term): number {
+    if (this.knows(t.word) || t.also.length === 0) return this.weight(t.word);
+    const known = t.also.filter((w) => this.knows(w)).map((w) => this.weight(w));
+    return known.length === 0 ? this.weight(t.word) : Math.max(...known);
+  }
+  understands(t: Term): boolean {
+    return this.knows(t.word) || t.also.some((w) => this.knows(w));
+  }
+
+  /** Share of a set of words that covers the question, by weight. Unknown words are left out. */
+  coverage(has: (word: string) => number, asked: readonly Term[]): number {
     let have = 0;
     let all = 0;
-    for (const w of asked) {
-      // A word the project never uses cannot tell passages apart. The caller weighs it.
-      if (!this.knows(w)) continue;
-      const weight = this.weight(w);
+    for (const t of asked) {
+      if (!this.understands(t)) continue;
+      const weight = this.termWeight(t);
       all += weight;
-      if (t.label.has(w)) have += weight * 1.15;
-      else if (t.body.has(w)) have += weight;
-      else if (t.path.has(w)) have += weight * 0.8;
+      const own = has(t.word);
+      have += weight * (own > 0 ? own : 0.6 * Math.max(0, ...t.also.map(has)));
     }
-    for (const w of related) if (t.body.has(w) || t.label.has(w)) have += this.weight(w) * 0.25;
+    return all === 0 ? 0 : have / all;
+  }
+
+  relevance(i: number, asked: readonly Term[], form: readonly string[] = []): number {
+    const t = this.#tokens[i];
+    if (t === undefined || asked.length === 0) return 0;
+    const has = (w: string): number =>
+      t.label.has(w) ? 1.15 : t.body.has(w) ? 1 : t.path.has(w) ? 0.8 : 0;
     let near = 0;
     for (let k = 0; k + 1 < asked.length; k += 1) {
-      const a = asked[k] ?? "";
-      const b = asked[k + 1] ?? "";
+      const a = asked[k]?.word ?? "";
+      const b = asked[k + 1]?.word ?? "";
       if (!t.body.has(a) || !t.body.has(b)) continue;
       if (t.list.some((w, j) => w === a && t.list.slice(j + 1, j + 4).includes(b))) near += 1;
     }
-    return have / (all || 1) + 0.1 * Math.min(near, 3);
+    const hinted = form.some((w) => t.body.has(w)) ? 0.06 : 0;
+    return this.coverage(has, asked) + 0.08 * Math.min(near, 3) + hinted;
   }
 
   #rerank(
     ids: readonly number[],
     question: string,
-    asked: readonly string[],
-    related: readonly string[],
+    asked: readonly Term[],
+    form: readonly string[],
   ): number[] {
     return ids
       .map((i, rank) => {
@@ -231,7 +259,7 @@ export class Retriever {
         if (t === undefined || p === undefined) return { i, s: 0 };
         // A long passage contains more words by chance.
         const length = 1 + 0.12 * Math.log2(Math.max(1, t.list.length / 60));
-        const match = (this.relevance(i, asked, related) * kindWeight(p.path, question)) / length;
+        const match = (this.relevance(i, asked, form) * kindWeight(p.path, question)) / length;
         const named = p.label !== "" ? 1.1 : preamble(p) ? 0.7 : 1;
         return { i, s: match * named + 0.5 / (rank + 2) };
       })
@@ -240,38 +268,40 @@ export class Retriever {
   }
 
   search(question: string, variant: Variant, limit = 10): Ranked[] {
-    const { asked, related } = questionWords(question);
-    if (asked.length === 0) return [];
+    const { terms, form } = readTerms(question);
+    if (terms.length === 0) return [];
+    const asked = terms.map((t) => t.word);
+    const related = [...new Set([...terms.flatMap((t) => t.also), ...form])];
     const lexical = this.#lexical(asked, related);
     const order = ((): number[] => {
       switch (variant) {
         case "lexical":
           return lexical;
         case "vector":
-          return this.#similar([...asked, ...related]);
+          return this.#similar(question, [...asked, ...related]);
         case "graph":
           return fuse([
             [lexical, 1],
             [this.#expand(lexical), 0.5],
           ]);
         case "rerank":
-          return this.#rerank(lexical, question, asked, related);
+          return this.#rerank(lexical, question, terms, form);
         case "hybrid": {
           const base = fuse([
             [lexical, 1],
-            [this.#similar([...asked, ...related]), 0.5],
+            [this.#similar(question, [...asked, ...related]), 0.5],
           ]);
           const wide = fuse([
             [base, 1],
             [this.#expand(base), 0.4],
           ]);
-          return this.#rerank(wide.slice(0, POOL), question, asked, related);
+          return this.#rerank(wide.slice(0, POOL), question, terms, form);
         }
       }
     })();
     return order.slice(0, limit).flatMap((i) => {
       const passage = this.passages[i];
-      return passage === undefined ? [] : [{ passage, score: this.relevance(i, asked, related) }];
+      return passage === undefined ? [] : [{ passage, score: this.relevance(i, terms, form) }];
     });
   }
 }

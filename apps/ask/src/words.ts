@@ -2,31 +2,114 @@ const STOP = new Set(
   `a an and any between are as at be been but by can could did do does doing for from get gets had has have how i if in into
   is it its just may me might my no not of off on once or our out over own shall should so some such than that the
   their them then there these they this those to too under until up us use used uses using was we were what when
-  where which while who whom why will with would you your tell show explain describe find list give please happen
+  where which while who whom why will with would you your tell explain describe actually really already ever yet does our we ours someone somebody something anything everything else first new still find list give please happen
   happens there's many much long exactly currently repository repo code file files`.split(/\s+/),
 );
 
-/** Everyday words for things that source code names differently. */
-const ALSO: Readonly<Record<string, readonly string[]>> = {
-  dlq: ["dead", "letter"],
-  login: ["auth", "session"],
-  signin: ["auth", "session"],
-  authenticate: ["auth", "session"],
-  authentication: ["auth", "session"],
-  authorization: ["auth", "role"],
-  permission: ["role", "auth"],
-  database: ["d1", "table"],
-  screenshot: ["capture"],
-  thumbnail: ["preview", "capture"],
-  throttle: ["rate", "limit"],
-  throttling: ["rate", "limit"],
-  fee: ["bps", "royalty"],
-  percentage: ["bps"],
-  schedule: ["cron"],
-  scheduled: ["cron"],
-  secret: ["env"],
-  expire: ["ttl", "expires"],
-  unique: ["constraint", "primary"],
+/**
+ * Everyday words, and what source code tends to call the same thing. General engineering
+ * vocabulary only: no entry names a file or symbol of one project.
+ */
+const ALSO: Readonly<Record<string, string>> = {
+  absent: "missing null undefined",
+  allow: "permit role require",
+  anonymous: "ip unauthenticated public",
+  anybody: "public auth owner",
+  approve: "approval approved",
+  authenticate: "auth session",
+  authentication: "auth session",
+  authorization: "auth role",
+  backfill: "from to block",
+  behalf: "approve operator owner sender",
+  biggest: "max",
+  blank: "default optional empty",
+  button: "disabled click",
+  cancel: "abort revert",
+  cap: "max limit",
+  charge: "price fee",
+  check: "verify validate require assert",
+  clean: "delete remove",
+  collection: "project contract",
+  collector: "owner wallet",
+  cut: "share bps",
+  database: "d1 table sql",
+  decimal: "unit bps",
+  difference: "tolerance diff",
+  dlq: "dead letter",
+  docs: "readme",
+  download: "fetch get",
+  empty: "null default",
+  endpoint: "route get post",
+  expire: "ttl expires",
+  export: "sync write",
+  failure: "error fail",
+  fee: "bps royalty",
+  folder: "path cid dir",
+  framing: "frame iframe ancestors",
+  freeze: "lock final",
+  highest: "max",
+  id: "cid key",
+  invalid: "error reject",
+  job: "queue message",
+  kill: "cancel abort",
+  largest: "max",
+  log: "audit console",
+  logged: "session auth",
+  login: "session auth",
+  lowest: "min",
+  malformed: "invalid default parse",
+  marketplace: "approve operator transfer",
+  maximum: "max",
+  minimum: "min",
+  minute: "window 60 cron",
+  money: "wei value price amount",
+  move: "transfer",
+  notification: "message event",
+  ownership: "owner require",
+  payout: "release share transfer",
+  percentage: "bps",
+  permission: "role auth",
+  picture: "image png",
+  prevent: "require revert unique",
+  privileged: "internal token admin",
+  reproducible: "determinism deterministic hash",
+  resale: "royalty secondary",
+  reset: "clear delete",
+  resolution: "width height res",
+  retry: "retries attempts",
+  run: "job schedule",
+  safe: "revert require guard",
+  schedule: "cron",
+  scheduled: "cron",
+  screenshot: "capture png",
+  secondary: "royalty resale",
+  secret: "env token",
+  sell: "price mint",
+  sign: "signature session auth",
+  signal: "event message listener",
+  signed: "session auth",
+  signin: "session auth",
+  size: "width height max",
+  split: "share bps",
+  start: "init setup",
+  stay: "ttl expires",
+  stop: "unique constraint require revert",
+  store: "put insert write",
+  supply: "max edition total",
+  tamper: "signature verify hmac",
+  throttle: "rate limit",
+  throttling: "rate limit",
+  thumbnail: "preview capture",
+  timeout: "wait ms abort",
+  tolerate: "tolerance",
+  total: "count sum",
+  twice: "unique duplicate conflict",
+  unique: "constraint primary",
+  unspecified: "default",
+  upload: "put pin",
+  visitor: "ip user",
+  webhook: "signature event",
+  website: "site page",
 };
 
 /** What a question is after often names itself only through its opening words. */
@@ -67,29 +150,33 @@ export function words(text: string): string[] {
   );
 }
 
-/** Content words of a question, without repeats, plus related source-code words. */
-export function questionWords(question: string): { asked: string[]; related: string[] } {
-  const raw =
-    question
-      .normalize("NFKC")
-      .toLowerCase()
-      .match(/[\p{L}\p{N}_$'/.-]+/gu) ?? [];
-  const plain = raw.map((w) => w.replace(/[.'?]+$/g, "")).filter((w) => !STOP.has(w));
+const RELATED: ReadonlyMap<string, readonly string[]> = new Map(
+  Object.entries(ALSO).map(([word, also]) => [words(word)[0] ?? word, words(also)]),
+);
+
+export interface Term {
+  readonly word: string;
+  /** Other names for the same idea. A match on one counts for less. */
+  readonly also: readonly string[];
+}
+
+/** What a question is about, plus words suggested by how it is asked. */
+export function terms(question: string): { terms: Term[]; form: string[] } {
+  const raw = question.normalize("NFKC").match(/[\p{L}\p{N}_$'/.-]+/gu) ?? [];
+  const plain = raw
+    .map((w) => w.replace(/^[.'-]+|[.'-]+$/g, ""))
+    .filter((w) => w !== "" && !STOP.has(w.toLowerCase()));
   // "Why does X fail" is about X. The complaint is dropped unless nothing else is left.
   const about = plain.filter((w) => !PROBLEM.test(w));
-  const kept = about.length > 0 ? about : plain;
-  const original = question
-    .split(/\s+/)
-    .filter((w) =>
-      kept.includes(w.toLowerCase().replace(/^[^\p{L}\p{N}_$/]+|[^\p{L}\p{N}_/]+$/gu, "")),
-    );
-  const asked = [...new Set(words([...original, ...kept].join(" ")))].filter(
+  const asked = [...new Set((about.length > 0 ? about : plain).flatMap(words))].filter(
     (w) => w.length > 1 || /\d/.test(w),
   );
-  const related = kept
-    .flatMap((w) => ALSO[w] ?? ALSO[stem(w)] ?? [])
-    .concat(FORMS.flatMap(([form, extra]) => (form.test(question) ? extra : [])))
-    .flatMap(words)
-    .filter((w) => !asked.includes(w));
-  return { asked, related: [...new Set(related)] };
+  const form = FORMS.flatMap(([test, extra]) => (test.test(question) ? extra : [])).flatMap(words);
+  return {
+    terms: asked.map((word) => ({
+      word,
+      also: (RELATED.get(word) ?? []).filter((w) => !asked.includes(w)),
+    })),
+    form: [...new Set(form)].filter((w) => !asked.includes(w)),
+  };
 }

@@ -14,8 +14,8 @@ import {
   type Passage,
   type Project,
 } from "@generatedart/repo-graph";
-import { DEFAULT_VARIANT, Retriever, type Ranked, type Variant } from "./retrieve.ts";
-import { PROBLEM, questionWords, words } from "./words.ts";
+import { DEFAULT_VARIANT, Retriever, type Embed, type Ranked, type Variant } from "./retrieve.ts";
+import { PROBLEM, terms, words, type Term } from "./words.ts";
 
 export interface ProjectGrants {
   permits(request: {
@@ -80,7 +80,13 @@ export interface AskOptions {
   readonly grants: ProjectGrants;
   readonly evidenceClass: "synthetic" | "observed";
   readonly memory?: Memory;
+  /** A local embedding for the `vector` and `hybrid` variants. Without it they use n-grams. */
+  readonly embed?: Embed;
 }
+
+/** Lines quoted from a short and from a long passage. */
+const WHOLE = 32;
+const EXCERPT = 20;
 
 export class NotPermitted extends Error {}
 
@@ -94,7 +100,7 @@ interface Loaded {
 const OUTSIDE: readonly (readonly [string, RegExp])[] = [
   [
     "It asks about live state, which a repository does not record.",
-    /\b(?:right now|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|is (?:it|the [\w -]+?) (?:up|down|deployed|live|running)|are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed (?:address|version|to production)|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
+    /\b(?:right now|current (?:depth|signers?|balance|price|status|load)|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|is (?:it|the (?:[\w-]+ ){0,2}[\w-]+) (?:up|down|deployed|live|running)|are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed (?:address|version|to production)|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
   ],
   [
     "It asks for usage or operating figures, which a repository does not record.",
@@ -130,6 +136,7 @@ export class Ask {
       retriever: new Retriever(
         files.flatMap((f) => passages(f.path, f.source, f.facts)),
         graph,
+        this.#options.embed ?? null,
       ),
     };
     this.#loaded.set(revision, loaded);
@@ -180,7 +187,7 @@ export class Ask {
   #lessons(q: Question): Claim[] {
     const { memory } = this.#options;
     if (memory === undefined) return [];
-    const { asked } = questionWords(q.text);
+    const asked = terms(q.text).terms.map((t) => t.word);
     return memory
       .search(q.text, { purpose: q.purpose, at: q.at, limit: 3 })
       .map((l) => l.claim)
@@ -206,7 +213,7 @@ export class Ask {
     const { graph, findings, retriever } = this.#load(q.revision);
     const variant = q.variant ?? DEFAULT_VARIANT;
     const budget = q.budget ?? 12_000;
-    const { asked, related } = questionWords(q.text);
+    const { terms: asked, form } = terms(q.text);
     const ranked = retriever.search(q.text, variant, 12);
     const outside = OUTSIDE.find(([, pattern]) => pattern.test(q.text))?.[0] ?? null;
 
@@ -220,9 +227,19 @@ export class Ask {
       used += r.passage.text.length;
     }
     const best = Math.max(0, ...context.map((r) => r.score));
-    const unknown = asked.filter((w) => !retriever.knows(w));
-
-    const chosen = this.#findings(q.text, findings, context, retriever);
+    const unknown = asked.filter((t) => !retriever.understands(t));
+    const weigh = (ts: readonly Term[]): number =>
+      ts.reduce((n, t) => n + retriever.termWeight(t), 0);
+    // Words this project never uses count against the match, but only by half: people do not
+    // speak in identifiers.
+    const support = best * (1 - (0.5 * weigh(unknown)) / (weigh(asked) || 1));
+    // A name that never occurs, such as a product, means the question is about something else.
+    const names = q.text
+      .split(/\s+/)
+      .slice(1)
+      .filter((t) => /^\p{Lu}/u.test(t));
+    const foreign = unknown.some((t) => names.some((n) => words(n).includes(t.word)));
+    const chosen = this.#findings(q.text, asked, findings, context, retriever);
     const statements: Statement[] = lessons.map((c) => ({
       text: c.statement,
       kind: "lesson",
@@ -241,19 +258,19 @@ export class Ask {
         lesson: null,
       });
     }
-    // A name that never occurs, such as a product, means the question is about something else.
-    const foreign = unknown.filter((w) =>
-      q.text
-        .split(/\s+/)
-        .slice(1)
-        .some((t) => /^\p{Lu}/u.test(t) && words(t).includes(w)),
-    );
-    const supported = best >= 0.5 && foreign.length === 0 && unknown.length * 2 < asked.length;
-    if (outside === null && supported) {
-      statements.push(...this.#relations(q, graph, context, asked));
-      const wanted = chosen.length >= 3 ? 1 : 3;
+    const weak = support < 0.42 && statements.length === 0;
+    if (outside === null && !foreign && support >= 0.22) {
+      statements.push(
+        ...this.#relations(
+          q,
+          graph,
+          context,
+          asked.map((t) => t.word),
+        ),
+      );
+      const wanted = chosen.length >= 3 ? 1 : 4;
       for (const r of context.slice(0, wanted)) {
-        statements.push(this.#quote(q, r.passage, asked, related, retriever));
+        statements.push(this.#quote(q, r.passage, asked, form, retriever));
       }
       statements.push(...this.#constants(q, statements));
     }
@@ -261,11 +278,14 @@ export class Ask {
     const status =
       statements.length === 0
         ? "abstained"
-        : outside === null && chosen[0]?.kind !== "gap"
+        : outside === null && !weak && chosen[0]?.kind !== "gap"
           ? "answered"
           : "partial";
     const reason =
       outside ??
+      (status === "partial" && weak
+        ? "The match is weak. These are the closest source lines and may not answer the question."
+        : null) ??
       (status === "partial" ? "The repository records that this is not settled." : null) ??
       (status === "abstained"
         ? unknown.length > 0
@@ -292,13 +312,11 @@ export class Ask {
   /** Findings that are about the question, best first. */
   #findings(
     text: string,
+    asked: readonly Term[],
     findings: readonly Finding[],
     context: readonly Ranked[],
     retriever: Retriever,
   ): Finding[] {
-    const { asked } = questionWords(text);
-    const known = asked.filter((w) => retriever.knows(w));
-    const total = known.reduce((n, w) => n + retriever.weight(w), 0) || 1;
     const problem = PROBLEM.test(text);
     const concern = problem || CONCERN.test(text);
     const near = context.slice(0, 5).map((r) => r.passage);
@@ -307,8 +325,8 @@ export class Ask {
         const has = new Set(
           words([f.statement, f.topic, ...f.evidence.flatMap((e) => [e.shows, e.path])].join(" ")),
         );
-        const share = asked.reduce((n, w) => n + (has.has(w) ? retriever.weight(w) : 0), 0) / total;
-        const topical = words(f.topic).some((w) => asked.includes(w));
+        const share = retriever.coverage((w) => (has.has(w) ? 1 : 0), asked);
+        const topical = words(f.topic).some((w) => asked.some((t) => t.word === w));
         const met = f.evidence.some((e) =>
           near.some((p) => p.path === e.path && p.start <= e.end && p.end >= e.start),
         );
@@ -363,32 +381,33 @@ export class Ask {
       }));
   }
 
-  /** The lines of a passage that match best, word for word. */
+  /** The part of a passage that matches best, word for word. A short function is kept whole. */
   #quote(
     q: Question,
     p: Passage,
-    asked: readonly string[],
-    related: readonly string[],
+    asked: readonly Term[],
+    form: readonly string[],
     retriever: Retriever,
   ): Statement {
     const lines = p.text.split("\n");
     const counting = /\bhow (?:many|much|long|often|big|large)\b/i.test(q.text);
+    const score = (from: readonly string[]): number => {
+      const has = new Set(from.flatMap(words));
+      return retriever.coverage((w) => (has.has(w) ? 1 : 0), asked);
+    };
     const value = lines.map((l) => {
-      const has = new Set(words(l));
-      const part = (ws: readonly string[]): number =>
-        ws.reduce((n, w) => n + (has.has(w) ? retriever.weight(w) : 0), 0);
-      const base = part(asked) + 0.4 * part(related);
+      const hinted = form.length > 0 && words(l).some((w) => form.includes(w)) ? 0.15 : 0;
+      const base = score([l]) + hinted;
       if (/^\s*(?:import\b|\/\/|\/?\*)/.test(l)) return base * 0.5;
       return counting && /\d/.test(l) ? base * 1.3 : base;
     });
-    const span = Math.min(12, lines.length);
+    const span = Math.min(lines.length <= WHOLE ? WHOLE : EXCERPT, lines.length);
     let from = 0;
     let top = -1;
     for (let i = 0; i + span <= lines.length; i += 1) {
-      const window = lines.slice(i, i + span);
-      const seen = new Set(words(window.join(" ")));
-      const cover = asked.reduce((n, w) => n + (seen.has(w) ? retriever.weight(w) : 0), 0);
-      const sum = cover * 2 + value.slice(i, i + span).reduce((a, b) => a + b, 0);
+      const sum =
+        score(lines.slice(i, i + span)) * 2 +
+        value.slice(i, i + span).reduce((a, b) => a + b, 0) / 2;
       if (sum > top) [from, top] = [i, sum];
     }
     let to = from + span - 1;
