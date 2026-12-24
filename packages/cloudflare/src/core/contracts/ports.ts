@@ -74,7 +74,8 @@ export interface AliasDirectory {
 export interface GrantDirectory extends AliasDirectory {
   /**
    * Every reference of a kind. A null scope means all of them. A zone is its own scope, but here
-   * the alias of an account gives the zones in that account.
+   * the alias of an account gives the zones in that account. An alias that an account and a zone
+   * share gives both that zone and the zones in the account.
    */
   granted(context: Context, kind: ResourceKind, scopeAlias: string | null): readonly ResourceRef[];
   /**

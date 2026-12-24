@@ -311,6 +311,11 @@ void test("the fixture grant lists and names only what the caller holds", () => 
   assert.deepEqual(directory.granted(context, "queue", "main"), [jobs]);
   assert.deepEqual(directory.granted(context, "zone", "main"), [zone]);
   assert.deepEqual(directory.granted(context, "zone", "site"), [zone]);
+  const twin = fixtureRef({ kind: "zone", alias: "main", scopeAlias: "main" });
+  const shared = new FixtureDirectory()
+    .add("atlas", zone, "zone_id", hex(2), account)
+    .add("atlas", twin, "zone_id", hex(8), fixtureRef({ kind: "account", alias: "other" }));
+  assert.deepEqual(shared.granted(context, "zone", "main"), [zone, twin]);
   assert.deepEqual(directory.granted(context, "worker", null), []);
 
   assert.deepEqual(directory.aliasOfName(context, "queue", "main", "ga-jobs"), jobs);
@@ -321,7 +326,9 @@ void test("the fixture grant lists and names only what the caller holds", () => 
   }
   // Not granted and not known are different answers.
   directory.add("atlas", dead, "queue_id", hex(7));
-  refuses("operation_disabled", () => directory.aliasOfName(context, "queue", "main", "ga-dead"));
+  for (const name of ["ga-dead", hex(7)]) {
+    refuses("operation_disabled", () => directory.aliasOfName(context, "queue", "main", name));
+  }
   assert.deepEqual(directory.aliasOfName(context, "queue", "main", "ga-jobs"), jobs);
   directory.add("atlas", dead, "queue_id", hex(7), null, "ga-jobs");
   refuses("operation_disabled", () => directory.aliasOfName(context, "queue", "main", "ga-jobs"));

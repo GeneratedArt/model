@@ -214,8 +214,10 @@ export class FixtureDirectory implements GrantDirectory {
 
   aliasOfName(context: Context, kind: ResourceKind, scopeAlias: string, name: string) {
     const rows = this.#within(context, kind, scopeAlias);
-    const found = rows.filter((row) => (row.name ?? row.providerId) === name);
-    const isUnnamed = rows.some((row) => row.name === null && OPAQUE_ID.test(row.providerId));
+    const nameOf = ({ name: own, providerId }: Row) =>
+      own ?? (OPAQUE_ID.test(providerId) ? null : providerId);
+    const found = rows.filter((row) => nameOf(row) === name);
+    const isUnnamed = rows.some((row) => nameOf(row) === null);
     if (found.length > 1 || (found.length === 0 && isUnnamed)) {
       throw new ConnectorError("operation_disabled", "the table does not tell these apart");
     }
