@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Drill, DRILLS, truthOf } from "../../../src/qualification/recovery/index.ts";
+import { ConnectedBench } from "../identity.ts";
+
+// The drills with the real grants, broker, policy and activity log. The release and queue drills
+// are left out: an ID that exists only after the first step can be neither approved nor granted
+// in advance. Both lanes document that.
+
+const drill = (kind: string): Drill => {
+  const found = DRILLS.find((one) => one.kind.kind === kind);
+  assert.ok(found);
+  return found;
+};
+
+/** Defects that were reported and are still open. They count as `todo`. */
+const OPEN = {
+  success:
+    "#75/#83: a change that worked ends as unknown, because the log refuses the reconciliation",
+  takeover: "#74/#83: nobody can finish a plan after a crash, because its approval names a request",
+};
+
+for (const kind of ["drill.dns", "drill.setting", "drill.storage"]) {
+  test(`${kind}: works with the real access parts`, async (t) => {
+    const bench = await ConnectedBench.open(drill(kind));
+    const receipt = await bench.run(await bench.plan(drill(kind)));
+    // Only this one defect is known. Any other end fails.
+    if (/^audit_unavailable: .*: not recorded$/u.test(receipt.reason ?? "")) {
+      t.todo(OPEN.success);
+      return;
+    }
+    assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
+  });
+
+  // What is behind the first defect. The bench skips only the record that the log refuses.
+  test(`${kind}: works apart from that, and the log stays sound`, async () => {
+    const one = drill(kind);
+    const bench = await ConnectedBench.open(one);
+    bench.isForgiving = true;
+    const receipt = await bench.run(await bench.plan(one));
+    assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
+    assert.equal(bench.sent.length, one.steps.length);
+    const { log } = bench.world.identity;
+    assert.deepEqual([log.open("atlas"), log.verify("atlas").problems], [[], []]);
+    assert.equal(log.verify("atlas").byEvidence.observed, 0);
+  });
+}
+
+test("a high-risk change can be undone, with an approval of its own", async () => {
+  const one = drill("drill.setting");
+  const bench = await ConnectedBench.open(one);
+  bench.isForgiving = true;
+  const before = truthOf(bench.mock);
+  const receipt = await bench.run(await bench.plan(one));
+  assert.notEqual(truthOf(bench.mock), before);
+  const recovery = await bench.recovery(receipt.planRef);
+  const old = { planRef: recovery.ref, approvalRef: receipt.approvalRef ?? "" };
+  await assert.rejects(bench.start().executor.execute(bench.context(), old), {
+    code: "approval_invalid",
+  });
+  assert.equal(bench.sent.length, 1);
+  // The person who approves the way back sees another request than the one for the way there.
+  await bench.rehearse(one, "recovery");
+  assert.equal((await bench.run(recovery)).status, "succeeded");
+  assert.equal(truthOf(bench.mock), before);
+});
+
+test("after a crash before sending, another process can go on", async (t) => {
+  const bench = await ConnectedBench.open(drill("drill.dns"));
+  bench.isForgiving = true;
+  const stored = await bench.plan(drill("drill.dns"));
+  await assert.rejects(bench.run(stored, { point: "before_intent", step: 0 }));
+  await bench.mock.clock.sleep(100_000);
+  const receipt = await bench.run(stored);
+  assert.equal(bench.sent.length, receipt.status === "succeeded" ? 1 : 0);
+  if (receipt.reason?.startsWith("approval_invalid: ") === true) {
+    t.todo(OPEN.takeover);
+    return;
+  }
+  assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
+});
+
+for (const [point, status, count] of [
+  ["after_intent", "failed", 0],
+  ["after_commit", "succeeded", 1],
+] as const) {
+  test(`crash ${point}: the truth is found and nothing is sent twice`, async () => {
+    const one = drill("drill.dns");
+    const bench = await ConnectedBench.open(one);
+    const stored = await bench.plan(one);
+    await assert.rejects(bench.run(stored, { point, step: 0 }));
+    await bench.mock.clock.sleep(400_000);
+    assert.equal((await bench.reconcile(stored.ref)).status, status);
+    assert.equal(bench.sent.length, count);
+    assert.deepEqual(bench.world.identity.log.open("atlas"), []);
+  });
+}
+
+for (const [name, interfere] of Object.entries({
+  "the approval is revoked": (bench: ConnectedBench, approvalRef: string) => {
+    bench.world.identity.approvals.revoke(approvalRef);
+  },
+  "the grant changes": (bench: ConnectedBench) => {
+    bench.world.grant({ principalId: "agent:fixture", resourceAliases: ["drill-space"] });
+  },
+  "the credential is revoked": (bench: ConnectedBench) => {
+    bench.world.identity.broker.revoke("alpha-dev");
+  },
+  "the provider ends the token": (bench: ConnectedBench) => {
+    bench.mock.revoke("alpha-dev");
+  },
+})) {
+  test(`between two steps, ${name}: the rest does not happen`, async () => {
+    const one = drill("drill.storage");
+    const bench = await ConnectedBench.open(one);
+    bench.isForgiving = true;
+    const stored = await bench.plan(one);
+    const { approvalRef } = bench.approve(stored);
+    bench.onStep = (n) => {
+      if (n === 1) interfere(bench, approvalRef);
+    };
+    const receipt = await bench.run(stored);
+    assert.equal(receipt.status, "recovery_required", receipt.reason ?? "");
+    assert.deepEqual(
+      receipt.steps.map(({ state }) => state === "verified"),
+      [true, false, false],
+    );
+    const stores = ["kv_namespace", "d1_database", "r2_bucket"] as const;
+    const made = stores.filter((kind) =>
+      bench.mock.store
+        .listLatest(kind, "alpha", "")
+        .some(({ document }) => JSON.stringify(document).includes('"drill-')),
+    );
+    assert.deepEqual(made, ["kv_namespace"]);
+  });
+}
