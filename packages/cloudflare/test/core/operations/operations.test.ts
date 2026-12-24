@@ -90,7 +90,8 @@ const PATH = "/accounts/{account_id}/widgets";
 const select = (fields: Partial<Selection> = {}): Selection => ({
   ...{ id: "widgets.list", version: 1, method: "GET", path: PATH, risk: "READ" },
   ...{ targetKind: null, dataClass: "metadata", list: true, query: ["name"], bodyFields: [] },
-  ...{ fixedBody: null, anyToken: false },
+  maxPageSize: null,
+  ...{ fixedBody: null, anyToken: false, confine: null, disabled: null },
   ...fields,
 });
 const create = select({
@@ -127,7 +128,12 @@ void test("a manifest holds only what was selected, and says where it came from"
   const { descriptor, paging, query: schema } = manifest.get("widgets.list");
   assert.equal(descriptor.sourceRevision, REVISION);
   assert.deepEqual(descriptor.pagination, { mode: "page", maxPageSize: 50 });
-  assert.deepEqual(paging, { parameter: "page", sizeParameter: "per_page", nextAt: null });
+  assert.deepEqual(paging, {
+    parameter: "page",
+    sizeParameter: "per_page",
+    minPageSize: 1,
+    nextAt: null,
+  });
   assert.deepEqual(Object.keys(schema["properties"] as object), ["name"]);
   assert.deepEqual(manifest.checkQuery("widgets.list", { name: "a" }), { name: "a" });
   for (const bad of [{ page: 2 }, { url: "x" }, { name: 1 }, { name: "x".repeat(501) }, "name"]) {
@@ -151,11 +157,20 @@ void test("a selection that the schema contradicts does not build", () => {
   assert.throws(() => createManifest([{ ...create, bodyFields: ["nope"] }], pin), /no field nope/);
   assert.throws(
     () => createManifest([{ ...create, fixedBody: { name: "x" } }], pin),
-    /fixed body has no fields/,
+    /cannot be set by a caller/,
   );
+  const confine = { parameters: [], equals: {}, targetKey: "k", targetId: "i", views: [] };
+  assert.throws(() => createManifest([{ ...create, confine }], pin), /nothing to confine/);
   // A write that calls itself a read.
   assert.throws(() => createManifest([{ ...create, risk: "READ" }], pin), /write access/);
   assert.throws(() => createManifest([select(), select()], pin), /used twice/);
+});
+
+void test("a reviewer can turn an operation off and fix one of its fields", () => {
+  const some = { ...create, bodyFields: ["name"], fixedBody: { title: "x" }, disabled: "why" };
+  const manifest = createManifest([select(), some], pin);
+  refuses("operation_disabled", () => manifest.get("widgets.create"), /why/);
+  assert.deepEqual(manifest.list()[0]?.body?.fixed, { title: "x" });
 });
 
 void test("paging that cannot be followed does not build", () => {
@@ -323,7 +338,8 @@ void test("only operations whose access is unknown or deprecated are off", () =>
     off.map(({ descriptor }) => descriptor.id),
     [
       ...["accounts.list", "billing.usage.get", "containers.applications.list"],
-      ...["r2.lifecycle.get", "r2.lifecycle.update"],
+      ...["r2.lifecycle.get", "r2.lifecycle.update", "telemetry.events.query"],
+      ...["workers.builds.list", "workers.builds.logs.list"],
     ],
   );
 });
@@ -356,8 +372,27 @@ void test("every change to DNS, routes, access, rules and secrets needs the owne
 
 void test("DNS records are read by page number, which comes with a total", () => {
   assert.deepEqual(MANIFEST.get("dns.records.list").paging, {
-    ...{ parameter: "page", sizeParameter: "per_page", nextAt: null },
+    ...{ parameter: "page", sizeParameter: "per_page", minPageSize: 1, nextAt: null },
   });
+});
+
+void test("a permission has the name that a token carries", () => {
+  assert.deepEqual(MANIFEST.get("zones.list").descriptor.permissionCandidates, ["Zone Read"]);
+  assert.ok(MANIFEST.get("accounts.get").descriptor.permissionCandidates.length > 0);
+});
+
+void test("page sizes stay within what the provider accepts", () => {
+  const sizes = (id: string) => {
+    const { paging, descriptor } = MANIFEST.get(id);
+    return [paging?.minPageSize, descriptor.pagination.maxPageSize];
+  };
+  assert.deepEqual(sizes("zones.list"), [5, 50]);
+  assert.deepEqual(sizes("d1.databases.list"), [10, 10_000]);
+  assert.deepEqual(sizes("api_shield.operations.list"), [5, 50]);
+  assert.deepEqual(sizes("pages.deployments.list"), [1, 25]);
+  // A reviewer cannot overrule a size that the schema names.
+  const wrong = BOTH.map((one) => (one.list ? { ...one, maxPageSize: 7 } : one));
+  assert.throws(() => createManifest(wrong, pin), /names its own page size/);
 });
 
 void test("the fixed D1 query returns the schema and no row", () => {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ConnectorError } from "@generatedart/cloudflare/core/contracts";
 import type { ErrorCode, Outcome } from "@generatedart/cloudflare";
 import {
   CREDENTIAL_CANARY,
@@ -371,6 +372,24 @@ void test("cancelling or revoking stops a request that is under way", async () =
   }
 });
 
+void test("a credential that ends between two pages keeps the first one back", async () => {
+  const { http, broker, read } = setup();
+  http.onSend = paged(30, true, 10);
+  const acquire = broker.acquire.bind(broker);
+  // The next signature is refused, and nothing else tells the transport about it.
+  broker.acquire = async () => ({
+    ...(await acquire()),
+    sign: () =>
+      http.requests.length === 0
+        ? Promise.resolve({ authorization: "Bearer fixture" })
+        : Promise.reject(new ConnectorError("credential_unavailable", "ended")),
+  });
+  const outcome = await read("queues.list", accountRef);
+  assert.equal(code(outcome), "credential_unavailable");
+  assert.equal(outcome.data, null);
+  assert.equal(http.requests.length, 1);
+});
+
 void test("access that ends during a call keeps the answer back", async () => {
   const revoked = setup();
   revoked.http.onSend = () => {
@@ -559,6 +578,71 @@ void test("a token list follows the token and stops when the provider repeats it
   assert.equal(repeated.nextCursor, null);
 });
 
+void test("a provider that goes round in circles is noticed, also across calls", async () => {
+  for (const limit of [2, 50]) {
+    const { http, read } = setup();
+    // t1 leads to t2, t2 to t3, and t3 back to t1.
+    http.onSend = ({ url }) => {
+      const at = Number((new URL(url).searchParams.get("cursor") ?? "t0").slice(1));
+      const items = numbers(at * 2 + 1, at * 2 + 2);
+      return ok({ buckets: items }, { cursor: `t${String((at % 3) + 1)}` });
+    };
+    const seen: unknown[] = [];
+    let cursor: string | undefined;
+    let last;
+    do {
+      last = await read("r2.buckets.list", accountRef, { limit, ...(cursor && { cursor }) });
+      seen.push(...(last.data as unknown[]));
+      cursor = last.nextCursor ?? undefined;
+    } while (cursor !== undefined && http.requests.length < 20);
+    assert.equal(last.status, "partial");
+    assert.equal(last.nextCursor, null);
+    assert.deepEqual(seen, numbers(1, 8), "every page once");
+  }
+});
+
+void test("a list without end stops", async () => {
+  const { http, read } = setup({ requests: 2000 });
+  http.onSend = () => {
+    const at = http.requests.length;
+    return ok({ buckets: numbers(at, at) }, { cursor: `t${String(at)}` });
+  };
+  let cursor: string | undefined;
+  let outcome;
+  do {
+    outcome = await read("r2.buckets.list", accountRef, { limit: 100, ...(cursor && { cursor }) });
+    cursor = outcome.nextCursor ?? undefined;
+  } while (cursor !== undefined && http.requests.length < 1100);
+  assert.equal(outcome.status, "partial");
+  assert.equal(http.requests.length, 1000);
+});
+
+void test("a small limit asks for the smallest page and loses nothing", async () => {
+  const { http, read } = setup();
+  const all = numbers(1, 23);
+  http.onSend = ({ url }) => {
+    const query = new URL(url).searchParams;
+    const [size, page] = [Number(query.get("per_page")), Number(query.get("page"))];
+    if (size < 10) return refused(400);
+    return ok(all.slice((page - 1) * size, page * size), { page, total_count: all.length });
+  };
+  for (const limit of [1, 3, 9, 10, 15]) {
+    const seen: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const outcome = await read("d1.databases.list", accountRef, {
+        ...{ limit },
+        ...(cursor && { cursor }),
+      });
+      assert.equal(outcome.status, "ok");
+      assert.ok((outcome.data as unknown[]).length <= limit);
+      seen.push(...(outcome.data as unknown[]));
+      cursor = outcome.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    assert.deepEqual(seen, all, `limit ${String(limit)}`);
+  }
+});
+
 void test("a provider that ignores the page number is noticed, also across calls", async () => {
   const { http, read } = setup();
   http.onSend = () => ok(numbers(1, 5));
@@ -624,14 +708,79 @@ void test("the fixed D1 query is sent as it is", async () => {
   assert.equal(http.requests.length, 1);
 });
 
-void test("a read by POST takes only its listed body fields", async () => {
-  const { http, read } = setup();
-  http.answers.push(ok({ events: [] }));
-  const params = { queryId: "q", timeframe: { from: 1, to: 2 } };
-  assert.equal((await read("telemetry.events.query", accountRef, { params })).status, "ok");
-  assert.deepEqual(JSON.parse(String(http.requests[0]?.body)), params);
-  const more = { params: { ...params, dry: true } };
-  assert.equal(code(await read("telemetry.events.query", accountRef, more)), "invalid_request");
+/** As if somebody had checked the permissions that the provider's sources disagree about. */
+const withUnclear = () =>
+  setup(
+    {},
+    createManifest(
+      SELECTIONS.map((one) => ({ ...one, disabled: null })),
+      UPSTREAM,
+      { extra: S3_OPERATIONS },
+    ),
+  );
+const workerRef = fixtureRef({ kind: "worker", alias: "api" });
+
+void test("a telemetry query cannot leave its Worker and stores nothing", async () => {
+  const { http, read, directory } = withUnclear();
+  directory.add("atlas", workerRef, "script_name", "api-dev");
+  const query = async (params: Record<string, unknown>) => {
+    http.answers.push(ok({ events: [] }));
+    const outcome = await read("telemetry.events.query", workerRef, { params });
+    if (code(outcome) !== null) http.answers.length = 0;
+    return code(outcome);
+  };
+  const base = { queryId: "q", timeframe: { from: 1, to: 2 } };
+  const own = [
+    ["dataset", "cloudflare-workers"],
+    ["$metadata.service", "api-dev"],
+  ].map(([key, value]) => ({ kind: "filter", key, operation: "eq", type: "string", value }));
+  const sent = () => JSON.parse(String(http.requests.at(-1)?.body)) as unknown;
+
+  assert.equal(await query(base), null);
+  assert.deepEqual(sent(), {
+    ...{ ...base, view: "events", dry: true },
+    parameters: { filterCombination: "and", filters: own },
+  });
+  const theirs = [{ key: "$metadata.service", operation: "eq", type: "string", value: "other" }];
+  const parameters = { filterCombination: "or", filters: theirs, needle: { value: "x" } };
+  const more = { offset: "e1", offsetDirection: "next", limit: 5, view: "invocations" };
+  assert.equal(await query({ ...base, ...more, parameters }), null);
+  assert.deepEqual(sent(), {
+    ...{ ...base, ...more, dry: true },
+    parameters: {
+      ...{ needle: { value: "x" }, filterCombination: "and" },
+      filters: [...own, { kind: "group", filterCombination: "or", filters: theirs }],
+    },
+  });
+  const count = http.requests.length;
+  for (const bad of [
+    ...[{ dry: false }, { view: "traces" }, { view: 1 }, { parameters: "x" }, { chart: true }],
+    ...[{ parameters: { datasets: ["x"] } }, { parameters: { filters: {} } }],
+    { parameters: { filterCombination: "xor" } },
+  ]) {
+    assert.equal(await query({ ...base, ...bad }), "invalid_request", JSON.stringify(bad));
+  }
+  assert.equal(code(await read("telemetry.events.query", accountRef)), "invalid_request");
+  assert.equal(http.requests.length, count);
+  // The operation itself stays off.
+  const off = setup();
+  assert.equal(
+    code(await off.read("telemetry.events.query", workerRef, { params: base })),
+    "operation_disabled",
+  );
+});
+
+void test("a build log that the provider cut is not complete", async () => {
+  const { http, read, directory } = withUnclear();
+  const build = fixtureRef({ kind: "worker_build", alias: "api" });
+  directory.add("atlas", build, "build_uuid", "build-1");
+  const log = (result: object) => ok({ lines: [[1, "a"]], ...result });
+  http.answers.push(log({ truncated: true }));
+  const cut = await read("workers.builds.logs.list", build);
+  assert.deepEqual([cut.status, code(cut)], ["partial", "incomplete"]);
+  assert.match(cut.error?.reason ?? "", /cut the list/);
+  http.answers.push(log({ truncated: false }));
+  assert.equal((await read("workers.builds.logs.list", build)).status, "ok");
 });
 
 // GraphQL
@@ -686,6 +835,15 @@ void test("GraphQL errors make an answer partial, denied or failed", async () =>
     http.answers.push({ body });
     assert.equal(code(await read("metrics.queue", queueRef, { params })), expected);
   }
+  // The query budget is a limit like any other: it is waited for, and then tried again.
+  const before = http.requests.length;
+  http.answers.push({ body: { data: null, errors: errors("budget") } }, { body: { data: 1 } });
+  assert.equal((await read("metrics.queue", queueRef, { params })).status, "ok");
+  assert.equal(http.requests.length, before + 2);
+  for (let i = 0; i < 3; i += 1) {
+    http.answers.push({ body: { data: null, errors: errors("budget") } });
+  }
+  assert.equal(code(await read("metrics.queue", queueRef, { params })), "rate_limited");
 });
 
 // S3

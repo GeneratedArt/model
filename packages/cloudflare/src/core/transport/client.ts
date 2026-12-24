@@ -62,6 +62,9 @@ export const DEFAULT_LIMITS: TransportLimits = {
 
 export const DEFAULT_PAGE = 25;
 export const MAX_PAGE = 100;
+/** Tokens a list remembers, and the pages after which it ends anyway. */
+const REMEMBERED = 100;
+const LIST_PAGES = 1000;
 
 export interface TransportPorts {
   readonly manifest: OperationManifest;
@@ -100,9 +103,17 @@ interface Position {
   readonly before: number;
   /** Digest of the page before it, to notice a provider that repeats itself. */
   readonly previous: string | null;
+  /** Pages before it. */
+  readonly pages: number;
+  /** Short digests of the latest tokens, to notice a provider that goes round in circles. */
+  readonly tokens: readonly string[];
 }
 
-const START: Position = { page: null, skip: 0, before: 0, previous: null };
+const START: Position = {
+  ...{ page: null, skip: 0, before: 0, previous: null, pages: 0, tokens: [] },
+};
+/** Enough of a digest to tell the tokens of one list apart. */
+const short = (token: string) => sha256(token).slice(7, 19);
 const RETRIED = new Set(["rate_limited", "provider_unavailable", "network_failure"]);
 const COMPLETE: Coverage = { complete: true, items: null, pages: null, missing: [] };
 
@@ -331,7 +342,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   #resolve({ context, entry, target, decision }: Call): ResolvedTarget {
     const { path, scope, transport } = entry.descriptor;
     // Something that is about to be created has no ID yet, so only its scope is resolved.
-    const names = transport === "rest" ? placeholders(path ?? "") : ["target"];
+    const inPath = transport === "rest" ? placeholders(path ?? "") : ["target"];
+    const { confine } = entry.body ?? {};
+    const names = confine === undefined ? inPath : [...inPath, confine.targetId];
     const isScopeOnly = names.every((name) => name === "account_id" || name === "zone_id");
     const ref =
       isScopeOnly && scope !== "none"
@@ -447,10 +460,14 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         const ray = headers["cf-ray"] ?? "";
         state.providerRequestId = /^[A-Za-z0-9-]{1,64}$/.test(ray) ? ray : null;
         const wait = parseRetryAfter(headers["retry-after"], clock.now());
-        const error = statusError(status, bytes, wait);
-        if (error?.code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
-        if (error !== null) throw error;
-        return decode(state.entry, headers, bytes);
+        try {
+          const error = statusError(status, bytes, wait);
+          if (error !== null) throw error;
+          return decode(state.entry, headers, bytes);
+        } catch (error) {
+          if (asError(error).code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
+          throw error;
+        }
       } finally {
         cancel();
       }
@@ -496,7 +513,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     seal: (position: Position) => string,
   ): Promise<Outcome<unknown>> {
     const { paging, descriptor } = state.entry;
-    const size = Math.min(limit, descriptor.pagination.maxPageSize ?? limit);
+    // A page may have to be larger than what was asked for. `skip` then says where to go on.
+    const most = Math.min(limit, descriptor.pagination.maxPageSize ?? limit);
+    const size = Math.max(most, paging?.minPageSize ?? 1);
     const items: unknown[] = [];
     let position = start;
     let pages = 0;
@@ -534,10 +553,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       pages += 1;
       const all = page.data as unknown[];
       const digest = all.length === 0 ? null : sha256(JSON.stringify(all));
-      const isRepeated =
-        (digest !== null && digest === position.previous) ||
-        (page.next !== null && page.next === position.page);
-      if (isRepeated) {
+      if (digest !== null && digest === position.previous) {
         return finish(null, { why: "later pages", reason: "the provider repeated a page" });
       }
 
@@ -559,9 +575,16 @@ export class CloudflareTransport implements OperationClient, MutationClient {
             })
           : finish(null);
       }
+      const token = page.next === null ? null : short(page.next);
+      const isCircle = token !== null && position.tokens.includes(token);
+      if (isCircle || position.pages + 1 >= LIST_PAGES) {
+        const reason = isCircle ? "the provider repeated a page" : "the list has too many pages";
+        return finish(null, { why: "later pages", reason });
+      }
       position = {
         page: paging?.parameter === "page" ? String(Number(position.page ?? "1") + 1) : page.next,
-        ...{ skip: 0, before: seen, previous: digest },
+        ...{ skip: 0, before: seen, previous: digest, pages: position.pages + 1 },
+        tokens: token === null ? [] : [...position.tokens, token].slice(-REMEMBERED),
       };
       if (items.length >= limit) return finish(position);
       if (state.requests >= this.#limits.requests) {
@@ -636,8 +659,8 @@ export class CloudflareTransport implements OperationClient, MutationClient {
 
 const NOT_SENT = "the request was not sent";
 
-const isEnded = ({ code }: ConnectorError) =>
-  code === "deadline_exceeded" || code === "cancelled" || code === "internal_error";
+const ENDED = ["deadline_exceeded", "cancelled", "internal_error", "credential_unavailable"];
+const isEnded = ({ code }: ConnectorError) => ENDED.includes(code);
 
 /** Settles with `promise`, or rejects with the reason of `signal` if that comes first. */
 function race<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
