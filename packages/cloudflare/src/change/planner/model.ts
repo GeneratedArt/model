@@ -69,12 +69,20 @@ export interface StepCall extends ProposedCall {
   readonly summary: string;
 }
 
+/** The way back is a change of its own: what it does can be worse than the step it undoes. */
+export interface RecoveryCall extends StepCall {
+  /** Raises the risk of undoing above that of the step and of the operation. */
+  readonly risk?: Risk;
+  /** What a reviewer of the undoing should know. Empty if there is nothing to say. */
+  readonly notes?: readonly string[];
+}
+
 export interface StepDraft extends StepCall {
   /** Short name, unique within the plan. */
   readonly id: string;
   readonly recoverability: Recoverability;
   /** Undoes the step. Null exactly for the last three classes. */
-  readonly recovery: StepCall | null;
+  readonly recovery: RecoveryCall | null;
   /** Raises the risk above that of the operation. */
   readonly risk?: Risk;
 }
