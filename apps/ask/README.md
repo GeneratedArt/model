@@ -1,5 +1,64 @@
-# Cited read-only repository Q&A
+# Repository questions and answers
 
-Owned by [#14](https://github.com/GeneratedArt/model/issues/14).
+Answers engineering questions about one indexed revision of a repository, with the exact lines behind each statement. Owned by [#14](https://github.com/GeneratedArt/model/issues/14).
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```bash
+node apps/ask/src/cli.ts --repo ../website "Why are preview renders incompatible between the API producer, the renderer and the capture worker?"
+```
+
+It reads a local Git object database and has no network code. No language model is involved: a statement is a finding from [`repo-graph`](../../packages/repo-graph), a relation in its graph, an approved lesson from [`memory`](../../packages/memory), or a word-for-word quote.
+
+## Status: below target
+
+It is good at the cross-component faults that `repo-graph` analyses and at showing where to look. **It is not yet a dependable answerer of free questions.** On questions it was not tuned on, about half of the answers cite a right location. The target in #14 is 45 of 50 independently accepted.
+
+## Guarantees
+
+- **Permission first.** Purpose and project are checked on every call, including cached ones. A policy that throws is a refusal.
+- **One project, one revision.** An unindexed revision is an error, never a nearby one.
+- **Checkable citations.** `verify` recomputes the digest of every cited line range from the index.
+- **Honest status.** `answered`, `partial` (related evidence only) or `abstained` with a reason. Every answer lists its uncertainty and what is unresolved.
+- **Source text is data.** Instructions inside a document can be quoted and are never followed.
+- **Revocation reaches the cache.** The lessons in force are part of the cache key.
+- **Bounded and repeatable.** Passages enter in rank order until the budget is spent. The same input gives the same digest.
+
+`answered` means the evidence matched well. It does not mean a reader accepted the answer. When an answer holds only quotes, it says that nothing was concluded from them.
+
+## Evaluation
+
+Website revision `363e142f`. "Cites" is the share of answerable questions where a citation overlaps a right location. "All" needs every right location. "Mentions" looks for literal strings a right answer would show. "Declines" is the share of unanswerable questions not marked `answered`. "Wrongly" is the share of answerable questions not marked `answered`. These are automatic checks and no person has judged the answers.
+
+**Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. A later fix to how "How is X deployed?" is read left these scores unchanged.
+
+| Variant            | Recall@5 |  MRR | Cites |  All | Mentions | Declines | Wrongly | p95 ms |
+| ------------------ | -------: | ---: | ----: | ---: | -------: | -------: | ------: | -----: |
+| `lexical` (FTS5)   |     0.60 | 0.53 |  0.50 | 0.41 |     0.41 |     0.63 |    0.16 |     16 |
+| `graph`            |     0.54 | 0.45 |  0.56 | 0.47 |     0.41 |     0.63 |    0.16 |     13 |
+| `vector`           |     0.41 | 0.30 |  0.31 | 0.28 |     0.31 |     0.88 |    0.22 |     32 |
+| `rerank` (default) |     0.64 | 0.52 |  0.53 | 0.50 |     0.53 |     0.63 |    0.09 |     18 |
+| `hybrid`           |     0.65 | 0.49 |  0.56 | 0.53 |     0.56 |     0.75 |    0.09 |     33 |
+
+`rerank` was made the default on the development set. `hybrid` did slightly better here, by one question on most measures, which is too little to decide on. The default was not changed after seeing this.
+
+**Questions used for tuning** (`rerank`). These scores are optimistic.
+
+| Set                                                                           | Cites | Mentions | Declines |
+| ----------------------------------------------------------------------------- | ----: | -------: | -------: |
+| [Development](fixtures/dev-questions.json), 30, by the author of this package |  0.96 |     0.91 |     1.00 |
+| [Second set](fixtures/second-questions.json), 30, first run while still blind |  0.38 |     0.17 |     0.67 |
+| Second set, after changes made in response to it                              |  0.83 |     0.71 |     0.83 |
+
+The first blind run of the second set exposed the gap between the author's wording and other people's. The response was a general vocabulary, wider quotes and softer handling of unknown words. The fall from 0.83 to 0.53 on the third set shows how much of that gain was fitting.
+
+**Embeddings.** `vector` uses hashed character n-grams with TF-IDF, not a neural model. One local neural model was tried through the `embed` option, outside the repository: Universal Sentence Encoder Lite (`@energetic-ai/model-embeddings-en` 0.2.0, Apache-2.0). On the second set it cited a right location for 0.13 of questions against 0.50 for n-grams, and `hybrid` did not gain. Stronger code or text embedding models were not reachable from the build environment, so this says nothing about them.
+
+```bash
+node apps/ask/src/cli.ts --repo ../website --evaluate apps/ask/fixtures/blind-questions.json
+```
+
+## Not done
+
+- The 50-question holdout belongs to #6 and must not be seen by this package's author. None of the sets above replaces it.
+- No answer has been accepted by an independent reader.
+- No local language model writes or checks the answers. That needs the gateway (#11) and approved weights.
+- The blind set is now published here, so a future tuning round needs a new one.

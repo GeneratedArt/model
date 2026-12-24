@@ -100,7 +100,7 @@ interface Loaded {
 const OUTSIDE: readonly (readonly [string, RegExp])[] = [
   [
     "It asks about live state, which a repository does not record.",
-    /\b(?:right now|current (?:depth|signers?|balance|price|status|load)|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|is (?:it|the (?:[\w-]+ ){0,2}[\w-]+) (?:up|down|deployed|live|running)|are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed (?:address|version|to production)|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
+    /\b(?:right now|current (?:depth|signers?|balance|price|status|load)|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|(?<!\b(?:how|where|why|when) )is (?:it|the (?:[\w-]+ ){0,2}[\w-]+) (?:up|down|deployed|live|running)|(?<!\b(?:how|where|why|when) )are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed (?:address|version|to production)|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
   ],
   [
     "It asks for usage or operating figures, which a repository does not record.",
