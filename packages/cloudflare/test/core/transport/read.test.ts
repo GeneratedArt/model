@@ -371,6 +371,24 @@ void test("cancelling or revoking stops a request that is under way", async () =
   }
 });
 
+void test("a credential that ends between two pages keeps the first one back", async () => {
+  const { http, broker, read } = setup();
+  const answer = paged(30, true, 10);
+  http.onSend = (request) => {
+    if (http.requests.length === 2) {
+      setImmediate(() => {
+        broker.rotate();
+      });
+      return "hang";
+    }
+    return answer(request);
+  };
+  const outcome = await read("queues.list", accountRef);
+  assert.equal(code(outcome), "credential_unavailable");
+  assert.equal(outcome.data, null);
+  assert.equal(http.requests.length, 2);
+});
+
 void test("access that ends during a call keeps the answer back", async () => {
   const revoked = setup();
   revoked.http.onSend = () => {
