@@ -35,7 +35,7 @@ export interface Scorecard {
   readonly adapterDigest: Sha256;
   readonly metrics: readonly Metric[];
   readonly unmeasured: readonly string[];
-  /** Null until somebody else has reviewed exactly this digest. */
+  /** What the card says. It is not used: the digest does not cover it and anybody can write it. */
   readonly reviewer: string | null;
   readonly digest: Sha256;
 }
@@ -62,7 +62,7 @@ const checkCard = compileSchema<Scorecard>(
   }),
 );
 
-/** The digest does not cover `reviewer`, who can only sign what is already there. */
+/** The digest does not cover `reviewer`. A review is a decision that the host looks up. */
 export function scorecardDigest(card: Omit<Scorecard, "digest" | "reviewer">): Sha256 {
   const { digest: _d, reviewer: _r, ...rest } = card as Scorecard;
   return structuredDigest("cloudflare/scorecard/v1", rest);
@@ -149,10 +149,28 @@ export interface Revisions {
   readonly adapterDigest: Sha256;
 }
 
-/** An owner's decision, looked up by the host. A card or a model cannot carry one. */
-export interface OwnerApproval {
+/**
+ * What a person decided about one digest. The host looks it up, for example by a signature.
+ * A card or a model cannot carry one.
+ */
+export interface PersonDecision {
   readonly by: string;
+  /** The digest that was decided on. */
+  readonly subject: Sha256;
   readonly expiresAt: string;
+}
+
+const PRINCIPAL = /^[a-z][a-z0-9:_-]{0,126}$/;
+/** Whether this is a decision about exactly this digest that still holds. */
+export const holds = (decision: PersonDecision, subject: Sha256, now: number): boolean =>
+  decision.subject === subject &&
+  PRINCIPAL.test(decision.by) &&
+  now < Date.parse(decision.expiresAt);
+
+/** The suite that an owner agreed on: which one it is, and how many cases each metric has. */
+export interface PinnedSuite {
+  readonly digest: Sha256;
+  readonly cases: Readonly<Record<string, number>>;
 }
 
 /** What an owner decides on: this phase, on the strength of this card. */
@@ -176,7 +194,11 @@ export function evaluateGate(
     readonly current: Revisions & { readonly revision: string };
     /** Who built what the card is about. */
     readonly preparedBy: string;
-    readonly owner: OwnerApproval | null;
+    readonly suite: PinnedSuite;
+    /** The review of this card's digest, from the host. */
+    readonly review: PersonDecision | null;
+    /** The decision on `gateDigestOf(phase, card)`, from the host. */
+    readonly owner: PersonDecision | null;
     readonly now: number;
   },
 ): GateResult {
@@ -187,8 +209,10 @@ export function evaluateGate(
   if (card.evidenceClass !== evidence) failed.push("wrong_evidence_class");
   for (const key of ["revision", "toolsDigest", "policyDigest", "adapterDigest"] as const)
     if (card[key] !== facts.current[key]) failed.push(`changed_${key}`);
-  if (card.reviewer === null) failed.push("not_reviewed");
-  else if (card.reviewer === facts.preparedBy) failed.push("self_review");
+  const { owner, review, suite, now } = facts;
+  if (card.suite.digest !== suite.digest) failed.push("changed_suite");
+  if (!review || !holds(review, card.digest, now)) failed.push("not_reviewed");
+  else if (review.by === facts.preparedBy) failed.push("self_review");
   for (const need of needs) {
     const metric = card.metrics.find((m) => m.id === need.id);
     if (!metric) {
@@ -196,7 +220,10 @@ export function evaluateGate(
       continue;
     }
     const { numerator, denominator, missing } = metric;
-    if (denominator < need.cases) failed.push(`too_few_cases_${need.id}`);
+    // Cases that were left out of the count would make every share look better.
+    const pinned = Object.hasOwn(suite.cases, need.id) ? suite.cases[need.id] : undefined;
+    if (denominator !== pinned) failed.push(`other_cases_${need.id}`);
+    else if (denominator < need.cases) failed.push(`too_few_cases_${need.id}`);
     // Only failed if the missing results could not change that. Otherwise it is unknown below.
     else if (need.least !== undefined && numerator + missing < need.least * denominator)
       failed.push(`below_${need.id}`);
@@ -207,11 +234,11 @@ export function evaluateGate(
   const reasons = [...failed, ...unknown];
   if (failed.length > 0) return { phase, state: "not_met", reasons };
   if (unknown.length > 0) return { phase, state: "unknown", reasons };
-  const { owner, now } = facts;
   if (!owner) return { phase, state: "awaiting_owner", reasons: ["no_owner_decision"] };
-  if (owner.by === facts.preparedBy || owner.by === card.reviewer)
+  if (owner.by === facts.preparedBy || owner.by === review?.by)
     return { phase, state: "awaiting_owner", reasons: ["owner_not_independent"] };
-  if (!(now < Date.parse(owner.expiresAt)))
-    return { phase, state: "awaiting_owner", reasons: ["owner_decision_expired"] };
+  // Of another phase, of another card, expired or from nobody.
+  if (!holds(owner, gateDigestOf(phase, card), now))
+    return { phase, state: "awaiting_owner", reasons: ["owner_decision_not_valid"] };
   return { phase, state: "eligible", reasons: [] };
 }

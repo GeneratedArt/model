@@ -3,7 +3,7 @@ import type { Context, ResourceRef } from "../../core/contracts/index.ts";
 import { fixtureContext, type VirtualClock } from "../../core/fixtures/index.ts";
 import type { Allowlist, Rule } from "./allowlist.ts";
 import type { AutonomyEvent, AutonomyPorts, Proposal, Signal } from "./controller.ts";
-import type { OwnerApproval, Revisions } from "./gates.ts";
+import type { PersonDecision, Revisions } from "./gates.ts";
 
 // A made-up project with one rule. Nothing here leaves the process.
 
@@ -40,7 +40,11 @@ export class SyntheticWorld {
   readonly leases = new Set<string>();
   logFails = false;
   revisions = REVISIONS;
-  approval: OwnerApproval | null = { by: OWNER, expiresAt: "2026-06-01T00:00:00.000Z" };
+  approval: Omit<PersonDecision, "subject"> | null = {
+    by: OWNER,
+    expiresAt: "2026-06-01T00:00:00.000Z",
+  };
+  /** What the owner approved. Null means whatever list is asked about. */
   approvedDigest: Sha256 | null = null;
   allowed: unknown = true;
   value: number | null = 500;
@@ -59,6 +63,7 @@ export class SyntheticWorld {
   ports(): AutonomyPorts {
     return {
       ...{ projectKey: "atlas", clock: this.#clock, context: person("agent:controller") },
+      evidenceClass: "synthetic",
       log: {
         append: (event) => {
           if (this.logFails) return Promise.reject(new Error("full"));
@@ -75,7 +80,7 @@ export class SyntheticWorld {
       revisions: () => this.revisions,
       approvalOf: (digest) =>
         Promise.resolve(
-          this.approvedDigest === null || this.approvedDigest === digest ? this.approval : null,
+          this.approval && { ...this.approval, subject: this.approvedDigest ?? digest },
         ),
       isOwner: ({ principalId }) => principalId === OWNER,
       allows: () => Promise.resolve(this.allowed as boolean),

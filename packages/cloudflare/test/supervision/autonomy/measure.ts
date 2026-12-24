@@ -25,7 +25,6 @@ const at = (q: number) => Number((times[Math.floor(q * (LOOKS - 1))] ?? NaN).toF
 const { evidenceClass, unbrokenDays, looks, proposals } = shadowReport(
   world.events,
   [],
-  "synthetic",
   15 * MINUTE,
 );
 console.log(

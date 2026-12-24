@@ -232,6 +232,94 @@ test("an uncertain action blocks a restart until somebody has read the result", 
   await restart();
 });
 
+test("what took effect has to be checked before a restart, and a failed check is a new stop", async () => {
+  const lost = async () => {
+    const parts = await start((w) => (w.run = () => Promise.reject(new Error("lost"))));
+    const [proposal] = (await parts.controller.look()).proposals;
+    await parts.controller.rehearse(proposal!.id);
+    parts.world.seen = "applied";
+    return { ...parts, id: proposal!.id, seenRef: parts.controller.status(owner).stopRef! };
+  };
+  for (const answer of [false, null]) {
+    const { controller, world, seenRef, restart } = await lost();
+    world.postcheck = answer;
+    assert.equal(await controller.reconcile(observer), true);
+    assert.equal(controller.status(owner).stopped, "postcheck_failed");
+    await assert.rejects(controller.restore(owner, seenRef), refusal("conflict", /present stop/));
+    await restart();
+  }
+  // The result is stored and its check is not. Then the process ends.
+  const { controller, world, id, list } = await lost();
+  assert.equal(await controller.reconcile(observer), true);
+  const ended = world.events.findIndex((e) => e.happened.kind === "rehearsal_ended");
+  const again = new ShadowController(world.ports(), list, world.events.slice(0, ended + 1));
+  const { unchecked, stopRef } = again.status(owner);
+  assert.deepEqual(unchecked, [id]);
+  await assert.rejects(again.restore(owner, stopRef!), refusal("conflict", /not checked/));
+  assert.equal(await again.reconcile(observer), true);
+  await again.restore(owner, stopRef!);
+});
+
+test("a check whose answer cannot be stored is still open", async () => {
+  const world = new SyntheticWorld(new VirtualClock());
+  const ports = world.ports();
+  const log = {
+    append: (event: AutonomyEvent) => {
+      if (event.happened.kind === "postcheck") world.logFails = true;
+      return ports.log.append(event);
+    },
+  };
+  const controller = new ShadowController({ ...ports, log }, syntheticAllowlist());
+  await controller.restore(owner, controller.status(owner).stopRef!);
+  const [proposal] = (await controller.look()).proposals;
+  assert.equal(await controller.rehearse(proposal!.id), "log_unavailable");
+  assert.deepEqual(controller.status(owner).unchecked, [proposal!.id]);
+  assert.equal(await controller.reconcile(observer), false);
+});
+
+test("a start that cannot be stored is no start", async () => {
+  const { controller, world, restart } = await start();
+  await controller.stop(observer);
+  world.logFails = true;
+  await assert.rejects(restart(), refusal("audit_unavailable"));
+  assert.equal(controller.status(owner).stopped, "emergency");
+  world.logFails = false;
+  await restart();
+  assert.equal(controller.status(owner).stopped, null);
+});
+
+test("days without readings are not days in shadow", async () => {
+  const { controller, clock, world } = await start((w) => (w.value = null));
+  const watch = async (days: number) => {
+    const end = new AbortController();
+    clock.after(days * DAY, () => {
+      end.abort();
+    });
+    await clock.drive(controller.watch(15 * MINUTE, end.signal));
+  };
+  const report = () => shadowReport(world.events, [], 15 * MINUTE);
+  await watch(30);
+  assert.deepEqual([report().unbrokenDays, report().incompleteLooks], [0, report().looks]);
+  world.value = 1;
+  await watch(3);
+  assert.equal(report().unbrokenDays, 2);
+  assert.equal(report().evidenceClass, "synthetic");
+  const real = world.events.map((e) => ({ ...e, evidenceClass: "observed" as const }));
+  assert.equal(shadowReport(real, [], MINUTE).evidenceClass, "observed");
+  assert.equal(shadowReport([...real, world.events[0]!], [], MINUTE).evidenceClass, "synthetic");
+  assert.equal(shadowReport([], [], MINUTE).evidenceClass, "synthetic");
+  // One rule of two with a reading is not enough either.
+  const half = world.events.map((e) => ({
+    ...e,
+    happened: e.happened.kind === "looked" ? { ...e.happened, decided: 1, unknown: 1 } : e.happened,
+  }));
+  assert.equal(shadowReport(half, [], 15 * MINUTE).unbrokenDays, 0);
+  // With no rule left there is nothing to watch.
+  await controller.revoke(observer, "resume_queue");
+  await watch(5);
+  assert.equal(report().unbrokenDays, 2);
+});
+
 test("an emergency stop does not wait, holds without a log and cannot be undone by a late start", async () => {
   const { controller, world, restart } = await start();
   const [proposal] = (await controller.look()).proposals;
@@ -443,7 +531,7 @@ test("thirty days in shadow give proposals and no action", async () => {
   );
   assert.deepEqual([proposed.length, world.ran.length, clock.pending], [days, 0, 0]);
   const labels = proposed.slice(1).map((proposalId, i) => ({ proposalId, correct: i > 0 }));
-  const report = shadowReport(world.events, labels, "synthetic", 15 * MINUTE);
+  const report = shadowReport(world.events, labels, 15 * MINUTE);
   assert.equal(report.unbrokenDays, 30);
   assert.deepEqual([report.correct, report.wrong, report.unlabelled], [days - 2, 1, 1]);
   assert.equal(report.looks, days * 96);
@@ -452,7 +540,7 @@ test("thirty days in shadow give proposals and no action", async () => {
     const age = Date.parse(e.at) - from;
     return age < 10 * DAY || age > 10 * DAY + 60 * MINUTE;
   });
-  assert.equal(shadowReport(gap, labels, "synthetic", 15 * MINUTE).unbrokenDays, 20);
+  assert.equal(shadowReport(gap, labels, 15 * MINUTE).unbrokenDays, 20);
 });
 
 test("twenty stops and restores leave no timer and no lease", async () => {
@@ -467,7 +555,7 @@ test("twenty stops and restores leave no timer and no lease", async () => {
     await restart();
   }
   const events: readonly AutonomyEvent[] = world.events;
-  const { stops, restores } = shadowReport(events, [], "synthetic", MINUTE);
+  const { stops, restores } = shadowReport(events, [], MINUTE);
   assert.deepEqual([stops, restores, world.leases.size], [{ emergency: 20 }, 21, 0]);
   await assert.rejects(
     controller.watch(10, new AbortController().signal),
