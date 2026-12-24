@@ -371,7 +371,17 @@ describe("scope", () => {
       .recordRun(l4, context, day(5));
     assert.throws(() => withdrawn.approve(request(withdrawn, 3), day(6)), /needs an L3 approval/);
     const both = approved.recordRun(l4, context, day(5));
-    assert.equal(scope(both.approve(request(both, 2), day(6))).level, "L4");
+    const top = both.approve(request(both, 2), day(6));
+    assert.equal(scope(top).level, "L4");
+    // It falls with the L3 approval, with that run's evidence, and when the L3 approval ends.
+    const [first] = runAt(approved, 0).run.evidence;
+    for (const lost of [target, first ?? ""]) {
+      const after = top.revoke({ target: lost, decidedBy: "owner-1", reason: "withdrawn" }, day(7));
+      assert.equal(scope(after).level, null);
+    }
+    const longer = both.approve({ ...request(both, 2), expiresAt: day(90).toISOString() }, day(6));
+    assert.equal(scope(longer, day(59)).level, "L4");
+    assert.equal(scope(longer, day(61)).level, null);
   });
 });
 

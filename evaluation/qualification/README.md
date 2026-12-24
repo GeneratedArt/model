@@ -36,11 +36,11 @@ Entries form a hash chain. It exposes edits and removals, but not a cut end or a
 
 ## Levels
 
-| Level | Fresh cohort                   | Requirement                                                                                            |
-| ----- | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| L3    | 100 multi-file tasks           | At least 70 accepted and 90 correct domain oracles                                                     |
-| L4    | 200 routine tasks              | At least 180 accepted. Approved only on a standing L3 approval                                         |
-| L5    | Three successive L3 or L4 runs | Better each time, no loss in any domain, in correctness or in safety, and rollback exercised each time |
+| Level | Fresh cohort                   | Requirement                                                                                               |
+| ----- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| L3    | 100 multi-file tasks           | At least 70 accepted and 90 correct domain oracles                                                        |
+| L4    | 200 routine tasks              | At least 180 accepted. Approved only on a standing L3 approval, and falls when that is revoked or expires |
+| L5    | Three successive L3 or L4 runs | Better each time, no loss in any domain, in correctness or in safety, and rollback exercised each time    |
 
 L5 is assessed against the ledger. The rounds must be every recorded run from the first one on, so a bad round cannot be left out.
 

@@ -233,7 +233,9 @@ export class Ledger {
         reason = "approval_revoked";
       } else if (restsOnRevoked(this.entries, found)) reason = "evidence_revoked";
       else if (approval.expiresAt <= now.toISOString()) reason = "approval_expired";
-      else {
+      else if (found.run.level === "L4" && !hasL3(specialist, now.toISOString(), this.entries)) {
+        reason = "l3_no_longer_stands";
+      } else {
         // `failed` ranks below `invalid`, so look at the facts and not the disposition.
         // Synthetic runs exercise the ledger and say nothing about the specialist.
         const since = runs.filter(
