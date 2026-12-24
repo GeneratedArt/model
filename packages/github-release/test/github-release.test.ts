@@ -316,7 +316,16 @@ test("approval of the artist and every required check have to precede the merge"
   assert.deepEqual(problems([...required, lint("skipped")]), failed);
   assert.deepEqual(problems([...required, lint(null)]), failed);
   assert.deepEqual(problems([...required, lint("success", "23:59")]), failed);
+  assert.deepEqual(problems([...required, lint("success"), lint("failure", "23:59")]), failed);
   assert.deepEqual(problems([...complete, lint("failure")]), []);
+  const elsewhere = (name: string, conclusion: "success" | "failure") =>
+    snapshot("other", at("06:30"), { ...find("check"), name, workflow: "other", conclusion });
+  assert.deepEqual(problems([...required, lint("failure"), elsewhere("lint", "success")]), failed);
+  assert.deepEqual(problems([...required, lint("success"), elsewhere("lint", "success")]), []);
+  assert.deepEqual(problems([...complete, elsewhere("validate-bundle", "failure")]), failed);
+  assert.deepEqual(problems([...complete, elsewhere("validate-bundle", "success")]), []);
+  const stale = { ...find("check"), name: "lint", workflow: "l", head: "f".repeat(40) };
+  assert.deepEqual(problems([...required, snapshot("s", at("06:30"), stale)]), failed);
 });
 
 test("nothing admitted is not called observed, and an outsider's approval counts for nobody", () => {
