@@ -342,7 +342,9 @@ void test("no operation reads stored data or takes SQL, a URL or a credential", 
     }
     assert.doesNotMatch(descriptor.path ?? "", /\/(raw|export|import|values|messages)\b/);
     if (descriptor.method === "POST" && !isMutation(descriptor.risk)) {
-      assert.ok(["d1.schema.inspect", "telemetry.events.query"].includes(descriptor.id));
+      const reviewed = ["d1.schema.inspect", "telemetry.events.query", "billing.usage.query"];
+      assert.ok(reviewed.includes(descriptor.id), descriptor.id);
+      assert.ok(descriptor.permissionCandidates.some((name) => /\bRead$/.test(name)));
     }
   }
 });

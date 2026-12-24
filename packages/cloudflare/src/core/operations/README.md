@@ -12,7 +12,7 @@ An entry joins two things:
 - [`selection.ts`](selection.ts): what a reviewer decided. Which method and path, what risk, which query parameters and body fields a caller may set.
 - [`upstream.v1.json`](upstream.v1.json): what Cloudflare's OpenAPI document says at one commit of `cloudflare/api-schemas`. Permissions, plans, paging, field names and digests of the request and response.
 
-If the two contradict each other, the manifest does not build. A read must have a read permission, so a write cannot be declared as one. Two reads use POST: the fixed D1 schema query and telemetry.
+If the two contradict each other, the manifest does not build. A read must have a read permission, so a write cannot be declared as one. Three reads use POST: the fixed D1 schema query, telemetry and billable usage.
 
 `MANIFEST.digest` changes with any detail of any operation. Results and receipts name it.
 

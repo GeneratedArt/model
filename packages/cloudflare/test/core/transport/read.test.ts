@@ -718,6 +718,33 @@ void test("a read by POST takes only its listed body fields", async () => {
   assert.equal(code(await read("telemetry.events.query", accountRef, more)), "invalid_request");
 });
 
+void test("usage is read with a filter in the body and builds and checks by their ID", async () => {
+  const { http, read, directory } = setup();
+  const build = fixtureRef({ kind: "worker_build", alias: "api" });
+  const check = fixtureRef({ kind: "health_check", alias: "home", scopeAlias: "main" });
+  directory
+    .add("atlas", build, "build_uuid", "build-1")
+    .add("atlas", check, "healthcheck_id", "check-1");
+  http.answers.push(ok({}), ok({ status: "stopped" }), ok({ status: "healthy" }));
+  const params = { Metric: "usage", Granularity: "DAILY", GroupBy: [] };
+  assert.equal((await read("billing.usage.query", accountRef, { params })).status, "ok");
+  assert.equal((await read("workers.builds.get", build)).status, "ok");
+  assert.equal((await read("health_checks.get", check)).status, "ok");
+  const [usage, ...others] = http.requests;
+  assert.equal(usage?.method, "POST");
+  assert.match(usage.url, /\/accounts\/[0-9a-f]{32}\/billable\/usage$/);
+  assert.deepEqual(JSON.parse(String(usage.body)), params);
+  assert.deepEqual(
+    others.map(({ method, url, body }) => [method, url.split("/").slice(-2).join("/"), body]),
+    [
+      ["GET", "builds/build-1", null],
+      ["GET", "healthchecks/check-1", null],
+    ],
+  );
+  const more = { params: { ...params, Threshold: 1 } };
+  assert.equal(code(await read("billing.usage.query", accountRef, more)), "invalid_request");
+});
+
 // GraphQL
 
 const metrics = (document: string): ManifestEntry => ({
