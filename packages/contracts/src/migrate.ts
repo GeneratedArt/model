@@ -43,6 +43,9 @@ export function migrateRecord(
         "/schemaVersion",
       );
     }
+    if (next["schema"] !== current["schema"] || next["id"] !== current["id"]) {
+      throw new ContractError("semantic_violation", "migration changed the record's identity");
+    }
     current = next;
   }
 }

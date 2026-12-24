@@ -31,7 +31,16 @@ export function validateFiles(files: readonly string[]): { ok: boolean; lines: s
     }
   });
   const sources = new Map<string, SourceRef>();
-  for (const record of records) if (record.schema === "SourceRef") sources.set(record.id, record);
+  for (const record of records) {
+    if (record.schema !== "SourceRef") continue;
+    const other = sources.get(record.id);
+    // The newest version is current, whatever order the lines are in.
+    if (other === undefined || other.createdAt < record.createdAt) sources.set(record.id, record);
+    else if (other.createdAt === record.createdAt && other.digest !== record.digest) {
+      ok = false;
+      lines.push(`FAIL  ${record.id}: two versions have the same createdAt`);
+    }
+  }
   for (const record of records) {
     if (record.schema !== "Claim") continue;
     try {
