@@ -1,6 +1,6 @@
 import { sha256, structuredDigest } from "@generatedart/contracts";
 import { parseJsonc, parseToml, type TomlTable, type TomlValue } from "./config.ts";
-import type { Context, ResourceKind, ResourceRef } from "../../index.ts";
+import { ConnectorError, type Context, type ResourceKind, type ResourceRef } from "../../index.ts";
 import type { InventoryDirectory } from "./adapter.ts";
 import {
   type Attribute,
@@ -38,6 +38,9 @@ export interface SourceSnapshot {
 export type Names = (kind: ResourceKind, value: string) => ResourceRef | null;
 
 /** Looks in every account the grant lists. Two answers are no answer. */
+/** What Wrangler files know by a name that is not its ID. */
+const NAMED: readonly ResourceKind[] = ["queue", "zone", "durable_object_namespace"];
+
 export function namesOf(directory: InventoryDirectory, context: Context): Names {
   const accounts = directory.granted(context, "account", null);
   return (kind, value) => {
@@ -45,7 +48,7 @@ export function namesOf(directory: InventoryDirectory, context: Context): Names 
       .map(
         ({ alias }) =>
           directory.aliasOf(context, kind, alias, value) ??
-          directory.aliasOfName(context, kind, alias, value),
+          (NAMED.includes(kind) ? directory.aliasOfName(context, kind, alias, value) : null),
       )
       .filter((ref) => ref !== null);
     return found.length === 1 ? (found[0] ?? null) : null;
@@ -139,6 +142,7 @@ class Reader {
     { evidence: Evidence[]; readers: Edge[]; deadLetter: boolean }
   >();
 
+  #unresolved = false;
   /** Workers that others call. */
   readonly #services: Node[] = [];
 
@@ -177,6 +181,9 @@ class Reader {
     for (const worker of workers) this.#worker(worker, hosts);
     this.#settleQueues();
     this.#settleServices();
+    if (this.#unresolved) {
+      this.#issues.push({ code: "name_unresolved", subjects: [], evidence: [] });
+    }
     return { nodes: this.#nodes, edges: this.#edges, issues: this.#issues };
   }
 
@@ -197,11 +204,20 @@ class Reader {
     this.#issues.push({ code, subjects, evidence: [evidence] });
   }
 
+  #find(kind: NodeKind, value: string): ResourceRef | null {
+    try {
+      return this.#names(kind as ResourceKind, value);
+    } catch (error) {
+      if (!(error instanceof ConnectorError) || error.code !== "operation_disabled") throw error;
+      // Whether it is granted cannot be told, so nobody may conclude anything from its absence.
+      this.#unresolved = true;
+      return null;
+    }
+  }
+
   /** The granted reference for this resource, or else a local name that nobody can ask for. */
   #identify(kind: NodeKind, value: string, readable = true): Identity {
-    const ref = LOCAL_KINDS.some((k) => k === kind)
-      ? null
-      : this.#names(kind as ResourceKind, value);
+    const ref = LOCAL_KINDS.some((k) => k === kind) ? null : this.#find(kind, value);
     if (ref !== null) return { key: keyOf(ref), kind, ref };
     const name = readable && isLocalName(value) ? value : short(value);
     return { key: localKey(kind, name), kind, ref };
