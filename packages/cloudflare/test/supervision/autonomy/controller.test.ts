@@ -344,6 +344,72 @@ test("an emergency stop does not wait, holds without a log and cannot be undone 
   assert.ok(restart);
 });
 
+test("a rule that is revoked while the start is stored does not run", async () => {
+  const world = new SyntheticWorld(new VirtualClock());
+  const ports = world.ports();
+  const log = {
+    append: async (event: AutonomyEvent) => {
+      await ports.log.append(event);
+      if (event.happened.kind === "rehearsal_started")
+        void controller.revoke(observer, "resume_queue");
+    },
+  };
+  const controller = new ShadowController({ ...ports, log }, syntheticAllowlist());
+  await controller.restore(owner, controller.status(owner).stopRef!);
+  const [proposal] = (await controller.look()).proposals;
+  assert.equal(await controller.rehearse(proposal!.id), "denied");
+  assert.deepEqual([world.ran.length, world.leases.size], [0, 0]);
+  assert.deepEqual(controller.status(owner).uncertain, []);
+});
+
+test("a port that never answers holds nothing up for ever", async () => {
+  const never = () => new Promise<never>(() => undefined);
+  const { clock, controller, world, restart } = await start();
+  world.readings = never;
+  const looking = controller.look();
+  await clock.drive(looking);
+  assert.equal((await looking).stopped, "source_failed");
+  world.readings = null;
+  await restart();
+  const [proposal] = (await controller.look()).proposals;
+  world.run = never;
+  assert.equal(await clock.drive(controller.rehearse(proposal!.id)), "action_uncertain");
+  assert.deepEqual([world.leases.size, clock.pending], [1, 0]);
+  world.seen = "not_applied";
+  assert.equal(await controller.reconcile(observer), true);
+
+  // The lease comes after nobody waits for it any more.
+  for (const slow of ["lease", "approvalOf", "allows"] as const) {
+    const time = new VirtualClock();
+    const other = new SyntheticWorld(time);
+    const ports = other.ports();
+    const hang = { on: false, answer: (): void => undefined };
+    const waits =
+      <A extends unknown[], R>(run: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        if (hang.on) await new Promise<void>((resolve) => (hang.answer = resolve));
+        return run(...args);
+      };
+    const second = new ShadowController(
+      {
+        ...ports,
+        ...(slow === "lease" ? { lease: waits(ports.lease) } : {}),
+        ...(slow === "approvalOf" ? { approvalOf: waits(ports.approvalOf) } : {}),
+        ...(slow === "allows" ? { allows: waits(ports.allows) } : {}),
+      },
+      syntheticAllowlist(),
+    );
+    await second.restore(owner, second.status(owner).stopRef!);
+    const [one] = (await second.look()).proposals;
+    hang.on = true;
+    const reason = { lease: "conflicting_lease", approvalOf: "stale_approval", allows: "denied" };
+    assert.equal(await time.drive(second.rehearse(one!.id)), reason[slow]);
+    hang.answer();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([other.leases.size, other.ran.length, time.pending], [0, 0, 0], slow);
+  }
+});
+
 test("a stop wins at every moment in between", async () => {
   const make = async (moment: "approvalOf" | "allows" | "append") => {
     const clock = new VirtualClock();

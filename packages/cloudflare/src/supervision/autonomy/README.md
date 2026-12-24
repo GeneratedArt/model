@@ -68,4 +68,5 @@ The numbers come from #62 and #101. The evidence class of each phase is a propos
 - No scorecard with real evidence exists, so no gate is met today.
 - Signals, policy, approvals and leases are stand-ins until #74, #75, #91 and #99 are merged.
 - An approval is an answer of the host. Nothing here checks a signature.
+- A port has 30 seconds to answer. Too late counts as no answer, and an action without an answer is uncertain. The log has no such limit, because a late write would break the chain. A log that hangs holds up everything except an emergency stop, which takes effect anyway.
 - The log can lose its end without notice, so the store has to prevent that.

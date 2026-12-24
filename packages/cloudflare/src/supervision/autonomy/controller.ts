@@ -128,6 +128,51 @@ export interface Look {
   readonly unknown: number;
 }
 
+/** How long the controller waits for one answer of a port. */
+export const ANSWER_MS = 30_000;
+
+/**
+ * A port that never answers would hold up every later call, also a restart. Too late is a
+ * failure, which the callers treat like any other: no approval, no lease, an uncertain action.
+ */
+function withLimits(ports: AutonomyPorts): AutonomyPorts {
+  const { clock, signals, approvalOf, allows, lease, rehearsal } = ports;
+  const limited = <T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const late = new AbortController();
+      const cancel = clock.after(ANSWER_MS, () => {
+        late.abort();
+        reject(new ConnectorError("deadline_exceeded", "a port did not answer in time"));
+      });
+      Promise.resolve()
+        .then(() => call(late.signal))
+        .finally(cancel)
+        .then(resolve, reject);
+    });
+  return {
+    ...ports,
+    signals: (rules, signal) => limited((late) => signals(rules, AbortSignal.any([signal, late]))),
+    approvalOf: (digest) => limited(() => approvalOf(digest)),
+    allows: (context, rule) => limited(() => allows(context, rule)),
+    lease: async (target) => {
+      const got = await limited(async (late) => {
+        const taken = await lease(target);
+        // Nobody waits for it any more, so nobody would give it back.
+        if (late.aborted) await taken?.release();
+        return taken;
+      });
+      return got && { release: () => limited(() => got.release()) };
+    },
+    rehearsal: {
+      synthetic: rehearsal.synthetic,
+      run: (proposal, signal) =>
+        limited((late) => rehearsal.run(proposal, AbortSignal.any([signal, late]))),
+      look: (proposal) => limited(() => rehearsal.look(proposal)),
+      check: (name, proposal) => limited(() => rehearsal.check(name, proposal)),
+    },
+  };
+}
+
 /**
  * Watches readings and says what a rule would do. It starts stopped, stops at the first doubt
  * and starts again only by an owner. It has no method that changes its rules, limits or
@@ -153,7 +198,7 @@ export class ShadowController {
   #writes: Promise<unknown> = Promise.resolve();
 
   constructor(ports: AutonomyPorts, allowlist: unknown, events: readonly AutonomyEvent[] = []) {
-    this.#ports = Object.freeze({ ...ports });
+    this.#ports = Object.freeze(withLimits(ports));
     this.#allowlist = parseAllowlist(allowlist, ports.riskOf);
     this.#digest = allowlistDigest(this.#allowlist);
     this.#own(ports.context);
@@ -330,10 +375,10 @@ export class ShadowController {
         await this.#release(proposalId);
         return "log_unavailable";
       }
-      if (this.#isStopped()) {
-        // Stopped while that was stored. It never ran, and the log should say so.
+      if (this.#isStopped() || this.#revoked.has(rule.id)) {
+        // Stopped or revoked while that was stored. It never ran, and the log should say so.
         await this.#settle(proposalId, "not_applied");
-        return "emergency";
+        return this.#status() ?? this.#end("denied");
       }
       const { rehearsal } = this.#ports;
       const halt = this.#halt.signal;
@@ -465,6 +510,10 @@ export class ShadowController {
     return `stop_${structuredDigest("cloudflare/autonomy-stop/v1", facts).slice(7, 31)}`;
   }
 
+  /** Read again after each wait, because a stop does not queue. */
+  #status(): StopReason | null {
+    return this.#stopped;
+  }
   #isStopped(): boolean {
     return this.#stopped !== null;
   }
