@@ -55,6 +55,7 @@ describe("results", () => {
     const result = await gateway.run(request());
     assert.equal(result.output.kind, "text");
     assert.equal(result.evidenceClass, "synthetic");
+    assert.equal(gateway.synthetic, true);
     assert.equal(result.model.revision, "r1");
     assert.deepEqual(result.promptTokens, { count: 3, method: "exact" });
     assert.deepEqual(result.usage, { inputTokens: 3, outputTokens: 2 });
