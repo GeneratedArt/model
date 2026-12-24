@@ -488,6 +488,7 @@ export const inspectPagesDeployments = defineTool<
       session,
       {
         operationId: "pages.deployments.list",
+        maxPage: 25,
         target: ref,
         noun: "deployment",
         rows,

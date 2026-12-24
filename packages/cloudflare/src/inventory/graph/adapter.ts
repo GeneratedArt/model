@@ -430,6 +430,8 @@ export interface RowsSpec<T> {
   read: (item: unknown, position: number) => T;
   /** What one item is called when it cannot be used. */
   noun: string;
+  /** The provider's page limit, where its schema leaves it out and it refuses more. */
+  maxPage?: number;
 }
 
 /** Lists what belongs to one granted resource, such as its deployments. One provider page a call. */
@@ -440,7 +442,7 @@ export async function listRows<T>(
 ): Promise<Answer<T[]>> {
   const { host, context } = session;
   session.require(spec.target);
-  const limit = asked.limit ?? DEFAULT_LIMIT;
+  const limit = Math.min(asked.limit ?? DEFAULT_LIMIT, spec.maxPage ?? MAX_LIMIT);
   const binding = {
     context,
     operationId: spec.operationId,
