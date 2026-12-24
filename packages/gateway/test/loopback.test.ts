@@ -451,8 +451,13 @@ describe("loopback adapter", () => {
       ["reranking", rerank, { results: [score(1), score(0)] }],
     ] as const) {
       for (const served of [{}, { model: "other" }]) {
-        gateway = await gatewayFor("vllm", reply({ ...served, ...body }));
-        await assert.rejects(gateway.run(request({ route, input })), code("adapter_failure"));
+        const usage = { prompt_tokens: 70 };
+        gateway = await gatewayFor("vllm", reply({ ...served, ...body, usage }));
+        await assert.rejects(gateway.run(request({ route, input })), (error) => {
+          assert.ok(error instanceof GatewayError);
+          assert.equal(error.attempts[0]?.reportedTokens, 70);
+          return error.code === "adapter_failure";
+        });
         await new Promise((resolve) => server!.close(resolve));
       }
     }

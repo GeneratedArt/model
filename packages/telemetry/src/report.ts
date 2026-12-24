@@ -111,7 +111,7 @@ export function countReviews(
     const target = previous?.target ?? locate(digest);
     if (target === undefined) continue;
     const synthetic = decision.provenance.evidenceClass === "synthetic";
-    if (synthetic && target.evidenceClass === "observed") continue;
+    if (synthetic && target.evidenceClass !== "synthetic") continue;
     if (previous === undefined || previous.decision.createdAt < decision.createdAt) {
       latest.set(digest, { decision, target, tied: false });
     } else if (

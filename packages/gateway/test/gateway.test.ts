@@ -908,6 +908,7 @@ describe("time, cancellation and concurrency", () => {
       return error.attempts[0]?.reportedTokens;
     };
     assert.equal(await attempt(use(4, 9000), use(null, null), fail), 9004);
+    assert.equal(await attempt(use(4, 9000), use(0, 0), use(3, 1), fail), 9004);
     assert.equal(await attempt(use(0, 0), fail), null);
     assert.equal(await attempt(fail), null);
     const { usage } = await setup({

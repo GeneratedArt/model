@@ -72,6 +72,16 @@ function requireUsage({ inputTokens, outputTokens }: Usage): Usage {
   return { inputTokens, outputTokens };
 }
 
+/** Counts only grow during a request, so a later report that is empty or smaller is no news. */
+function larger(a: Usage, b: Usage): Usage {
+  const max = (x: number | null, y: number | null) =>
+    x === null || y === null ? (x ?? y) : Math.max(x, y);
+  return {
+    inputTokens: max(a.inputTokens, b.inputTokens),
+    outputTokens: max(a.outputTokens, b.outputTokens),
+  };
+}
+
 /**
  * What a runtime reported, without a zero that its own result contradicts. A prompt always has
  * tokens, and so does any text or tool call. Such a zero means the runtime did not measure.
@@ -568,11 +578,7 @@ export class Gateway {
           proposedCalls.push(this.#tools.check(offered, event.name, event.argumentsJson));
           break;
         case "usage":
-          // A later report may lack what an earlier one had.
-          usage = {
-            inputTokens: requireUsage(event).inputTokens ?? usage.inputTokens,
-            outputTokens: event.outputTokens ?? usage.outputTokens,
-          };
+          usage = larger(usage, requireUsage(event));
           meter.reportedTokens = reported(usage);
           break;
         case "done":

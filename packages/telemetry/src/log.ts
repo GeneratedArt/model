@@ -98,7 +98,7 @@ export class TelemetryLog {
   /**
    * Stores the sample of a gateway event. Use this in `onEvent`, where the gateway ignores an
    * error. Returns false if the sample was lost, and counts it as missing. If nothing can be
-   * written, that count lasts only as long as this object.
+   * written, that count lasts as long as this object, and no unit cost is reported for that time.
    */
   record(event: GatewayEvent, context: JobContext): boolean {
     try {

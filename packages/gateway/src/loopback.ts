@@ -107,11 +107,11 @@ export class LoopbackAdapter implements ModelAdapter {
    * none leaves that unknown. Set `runtimeName` to the name the runtime reports. Ollama adds
    * its default tag.
    */
-  #requireServed(reported: unknown, model: ModelDescriptor): void {
+  #requireServed(reported: unknown, model: ModelDescriptor, usage: Usage | null = null): void {
     const name = model.runtimeName;
     if (reported === name) return;
     if (this.runtime === "ollama" && reported === `${name}:latest`) return;
-    throw new AdapterError("rejected", "answer does not name the registered model");
+    throw new AdapterError("rejected", "answer does not name the registered model", usage);
   }
 
   /** Sends one request. Redirects are never followed. */
@@ -221,8 +221,8 @@ export class LoopbackAdapter implements ModelAdapter {
       if (data === "[DONE]") return;
       const chunk = parse(data);
       if ((chunk["error"] ?? null) !== null) throw new AdapterError("transient", "error in stream");
-      if (chunk["model"] !== undefined) this.#requireServed(chunk["model"], call.model);
       if (isObject(chunk["usage"])) yield { type: "usage", ...readUsage(chunk["usage"]) };
+      if (chunk["model"] !== undefined) this.#requireServed(chunk["model"], call.model);
       const choices = chunk["choices"] ?? [];
       if (!Array.isArray(choices) || choices.length > 1) throw malformed();
       if (choices.length === 0) continue;
@@ -358,8 +358,8 @@ export class LoopbackAdapter implements ModelAdapter {
       { model: this.#name(model), input: inputs, encoding_format: "float" },
       signal,
     );
-    this.#requireServed(body["model"], model);
     const usage = readUsage(body["usage"]);
+    this.#requireServed(body["model"], model, usage);
     const vectors = this.#ordered(body["data"], inputs.length, usage, (item) => item["embedding"]);
     if (!vectors.every((v): v is number[] => Array.isArray(v))) throw malformed(usage);
     return { vectors, usage };
@@ -379,8 +379,8 @@ export class LoopbackAdapter implements ModelAdapter {
       { model: this.#name(model), query, documents, top_n: documents.length },
       signal,
     );
-    this.#requireServed(body["model"], model);
     const usage = readUsage(body["usage"]);
+    this.#requireServed(body["model"], model, usage);
     const scores = this.#ordered(
       body["results"],
       documents.length,
