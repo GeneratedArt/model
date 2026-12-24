@@ -16,6 +16,8 @@ export interface Paging {
   readonly parameter: string;
   /** Query parameter for the page size. Null when the provider has none. */
   readonly sizeParameter: string | null;
+  /** The provider refuses a smaller page size. */
+  readonly minPageSize: number;
   /** Where the answer holds the token of the next page. Null for numbered pages and for S3. */
   readonly nextAt: string | null;
 }
@@ -43,9 +45,15 @@ function freeze<T>(value: T): T {
   return Object.freeze(value);
 }
 
+/**
+ * Names that the schema spells with the scope in front. The token of a customer carries the
+ * name on the right, as the documentation writes it: "Zone, Zone, Read".
+ */
+const SPELLING: Readonly<Record<string, string>> = { "Zone Zone Read": "Zone Read" };
+
 const problem = (id: string, what: string) => new TypeError(`${id}: ${what}`);
 
-function paging(id: string, isList: boolean, upstream: UpstreamOperation) {
+function paging({ id, list: isList, maxPageSize }: Selection, upstream: UpstreamOperation) {
   const has = (name: string) => upstream.parameters[name]?.in === "query";
   const answers = (name: string) => upstream.pageInfo.includes(name);
   const cursors = ["result_info.cursor", "result_info.cursors.after", "result.cursor"];
@@ -71,16 +79,19 @@ function paging(id: string, isList: boolean, upstream: UpstreamOperation) {
   }
   if (parameter === undefined) return { mode: "unpaged" as const, paging: null, maxPageSize: null };
   const sizeParameter = ["per_page", "limit"].find(has) ?? null;
-  const size: unknown =
-    sizeParameter === null ? null : upstream.parameters[sizeParameter]?.schema?.["maximum"];
+  const { minimum, maximum } =
+    (sizeParameter === null ? null : upstream.parameters[sizeParameter]?.schema) ?? {};
+  if (maxPageSize !== null && maximum !== undefined) {
+    throw problem(id, "the provider names its own page size");
+  }
   const mode = { cursor: "cursor", page_token: "token", page: "page" } as const;
   return {
     mode: mode[parameter],
     paging: {
-      ...{ parameter, sizeParameter },
+      ...{ parameter, sizeParameter, minPageSize: typeof minimum === "number" ? minimum : 1 },
       nextAt: { cursor: cursorAt, page_token: tokenAt, page: null }[parameter],
     },
-    maxPageSize: typeof size === "number" ? size : null,
+    maxPageSize: typeof maximum === "number" ? maximum : maxPageSize,
   };
 }
 
@@ -120,13 +131,15 @@ function build(
   if (selection.anyToken && upstream.permissions.length > 0) {
     throw problem(id, "the provider does ask for a permission");
   }
-  const permissions = selection.anyToken ? ["(any active token)"] : upstream.permissions;
+  const permissions = selection.anyToken
+    ? ["(any active token)"]
+    : upstream.permissions.map((name) => SPELLING[name] ?? name);
   // The HTTP verb says little: some reads are POST requests. The permissions say more.
   const canRead = permissions.some((name) => /\bread\b|any active token/i.test(name));
   if (selection.risk === "READ" && permissions.length > 0 && !canRead) {
     throw problem(id, "is declared a read, but the provider asks for write access");
   }
-  const pages = paging(id, selection.list, upstream);
+  const pages = paging(selection, upstream);
   const disabledReason = upstream.deprecated
     ? "the provider deprecated it"
     : drifted !== undefined
