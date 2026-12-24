@@ -51,6 +51,7 @@ Version 1 of this digest would have asked for a new approval for every token. Ve
 - Colors name their space and use unpremultiplied alpha. Frame width and height are CSS pixels. Output width and height are raster pixels.
 - `adapterClass` keeps software rendering separate from hardware.
 - No wallets, email addresses or legal names. The only address field is the contract's. The minter is deliberately absent, so the on-chain token hash cannot be recomputed from this record alone.
+- PNG outputs of a `frozen` work must agree with its checkpoints and with each other when frame and environment are the same. Other formats may lose detail, so they are not compared.
 - The archive digest, file tree digest and CID are three different things. None can stand in for another.
 - `privateProofs` holds salted commitments, never documents or their locations.
 
@@ -70,7 +71,7 @@ Mapping names are permanent. `ga-first8-mulberry32/1` is the product's current r
 pnpm test packages/artwork-manifest
 ```
 
-Seven valid fixtures, 82 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
+Seven valid fixtures, 83 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
 
 ## Limits
 

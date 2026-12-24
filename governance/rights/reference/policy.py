@@ -25,8 +25,12 @@ def active(graph, kind, ident, at):
         if e["at"] <= at and e["kind"] != "resolve" and e["target"] == {"type": kind, "id": ident}:
             live[e["id"]] = e["kind"]
     recorders = {x["recordedBy"] for x in graph["grants"] if ident == x["id" if kind == "grant" else "subject"]}
-    for e in graph["events"]:
-        if e["at"] <= at and e["kind"] == "resolve" and e["actor"] not in recorders:
+    settlements = [e for e in graph["events"] if e["at"] <= at and e["kind"] == "resolve" and e["target"]["id"] in live]
+    for e in settlements:
+        if e["actor"] in recorders:
+            live[e["target"]["id"]] = "dispute"
+    for e in settlements:
+        if e["actor"] not in recorders:
             live.pop(e["target"]["id"], None)
     return set(live.values())
 

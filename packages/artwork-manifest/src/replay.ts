@@ -128,7 +128,7 @@ export function compareRasters(a: Uint8Array, b: Uint8Array, maxChannelDelta: nu
     largestDelta = Math.max(largestDelta, delta);
   }
   // Equal colors stand together once sorted, so the longest run is the ground.
-  const colors = new Uint32Array(a.slice().buffer).sort();
+  const colors = new Uint32Array(new Uint8Array(a).buffer).sort();
   let ground = 0;
   let start = 0;
   for (let i = 1; i <= colors.length; i++) {

@@ -1,7 +1,15 @@
 import { sha256 } from "@generatedart/contracts";
-import { activeEvents, evaluateValidGraph, graphDigest } from "./evaluate.ts";
-import { dependencies, dependents, graphProblems, isInstant, resolvesOwnGrant } from "./graph.ts";
+import { evaluateValidGraph, graphDigest } from "./evaluate.ts";
+import {
+  dependencies,
+  dependents,
+  eventsInForce,
+  graphProblems,
+  isInstant,
+  resolvesOwnGrant,
+} from "./graph.ts";
 import { PURPOSES } from "./types.ts";
+import type { EventsInForce } from "./graph.ts";
 import type { Grant, Outcome, Purpose, RightsEvent, RightsGraph } from "./types.ts";
 
 export class RightsGraphError extends Error {}
@@ -112,8 +120,8 @@ export interface Retention {
 const LAST = Date.parse("9999-12-31T23:59:59.999Z");
 const PURGE: Retention = { action: "purge", until: null };
 
-function keepUntil(graph: RightsGraph, x: Grant, at: string): string | null {
-  const stops = activeEvents(graph, "grant", x.id, at)
+function keepUntil(inForce: EventsInForce, x: Grant, at: string): string | null {
+  const stops = inForce("grant", x.id)
     .filter((e) => e.kind === "withdraw" || e.kind === "takedown")
     .map((e) => e.at);
   const end = [...stops, ...(x.expiresAt === null ? [] : [x.expiresAt])].sort()[0];
@@ -136,13 +144,14 @@ export function retention(graph: RightsGraph, node: string, at: string): Retenti
     throw new RightsGraphError(problems.join("; ") || "invalid time");
   if (!graph.nodes.some((n) => n.id === node)) return { action: "review", until: null };
   const order: RetentionAction[] = ["retain", "hold", "review", "purge"];
+  const inForce = eventsInForce(graph, at);
   const each = dependencies(graph, node).map((id): Retention => {
-    const onNode = activeEvents(graph, "node", id, at).map((e) => e.kind);
+    const onNode = inForce("node", id).map((e) => e.kind);
     if (onNode.includes("withdraw") || onNode.includes("takedown")) return PURGE;
     if (onNode.length > 0) return { action: "hold", until: null };
     const grants = graph.grants.filter((x) => x.subject === id && x.validFrom <= at);
     // Each grant lets copies stay until some instant, forever (null), or an unstated time.
-    const limits = grants.map((x) => keepUntil(graph, x, at));
+    const limits = grants.map((x) => keepUntil(inForce, x, at));
     if (limits.includes(null)) return { action: "retain", until: null };
     const latest = limits
       .filter((l) => typeof l === "string" && at < l)

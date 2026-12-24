@@ -332,6 +332,7 @@ function checkClass(m: ArtworkManifest, need: Need): void {
     );
     const seen = new Map<string, string | null>();
     m.outputs.forEach((o, i) => {
+      if (o.mediaType !== "image/png") return;
       const key = canonicalize([o.frame, o.environment]);
       const before = seen.get(key);
       need(
@@ -352,7 +353,8 @@ function checkClass(m: ArtworkManifest, need: Need): void {
     m.outputs.forEach((o, i) => {
       const expected = o.frame === null ? undefined : promised.get(o.frame);
       need(
-        expected === undefined ||
+        o.mediaType !== "image/png" ||
+          expected === undefined ||
           expected === o.rgbaDigest ||
           canonicalize(o.environment) !== canonicalize(pinned),
         `/outputs/${i}/rgbaDigest`,

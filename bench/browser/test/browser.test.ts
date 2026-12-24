@@ -394,6 +394,14 @@ describe("browser", async () => {
       assert.deepEqual(p.errors, ["null"]);
       await p.page.evaluate("1");
     });
+    const resizing = `<div id="d">x</div><script>new ResizeObserver(() => {
+      d.style.height = d.offsetHeight + 1 + "px"; }).observe(d)</script>`;
+    await using({ files: files(resizing), clock: "real" }, async (p) => {
+      await p.page.evaluate(
+        "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))",
+      );
+      assert.deepEqual(p.errors, []);
+    });
     const twice = `<script>${fail}</script>`.repeat(2);
     await using({ files: files(twice) }, async (p) => {
       assert.deepEqual(p.errors, ["hidden", "hidden"]);
@@ -421,6 +429,30 @@ describe("browser", async () => {
       });
   });
 
+  it("hears once from a frame inside a closed-off frame, however much it draws", async () => {
+    const inside = `<script>const f = document.documentElement.appendChild(document.createElement("iframe"));
+      for (let i = 0; i < 1e6; i++) f.contentWindow.Math.random();
+      new f.contentWindow.WebSocket("ws://127.0.0.1:1/");</script>`;
+    const frame = `<iframe src="data:text/html,${encodeURIComponent(inside)}"></iframe>`;
+    const started = performance.now();
+    await using({ files: files(frame) }, async (p) => {
+      assert.deepEqual((await p.externalInputs()).sort(), [
+        "math.random",
+        "network:ws://127.0.0.1:1",
+      ]);
+    });
+    assert.ok(performance.now() - started < 15_000);
+  });
+
+  it("hears of a lost context in a closed-off frame", async () => {
+    const inside =
+      "<script>document.createElement('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()</script>";
+    const frame = `<iframe src="data:text/html,${encodeURIComponent(inside)}"></iframe>`;
+    await using({ files: files(frame) }, async (p) => {
+      assert.equal(await p.contextLost(), true);
+    });
+  });
+
   it("hears of connections tried in frames that are closed off", async () => {
     const inside = "<script>new WebSocket('ws://127.0.0.1:1/'); new RTCPeerConnection()</script>";
     for (const frame of [
@@ -436,7 +468,9 @@ describe("browser", async () => {
   });
 
   it("remembers a lost context after it is restored", async () => {
-    const script = `const gl = document.createElement("canvas").getContext("webgl2");
+    const script = `const canvas = document.createElement("canvas");
+      canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+      const gl = canvas.getContext("webgl2");
       gl.canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
       const control = gl.getExtension("WEBGL_lose_context");
       window.back = new Promise((done) => gl.canvas.addEventListener("webglcontextrestored", done));

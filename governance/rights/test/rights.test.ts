@@ -357,6 +357,53 @@ test("a grant recorded after a settlement reopens that dispute and nothing else"
   assert.equal(outcome(g, "font-synth", "display", APRIL), "eligible");
 });
 
+test("a takedown reopened by a later grant holds and deletes nothing", () => {
+  const other = "reviewer:elsewhere";
+  const target = { type: "node", id: "font-synth" } as const;
+  let g = applyEvent(gallery(), event({ kind: "takedown", target })).graph;
+  assert.equal(retention(g, "out-lattice", APRIL).action, "purge");
+  const resolve = event({
+    id: "ev-2",
+    kind: "resolve",
+    target: { type: "event", id: "ev-1" },
+    at: APRIL,
+    actor: other,
+    evidenceDigest: `sha256:${"b".repeat(64)}`,
+  });
+  g = applyEvent(g, resolve).graph;
+  assert.equal(outcome(g, "out-lattice", "display", APRIL), "eligible");
+  const first = g.grants.find((x) => x.id === "g-font")!;
+  g = { ...g, grants: [...g.grants, { ...first, id: "g-font-2", recordedBy: other }] };
+  assert.equal(outcome(g, "out-lattice", "display", APRIL), "pending_review");
+  assert.equal(retention(g, "out-lattice", APRIL).action, "hold");
+  const swept = sweepIndex(g, [{ entryId: "x", nodes: ["out-lattice"] }], APRIL);
+  assert.deepEqual([swept.suspended.length, swept.markers.length], [1, 0]);
+});
+
+test("many settled events on one node are decided quickly", () => {
+  const g = gallery();
+  const first = g.grants.find((x) => x.id === "g-font")!;
+  for (let i = 0; i < 2000; i++) {
+    g.grants.push({ ...first, id: `more-${i}` });
+    const target = { type: "grant", id: `more-${i}` } as const;
+    g.events.push(event({ id: `raise-${i}`, kind: "dispute", target }));
+    g.events.push(
+      event({
+        id: `settle-${i}`,
+        kind: "resolve",
+        target: { type: "event", id: `raise-${i}` },
+        at: APRIL,
+        actor: "reviewer:elsewhere",
+        evidenceDigest: `sha256:${"b".repeat(64)}`,
+      }),
+    );
+  }
+  const started = performance.now();
+  assert.equal(outcome(g, "font-synth", "display", APRIL), "eligible");
+  // Searching all events for each grant took minutes at this size.
+  assert.ok(performance.now() - started < 10_000);
+});
+
 test("two nodes that ask for the same words are both listed", () => {
   const g = gallery();
   const attribution = { required: true, text: "The same words" };

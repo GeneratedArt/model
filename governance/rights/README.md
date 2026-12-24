@@ -107,8 +107,9 @@ The product fills in that default when an artist says nothing
 changed. `notRecallable` lists affected works with pinned, minted or printed copies. Software
 cannot recall those, so a person decides what to do. A withdrawal cannot be reversed; record
 a new grant. Other events are resolved with evidence by somebody who neither raised the event nor
-recorded a grant it concerns. If the resolver records such a grant later, the dispute is open
-again until somebody else resolves it. The same person under a second name cannot be noticed.
+recorded a grant it concerns. If the resolver records such a grant later, the event is open
+again as a dispute until somebody else resolves it. That holds for a takedown too: it permits
+nothing and deletes nothing. The same person under a second name cannot be noticed.
 
 `retention` answers a separate question: whether stored bytes may still be kept.
 `retain` and `hold` never permit use.
@@ -124,7 +125,7 @@ again until somebody else resolves it. The same person under a second name canno
 - A code review by session 6 on 2026-12-24, at `a29be5c`. Its findings led to policies 1.2.0, 1.3.0 and 1.4.0 and to
   decision format 2, which records the place and number of copies. It accepted 1.4.0 with limits.
 - A review by session 1 on 2026-12-24, at `fdf3eef`, led to policy 1.5.0. Session 6
-  accepted that with limits at `cd648bb`. Its findings led to policy 1.6.0, not yet reviewed.
+  accepted that with limits at `cd648bb`. Its findings led to policy 1.6.0, and session 1's at `6ad96e4` to policy 1.7.0, not yet reviewed.
 - Nine seeded defects in the evaluator, each caught by at least one test (run by hand on
   2026-12-24, not automated).
 

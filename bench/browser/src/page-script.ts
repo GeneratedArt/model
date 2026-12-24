@@ -17,8 +17,9 @@ export function installLab(options: {
     performance: { now: () => number };
   };
   /**
-   * A line to the lab that the page cannot reach: the name is gone before its code runs. It
-   * must come first, or the work's own handler could stop an error before it is seen.
+   * A line to the lab. Its name is gone before the page's code runs, which keeps it out of
+   * the way and does not stop a page that looks for the browser driver's own names. It must
+   * come first, or the work's own handler could stop an error before it is seen.
    */
   const tell = page["__labTell"] as
     ((kind: "error" | "input" | "lost", what: string) => void) | undefined;
@@ -32,8 +33,10 @@ export function installLab(options: {
       (event) => {
         const { error, message } = event as Event & { error?: unknown; message?: string };
         // A file that did not load is an event too, but it has no message.
-        if (event.isTrusted && message !== undefined)
-          tell("error", error === undefined ? message : words(error));
+        if (!event.isTrusted || message === undefined) return;
+        // Only says that a size settles one frame later. Browsers do not count it either.
+        if (error == null && message.startsWith("ResizeObserver loop")) return;
+        tell("error", error == null ? message.replace(/^Uncaught /, "") : words(error));
       },
       true,
     );
@@ -48,6 +51,7 @@ export function installLab(options: {
   interface Shared {
     used: typeof own;
     graphics: typeof ownGraphics;
+    alone: boolean;
   }
   /** A frame inside the page reports to the page, because the frame may be gone by the end. */
   const shared = (() => {
@@ -63,36 +67,56 @@ export function installLab(options: {
   const used = shared?.used ?? own;
   const graphics = shared?.graphics ?? ownGraphics;
   // Nobody can read the counts of a frame that is closed off, so it tells the lab itself.
-  const alone = !shared && page["top"] !== globalThis;
+  const alone = shared?.alone ?? page["top"] !== globalThis;
+  /** Once each, or a frame that draws random numbers all day would stall the browser. */
+  const told = new Set<string>();
+  const report = (kind: "input" | "lost", what: string) => {
+    if (!alone || told.has(kind + what)) return;
+    told.add(kind + what);
+    tell?.(kind, what);
+  };
   const note = (input: "mathRandom" | "wallClock" | "workers") => {
     used[input]++;
-    if (alone)
-      tell?.(
-        "input",
-        { mathRandom: "math.random", wallClock: "wall-clock", workers: "unwatched-worker" }[input],
-      );
+    report(
+      "input",
+      { mathRandom: "math.random", wallClock: "wall-clock", workers: "unwatched-worker" }[input],
+    );
   };
   const noteNetwork = (to: string) => {
     used.network.push(to);
-    if (alone) tell?.("input", `network:${to}`);
+    report("input", `network:${to}`);
   };
-  // A lost context accepts every call and draws nothing.
+  // A lost context accepts every call and draws nothing. The lab listens before the work can,
+  // on the window and on each canvas, so that the work cannot stop the news.
+  const lossEvents = ["webglcontextlost", "contextlost"];
+  const lose = () => {
+    graphics.losses++;
+    report("lost", "");
+  };
+  for (const type of lossEvents) target.addEventListener(type, lose, true);
+  const listened = new WeakSet<EventTarget>();
+  const realListen = Reflect.get(EventTarget.prototype, "addEventListener") as (
+    ...args: unknown[]
+  ) => void;
+  const listen = (canvas: EventTarget) => {
+    if (listened.has(canvas)) return;
+    listened.add(canvas);
+    for (const type of lossEvents) Reflect.apply(realListen, canvas, [type, lose, true]);
+  };
   for (const name of ["HTMLCanvasElement", "OffscreenCanvas"]) {
     const canvas = (page[name] as { prototype: object } | undefined)?.prototype;
     const real = canvas && (Reflect.get(canvas, "getContext") as unknown);
     if (!canvas || typeof real !== "function") continue;
     Reflect.set(canvas, "getContext", function (this: EventTarget, ...args: unknown[]) {
+      listen(this);
       const context: unknown = Reflect.apply(real, this, args);
       const known = context as { isContextLost(): boolean } | null;
-      if (known && "isContextLost" in known && !graphics.contexts.has(known)) {
-        graphics.contexts.add(known);
-        for (const type of ["webglcontextlost", "contextlost"])
-          this.addEventListener(type, () => {
-            graphics.losses++;
-            if (alone) tell?.("lost", "");
-          });
-      }
+      if (known && "isContextLost" in known) graphics.contexts.add(known);
       return context;
+    });
+    Reflect.set(canvas, "addEventListener", function (this: EventTarget, ...args: unknown[]) {
+      listen(this);
+      Reflect.apply(realListen, this, args);
     });
   }
   const contextLost = () =>
@@ -425,6 +449,7 @@ export function installLab(options: {
       openInput,
       used,
       graphics,
+      alone,
       contextLost,
       libraryStartup,
       time: () => now,

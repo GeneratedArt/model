@@ -474,6 +474,31 @@ describe("replay", () => {
       manifestProblems(m).map((p) => p.rule),
       ["differs from another output of this frame"],
     );
+    const change = (edit: (o: ArtworkManifest["outputs"][number]) => void) => {
+      const other = structuredClone(m);
+      edit(other.outputs.at(-1)!);
+      return manifestProblems(reseal(other));
+    };
+    assert.deepEqual(
+      change((o) => (o.mediaType = "image/jpeg")),
+      [],
+      "a lossy copy",
+    );
+    assert.deepEqual(
+      change((o) => (o.environment = { ...o.environment, engineVersion: "0" })),
+      [],
+      "another machine",
+    );
+    const loose = structuredClone(m);
+    for (const o of loose.outputs.slice(-2)) o.frame = null;
+    assert.deepEqual(manifestProblems(reseal(loose)), [], "no stated frame");
+    const elsewhere = load("frozen");
+    elsewhere.outputs[0]!.rgbaDigest = `sha256:${"7".repeat(64)}`;
+    elsewhere.outputs[0]!.environment = {
+      ...elsewhere.outputs[0]!.environment,
+      engineVersion: "0",
+    };
+    assert.deepEqual(manifestProblems(reseal(elsewhere)), [], "promised for one machine only");
   });
   it("measures raster differences", () => {
     // Five colors, so one is the ground and four are drawn.
@@ -482,6 +507,9 @@ describe("replay", () => {
     b[5] = 10;
     assert.deepEqual(compareRasters(a, b, 4), { changedPixelRatio: 0.25, largestDelta: 5 });
     assert.deepEqual(compareRasters(a, b, 5), { changedPixelRatio: 0, largestDelta: 5 });
+    const buffer = Buffer.from(a);
+    assert.deepEqual(compareRasters(buffer, b, 4), compareRasters(a, b, 4));
+    assert.deepEqual([...buffer], [...a], "the input is not touched");
     assert.throws(() => compareRasters(a, b.slice(4), 0), RangeError);
     // Two marks on a ground of 98. Losing one is half of the work, not one in a hundred.
     const marked = new Uint8Array(400);

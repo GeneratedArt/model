@@ -87,18 +87,55 @@ export function graphProblems(value: unknown): string[] {
   return out;
 }
 
-/**
- * Whoever recorded a grant cannot settle a dispute over it, or over its node. Such a
- * resolution has no effect, also when the grant was recorded later. The dispute then stands
- * until somebody else resolves it, and the rest of the graph is not touched.
- */
+const key = ({ type, id }: RightsEvent["target"]) => `${type}:${id}`;
+
+/** Who recorded the grants that concern each node and each grant. */
+function recorders(g: RightsGraph): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const x of g.grants) {
+    for (const target of [`grant:${x.id}`, `node:${x.subject}`]) {
+      const names = out.get(target);
+      if (names) names.add(x.recordedBy);
+      else out.set(target, new Set([x.recordedBy]));
+    }
+  }
+  return out;
+}
+
+/** Whoever recorded a grant cannot settle an event that concerns it, or its node. */
 export function resolvesOwnGrant(g: RightsGraph, resolution: RightsEvent): boolean {
-  const target = g.events.find((e) => e.id === resolution.target.id)?.target;
-  return g.grants.some(
-    (x) =>
-      x.recordedBy === resolution.actor &&
-      (target?.type === "grant" ? x.id : x.subject) === target?.id,
-  );
+  const prior = g.events.find((e) => e.id === resolution.target.id);
+  return prior !== undefined && recorders(g).get(key(prior.target))?.has(resolution.actor) === true;
+}
+
+/** Looks up the events in force for one node or grant. */
+export type EventsInForce = (type: "node" | "grant", id: string) => readonly RightsEvent[];
+
+/**
+ * The events recorded by `at` and not resolved by then. A resolution by somebody who recorded
+ * a grant it concerns settles nothing, also when that grant came later. The event then counts
+ * as a dispute, whatever it was: nothing is permitted, and nothing is deleted, until somebody
+ * else resolves it.
+ */
+export function eventsInForce(g: RightsGraph, at: string): EventsInForce {
+  const known = new Map(g.events.map((e) => [e.id, e]));
+  const names = recorders(g);
+  const settled = new Set<string>();
+  const reopened = new Set<string>();
+  for (const e of g.events) {
+    const prior = known.get(e.target.id);
+    if (e.kind !== "resolve" || e.at > at || !prior) continue;
+    (names.get(key(prior.target))?.has(e.actor) ? reopened : settled).add(prior.id);
+  }
+  const out = new Map<string, RightsEvent[]>();
+  for (const e of g.events) {
+    if (e.kind === "resolve" || e.at > at || settled.has(e.id)) continue;
+    const event = reopened.has(e.id) ? { ...e, kind: "dispute" as const } : e;
+    const list = out.get(key(e.target));
+    if (list) list.push(event);
+    else out.set(key(e.target), [event]);
+  }
+  return (type, id) => out.get(key({ type, id })) ?? [];
 }
 
 /** Neighbours by node, so that a walk touches each edge once. */

@@ -380,6 +380,21 @@ describe("replay", { concurrency: 3 }, async () => {
       r.files = edit("still", `${sketch("still")}\n${lose}`);
     });
     assert.deepEqual([seen.outcome, seen.reasons], ["failed", ["context_lost"]]);
+    let opened = 0;
+    const lose = `document.createElement("canvas").getContext("webgl2")
+      .getExtension("WEBGL_lose_context").loseContext();`;
+    const rare = {
+      environment: lab.environment.bind(lab),
+      open: (options: OpenOptions) =>
+        lab.open(
+          ++opened === 3
+            ? { ...options, files: edit("weather", `${sketch("weather")}\n${lose}`) }
+            : options,
+        ),
+    } as unknown as BrowserLab;
+    const work = workNamed("weather");
+    const request = { ...requestFor(work, recordedManifest(work)), variationSamples: 4 };
+    assert.deepEqual((await replay(rare, request)).reasons, ["context_lost"]);
   });
 
   it("a missing letter breaks the promise although most of the page is the same", async () => {

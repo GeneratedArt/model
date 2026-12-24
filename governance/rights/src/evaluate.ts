@@ -5,9 +5,10 @@ import {
   isInstant,
   links,
   reach,
-  resolvesOwnGrant,
+  eventsInForce,
 } from "./graph.ts";
 import { PURPOSES } from "./types.ts";
+import type { EventsInForce } from "./graph.ts";
 import type {
   EligibilityDecision,
   EligibilityRequest,
@@ -22,7 +23,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.6.0";
+export const POLICY_VERSION = "rights-policy/1.7.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -39,39 +40,22 @@ const RANK: Record<Outcome, number> = { eligible: 0, pending_review: 1, denied: 
 export const worst = (outcomes: Outcome[]): Outcome =>
   outcomes.reduce<Outcome>((a, b) => (RANK[b] > RANK[a] ? b : a), "eligible");
 
-/** Events in force at `at` for one target: recorded by then and not yet resolved. */
-export function activeEvents(
-  g: RightsGraph,
-  type: "node" | "grant",
-  id: string,
-  at: string,
-): RightsEvent[] {
-  const resolved = new Set(
-    g.events
-      .filter((e) => e.kind === "resolve" && e.at <= at && !resolvesOwnGrant(g, e))
-      .map((e) => e.target.id),
-  );
-  return g.events.filter(
-    (e) => e.target.type === type && e.target.id === id && e.at <= at && !resolved.has(e.id),
-  );
-}
-
-const has = (events: RightsEvent[], ...kinds: RightsEvent["kind"][]) =>
+const has = (events: readonly RightsEvent[], ...kinds: RightsEvent["kind"][]) =>
   events.some((e) => kinds.includes(e.kind));
 
 type Verdict = [Outcome, string];
 
 /** null when the grant is in force at `at`, otherwise why not. */
-function lapse(g: RightsGraph, x: Grant, at: string): string | null {
-  if (has(activeEvents(g, "grant", x.id, at), "withdraw", "takedown")) return "GRANT_WITHDRAWN";
+function lapse(inForce: EventsInForce, x: Grant, at: string): string | null {
+  if (has(inForce("grant", x.id), "withdraw", "takedown")) return "GRANT_WITHDRAWN";
   if (x.expiresAt !== null && at >= x.expiresAt) return "GRANT_EXPIRED";
   if (at < x.validFrom) return "GRANT_NOT_STARTED";
   return null;
 }
 
 /** null when the basis is proven, otherwise what a reviewer must settle. */
-function doubt(g: RightsGraph, x: Grant, at: string): string | null {
-  if (has(activeEvents(g, "grant", x.id, at), "dispute", "quarantine")) return "GRANT_DISPUTED";
+function doubt(inForce: EventsInForce, x: Grant, at: string): string | null {
+  if (has(inForce("grant", x.id), "dispute", "quarantine")) return "GRANT_DISPUTED";
   if (x.evidence.some((e) => e.verification === "disputed")) return "EVIDENCE_DISPUTED";
   if (WEAK_BASES.has(x.basis.type)) return "BASIS_CANNOT_GRANT";
   const proven = x.evidence.some(
@@ -100,10 +84,10 @@ function limitCheck(x: Grant, { territory, venue, copies }: RequestContext): Ver
   return met.includes(undefined) ? ["pending_review", "CONTEXT_REQUIRED"] : null;
 }
 
-function judgePermit(g: RightsGraph, x: Grant, req: EligibilityRequest): Verdict {
-  const ended = lapse(g, x, req.at);
+function judgePermit(inForce: EventsInForce, x: Grant, req: EligibilityRequest): Verdict {
+  const ended = lapse(inForce, x, req.at);
   if (ended) return ["denied", ended];
-  const open = doubt(g, x, req.at);
+  const open = doubt(inForce, x, req.at);
   if (open) return ["pending_review", open];
   if (req.purpose === "training" && NOT_TRAINING_CONSENT.has(x.basis.type)) {
     return ["pending_review", "TRAINING_NEEDS_EXPLICIT_CONSENT"];
@@ -118,25 +102,30 @@ interface Judgement {
 }
 
 /** Decide one node on its own. The rules and their order are documented in README.md. */
-function judgeNode(g: RightsGraph, node: string, req: EligibilityRequest): Judgement {
+function judgeNode(
+  g: RightsGraph,
+  inForce: EventsInForce,
+  node: string,
+  req: EligibilityRequest,
+): Judgement {
   const say = (outcome: Outcome, code: string, grant?: Grant): Judgement => ({
     reason: { node, outcome, code, ...(grant ? { grant: grant.id } : {}) },
     grant: outcome === "eligible" ? (grant ?? null) : null,
   });
-  const onNode = activeEvents(g, "node", node, req.at);
+  const onNode = inForce("node", node);
   if (has(onNode, "withdraw", "takedown", "quarantine")) return say("denied", "NODE_BLOCKED");
   if (has(onNode, "dispute")) return say("pending_review", "NODE_DISPUTED");
 
   const grants = g.grants.filter((x) => x.subject === node).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const live = grants.filter((x) => lapse(g, x, req.at) === null);
+  const live = grants.filter((x) => lapse(inForce, x, req.at) === null);
   const permits = grants
     .filter((x) => x.permits.includes(req.purpose))
-    .map((grant) => ({ grant, verdict: judgePermit(g, grant, req) }));
+    .map((grant) => ({ grant, verdict: judgePermit(inForce, grant, req) }));
   const granted = permits.find((p) => p.verdict[0] === "eligible");
   const held = permits.find((p) => p.verdict[0] === "pending_review");
   const lapsed = permits.find((p) => p.verdict[0] === "denied");
   const prohibitions = live.filter((x) => x.prohibits.includes(req.purpose));
-  const firm = prohibitions.find((x) => doubt(g, x, req.at) === null);
+  const firm = prohibitions.find((x) => doubt(inForce, x, req.at) === null);
 
   if (granted && prohibitions[0]) return say("pending_review", "GRANTS_CONFLICT", prohibitions[0]);
   if (firm) return say("denied", "PURPOSE_PROHIBITED", firm);
@@ -145,7 +134,7 @@ function judgeNode(g: RightsGraph, node: string, req: EligibilityRequest): Judge
   // An unproven prohibition still needs a person, even beside a lapsed permission.
   if (prohibitions[0]) return say("pending_review", "PROHIBITION_UNVERIFIED", prohibitions[0]);
   if (lapsed) return say("denied", lapsed.verdict[1], lapsed.grant);
-  const settled = live.find((x) => doubt(g, x, req.at) === null);
+  const settled = live.find((x) => doubt(inForce, x, req.at) === null);
   if (settled) return say("denied", "PURPOSE_NOT_GRANTED", settled);
   return say("pending_review", "NO_VERIFIED_BASIS");
 }
@@ -155,6 +144,7 @@ function judgeNode(g: RightsGraph, node: string, req: EligibilityRequest): Judge
  * as well as the purpose asked about, or the missing consent would vanish one step later.
  */
 function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
+  const inForce = eventsInForce(g, req.at);
   const needs = links(g.edges.map((e) => [e.from, e.to] as const));
   const closure = [...reach([req.subject], needs)].sort();
   const inside = new Set(closure);
@@ -177,9 +167,9 @@ function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
   );
   const undeclared = closure.filter((id) => is(MADE_FROM_INPUTS, id) && !declared.has(id));
   return [
-    ...closure.map((id) => judgeNode(g, id, req)),
+    ...closure.map((id) => judgeNode(g, inForce, id, req)),
     ...(req.purpose === "training" ? [] : [...taught].sort()).map((id) =>
-      judgeNode(g, id, { ...req, purpose: "training" }),
+      judgeNode(g, inForce, id, { ...req, purpose: "training" }),
     ),
     ...undeclared.map((node): Judgement => ({
       reason: { node, outcome: "pending_review", code: "INPUTS_NOT_DECLARED" },
