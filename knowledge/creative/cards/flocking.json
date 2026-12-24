@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "flocking",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Flocking (boids)",
@@ -13,7 +13,7 @@
     "preservation": []
   },
   "history": "Reynolds presented the model at SIGGRAPH 1987.",
-  "specification": "Each boid reacts to neighbours within a radius with cohesion, alignment and separation. All three use positions and velocities relative to the boid.",
+  "specification": "Each boid reacts to neighbours within a radius with cohesion, alignment and separation. All three use positions and velocities relative to the boid. The force is the mean over those neighbours, d apart: 0.05 · d + 0.1 · Δv − 0.2 · d / |d|². Then v ← v + dt · force and x ← x + dt · v, for all boids together.",
   "parameters": [
     {
       "name": "radius",
@@ -53,7 +53,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Each rule by itself on a pair of boids, worked by hand. Also a moved and turned world, a changed order, and a lone boid.",
+    "checks": "Each rule by itself on a pair of boids, and the mean over two near neighbours with a third out of reach, worked by hand. Also a moved and turned world, a changed order, and a lone boid.",
     "independence": "The pair results are arithmetic on the stated weights, and symmetry has to hold for any weights.",
     "counterexample": "Cohesion that uses absolute positions."
   },

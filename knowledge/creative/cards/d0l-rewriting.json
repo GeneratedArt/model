@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "d0l-rewriting",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Parallel string rewriting (D0L system)",
@@ -59,7 +59,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "The Fibonacci-word recurrence for 15 generations, and constants that survive.",
+    "checks": "The Fibonacci-word recurrence for 15 generations, constants that survive, and a rule that erases.",
     "independence": "The recurrence joins words and never applies a rule.",
     "counterexample": "Rules applied in sequence."
   },

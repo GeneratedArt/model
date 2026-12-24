@@ -218,6 +218,11 @@ describe("review and revocation", () => {
     assert.equal(status(library([card("a", { title: "Changed" })], { reviews })), "outdated");
     const moved = [{ ...source("one"), version: "2" }, source("two")];
     assert.equal(status(library([card("a")], { reviews, sources: moved })), "outdated");
+    const code = { a: "x" };
+    const judged = [review(library([card("a")], { code }), "a")];
+    assert.equal(status(library([card("a")], { reviews: judged, code })), "approved");
+    const edited = library([card("a")], { reviews: judged, code: { a: "y" } });
+    assert.equal(status(edited), "outdated", "the example or oracle changed");
     const both = [...reviews, review(before, "a", { reviewer: "third", verdict: "disputed" })];
     assert.equal(status(library([card("a")], { reviews: both })), "disputed");
   });

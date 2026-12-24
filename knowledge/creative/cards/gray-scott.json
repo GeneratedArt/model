@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "gray-scott",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Gray–Scott reaction–diffusion",
@@ -33,7 +33,8 @@
   "expected": ["u = 1, v = 0 never changes.", "Total mass changes only through feed and removal."],
   "failures": ["Updating u before v uses mixed time levels.", "A large dt blows up."],
   "limitations": [
-    "Unit spacing here differs from Pearson’s scaling, so his F and k regions cannot be read across directly.",
+    "Grid spacing is 1, so Dᵤ and Dᵥ here stand for D · dt / h². Changing the spacing alters the size of a pattern in cells and leaves F and k as they are. A coarse grid can still shift where patterns change type.",
+    "The settings in the oracle are test values and not Pearson’s. His paper was not read here.",
     "Eight-bit textures are too coarse for the state."
   ],
   "implementation": {
@@ -50,7 +51,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "A mass balance, the empty state, a uniform state worked by hand, and the decay of a cosine wave for each field.",
+    "checks": "A mass balance, the empty state, a uniform state worked by hand, and the decay of a cosine wave along each axis for each field, on a grid that is not square.",
     "independence": "Each case has a known result without simulating.",
     "counterexample": "The second field reads the updated first field."
   },

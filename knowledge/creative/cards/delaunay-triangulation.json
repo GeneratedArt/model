@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "delaunay-triangulation",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Delaunay triangulation (Bowyer–Watson)",
@@ -28,10 +28,12 @@
   ],
   "failures": [
     "Points on a grid are cocircular, so the result is valid but not unique.",
-    "A starting triangle that is too small loses hull edges."
+    "A starting triangle that is too small loses hull edges.",
+    "A fixed tolerance in the in-circle test fails for small coordinates, because the determinant scales with the fourth power of length."
   ],
   "limitations": [
-    "Uses a fixed tolerance and a finite outer triangle, so nearly flat hulls can lose slivers."
+    "The outer triangle is finite, so nearly flat hulls can lose slivers.",
+    "The in-circle margin scales with the terms, so nearly cocircular points may be joined either way."
   ],
   "implementation": {
     "status": "tested",
@@ -51,7 +53,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "The empty-circle property by brute force, the triangle count, and total area against the hull.",
+    "checks": "The empty-circle property by brute force, the triangle count, and total area against the hull. The same points at other sizes and places must give the same triangles.",
     "independence": "Circumcentres are solved directly and the hull comes from gift wrapping.",
     "counterexample": "A strip triangulation that ignores the circle test."
   },

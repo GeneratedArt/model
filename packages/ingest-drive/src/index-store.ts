@@ -83,8 +83,11 @@ WITH RECURSIVE tree(id) AS (
  */
 export class DriveIndex {
   readonly #db: DatabaseSync;
+  readonly #clock: () => Date;
 
-  constructor(location: string) {
+  /** `clock` is for tests. An answer is never judged at a time earlier than it gives. */
+  constructor(location: string, clock: () => Date = () => new Date()) {
+    this.#clock = clock;
     this.#db = new DatabaseSync(privateDatabase(location));
     this.#db.exec(
       "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
@@ -330,7 +333,10 @@ export class DriveIndex {
   }
 
   /** Rights are asked again here, so a withdrawn grant takes effect before the next answer. */
-  #allowed(rights: RightsPort, purpose: string, at: string): string[] {
+  #allowed(rights: RightsPort, purpose: string, asked: string): string[] {
+    // An old time from the caller must not bring back a grant that has lapsed since.
+    const now = this.#clock().toISOString();
+    const at = Date.parse(asked) > Date.parse(now) ? asked : now;
     return this.#all(
       `SELECT fileId, contentDigest FROM files
        WHERE presence = 'present' AND content = 'indexed' ORDER BY fileId`,

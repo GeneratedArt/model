@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "wgsl-struct-layout",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Struct layout in WGSL",
@@ -29,7 +29,7 @@
   ],
   "limitations": [
     "Arrays, nested structs and the align and size attributes are not covered.",
-    "Expected offsets were worked by hand and not compared with a WGSL compiler."
+    "Expected offsets were worked by hand. The reviewing session reported that they agree with Chromium 159. That was not rerun here."
   ],
   "implementation": {
     "status": "tested",
@@ -45,7 +45,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Seven structs whose offsets were worked out by hand.",
+    "checks": "Eight structs whose offsets were worked out by hand.",
     "independence": "The offsets were written from the published table before the code ran.",
     "counterexample": "Tight packing."
   },

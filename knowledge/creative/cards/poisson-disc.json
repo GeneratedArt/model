@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "poisson-disc",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Poisson-disc sampling (Bridson)",
@@ -50,7 +50,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "All pairs are compared, points stay in the box, and the count is plausible.",
+    "checks": "All pairs are compared, points stay in the box, and the count is high enough to rule out a handful of tries.",
     "independence": "The pairwise check uses no grid.",
     "counterexample": "A grid search of adjacent cells only."
   },

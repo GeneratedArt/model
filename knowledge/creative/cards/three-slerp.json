@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "three-slerp",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Rotation blending in three.js",
@@ -25,7 +25,7 @@
     }
   ],
   "complexity": "O(1).",
-  "precision": "Dividing by sin θ is unstable for tiny θ, so blend linearly there.",
+  "precision": "Dividing by sin θ is unstable for tiny θ, so blend linearly there. three 0.188.0 already does so at a half-angle of 0.01, where it differs from the exact value by about 1e-8.",
   "expected": ["Constant angular speed.", "q and −q give the same path."],
   "failures": [
     "Blending and normalising has uneven speed.",
@@ -53,7 +53,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "One value from three 0.188.0, even speed, and the sign rule.",
+    "checks": "One value from three 0.188.0, even speed, the sign rule, and turns about one axis from zero upwards.",
     "independence": "three supplies the value, and speed is measured as an angle.",
     "counterexample": "Linear blending, normalised."
   },

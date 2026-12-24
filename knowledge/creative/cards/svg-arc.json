@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "svg-arc",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "SVG elliptical arcs",
@@ -55,7 +55,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "The arc is evaluated at both ends, and its direction and size are compared with the flags, for 24 cases.",
+    "checks": "The arc is evaluated at both ends, and its direction and size are compared with the flags, for 24 cases. Negative radii must give the same arcs.",
     "independence": "It uses the plain ellipse equation, forwards.",
     "counterexample": "The sweep flag inverted."
   },

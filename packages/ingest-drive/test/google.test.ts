@@ -115,8 +115,8 @@ describe("GoogleDriveProvider", () => {
     const rights: RightsPort = {
       decide: () => ({ outcome: "eligible", policyVersion: "test/1", validUntil: null }),
     };
-    const index = new DriveIndex(":memory:");
     const at = "2026-03-01T00:00:00.000Z";
+    const index = new DriveIndex(":memory:", () => new Date(at));
     const r = await sync(index, drive, { rootId: "root", rights, now: () => at });
     assert.equal(r.outcome, "complete");
     assert.equal(r.evidenceClass, "observed");

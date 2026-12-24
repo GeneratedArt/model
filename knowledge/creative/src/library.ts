@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { structuredDigest } from "@generatedart/contracts";
+import { sha256, structuredDigest } from "@generatedart/contracts";
 import {
   CardError,
   compareVersions,
@@ -16,12 +16,15 @@ import {
   type Support,
   type Target,
 } from "./card.ts";
+import { EXPERIMENTS } from "./oracles.ts";
 
 export interface Contents {
   readonly cards: readonly unknown[];
   readonly sources: readonly unknown[];
   readonly reviews: readonly unknown[];
   readonly support: Readonly<Record<string, unknown>>;
+  /** Card ID to a digest of the example and oracle behind it. */
+  readonly code?: Readonly<Record<string, string>>;
 }
 
 export interface Query {
@@ -65,8 +68,10 @@ export class Library {
   readonly #reviews: readonly Review[];
   readonly #support = new Map<string, Support>();
   readonly #revoked = new Set<string>();
+  readonly #code: Readonly<Record<string, string>>;
 
   constructor(contents: Contents) {
+    this.#code = contents.code ?? {};
     for (const s of contents.sources.map(parseSource)) {
       if (this.#sources.has(s.id)) throw new CardError("sources", "two sources share an ID");
       this.#sources.set(s.id, s);
@@ -105,12 +110,12 @@ export class Library {
     return [...this.#sources.values()];
   }
 
-  /** Covers the card and the exact sources it rests on, so a change to either needs a new review. */
+  /** Covers the card, its exact sources and its code, so a change to any needs a new review. */
   digest(id: string): string {
     const card = this.#cards.get(id);
     if (card === undefined) throw new CardError("cards", "unknown card");
     const sources = card.sources.map((s) => this.#source(s.id, id));
-    return structuredDigest("method-card/1", { card, sources });
+    return structuredDigest("method-card/2", { card, sources, code: this.#code[id] ?? null });
   }
 
   #review(id: string): Hit["review"] {
@@ -245,6 +250,22 @@ export class Library {
 const range = (v: Card["versions"][number]): string =>
   `${v.library} ${v.from}${v.before === null ? " and later" : ` up to ${v.before}`}`;
 
+/**
+ * Whole files, because examples and oracles share helpers. That errs towards a new review: any
+ * change to the oracles makes every approval outdated.
+ */
+function codeDigests(): Record<string, string> {
+  const digest = (path: string): string => sha256(readFileSync(join(import.meta.dirname, path)));
+  const shared = [
+    digest("oracles.ts"),
+    ...readdirSync(join(import.meta.dirname, "examples"))
+      .sort()
+      .map((n) => digest(join("examples", n))),
+  ];
+  const all = structuredDigest("method-card-code/1", shared);
+  return Object.fromEntries(Object.keys(EXPERIMENTS).map((id) => [id, all]));
+}
+
 /** Reads the library in this folder. */
 export function loadLibrary(root = join(import.meta.dirname, "..")): Library {
   const read = (path: string): unknown => JSON.parse(readFileSync(join(root, path), "utf8"));
@@ -254,5 +275,6 @@ export function loadLibrary(root = join(import.meta.dirname, "..")): Library {
     sources: read("sources.json") as unknown[],
     reviews: read("reviews.json") as unknown[],
     support: read("support.json") as Record<string, unknown>,
+    code: codeDigests(),
   });
 }

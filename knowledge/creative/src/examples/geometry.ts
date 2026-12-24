@@ -28,14 +28,26 @@ export function inCircle(a: Point, b: Point, c: Point, p: Point): boolean {
     return [x, y, x * x + y * y];
   };
   const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = [row(a), row(b), row(c)];
-  return ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx) > 1e-12;
+  const terms = [
+    ax * by * cz,
+    -ax * bz * cy,
+    ay * bz * cx,
+    -ay * bx * cz,
+    az * bx * cy,
+    -az * by * cx,
+  ];
+  // Rounding error grows with the size of the terms, so the margin does too.
+  const size = terms.reduce((sum, t) => sum + Math.abs(t), 0);
+  return terms.reduce((sum, t) => sum + t, 0) > 1e-14 * size;
 }
 
 type Triangle = readonly [number, number, number];
 /** Delaunay triangulation by inserting points one at a time (Bowyer–Watson). */
 export function delaunay(points: readonly Point[]): Triangle[] {
-  const far = 1e4 * (1 + Math.max(...points.flat().map(Math.abs)));
-  const all: Point[] = [...points, [-far, -far], [far, -far], [0, far]];
+  const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  const far = 1e4 * Math.max(Math.max(...xs) - x, Math.max(...ys) - y);
+  const all: Point[] = [...points, [x - far, y - far], [x + far, y - far], [x, y + far]];
   const at = (i: number): Point => all[i] as Point;
   const n = points.length;
   let triangles: Triangle[] = [[n, n + 1, n + 2]];

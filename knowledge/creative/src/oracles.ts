@@ -285,6 +285,10 @@ const life = experiment<typeof systems.lifeStep>(
       [6, 6],
     ];
     assert.deepEqual(step(board(block), w), board(block));
+    // Seven wide and three high: a row of three wraps over the top and bottom edges.
+    const wide = Uint8Array.from({ length: 21 }, (_, i) => Number(i >= 1 && i <= 3));
+    const turned = Uint8Array.from({ length: 21 }, (_, i) => Number(i % 7 === 2));
+    assert.deepEqual(step(wide, 7), turned, "width and height differ");
     // Birth on 3 and survival on 2 or 3, for every count of neighbours.
     const around = [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x): Point => [x, y]));
     const ring = around.filter(([x, y]) => x !== 0 || y !== 0);
@@ -314,6 +318,7 @@ const lsystem = experiment<typeof systems.rewrite>(
       assert.equal(words[n], (words[n - 1] ?? "") + (words[n - 2] ?? ""), "Fibonacci word");
     }
     assert.equal(f("A[+x]", algae, 1), "AB[+x]", "constants are kept");
+    assert.equal(f("ABA", { B: "" }, 1), "AA", "a rule may erase a symbol");
     assert.equal(f("🌱A", { "🌱": "A🌱" }, 2), "AA🌱A", "one symbol is one code point");
   },
 );
@@ -344,9 +349,21 @@ const triangulate = experiment<typeof geometry.delaunay>(
     return order.slice(2).map((c, k) => [order[k] ?? 0, order[k + 1] ?? 0, c]);
   },
   (f) => {
-    const points = cloud(60, 11);
+    const unit = cloud(60, 11);
+    const shape = f(unit);
+    // Size and position do not matter.
+    for (const [scale, shift] of [
+      [1e-6, 0],
+      [0.01, 0],
+      [1e6, 0],
+      [1, 1000],
+    ] as const) {
+      const moved = unit.map(([x, y]): Point => [x * scale + shift, y * scale + shift]);
+      assert.deepEqual(f(moved), shape, "another size or place");
+    }
+    const points = unit;
     const at = (i: number): Point => points[i] ?? [0, 0];
-    const triangles = f(points);
+    const triangles = shape;
     let covered = 0;
     for (const [i, j, k] of triangles) {
       const [a, b, c] = [at(i), at(j), at(k)];
@@ -384,7 +401,9 @@ const hull = experiment<typeof geometry.convexHull>(
   (f) => {
     const grid = Array.from({ length: 25 }, (_, i): Point => [i % 5, Math.floor(i / 5)]);
     assert.equal(f(grid).length, 4, "points along an edge are left out");
-    for (const points of [cloud(80, 21), cloud(3, 22), grid]) {
+    // Shared x values, listed out of order in y.
+    const columns = [5, 0, 4, 1, 3, 2].flatMap((y) => [2, 0, 1].map((x): Point => [x, y]));
+    for (const points of [cloud(80, 21), cloud(3, 22), grid, columns]) {
       const h = f(points);
       h.forEach((a, i) => {
         const b = h[(i + 1) % h.length] ?? a;
@@ -402,8 +421,9 @@ const disc = experiment<(seed: number) => Point[]>(
   (f) => {
     for (const seed of [1, 2, 3, 4]) {
       const points = f(seed);
-      // Discs of radius r/2 cannot overlap, and a sparse result means it stopped early.
-      assert.ok(points.length > 180 && points.length < 540, String(points.length));
+      // Discs of radius r/2 cannot overlap. With 30 tries, 100 seeds gave 249 to 269 points here,
+      // with 10 tries 217 to 248, and with 3 tries at most 212.
+      assert.ok(points.length > 225 && points.length < 540, String(points.length));
       points.forEach((a, i) => {
         assert.ok(a[0] >= 0 && a[0] < 1 && a[1] >= 0 && a[1] < 1, "inside the box");
         for (const b of points.slice(i + 1)) {
@@ -524,29 +544,37 @@ const grayScott = experiment<typeof systems.grayScottStep>(
     return { u: first.u, v: systems.grayScottStep(first.u, v, w, p).v };
   },
   (step) => {
-    const w = 16;
+    const [w, h] = [16, 12];
     const r = inputs(4);
-    const u = Float64Array.from({ length: w * w }, r);
-    const v = Float64Array.from({ length: w * w }, () => r() / 2);
+    const u = Float64Array.from({ length: w * h }, r);
+    const v = Float64Array.from({ length: w * h }, () => r() / 2);
     const sum = (f: Float64Array): number => f.reduce((a, b) => a + b, 0);
     // Diffusion and reaction move mass about. Only feed and removal change the total.
     const next = step(u, v, w, pearson);
     const { feed, kill, dt } = pearson;
-    const want = sum(u) + sum(v) + dt * (feed * (w * w - sum(u)) - (feed + kill) * sum(v));
+    const want = sum(u) + sum(v) + dt * (feed * (w * h - sum(u)) - (feed + kill) * sum(v));
     near(sum(next.u) + sum(next.v), want, 1e-9, "mass balance");
-    const rest = step(new Float64Array(w * w).fill(1), new Float64Array(w * w), w, pearson);
+    const rest = step(new Float64Array(w * h).fill(1), new Float64Array(w * h), w, pearson);
     assert.ok(rest.u.every((x) => x === 1) && rest.v.every((x) => x === 0), "the empty state");
     // A uniform state does not diffuse, which leaves the reaction: 0.5 · 0.4² = 0.08.
-    const flat = (x: number): Float64Array => new Float64Array(w * w).fill(x);
+    const flat = (x: number): Float64Array => new Float64Array(w * h).fill(x);
     const mixed = step(flat(0.5), flat(0.4), w, pearson);
     near(mixed.u[0] ?? NaN, 0.5 - 0.08 + 0.035 * 0.5, 1e-12, "reaction and feed");
     near(mixed.v[0] ?? NaN, 0.4 + 0.08 - 0.1 * 0.4, 1e-12, "reaction and removal");
     // Without reaction a cosine wave keeps its shape and shrinks by a known factor.
-    const wave = Float64Array.from({ length: w * w }, (_, i) => Math.cos((2 * Math.PI * i) / w));
     const still = { ...pearson, feed: 0, kill: 0 };
-    const factor = (d: number): number => 1 + d * (2 * Math.cos((2 * Math.PI) / w) - 2);
-    near(step(wave, flat(0), w, still).u[0] ?? NaN, factor(0.16), 1e-12, "diffusion of u");
-    near(step(flat(0), wave, w, still).v[0] ?? NaN, factor(0.08), 1e-12, "diffusion of v");
+    for (const [across, period] of [
+      [true, w],
+      [false, h],
+    ] as const) {
+      const wave = Float64Array.from({ length: w * h }, (_, i) =>
+        Math.cos((2 * Math.PI * (across ? i % w : Math.floor(i / w))) / period),
+      );
+      const shrink = (d: number): number[] =>
+        Array.from(wave, (x) => x * (1 + d * (2 * Math.cos((2 * Math.PI) / period) - 2)));
+      each([...step(wave, flat(0), w, still).u], shrink(0.16), 1e-12, "diffusion of u");
+      each([...step(flat(0), wave, w, still).v], shrink(0.08), 1e-12, "diffusion of v");
+    }
   },
 );
 
@@ -596,6 +624,19 @@ const flock = experiment<typeof systems.flockStep>(
     near(closing(4, 0), 2 * (0.05 * 4 - 0.2 / 4), 1e-12, "a far pair moves together");
     near(closing(1, 0), 2 * (0.05 - 0.2), 1e-12, "a close pair moves apart");
     near(closing(2, 1), 0.8, 1e-12, "velocities become more alike");
+    // Three neighbours of the first boid, one of them out of reach, over half a time unit. Each of
+    // the two near ones pulls with 0.05 · 4 − 0.2 / 4 = 0.15, and the mean halves that per axis.
+    const still = ([x, y]: Point): systems.Boid => ({ at: [x, y], velocity: [0, 0] });
+    const spots: Point[] = [
+      [0, 0],
+      [4, 0],
+      [0, 4],
+      [50, 0],
+    ];
+    const [first, , , distant] = step(spots.map(still), 5, 0.5);
+    each(first?.velocity ?? [], [0.0375, 0.0375], 1e-12, "the mean over near neighbours");
+    each(first?.at ?? [], [0.01875, 0.01875], 1e-12, "moves with the new velocity");
+    assert.deepEqual(distant, still([50, 0]), "nothing within the radius");
     const order = boids.map((_, i) => (i * 5) % 12);
     const shuffled = step(
       order.map((i) => boids[i] ?? { at: [0, 0], velocity: [0, 0] }),
@@ -717,6 +758,8 @@ const arc = experiment<typeof geometry.arcCenter>(
             assert.equal(a.sweep > 0, positive, "direction");
             if (radii[0] > 1) assert.equal(Math.abs(a.sweep) > Math.PI, large, "size");
             else near(Math.abs(a.sweep), Math.PI, 1e-6, "scaled radii give half an ellipse");
+            const signed = f(from, to, [-radii[0], -radii[1]], rotation, large, positive);
+            assert.deepEqual(signed, a, "the signs of the radii are ignored");
           }
         }
       }
@@ -763,6 +806,15 @@ const lcg = experiment<typeof random.p5Random>(
       0.37566019711084664,
     ];
     assert.deepEqual(Array.from({ length: 5 }, f(42)), p5);
+    // Seeds are reduced to 32 bits.
+    for (const [seed, same] of [
+      [-1, 2 ** 32 - 1],
+      [1.5, 1],
+      [2 ** 32 + 7, 7],
+    ] as const) {
+      const first = ((1664525n * BigInt(same) + 1013904223n) % 2n ** 32n) * 2n ** 20n;
+      assert.equal(f(seed)(), Number(first) / 2 ** 52, "first value for a reduced seed");
+    }
   },
 );
 
@@ -784,6 +836,12 @@ const rotation = experiment<typeof graphics.slerp>(
     for (const t of [0.1, 0.4, 0.8]) near(angle(a, f(a, b, t)), t * angle(a, b), 1e-9, "speed");
     const minus = b.map((x) => -x) as unknown as graphics.Quaternion;
     near(angle(f(a, minus, 0.3), f(a, b, 0.3)), 0, 1e-7, "q and -q are the same rotation");
+    // About one axis the answer is simply a part of the angle, however small that is.
+    for (const half of [0, 1e-9, 0.01, 0.1, 0.5, 1.2]) {
+      const end = [0, 0, Math.sin(half), Math.cos(half)] as const;
+      const want = [0, 0, Math.sin(0.3 * half), Math.cos(0.3 * half)];
+      each(f([0, 0, 0, 1], end, 0.3), want, 1e-12, "a turn about one axis");
+    }
   },
 );
 
@@ -813,6 +871,9 @@ const depth = experiment<typeof graphics.projectedDepth>(
       [1, 10, 100].map((d) => f(d, 1, 100, range));
     each(seen("minus-one-to-one"), [-1, 0.818181818181818, 1], 1e-12, "WebGL");
     each(seen("zero-to-one"), [0, 0.909090909090909, 1], 1e-12, "WebGPU");
+    // The same camera with near 0.5, at distance 2.
+    near(f(2, 0.5, 100, "minus-one-to-one"), 0.507537688442211, 1e-12, "WebGL, another near");
+    near(f(2, 0.5, 100, "zero-to-one"), 0.753768844221106, 1e-12, "WebGPU, another near");
   },
 );
 
@@ -831,6 +892,7 @@ const layout = experiment<typeof graphics.structLayout>(
     assert.deepEqual(f(["vec3f", "f32", "vec2f"]), { offsets: [0, 12, 16], size: 32 });
     assert.deepEqual(f(["f32", "mat3x3f", "f32"]), { offsets: [0, 16, 64], size: 80 });
     assert.deepEqual(f(["vec3f", "vec3f"]), { offsets: [0, 16], size: 32 });
+    assert.deepEqual(f(["vec4f", "f32"]), { offsets: [0, 16], size: 32 });
     assert.deepEqual(f(["f32", "vec2f"]), { offsets: [0, 8], size: 16 });
     assert.deepEqual(f(["vec2f", "vec4f"]), { offsets: [0, 16], size: 32 });
     assert.deepEqual(f(["f32", "mat4x4f", "f32"]), { offsets: [0, 16, 80], size: 96 });
@@ -879,6 +941,16 @@ const bundle = experiment<typeof graphics.bundleDigest>(
       { "a.js": b("one"), "b.js": b("two"), "": b("") },
     ].map(f);
     assert.equal(new Set([base, ...changed]).size, 5, "every change shows");
+    // By bytes U+FF5E (EF…) comes before U+1F331 (F0…). By UTF-16 units it comes after.
+    const line = (name: string): string =>
+      `"${name}" 0 ${createHash("sha256").update("").digest("hex")}\n`;
+    assert.equal(
+      f({ "\u{1F331}": b(""), "\uFF5E": b("") }),
+      createHash("sha256")
+        .update(`${line("\uFF5E")}${line("\u{1F331}")}`)
+        .digest("hex"),
+      "names are sorted by bytes",
+    );
     // The well-known SHA-256 test vector for "abc".
     const abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     const inner = `"x" 3 ${abc}\n`;

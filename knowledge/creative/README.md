@@ -33,7 +33,9 @@ Expected values for the p5, three.js and Oklab cards were printed by p5 2.4.0, t
 
 **The examples run in Node.** No GLSL, WGSL, canvas or SVG was run, so no card says how a renderer or browser behaves in practice.
 
-An agent that did not write the cards audited ten random ones at `15d2f7b`. It found no wrong formula, but several cards needed corrections and several oracles were too weak. Both were fixed. The audited mutants and 32 more were then run against the new oracles. Three pass, and none is a wrong result: a mirrored snowflake, the older sRGB threshold of 0.03928, and a different spread of Poisson-disc candidates. This audit is not an approval, and the corrected cards have not been audited again.
+An agent that did not write the cards audited ten random ones at `15d2f7b`. It found no wrong formula, but several cards needed corrections and several oracles were too weak. Both were fixed. The audited mutants and 32 more were then run against the new oracles. Three pass, and none is a wrong result: a mirrored snowflake, the older sRGB threshold of 0.03928, and a different spread of Poisson-disc candidates. This audit is not an approval.
+
+Session 05, which owns the related benchmarks, then read all 32 cards at `6eaa5a3` and ran 47 altered examples. It approved none and asked for changes to eight: a triangulation that failed at small scales, a wrong remark about Gray–Scott units, and oracles that accepted wrong code. Those are fixed here and wait for its second look. It could not read the primary sources either.
 
 ## Sources and rights
 
@@ -44,7 +46,7 @@ An agent that did not write the cards audited ten random ones at `15d2f7b`. It f
 
 ## Review
 
-A review names a card, its digest, the reviewer and a verdict. The digest covers the card and its sources, so a change to either makes the review `outdated`. An author cannot review their own card, and one open dispute outweighs any approvals. Names are asserted and not proven.
+A review names a card, its digest, the reviewer and a verdict. The digest covers the card, its sources and the code of all examples and oracles, so a change to any makes the review `outdated`. An author cannot review their own card, and one open dispute outweighs any approvals. Names are asserted and not proven.
 
 To review a card, read it against its sources, run its tests, and add an entry to `reviews.json`. `library.digest(id)` gives the digest.
 

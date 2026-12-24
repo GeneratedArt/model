@@ -57,7 +57,7 @@ function drive(): SyntheticDrive {
 
 function setup(provider = drive(), location = ":memory:") {
   const rights = new Rights();
-  const index = new DriveIndex(location);
+  const index = new DriveIndex(location, () => new Date(AT));
   const options: SyncOptions = { rootId: "root", rights, now: () => AT };
   const find = (q: string, purpose = "index"): string[] =>
     index.search(q, { rights, purpose, at: AT }).map((h) => h.fileId);
@@ -425,6 +425,16 @@ describe("rights", () => {
     for (const r of [broken, lapsed]) {
       assert.deepEqual(index.search("quasar", { rights: r, purpose: "index", at: AT }), []);
     }
+  });
+
+  it("does not let an old time revive a lapsed grant", async () => {
+    const { provider, index, options } = setup();
+    await sync(index, provider, options);
+    const rights: RightsPort = {
+      decide: () => ({ outcome: "eligible", policyVersion: "test/1", validUntil: AT }),
+    };
+    const at = "2020-01-01T00:00:00.000Z";
+    assert.deepEqual(index.search("quasar", { rights, purpose: "index", at }), []);
   });
 
   it("finds copies of a revoked file whose own text is already gone", async () => {

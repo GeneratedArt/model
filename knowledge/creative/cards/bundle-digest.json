@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "bundle-digest",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "One digest for an artwork bundle",
@@ -48,7 +48,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Listing order, four near-miss bundles, and a known SHA-256 value.",
+    "checks": "Listing order, names that sort differently by bytes and by UTF-16, four near-miss bundles, and a known SHA-256 value.",
     "independence": "One near miss collides under naive joining. The others change one thing each.",
     "counterexample": "Names and contents joined directly."
   },

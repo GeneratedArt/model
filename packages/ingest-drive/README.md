@@ -42,6 +42,7 @@ leaves or loses permission.
   Google hosts, refuses redirects and needs only the `drive.readonly` scope.
 - Each page and its follow-up are committed in one SQLite transaction. The change cursor is taken
   before a full walk, so changes made during it are replayed.
+- Queries are judged at the given time or the machine's clock, whichever is later.
 - Rights are asked before a download, after it, and at every query. Errors and expired decisions
   count as no. `Decision` is a subset of `EligibilityDecision` in `governance/rights`; the caller
   maps file IDs to rights nodes.

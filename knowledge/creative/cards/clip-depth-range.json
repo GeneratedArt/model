@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "clip-depth-range",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Clip-space depth in WebGL and WebGPU",
@@ -43,7 +43,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Three depths from three’s camera in both coordinate systems.",
+    "checks": "Four depths from three’s camera with two near planes, in both coordinate systems.",
     "independence": "three builds the matrices itself.",
     "counterexample": "The WebGL range used for WebGPU."
   },

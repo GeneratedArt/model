@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "p5-seeded-random",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Seeded random() in p5.js",
@@ -49,7 +49,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Five values printed by p5 2.4.0 itself.",
+    "checks": "Five values printed by p5 2.4.0 itself, and three seeds that must be reduced to 32 bits.",
     "independence": "The library being described supplies the values.",
     "counterexample": "A signed 32-bit state."
   },

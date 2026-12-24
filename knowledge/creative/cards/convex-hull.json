@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "convex-hull",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Convex hull by monotone chains",
@@ -42,7 +42,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Every input point lies left of every edge, and a grid returns its four corners.",
+    "checks": "Every input point lies left of every edge, and a grid returns its four corners. One input lists shared x values out of order.",
     "independence": "The half-plane test is the definition of a hull.",
     "counterexample": "All points sorted by angle."
   },
