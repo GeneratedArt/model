@@ -45,7 +45,7 @@ The provider answers a telemetry query for the whole account. Its target here is
 - Creating a deployment is documented with the schema of a stored deployment, which requires `id`, `source` and `created_on`. The manifest allows only `strategy`, `versions` and `annotations`. Whether the provider accepts that is not verified.
 - DNS records can be read by page or by cursor, and a cursor is returned only if one was sent. The manifest uses pages, which also give a total.
 - `workers.versions.list` and `ai_gateway.gateways.list` document no total, so only an empty page proves the end.
-- Eleven selected operations have `x-fern-availability: deprecated`, most of them for Worker scripts, their settings and versions. None has the standard `deprecated: true`, which is what drift detection watches. They stay on, because no replacement is documented there. Before a live use, check them again.
+- Eleven selected operations have `x-fern-availability: deprecated` but not the standard `deprecated: true`, which is what the pin records. They are eight for Worker scripts, their settings and versions, and three for Access policies. Their descriptions name no replacement, so they stay on. Before a live use, check them again.
 - `workers.settings.update` takes `settings`, and the provider would also accept bindings and Durable Object migrations inside it. The manifest limits only the top level of a body. The one kind of change that uses it, `worker.configure`, sends log settings only, and an approval is bound to those bytes.
 - Rulesets, Access and subscriptions are documented twice, once with a generic path. `overlaps` lists the other path.
 
