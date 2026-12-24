@@ -1,0 +1,50 @@
+# Reconciliation
+
+Compares what the repository intends with what the provider reported. For [#82](https://github.com/GeneratedArt/model/issues/82). States and shared rules are in the [graph README](../graph/README.md).
+
+```ts
+const inventory = new Inventory({
+  projectKey,
+  environment,
+  configured: readSource(snapshot, names),
+});
+const digest = await inventory.refresh(host, context);
+const { compareInventory } = inventoryTools(inventory);
+await compareInventory.run(host, context, { baselineRef: "source" }); // or an earlier digest
+```
+
+| Tool                   | Input                                               | Answers                           |
+| ---------------------- | --------------------------------------------------- | --------------------------------- |
+| `list_resources`       | `kinds`, `scopeAlias`, `filter`, `limit`, `cursor`  | nodes with their edges and issues |
+| `search_resources`     | `query`, `kinds`, `limit`, `cursor`                 | the same, for matching nodes      |
+| `get_resource_details` | `resourceAlias`, `kind`, `includeEdges`             | one resource, from both sides     |
+| `compare_inventory`    | `baselineRef`: `source` or the digest of a snapshot | counts and up to 200 differences  |
+
+The tools send nothing. Only `refresh` does, through the adapters. `kind` is needed when two kinds share an alias.
+
+| Verdict    | Given when                                                               |
+| ---------- | ------------------------------------------------------------------------ |
+| `match`    | both sides are settled and agree on every field that both report         |
+| `mismatch` | both sides are settled and differ                                        |
+| `missing`  | only the baseline has it, and the current side was read to the end there |
+| `orphaned` | only the current side has it, and the baseline would have to name it     |
+| `unknown`  | anything else, with a reason                                             |
+
+- An adapter that fails costs its own part, which is then listed in `coverage.missing`.
+- Snapshots belong to one caller, project and grant revision. They end when the grant changes, and a refresh during which it changes is thrown away. An observation older than 15 minutes is `unknown`.
+- Snapshots are held in memory, 20 for each caller. After a restart, refresh again.
+- `release_unknown` marks every running Worker: nothing the provider returns says which commit it runs.
+
+## Evidence
+
+```bash
+node --test "packages/cloudflare/test/inventory/reconcile/*.test.ts"
+```
+
+```bash
+node packages/cloudflare/test/inventory/reconcile/measure.ts
+```
+
+`transport.test.ts` runs everything through the real transport and manifest, with synthetic HTTP. The synthetic project copies the shape of the website and has the path API → render queue → capture → R2, a pin queue without a consumer, and no release evidence. One refresh sends 41 requests. The 95th percentile of 200 runs was about 10 ms for a refresh and 9 ms for a comparison, on Node 22.24.0. That is time in our own code only.
+
+Nothing here has talked to Cloudflare. No result says anything about the real account.
