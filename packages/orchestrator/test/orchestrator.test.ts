@@ -914,6 +914,22 @@ describe("review and integration", () => {
     assert.equal(stateOf(o, "tsk_one"), "done");
   });
 
+  it("remembers a later adoption when it integrates an earlier promotion", async () => {
+    await o.addTasks([b.task("one")]);
+    const promotion = b.promotion(await approve());
+    b.now += 1000;
+    const older = b.land({ "docs/c.txt": "older\n" });
+    const unused = b.adoption();
+    b.now += 1000;
+    b.land({ "docs/c.txt": "newer\n" });
+    await o.adopt(b.adoption());
+    await o.integrate("tsk_one", promotion, verified);
+    b.git("update-ref", "refs/heads/main", older);
+    await assert.rejects(o.adopt(unused), isCode("wrong_target"));
+    b.now += 1000;
+    await o.adopt(b.adoption());
+  });
+
   it("does not report a withdrawal once the branch may have moved", async () => {
     await o.addTasks([b.task("one", { gates: ["g"] }), b.task("two", { fileScopes: ["docs/"] })]);
     const owner = { id: "owner-1", role: "owner" } as const;

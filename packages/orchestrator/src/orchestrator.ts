@@ -145,7 +145,7 @@ const SCHEMA = `
     promotion TEXT NOT NULL
   ) STRICT;
   CREATE TABLE IF NOT EXISTS head (one INTEGER PRIMARY KEY CHECK (one = 1), revision TEXT NOT NULL,
-    -- When the owner decided on this revision. Empty for the one found at the first open.
+    -- The time of the owner's latest decision on a revision. Empty until there is one.
     decided TEXT NOT NULL) STRICT;
 `;
 
@@ -1311,7 +1311,8 @@ export class Orchestrator {
         this.#invalidate(JSON.parse(files) as string[]);
         // Anything committed on top of it since is still for an owner to adopt.
         const { createdAt } = parseRecord(promotion);
-        this.#run("UPDATE head SET revision = ?, decided = ?", commit, createdAt);
+        // The owner may have adopted something after writing the promotion. That still counts.
+        this.#run("UPDATE head SET revision = ?, decided = max(decided, ?)", commit, createdAt);
       });
     }
   }
