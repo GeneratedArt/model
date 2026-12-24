@@ -1,6 +1,7 @@
 import { sha256 } from "./canonical.ts";
 import { ContractError } from "./errors.ts";
 import type { Claim, Classification, SourceRef } from "./generated/records.ts";
+import { computeRecordDigest } from "./validate.ts";
 
 export const CLASSIFICATIONS = ["public", "internal", "private", "restricted"] as const;
 
@@ -27,6 +28,9 @@ export function resolveEvidence(claim: Claim, lookup: SourceLookup): SourceRef[]
     const source = lookup(link.sourceId);
     if (source?.id !== link.sourceId) {
       throw new ContractError("unresolved_reference", "source is not available", path);
+    }
+    if (computeRecordDigest(source) !== source.digest) {
+      throw new ContractError("digest_mismatch", "source does not match its own digest", path);
     }
     if (source.digest !== link.sourceDigest) {
       throw new ContractError("stale_reference", "source changed after the claim was made", path);

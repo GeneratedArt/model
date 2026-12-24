@@ -18,6 +18,14 @@ function forge(record: EvidenceRecord, edit: Record<string, unknown>): string {
   return canonicalize({ ...body, digest: computeRecordDigest(body) });
 }
 
+const syntheticDocument = (revision: string) => ({
+  kind: "document",
+  provider: "synthetic",
+  documentId: "example",
+  revision,
+  locator: { tab: null, range: null, startOffset: null, endOffset: null },
+});
+
 const canonicalSource = canonicalize(source());
 const invalid: { name: string; code: string; path: string; line: string }[] = [
   {
@@ -89,6 +97,32 @@ const invalid: { name: string; code: string; path: string; line: string }[] = [
         documentId: "synthetic",
         revision: "1",
         locator: { tab: null, range: null, startOffset: null, endOffset: null },
+      },
+    }),
+  },
+  {
+    name: "source-synthetic-as-observed",
+    code: "semantic_violation",
+    path: "/provenance/evidenceClass",
+    line: forge(source(), {
+      origin: syntheticDocument("1"),
+      provenance: { ...source().provenance, evidenceClass: "observed" },
+    }),
+  },
+  {
+    name: "source-moving-revision",
+    code: "semantic_violation",
+    path: "/origin/revision",
+    line: forge(source(), { origin: syntheticDocument("latest") }),
+  },
+  {
+    name: "source-content-outside-range",
+    code: "semantic_violation",
+    path: "/content/byteLength",
+    line: forge(source(), {
+      origin: {
+        ...syntheticDocument("1"),
+        locator: { tab: null, range: null, startOffset: 0, endOffset: 10 },
       },
     }),
   },
