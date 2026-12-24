@@ -6,6 +6,7 @@ import {
   type Clock,
   type Context,
   type ResourceRef,
+  type Risk,
 } from "../../core/contracts/index.ts";
 import type { EventLog, StepResult, WorkflowEvent } from "./log.ts";
 import type { Check, IncidentInput, Patch, PlanInput, Step } from "./records.ts";
@@ -161,6 +162,15 @@ export function syntheticPlan(fields: Partial<PlanInput> = {}): PlanInput {
   };
 }
 
+/** A manifest of the synthetic project. */
+export const OPERATIONS: Readonly<Record<string, Risk>> = {
+  "preview.version.select": "DEV_WRITE",
+  "preview.settings.update": "DEV_WRITE",
+  "preview.version.restore": "DEV_WRITE",
+  "preview.settings.restore": "DEV_WRITE",
+  "worker.delete": "DESTRUCTIVE",
+};
+
 /** Principals of the synthetic project, one for each role. */
 export const TEAM: Readonly<Record<string, Role>> = {
   "agent:observer": "observer",
@@ -180,6 +190,7 @@ export function syntheticPorts(clock: Pick<Clock, "now">) {
       Object.hasOwn(TEAM, principalId) ? (TEAM[principalId] ?? null) : null,
     allows: () => Promise.resolve(true),
     repositories: new Set(["GeneratedArt/model"]),
+    riskOf: (operationId) => OPERATIONS[operationId] ?? null,
     policyRevision: () => "policy-1",
     grantRevision: () => "grant-1",
   };
