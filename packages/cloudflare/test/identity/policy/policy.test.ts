@@ -310,6 +310,11 @@ describe("a change without a known result", () => {
           if (isSettled) await log.append(world.event(context, wish, nothing));
         }
         assert.equal(world.sent, 1);
+        if (status === "ok" && !isSettled) {
+          // The retry is open, so this could be about it. It is settled first.
+          await assert.rejects(read("ok"), /no request was signed/);
+          await read("failed");
+        }
         await read("ok");
         assert.equal(log.done(use.approvalRef), 1);
         assert.deepEqual(log.verify("alpha").problems, []);
@@ -317,6 +322,43 @@ describe("a change without a known result", () => {
         world.http.respond = () => Promise.resolve(answer({ success: true }));
         const context = world.context({ requestId: "request-4" });
         assert.equal((await world.run(context, withApproval(world))).sent, true);
+      }
+    }
+  });
+
+  it("is not mistaken for the step before it", async () => {
+    const outcomes = [
+      ["ok", null],
+      ["denied", "policy_denied"],
+    ] as const;
+    for (const alias of ["api-dev", "jobs-dev"]) {
+      for (const [first, firstCode] of outcomes) {
+        const world = await ready();
+        const { log } = world.identity;
+        const next = { ...configure, target: ref({ alias }), body: '{"mode":"slow"}' };
+        const use = world.approve([configure, next]);
+        await world.run(world.context(), { ...configure, use });
+        const about = (wish: Wish, status: "ok" | "denied", errorCode: "policy_denied" | null) =>
+          log.append(
+            world.event(
+              world.ops(),
+              { ...wish, use },
+              { kind: "reconciliation", status, errorCode },
+            ),
+          );
+        await about(configure, first, firstCode);
+        // The process stops after the intent of the second step, before its signature.
+        const context = world.context({ requestId: "request-2" });
+        const intent = { kind: "intent", status: "pending", finishedAt: null } as const;
+        await log.append(world.event(context, { ...next, use }, intent));
+        const done = first === "ok" ? 1 : 0;
+        await assert.rejects(about(next, "ok", null), /no request was signed/);
+        assert.deepEqual([log.done(use.approvalRef), log.open("alpha").length], [done, 1]);
+        await about(next, "denied", "policy_denied");
+        assert.deepEqual([log.done(use.approvalRef), log.open("alpha")], [done, []]);
+        assert.deepEqual(log.verify("alpha").problems, []);
+        const other = world.context({ requestId: "request-3" });
+        assert.equal((await world.run(other, withApproval(world, next))).sent, true);
       }
     }
   });

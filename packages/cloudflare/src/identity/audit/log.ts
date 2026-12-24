@@ -161,7 +161,7 @@ const changeIn = (row: Row): Omit<Change, "isOpen"> => ({
  *
  * A result belongs to the request and principal that sent it. One that sent nothing says nothing
  * about a change that was signed before. A reading comes later, perhaps from somebody else. It
- * names the approval and is about the last step that was sent: it may confirm or correct the answer, but not
+ * names the approval and is about the open change of its target, else the last step that was sent: it may confirm or correct the answer, but not
  * rewrite a step that others were built on.
  */
 function changeOf<C extends Change>(
@@ -173,7 +173,10 @@ function changeOf<C extends Change>(
   const isIt = (c: C) => c.operationId === operationId && c.target === refKey(target);
   if (kind === "reconciliation") {
     const steps = changes.filter((c) => c.approvalRef === approvalRef);
-    // An intent that was refused before it was signed changed nothing, so it closes no step.
+    // Nobody knows yet how an open one ended, and a target has one at most.
+    const open = steps.find((c) => c.isOpen && isIt(c));
+    if (open !== undefined) return open;
+    // An intent that ended without being signed changed nothing, so it closes no step.
     const last = steps.findLast((c) => c.signed) ?? steps.at(-1);
     return last !== undefined && isIt(last) ? last : undefined;
   }
