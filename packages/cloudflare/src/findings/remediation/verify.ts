@@ -1,5 +1,10 @@
-import type { Sha256 } from "@generatedart/contracts";
-import { ConnectorError, type Context, requireContext } from "../../core/contracts/index.ts";
+import { canonicalize, isTimestamp, type Sha256 } from "@generatedart/contracts";
+import {
+  ConnectorError,
+  type Context,
+  refKey,
+  requireContext,
+} from "../../core/contracts/index.ts";
 import {
   accept,
   type Disposition,
@@ -8,18 +13,50 @@ import {
   isAtLeast,
   profileDigest,
   resolve,
+  type SectionKind,
   type SecuritySnapshot,
   snapshotDigest,
 } from "../engine/index.ts";
 import { issueVerification } from "../engine/ledger.ts";
 import { type Evidence, isIntact, type Proposal, requireSame } from "./propose.ts";
-import { isTimestamp } from "@generatedart/contracts";
 
 /** What is known about the change that was made. The planner's receipt says it. */
 export interface MadeChange {
   readonly by: string;
   /** When it was finished. Evidence from before this proves nothing. */
   readonly at: string;
+  /**
+   * Whether it deleted something on purpose. Otherwise a thing that is no longer listed proves
+   * nothing: a narrower grant or a dropped alias hides it in the same way.
+   */
+  readonly removed: boolean;
+}
+
+/** What tells several items about one resource apart. */
+const NAMED_BY: Partial<Record<SectionKind, string>> = {
+  ...{ zone_settings: "setting", r2_domains: "domain", worker_bindings: "name" },
+  ...{ dependencies: "package", advisories: "advisory" },
+};
+
+/** Whether something about this resource was listed before and is not any more. */
+function isGone(
+  { finding: { resource }, scopeAlias, retest }: Proposal,
+  before: SecuritySnapshot,
+  after: SecuritySnapshot,
+): boolean {
+  const listed = (snapshot: SecuritySnapshot) =>
+    snapshot.sections
+      .filter((s) => s.scopeAlias === scopeAlias && retest.sections.includes(s.kind))
+      .flatMap(({ kind, items }) =>
+        items
+          .filter((item) => refKey(item.resource) === refKey(resource))
+          .map(({ fields }) => {
+            const name = (fields as Readonly<Record<string, unknown>>)[NAMED_BY[kind] ?? ""];
+            return canonicalize([kind, name ?? null]);
+          }),
+      );
+  const now = new Set(listed(after));
+  return listed(before).some((item) => !now.has(item));
 }
 
 export interface Retest {
@@ -27,7 +64,8 @@ export interface Retest {
    * - `fixed`: it is gone, everything was seen, and nothing else got worse.
    * - `still_there`: the same resource still breaks the rule, perhaps in another way.
    * - `regression`: it is gone, but something else is wrong now that was not wrong before.
-   * - `unknown`: the new evidence does not show enough.
+   * - `unknown`: the new evidence does not show enough. That includes a resource that is not
+   *   listed any more, unless the change removed it.
    */
   readonly outcome: "fixed" | "still_there" | "regression" | "unknown";
   /** Findings that are new since the baseline, open ones first. */
@@ -102,6 +140,8 @@ export function verify(
     if (isStill) return "still_there";
     if (!isFresh || coverage?.state !== "complete") return "unknown";
     if (same.some((f) => f.result === "unknown")) return "unknown";
+    // A caller without types could leave it out, so only `true` counts.
+    if ((change.removed as unknown) !== true && isGone(proposal, before, after)) return "unknown";
     if (added.some((f) => f.result === "fail")) return "regression";
     return added.length > 0 ? "unknown" : "fixed";
   })();

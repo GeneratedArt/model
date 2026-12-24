@@ -55,7 +55,7 @@ const prepare = (spoil: Spoil) => {
 };
 const checker = (over: Partial<Context> = {}) =>
   context({ principalId: "person:checker", deadline: iso(START + 99 * HOUR), ...over });
-const change = { by: "person:operator", at: iso(START + HOUR) };
+const change = { by: "person:operator", at: iso(START + HOUR), removed: false };
 const LATER = START + 2 * HOUR;
 
 /** Proposes, "changes" and checks. `after` is what the provider then shows. */
@@ -64,7 +64,7 @@ function retest(
   over: {
     spoil?: Spoil;
     who?: Context;
-    change?: { by: string; at: string };
+    change?: { by: string; at: string; removed: boolean };
     now?: number;
     profile?: SecurityProfile;
     rules?: typeof RULES;
@@ -303,6 +303,41 @@ describe("a check after the fix", () => {
       const got = retest(spoil);
       assert.deepEqual([got.outcome, got.finding.status], ["unknown", "open"]);
     }
+  });
+
+  it("does not take a thing that is no longer listed for fixed, unless it was removed", () => {
+    const cases: [Parameters<typeof set>, string][] = [
+      [["r2_buckets", "backups", { managedDomain: true }], "backups"],
+      [["r2_domains", "images", { minTls: "1.0" }], "images"],
+      [["workers", "shop-api", { devUrl: true }], "shop-api"],
+    ];
+    for (const [spoiled, alias] of cases) {
+      const spoil = { rows: set(...spoiled) };
+      const after = { rows: drop(spoiled[0], alias) };
+      const got = retest(after, { spoil });
+      assert.deepEqual([got.outcome, got.finding.status], ["unknown", "open"], spoiled[0]);
+      const { removed: _removed, ...untold } = change;
+      assert.equal(retest(after, { spoil, change: untold as typeof change }).outcome, "unknown");
+      const deleted = retest(after, { spoil, change: { ...change, removed: true } });
+      assert.deepEqual([deleted.outcome, deleted.finding.status], ["fixed", "resolved"]);
+      assert.equal(retest({}, { spoil }).outcome, "fixed");
+      // Said to be removed, and still there.
+      const still = retest(spoil, { spoil, change: { ...change, removed: true } });
+      assert.equal(still.outcome, "still_there");
+    }
+  });
+
+  it("notices when one of several things about a resource is no longer listed", () => {
+    const spoil = { rows: set("worker_bindings", "shop-api", { kind: "json" }, 2) };
+    const after: Spoil = {
+      rows: (rows) => {
+        const { items } = rows.worker_bindings;
+        const mine = items.filter(([resource]) => resource.alias === "shop-api");
+        rows.worker_bindings.items = items.filter((item) => item !== mine[2]);
+      },
+    };
+    const got = retest(after, { spoil });
+    assert.deepEqual([got.outcome, got.finding.status], ["unknown", "open"]);
   });
 
   it("is refused to whoever proposed or made the change, and to other projects", () => {

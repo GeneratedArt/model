@@ -31,7 +31,7 @@ The person or agent who checks must be neither the author of the proposal nor th
 - `fixed`: everything behind the answer was read after the change, the problem is gone and nothing else broke. Only this resolves the finding.
 - `still_there`: the same rule fails for the same resource, also in another way.
 - `regression`: it is gone, and something else is wrong that was not wrong before. `added` lists it.
-- `unknown`: the evidence is partial, missing or older than the change.
+- `unknown`: the evidence is partial, missing or older than the change, or the resource is not listed any more.
 
 Another baseline, profile or rule version is refused, because the same state could then look fine without a fix.
 
@@ -42,6 +42,6 @@ Another baseline, profile or rule version is refused, because the same state cou
 ## Limits
 
 - Independence is judged by principal IDs. The host must make sure that two IDs are two parties.
-- `change.at` and `change.by` come from the host. Take them from the planner's receipt.
+- `change.at`, `change.by` and `change.removed` come from the host. Take them from the planner's receipt. `removed` says that the change deleted something on purpose. Only then is a thing that is no longer listed taken for gone: a narrower grant hides it in the same way.
 - A draft issue describes a weakness that still exists. It is marked private. Do not post it in a public repository.
 - The planner checked an intent here with a stand-in for the lane. No proposal was carried out, not even against a fixture provider.
