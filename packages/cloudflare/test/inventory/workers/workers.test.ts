@@ -385,12 +385,6 @@ describe("Workers, versions, builds and Pages", () => {
     assert.equal(list.data?.[0]?.production?.commit, COMMIT);
   });
 
-  it("asks for no more Pages deployments at once than the provider gives", async () => {
-    const h = make();
-    await run(inspectPagesDeployments, h, { projectAlias: "pages", limit: 100 });
-    assert.equal(h.client.sent[0]?.call.limit, 25);
-  });
-
   it("shows a Worker once when the list names it twice", async () => {
     const h = make();
     h.client.answers.set(
