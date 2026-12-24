@@ -86,6 +86,7 @@ describe("permission", () => {
       permission(print, "print", sha256("x"), day(2)).reason,
       "grant_for_another_master",
     );
+    assert.equal(permission(print, "print", id, new Date(0)).reason, "not_started");
     const until = day(3).toISOString();
     assert.equal(permission([grant("print", { until })], "print", id, day(3)).reason, "expired");
     const revoked = [grant("print", { revokedAt: day(2).toISOString() })];
@@ -173,6 +174,7 @@ describe("authenticity", () => {
     assert.equal(object(exam()), "consistent_with_record");
     assert.equal(object(exam({ matches: false })), "conflicts_with_record");
     assert.equal(object(exam(), ["examiner-1"]), "not_established");
+    assert.equal(object(exam({ examinedAt: day(1).toISOString() })), "not_established");
     assert.equal(object(exam({ features: [] })), "not_established");
     assert.equal(object(exam({ certificateDigest: sha256("other") })), "not_established");
     const next = registry.reissue(c.id, "paper_damaged", day(4));

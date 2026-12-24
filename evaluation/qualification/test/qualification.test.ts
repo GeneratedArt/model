@@ -196,6 +196,14 @@ describe("runs", () => {
     assert.equal(buildRun(all, context, []).run.costMicros, 1000);
   });
 
+  it("needs an identified model and runtime", () => {
+    for (const gap of [{ model: null }, { runtime: null }]) {
+      const { run } = buildRun(inputFor(cohort, 100), { ...context, ...gap }, []);
+      assert.equal(run.disposition, "incomplete");
+      assert.equal(run.reasons.length, 1);
+    }
+  });
+
   it("refuses results that another configuration produced", () => {
     const { run } = buildRun(inputFor(cohort, 100), { ...context, configDigest: sha256("x") }, []);
     assert.equal(run.disposition, "invalid");
