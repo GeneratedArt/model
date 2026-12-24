@@ -222,10 +222,23 @@ export class LoopbackAdapter implements ModelAdapter {
       if (chunk["error"] !== undefined) throw new AdapterError("transient", "error in stream");
       if (chunk["model"] !== undefined) this.#requireServed(chunk["model"], call.model);
       if (isObject(chunk["usage"])) yield { type: "usage", ...readUsage(chunk["usage"]) };
-      const choice: unknown = Array.isArray(chunk["choices"]) ? chunk["choices"][0] : undefined;
-      if (!isObject(choice)) continue;
+      const choices = chunk["choices"] ?? [];
+      if (!Array.isArray(choices) || choices.length > 1) throw malformed();
+      if (choices.length === 0) continue;
+      const choice: unknown = choices[0];
+      if (!isObject(choice)) throw malformed();
       this.#requireServed(chunk["model"], call.model);
-      const delta = isObject(choice["delta"]) ? choice["delta"] : {};
+      const delta = choice["delta"] ?? {};
+      // An answer in a shape this does not know must not pass for an empty one.
+      if (
+        !isObject(delta) ||
+        choice["message"] !== undefined ||
+        (choice["index"] ?? 0) !== 0 ||
+        !["string", "undefined"].includes(typeof (delta["content"] ?? undefined)) ||
+        !Array.isArray(delta["tool_calls"] ?? [])
+      ) {
+        throw malformed();
+      }
       const reasoning = delta["reasoning_content"] ?? delta["reasoning"];
       if (typeof reasoning === "string" && reasoning !== "") yield { type: "progress" };
       if (typeof delta["content"] === "string" && delta["content"] !== "") {
@@ -257,6 +270,7 @@ export class LoopbackAdapter implements ModelAdapter {
       const reason = choice["finish_reason"];
       if (typeof reason === "string" && !finished) {
         finished = true;
+        if (reason === "tool_calls" && tools.length === 0) throw malformed();
         for (const tool of [...tools].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))) {
           yield { type: "tool_call", name: tool.name, argumentsJson: tool.args };
         }
@@ -275,14 +289,21 @@ export class LoopbackAdapter implements ModelAdapter {
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let buffer = "";
     let data: string[] = [];
+    let held = 0;
     // An event is its data lines joined, ended by a blank line. An empty one is ignored.
     const take = (line: string): string | null => {
       if (line === "") {
         const event = data.join("\n");
         data = [];
+        held = 0;
         return event === "" ? null : event;
       }
-      if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      if (line.startsWith("data:")) {
+        data.push(line.slice(5).replace(/^ /, ""));
+        // An empty line takes memory too.
+        held += line.length;
+        if (held > MAX_EVENT_LENGTH) throw malformed();
+      }
       return null;
     };
     try {
@@ -297,8 +318,7 @@ export class LoopbackAdapter implements ModelAdapter {
           buffer = buffer.slice(end + 1);
           if (event !== null) yield event;
         }
-        const held = data.reduce((n, line) => n + line.length, buffer.length);
-        if (held > MAX_EVENT_LENGTH) throw malformed();
+        if (held + buffer.length > MAX_EVENT_LENGTH) throw malformed();
       }
       // The response ended cleanly, so what is left is complete even without a blank line.
       take(buffer.replace(/\r$/, ""));

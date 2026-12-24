@@ -4,6 +4,13 @@ import { type GatewayRequest, ROUTE_OPERATIONS } from "./types.ts";
 
 const MAX_IMAGES = 16;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+const PRINCIPAL_ROLES: readonly unknown[] = [
+  "owner",
+  "reader",
+  "writer",
+  "runner",
+  "verifier",
+] satisfies GatewayRequest["principal"]["role"][];
 const MESSAGE_ROLES = ["system", "user", "assistant", "tool"];
 
 export const isCount = (value: unknown): value is number =>
@@ -54,10 +61,10 @@ export function readRequest(value: unknown): GatewayRequest {
   if (request["sampling"] !== undefined) {
     closed(object(request["sampling"], "malformed"), "temperature", "seed");
   }
-  strings(
-    [request["project"], request["purpose"], principal["id"], principal["role"]],
-    "malformed",
-  );
+  const names = [request["project"], request["purpose"], principal["id"]];
+  strings(names, "malformed");
+  if (names.includes("")) bad("malformed");
+  if (!PRINCIPAL_ROLES.includes(principal["role"])) bad("unknown_role");
 
   if (typeof request["route"] !== "string" || !Object.hasOwn(ROUTE_OPERATIONS, request["route"])) {
     bad("unknown_route");

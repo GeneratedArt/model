@@ -14,6 +14,7 @@ import {
   planContext,
   VirtualClock,
 } from "../src/index.ts";
+import { Slots } from "../src/slots.ts";
 import { allowAll, model, proposeInput, readFile, request, setup } from "./helpers.ts";
 
 const fails = async (promise: Promise<unknown>, code: GatewayErrorCode, reason?: string) => {
@@ -398,8 +399,8 @@ describe("policy and routing", () => {
     const result = await run(true);
     assert.equal(result.model.id, "backup");
     assert.deepEqual(result.attempts, [
-      { modelId: "synthetic-coder", outcome: "model_unavailable" },
-      { modelId: "backup", outcome: "ok" },
+      { modelId: "synthetic-coder", outcome: "model_unavailable", reportedTokens: null },
+      { modelId: "backup", outcome: "ok", reportedTokens: 5 },
     ]);
   });
 });
@@ -560,8 +561,58 @@ describe("streaming, retries and limits", () => {
       larger(false).gateway.run(request({ input, contextLimit: 2000 })),
       "context_overflow",
     );
-    const result = await larger(true).gateway.run(request({ input, contextLimit: 2000 }));
-    assert.equal(result.model.id, "large");
+    const budget = { maxOutputTokens: 50, maxAttempts: 1 };
+    const flaky = new FakeAdapter({
+      script: (_, n) => (n === 1 ? [{ type: "fail", kind: "transient" }] : [done]),
+    });
+    for (const [maxAttempts, adapter] of [
+      [1, new FakeAdapter()],
+      [2, flaky],
+    ] as const) {
+      const { gateway } = setup({
+        models: [model(), model({ id: "large", contextTokens: 2000 })],
+        routes: [{ route: "code", models: ["synthetic-coder", "large"], fallback: true }],
+        adapter,
+      });
+      const result = await gateway.run(
+        request({ input, contextLimit: 2000, budget: { ...budget, maxAttempts } }),
+      );
+      assert.equal(result.model.id, "large");
+      assert.equal(result.attempts.length, maxAttempts + 1);
+    }
+  });
+
+  it("checks a very long list of inputs", async () => {
+    const inputs = Array.from({ length: 300_000 }, () => "a");
+    const { gateway } = setup();
+    const long = request({ route: "embedding", input: { operation: "embed", inputs } });
+    assert.equal((await gateway.run(long)).promptTokens.count, 17);
+    inputs[150_000] = "a".repeat(1000);
+    await fails(gateway.run(long), "context_overflow", "input_too_long");
+  });
+
+  it("bounds images by number, size and content", async () => {
+    const png = (size = 8) => {
+      const bytes = new Uint8Array(size);
+      bytes.set([0x89, 0x50, 0x4e, 0x47]);
+      return { mediaType: "image/png", bytes } as const;
+    };
+    const { gateway } = setup({
+      models: [model({ routes: ["vision"], operations: ["inspect_image"], imageTokens: 1 })],
+      routes: [{ route: "vision", models: ["synthetic-coder"], fallback: false }],
+    });
+    const messages = [{ role: "user", content: "look" }] as const;
+    const run = (images: ReturnType<typeof png>[]) =>
+      gateway.run(
+        request({ route: "vision", input: { operation: "inspect_image", messages, images } }),
+      );
+    assert.ok(await run(Array.from({ length: 16 }, () => png())));
+    assert.ok(await run([png(32 * 1024 * 1024)]));
+    await fails(run([]), "invalid_request", "no_images");
+    await fails(run(Array.from({ length: 17 }, () => png())), "invalid_request", "too_many_images");
+    await fails(run([png(32 * 1024 * 1024 + 1)]), "invalid_request", "image_too_large");
+    const other = { mediaType: "image/png", bytes: new Uint8Array(8) } as const;
+    await fails(run([other]), "invalid_request", "image_type_mismatch");
   });
 
   it("uses a byte bound when the runtime cannot count", async () => {
@@ -573,6 +624,10 @@ describe("streaming, retries and limits", () => {
   it("validates requests", async () => {
     for (const overrides of [
       { deadlineMs: 0 },
+      { principal: { id: "reader-1", role: "superuser" as "reader" } },
+      { principal: { id: "", role: "reader" } },
+      { project: "" },
+      { purpose: "" },
       { deadlineMs: 2 ** 31 },
       { deadlineMs: NaN },
       { contextLimit: 1.5 },
@@ -768,9 +823,55 @@ describe("time, cancellation and concurrency", () => {
     const first = gateway.run(request());
     const second = gateway.run(request());
     allow = false;
-    const outcome = fails(second, "policy_denied", "permission_ended_while_queued");
+    const outcome = fails(second, "policy_denied", "permission_ended");
     await clock.drive(Promise.all([first, outcome]));
     assert.equal(adapter.calls.length, 1);
+  });
+
+  it("asks policy again before a retry and before a fallback", async () => {
+    for (const [kind, input, reason] of [
+      ["transient", undefined, "permission_ended"],
+      ["unavailable", undefined, "permission_ended"],
+      ["transient", proposeInput, "tool_denied"],
+    ] as const) {
+      let allow = true;
+      const second = new FakeAdapter({ id: "second" });
+      const first = scripted([{ type: "fail", kind }]);
+      const chat = first.chat.bind(first);
+      first.chat = (call, signal) => {
+        allow = false;
+        return chat(call, signal);
+      };
+      const { gateway } = setup({
+        models: [model(), model({ id: "backup", adapterId: "second" })],
+        adapters: [first, second],
+        routes: [{ route: "code", models: ["synthetic-coder", "backup"], fallback: true }],
+        // Real time always passes, which would hide a check that only looks at queueing.
+        clock: new VirtualClock(),
+        policy: (query) => ({
+          allow: allow || (input !== undefined && query.operation !== "tool.propose"),
+          reason: "tool_denied",
+          policyVersion: "p",
+        }),
+      });
+      const asked = request({ budget, ...(input === undefined ? {} : { input }) });
+      await fails(gateway.run(asked), "policy_denied", reason);
+      assert.deepEqual([first.calls.length, second.calls.length], [1, 0]);
+    }
+  });
+
+  it("passes on a slot granted to a request that was cancelled in the same turn", async () => {
+    const slots = new Slots(1, 2);
+    const release = await slots.acquire(new AbortController().signal);
+    const controller = new AbortController();
+    const cancelled = slots.acquire(controller.signal);
+    const next = slots.acquire(new AbortController().signal);
+    controller.signal.addEventListener("abort", release, { capture: true });
+    // Aborts first and is granted the slot before its rejection is handled.
+    controller.abort(new Error("stop"));
+    await assert.rejects(cancelled, /stop/);
+    (await next)();
+    (await slots.acquire(new AbortController().signal))();
   });
 
   it("asks about tools again after queueing and reports the policy that allowed the run", async () => {

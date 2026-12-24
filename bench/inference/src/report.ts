@@ -12,6 +12,13 @@ import type { describeHost } from "./host.ts";
 import type { CellResult, MemoryKind, StopReason } from "./run.ts";
 import { scalesWithContext } from "./workload.ts";
 
+/** Names the exact model as well as the cell, because one cell can be run for two revisions. */
+export function configurationId(result: CellResult): string {
+  const pinned = result.status === "blocked" ? null : result.pinned;
+  const id = cellId(result.cell);
+  return pinned === null ? id : `${id}@${pinned.revision}/${pinned.weightsDigest.slice(7, 19)}`;
+}
+
 type Complete = Extract<CellResult, { status: "complete" }>;
 
 export interface Comparison {
@@ -70,7 +77,7 @@ export function compare(results: readonly CellResult[]): Comparison[] {
     const scored: ({ cell: string } & Measures)[] = [];
     const excluded: { cell: string; reason: string }[] = [];
     for (const member of members) {
-      const cell = cellId(member.cell);
+      const cell = configurationId(member);
       if (member.status !== "complete") {
         excluded.push({
           cell,
@@ -125,14 +132,24 @@ export type CapacityDecision =
       readonly scale: string;
     };
 
+/** A configuration that crashed when cold is no safer warm. */
+const eitherPhase = (result: CellResult) =>
+  configurationId({ ...result, cell: { ...result.cell, phase: "warm" } });
+
 const CRASHES: readonly StopReason[] = [
+  // Running out of memory while loading looks like this too.
+  "runtime_not_started",
   "memory_floor",
   "runtime_lost",
   "unresponsive",
   "warmup_failed",
 ];
 
-/** Decides one route, only from observed, complete, warm cells. Synthetic results cannot qualify one. */
+/**
+ * Decides one route, only from observed, complete, warm cells. Synthetic results cannot qualify
+ * one. Every run of a configuration must meet the need, and its worst run speaks for it, so
+ * repeating a run until it passes does not help.
+ */
 export function decideCapacity(
   route: Route,
   results: readonly CellResult[],
@@ -167,27 +184,45 @@ export function decideCapacity(
           r.machine === need.machine &&
           CRASHES.includes(r.reason),
       )
-      .map((r) => cellId(r.cell)),
+      .map(eitherPhase),
   );
-  const fit = observed.filter(({ cell, summary }) => {
+  const meets = ({ summary }: Complete) => {
     const { latencyMs, memory, accepted, minInputTokens } = summary;
     const spareVram = memory?.minAvailableVramBytes ?? null;
     return (
-      !crashed.has(cellId(cell)) &&
+      memory?.kind === need.memory &&
+      accepted.hits > 0 &&
       // Without a count from the runtime, nothing shows that the context was really used.
       (minInputTokens !== null || !scalesWithContext(route)) &&
       accepted.low >= need.minAcceptedLow &&
       latencyMs.p95 !== null &&
       latencyMs.p95 <= need.maxLatencyP95Ms &&
-      memory !== null &&
       memory.minAvailableBytes >= renderBytes + safetyBytes &&
       (!discrete ||
         (spareVram !== null && spareVram >= (renderVramBytes ?? Infinity) + safetyBytes)) &&
       memory.swapGrowthBytes === 0
     );
-  });
-  const best = (cells: readonly Complete[], score: (c: Complete) => number) =>
-    cells.toSorted((a, b) => score(b) - score(a) || (cellId(a.cell) < cellId(b.cell) ? -1 : 1))[0];
+  };
+  const configurations = Map.groupBy(
+    results.filter(
+      (r): r is Complete =>
+        r.status === "complete" &&
+        r.evidenceClass === "observed" &&
+        r.machine === need.machine &&
+        observed.some((o) => configurationId(o) === configurationId(r)),
+    ),
+    configurationId,
+  );
+  const fit = [...configurations.values()].filter(
+    (runs) => runs.every(meets) && !runs.some((r) => crashed.has(eitherPhase(r))),
+  );
+  const best = (cells: typeof fit, score: (c: Complete) => number) =>
+    cells
+      .map((runs) => ({
+        id: runs.map(configurationId)[0] ?? "",
+        score: Math.min(...runs.map(score)),
+      }))
+      .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))[0]?.id;
   const minimum = best(fit, (c) => {
     const { memory } = c.summary;
     return -((discrete ? memory?.peakVramBytes : memory?.peakUsedBytes) ?? Infinity);
@@ -195,7 +230,7 @@ export function decideCapacity(
   const perHour = (c: Complete) => c.summary.acceptedPerHour ?? -Infinity;
   const scale = best(fit, perHour);
   const pilot = best(
-    fit.filter((c) => c.cell.concurrency === 1),
+    fit.filter((runs) => runs.every((r) => r.cell.concurrency === 1)),
     perHour,
   );
   if (minimum === undefined || scale === undefined || pilot === undefined) {
@@ -203,9 +238,9 @@ export function decideCapacity(
   }
   return {
     status: "decided",
-    minimum: cellId(minimum.cell),
-    pilot: cellId(pilot.cell),
-    scale: cellId(scale.cell),
+    minimum,
+    pilot,
+    scale,
   };
 }
 

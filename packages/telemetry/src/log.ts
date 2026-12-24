@@ -11,15 +11,24 @@ import {
 import { join } from "node:path";
 import { canonicalize } from "@generatedart/contracts";
 import { openDataDir, openPrivateFile } from "@generatedart/evidence-store";
+import type { GatewayEvent } from "@generatedart/gateway";
 import type { Period } from "./report.ts";
-import { type Dimensions, isDay, type Sample, TelemetryError, validateSample } from "./sample.ts";
+import {
+  type Dimensions,
+  isDay,
+  type JobContext,
+  type Sample,
+  sampleFromEvent,
+  TelemetryError,
+  validateSample,
+} from "./sample.ts";
 
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.(jsonl|dropped)$/;
 
 export interface Retention {
   /** Days to keep, counting the current one. */
   readonly days: number;
-  /** Total size cap. New samples are dropped, and counted, once it is reached. */
+  /** Total size cap. New samples are dropped, and counted with one byte each, once it is reached. */
   readonly maxBytes: number;
 }
 
@@ -84,10 +93,24 @@ export class TelemetryLog {
     appendPrivate(join(this.#dir, `${day}.dropped`), "\n");
   }
 
-  /** Returns false if the size cap dropped the sample. */
+  /**
+   * Stores the sample of a gateway event. Use this in `onEvent`, where the gateway ignores an
+   * error. Returns false if the sample was lost, and counts it as missing.
+   */
+  record(event: GatewayEvent, context: JobContext): boolean {
+    try {
+      return this.append(sampleFromEvent(event, context, this.#allowed));
+    } catch (error) {
+      if (!(error instanceof TelemetryError)) throw error;
+      this.#drop(this.#day());
+      return false;
+    }
+  }
+
+  /** Returns false if it was not stored: past the retention window, or dropped by the size cap. */
   append(sample: Sample): boolean {
     const line = `${canonicalize(validateSample(sample, this.#allowed))}\n`;
-    this.#prune();
+    if (sample.day < this.#prune()) return false;
     if (sample.day > this.#day()) {
       // Its file would outlive the retention window.
       throw new TelemetryError("day", "a sample cannot be from a later day");

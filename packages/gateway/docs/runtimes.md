@@ -12,7 +12,7 @@ No runtime is required or preferred. The gateway needs one adapter per server, a
 | MLX-LM       | `bd0c171d`  | yes  | none found                                  | none found       | none found   |
 | Transformers | `00e4be20`  | yes  | none found                                  | none found       | none found   |
 
-Where no exact count exists, the gateway uses a byte-based upper bound. It is safe but refuses English prompts at roughly a quarter of the real context.
+Where no exact count exists, the gateway uses a byte-based upper bound. It refuses English prompts at roughly a quarter of the real context. It allows 16 tokens per message for what the chat template adds. A template that inserts a system prompt or tool instructions of its own can add more, so for such a model set `contextTokens` lower by that amount.
 
 ## What to settle before enabling one
 

@@ -295,7 +295,8 @@ describe("offline command", () => {
         writeFileSync(file, serializeJsonl(records));
         assert.deepEqual(validateFiles([file]).ok, true);
       }
-      writeFileSync(file, serializeJsonl([elsewhere, claim()]));
+      const evidence = [{ sourceId: elsewhere.id, sourceDigest: elsewhere.digest }];
+      writeFileSync(file, serializeJsonl([elsewhere, claim({ evidence })]));
       assert.match(validateFiles([file]).lines.join("\n"), /project_mismatch/);
     } finally {
       rmSync(dir, { recursive: true });

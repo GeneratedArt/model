@@ -1,4 +1,4 @@
-import { type Decision, type Sha256, validateRecord } from "@generatedart/contracts";
+import { type Decision, isTimestamp, type Sha256, validateRecord } from "@generatedart/contracts";
 import { isDay, type Sample, TelemetryError } from "./sample.ts";
 
 /** A sum that keeps track of what it does not include. */
@@ -88,7 +88,8 @@ export interface ReviewTarget extends GroupKey {
 /**
  * Counts independent review outcomes as of one instant. The latest verdict on each target
  * stands until it expires. A revocation withdraws it and an abstention changes nothing. A job
- * counts once however many outputs it had, and is accepted if any of them was.
+ * counts once however many outputs it had, and is accepted if any of them was. Observed and
+ * synthetic decisions are judged apart, so a synthetic one never changes an observed result.
  * Contract validation has already ruled out self-approval.
  */
 export function countReviews(
@@ -96,20 +97,30 @@ export function countReviews(
   locate: (target: Sha256) => ReviewTarget | undefined,
   at: string,
 ): { target: ReviewTarget; accepted: boolean }[] {
-  const latest = new Map<Sha256, Decision>();
+  if (!isTimestamp(at)) {
+    // Compared as text, so any other form could bring back an expired approval.
+    throw new TelemetryError("at", "must be a UTC instant with milliseconds");
+  }
+  const latest = new Map<string, { decision: Decision; tied: boolean }>();
   for (const decision of decisions) {
     validateRecord(decision);
     if (decision.kind !== "review" && decision.kind !== "revocation") continue;
     if (decision.verdict === "abstain" || decision.createdAt > at) continue;
-    const previous = latest.get(decision.target.digest);
-    if (previous?.createdAt === decision.createdAt && previous.digest !== decision.digest) {
-      throw new TelemetryError("decisions", "two decisions on one target have the same time");
-    }
-    if (previous === undefined || previous.createdAt < decision.createdAt) {
-      latest.set(decision.target.digest, decision);
+    const key = `${decision.provenance.evidenceClass} ${decision.target.digest}`;
+    const previous = latest.get(key);
+    if (previous === undefined || previous.decision.createdAt < decision.createdAt) {
+      latest.set(key, { decision, tied: false });
+    } else if (
+      previous.decision.createdAt === decision.createdAt &&
+      previous.decision.digest !== decision.digest
+    ) {
+      previous.tied = true;
     }
   }
-  const counted = [...latest.values()].flatMap((decision) => {
+  if ([...latest.values()].some(({ tied }) => tied)) {
+    throw new TelemetryError("decisions", "two decisions on one target have the same time");
+  }
+  const counted = [...latest.values()].flatMap(({ decision }) => {
     if (decision.verdict !== "approve" && decision.verdict !== "reject") return [];
     if (decision.expiresAt !== null && decision.expiresAt <= at) return [];
     const target = locate(decision.target.digest);

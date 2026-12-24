@@ -1,4 +1,10 @@
-import type { Gateway, GatewayRequest, GatewayResult } from "@generatedart/gateway";
+import {
+  type Attempt,
+  type Gateway,
+  GatewayError,
+  type GatewayRequest,
+  type GatewayResult,
+} from "@generatedart/gateway";
 
 export interface Amounts {
   readonly requests: number;
@@ -40,6 +46,8 @@ const RESOURCES = ["requests", "tokens", "busyMs", "costMicros"] as const;
  */
 export class Budget {
   readonly #limits: BudgetLimits;
+  /** Reservations and results whose cost nobody could tell. */
+  #unpriced = 0;
   readonly #held: Record<keyof Amounts, number> = {
     requests: 0,
     tokens: 0,
@@ -69,9 +77,9 @@ export class Budget {
     return this.#controller.signal;
   }
 
-  /** Amounts used or reserved so far. */
-  get held(): Readonly<Record<keyof Amounts, number>> {
-    return { ...this.#held };
+  /** Amounts used or reserved so far. The cost is null once part of it is unknown. */
+  get held(): Amounts {
+    return { ...this.#held, costMicros: this.#unpriced > 0 ? null : this.#held.costMicros };
   }
 
   stop(resource: BudgetResource): void {
@@ -96,6 +104,7 @@ export class Budget {
       if (this.#held[resource] + amount > limit) return this.#refuse(resource);
     }
     for (const resource of RESOURCES) this.#held[resource] += worstCase[resource] ?? 0;
+    if (worstCase.costMicros === null) this.#unpriced++;
     let open = true;
     return {
       settle: (actual) => {
@@ -107,6 +116,9 @@ export class Budget {
           }
         }
         open = false;
+        if (worstCase.costMicros === null && typeof actual.costMicros === "number") {
+          this.#unpriced--;
+        }
         for (const resource of RESOURCES) {
           const used = actual[resource];
           if (used !== undefined && used !== null) {
@@ -148,7 +160,8 @@ function tokensUsed({ output, usage, promptTokens }: GatewayResult, reserved: nu
 
 /**
  * Runs a gateway request inside a budget. The reservation covers every allowed attempt. A
- * failed request is charged in full because its real use is not known.
+ * failed request is charged in full because its real use is not known, and more than that if
+ * the runtime reported more.
  */
 export async function runWithinBudget(
   gateway: Gateway,
@@ -164,14 +177,28 @@ export async function runWithinBudget(
     busyMs: request.deadlineMs,
     costMicros: costOf(request.deadlineMs),
   });
-  const result = await gateway.run(request, budget.signal);
-  // Only a single attempt has fully known use. Earlier attempts reported nothing.
+  const settleInFull = (attempts: readonly Attempt[]) => {
+    const tokens = attempts
+      .filter((attempt) => attempt.outcome !== "context_overflow")
+      .reduce((n, attempt) => n + Math.max(perAttempt, attempt.reportedTokens ?? 0), 0);
+    reservation.settle({ tokens: Math.max(tokens, perAttempt * maxAttempts) });
+  };
+  let result: GatewayResult;
+  try {
+    result = await gateway.run(request, budget.signal);
+  } catch (error) {
+    settleInFull(error instanceof GatewayError ? error.attempts : []);
+    throw error;
+  }
+  // Only a single attempt has fully known use.
   if (result.attempts.length === 1) {
+    const cost = costOf(result.timing.totalMs);
     reservation.settle({
       busyMs: result.timing.totalMs,
-      costMicros: costOf(result.timing.totalMs),
+      // A rate that fails now must not lose a finished result. It is charged as reserved.
+      costMicros: cost !== null && cost >= 0 && Number.isFinite(cost) ? cost : null,
       tokens: tokensUsed(result, perAttempt),
     });
-  } else reservation.settle({});
+  } else settleInFull(result.attempts);
   return result;
 }

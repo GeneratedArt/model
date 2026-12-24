@@ -85,6 +85,18 @@ function measured({ output, usage }: Output): Usage {
   };
 }
 
+interface Meter {
+  busyMs: number;
+  /** For the attempt that is running. */
+  reportedTokens: number | null;
+}
+
+function reported({ inputTokens, outputTokens }: Usage): number | null {
+  return inputTokens === null && outputTokens === null
+    ? null
+    : (inputTokens ?? 0) + (outputTokens ?? 0);
+}
+
 function requireSize(bytes: number): void {
   if (bytes > MAX_OUTPUT_BYTES) throw new GatewayError("output_limit", "output_bytes");
 }
@@ -191,7 +203,11 @@ export class Gateway {
     const request = readRequest(input);
     const started = this.#clock.now();
     const attempts: Attempt[] = [];
-    const meter = { busyMs: 0, unmeasured: false };
+    const meter: Meter & { unmeasured: boolean } = {
+      busyMs: 0,
+      unmeasured: false,
+      reportedTokens: null,
+    };
     let last: Candidate | null = null;
     const controller = new AbortController();
     const cancel = () => {
@@ -258,6 +274,7 @@ export class Gateway {
         if (candidate === undefined) throw new GatewayError("no_route", "no_eligible_model");
         last = candidate;
         const progress = { shown: false };
+        meter.reportedTokens = null;
         try {
           const result = await this.#attempt(
             request,
@@ -266,6 +283,7 @@ export class Gateway {
             signal,
             started,
             meter,
+            attempts.length > 0,
             checkTime,
             (text) => {
               if (onText === null) return;
@@ -276,14 +294,22 @@ export class Gateway {
             },
           );
           checkTime();
-          attempts.push({ modelId: candidate.model.id, outcome: "ok" });
+          attempts.push({
+            modelId: candidate.model.id,
+            outcome: "ok",
+            reportedTokens: meter.reportedTokens,
+          });
           const complete = { ...result, attempts, rejections };
           emit("ok", null, complete);
           return complete;
         } catch (caught) {
           // Once cancelled, whatever the adapter threw is a consequence of that.
           const error = fromAdapter(signal.aborted ? signal.reason : caught);
-          attempts.push({ modelId: candidate.model.id, outcome: error.code });
+          attempts.push({
+            modelId: candidate.model.id,
+            outcome: error.code,
+            reportedTokens: meter.reportedTokens,
+          });
           const more = index + 1 < candidates.length;
           // A prompt too long for one listed model may fit the next. Nothing has run yet.
           // Without fallback there is only one candidate.
@@ -344,7 +370,8 @@ export class Gateway {
     tools: readonly ToolDefinition[],
     signal: AbortSignal,
     started: number,
-    meter: { busyMs: number },
+    meter: Meter,
+    repeated: boolean,
     checkTime: () => void,
     onText: (text: string) => void,
   ): Promise<Omit<GatewayResult, "attempts" | "rejections">> {
@@ -359,12 +386,12 @@ export class Gateway {
     try {
       const queueMs = acquired - queued;
       let policyVersion = selectedUnder;
-      if (queueMs > 0) {
-        // Rights or policy may have changed while this waited.
+      if (queueMs > 0 || repeated) {
+        // Rights or policy may have changed while this waited or an earlier attempt ran.
         this.#authorizeTools(request);
         const still = this.#select(request).candidates.find((c) => c.model === model);
         if (still === undefined) {
-          throw new GatewayError("policy_denied", "permission_ended_while_queued");
+          throw new GatewayError("policy_denied", "permission_ended");
         }
         ({ policyVersion } = still);
       }
@@ -386,7 +413,8 @@ export class Gateway {
       const output =
         call === null
           ? await untilAborted(this.#vectors(input, model, adapter, linked), signal)
-          : await this.#chat(call, adapter, signal, linked, dispatched, checkTime, onText);
+          : await this.#chat(call, adapter, signal, linked, dispatched, meter, checkTime, onText);
+      meter.reportedTokens = reported(output.usage);
       const ended = this.#clock.now();
       const timing: Timing = {
         queueMs,
@@ -435,7 +463,7 @@ export class Gateway {
           : input.operation === "rerank"
             ? input.documents.map((content) => [{ content: input.query }, { content }])
             : [];
-      const count = Math.max(...units.map(tokenUpperBound));
+      const count = units.reduce((most, unit) => Math.max(most, tokenUpperBound(unit)), 0);
       if (count > limit) throw new GatewayError("context_overflow", "input_too_long");
       return { count, method: "upper_bound" };
     }
@@ -488,6 +516,7 @@ export class Gateway {
     signal: AbortSignal,
     linked: AbortSignal,
     dispatched: number,
+    meter: Meter,
     checkTime: () => void,
     onText: (text: string) => void,
   ): Promise<Output> {
@@ -530,6 +559,7 @@ export class Gateway {
           break;
         case "usage":
           usage = requireUsage(event);
+          meter.reportedTokens = reported(usage);
           break;
         case "done":
           finish = event.finish;

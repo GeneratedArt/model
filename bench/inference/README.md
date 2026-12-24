@@ -18,7 +18,7 @@ node bench/inference/src/cli.ts synthetic
 
 1. An operator authorizes a specific machine.
 2. For each candidate: revision, licence, weight digests, supported runtimes and context, each from a named source. All are null in `CANDIDATES` today.
-3. A `RunOptions.open` function that starts the runtime and returns a gateway with a `LoopbackAdapter`. Its concurrency must be at least the cell's, or latency includes queueing.
+3. A `RunOptions.open` function that starts the runtime, stops loading when its signal aborts, and returns a gateway with a `LoopbackAdapter`. Its concurrency must be at least the cell's, or latency includes queueing.
 4. The holdout protocol from [#6](https://github.com/GeneratedArt/model/issues/6), before any qualification claim.
 
 ## Protocol
@@ -31,7 +31,7 @@ node bench/inference/src/cli.ts synthetic
 - The runtime name, revision and weights digest are what the operator configured. A runtime confirms only the model's name, so results call them `declaredModel`. Check the weights files against the digest before a run.
 - An answer that breaks the tool schema or cannot be parsed counts as a failure of the model. It is not taken for a lost runtime.
 - If the last requests time out, the cell stops as `unresponsive`. A slow model and a hung runtime cannot be told apart from here.
-- `closed: false` in a result means that nobody knows whether the runtime is down: it failed to start or to stop, or took over 30 seconds to stop. Stop it by hand before the next cell.
+- `closed: false` in a result means that nobody knows whether the runtime is down: it failed to start or to stop, or took over 30 seconds to stop or to abandon loading. Stop it by hand before the next cell.
 - A candidate's other text routes are planned but blocked as `same_workload_as_first_route`, because they would repeat the same probe.
 - Lookup prompts are unique from their first line across requests, cells and runs, so a cached prefix cannot help. The result records the seed.
 - A cell stops as `misconfigured` if a prompt fills less than three quarters of its target, by the runtime's own count. Without a count it completes but cannot qualify.
@@ -55,8 +55,8 @@ These are capacity probes with exact answers. They do not show engineering or ar
 - Latency covers all 20 requests, and a failure counts as never finishing. With two or more failures there is no p95.
 - Decode speed needs token counts from the runtime. Without them it is null, never estimated.
 - Acceptance has a 95% Wilson interval. With 20 requests, 20 of 20 still only shows at least 84%.
-- `compare` groups cells by machine, route, context, concurrency, phase and evidence class, then lists Pareto choices, dominated cells and exclusions with reasons. Unified, discrete and plain system memory are never ranked against each other.
+- `compare` groups cells by machine, route, context, concurrency, phase and evidence class, then lists Pareto choices, dominated cells and exclusions with reasons. Names include the pinned revision and weights. A repeated cell is listed once per run. Unified, discrete and plain system memory are never ranked against each other.
 - Decode speed is meaningless for a runtime that buffers a tool call and sends it at once.
 - Reading memory and building prompts share the event loop with the requests. In review they held it for about 2 ms per reading and 8 ms per 32k prompt.
-- `decideCapacity` answers for one machine, context size and kind of memory. It uses observed warm cells only, and needs measured rendering memory, no swap growth and a safety margin. A discrete accelerator also needs spare VRAM for rendering, taken from the fullest device. A configuration that crashed, timed out or hit the memory floor in any observed result does not qualify. Without measurements it answers `hardware_blocked`.
+- `decideCapacity` answers for one machine, context size and kind of memory. It uses observed warm cells only, and needs measured rendering memory, no swap growth and a safety margin. A discrete accelerator also needs spare VRAM for rendering, taken from the fullest device. A configuration that crashed, failed to load, timed out or hit the memory floor in any observed result, cold or warm, does not qualify. Neither does one that missed the need in any repeat, and its worst run is the one compared. Without measurements it answers `hardware_blocked`.
 - Host memory is read on Linux, and VRAM through `nvidia-smi`. Any other accelerator, integrated ones included, makes memory unknown. Apple unified memory has no reader yet, so macOS cells would be excluded as `memory_not_measured`.

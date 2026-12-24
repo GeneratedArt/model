@@ -17,6 +17,8 @@ export type GatewayErrorCode =
 export interface Attempt {
   readonly modelId: string;
   readonly outcome: "ok" | GatewayErrorCode;
+  /** Input and output tokens as the runtime reported them, also when it failed. Null if it did not. */
+  readonly reportedTokens: number | null;
 }
 
 export interface Rejection {

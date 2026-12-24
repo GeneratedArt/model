@@ -245,6 +245,34 @@ describe("loopback adapter", () => {
     }
   });
 
+  it("does not take an answer it cannot read for an empty one", async () => {
+    const choice = (fields: object) => ({ model: "synthetic", choices: [fields] });
+    const text = delta({ content: "x" });
+    for (const [name, chunk] of Object.entries({
+      "a list as content": delta({ content: [{ type: "text", text: "x" }] }),
+      "a whole message": choice({ index: 0, message: { content: "x" } }),
+      "another choice": choice({ index: 1, delta: { content: "x" } }),
+      "two choices": { model: "synthetic", choices: [text.choices[0], text.choices[0]] },
+      "choices as an object": { model: "synthetic", choices: {} },
+      "an empty choice slot": { model: "synthetic", choices: [null] },
+      "a delta as text": choice({ index: 0, delta: "x" }),
+      "tool calls as an object": delta({ tool_calls: {} }),
+      "tool calls that never came": delta({}, "tool_calls"),
+    })) {
+      const gateway = await gatewayFor("mlx-lm", (_, response) => {
+        sse(response, chunk, delta({}, "stop"), "[DONE]");
+        response.end();
+      });
+      await assert.rejects(gateway.run(request()), code("malformed_response"), name);
+      await new Promise((resolve) => server!.close(resolve));
+    }
+    const plain = await gatewayFor("mlx-lm", (_, response) => {
+      sse(response, delta({ content: null, tool_calls: null }), text, delta({}, "stop"), "[DONE]");
+      response.end();
+    });
+    assert.ok(await plain.run(request()));
+  });
+
   it("reports a streamed refusal as one", async () => {
     const gateway = await gatewayFor("vllm", (_, response, path) => {
       if (path === "/tokenize") response.end('{"count":9}');
@@ -289,6 +317,7 @@ describe("loopback adapter", () => {
     const embed = { route: "embedding", input: { operation: "embed", inputs: ["a"] } } as const;
     for (const [name, piece, limit, overrides] of [
       ["one event", block, 20, {}],
+      ["empty data lines", "data:\n".repeat(200_000), 20, {}],
       ["tool arguments", event(args), 20, { input: proposeInput }],
       // Small enough to sit in socket buffers, so only the refusal is checked.
       ["tool calls", event(many), 200, { input: proposeInput }],
@@ -405,6 +434,17 @@ describe("loopback adapter", () => {
     const ranked = await gateway.run(request({ route: "reranking", input: rerank }));
     assert.deepEqual(ranked.output, { kind: "scores", scores: [0, 1] });
     await new Promise((resolve) => server!.close(resolve));
+
+    for (const [route, input, body] of [
+      ["embedding", embed, { data }],
+      ["reranking", rerank, { results: [score(1), score(0)] }],
+    ] as const) {
+      for (const served of [{}, { model: "other" }]) {
+        gateway = await gatewayFor("vllm", reply({ ...served, ...body }));
+        await assert.rejects(gateway.run(request({ route, input })), code("adapter_failure"));
+        await new Promise((resolve) => server!.close(resolve));
+      }
+    }
 
     gateway = await gatewayFor(
       "vllm",

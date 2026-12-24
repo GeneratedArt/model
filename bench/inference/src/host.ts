@@ -78,13 +78,20 @@ export async function readVram(
   }
 }
 
+/** Null if any part is unreadable, so an accelerator that hides its memory is never overlooked. */
+export function combineMemory(
+  meminfo: string,
+  vram: Awaited<ReturnType<typeof readVram>>,
+): MemoryReading | null {
+  const memory = parseMeminfo(meminfo);
+  if (memory === null || vram === "unreadable") return null;
+  return { ...memory, vram: vram === "none" ? null : vram, unified: false };
+}
+
 /** Linux only for now. macOS needs a unified-memory reader before it can be qualified. */
 export const systemMemory: MemoryProbe = async () => {
   if (platform() !== "linux") return null;
-  const memory = parseMeminfo(readFileSync("/proc/meminfo", "utf8"));
-  const vram = await readVram();
-  if (memory === null || vram === "unreadable") return null;
-  return { ...memory, vram: vram === "none" ? null : vram, unified: false };
+  return combineMemory(readFileSync("/proc/meminfo", "utf8"), await readVram());
 };
 
 /** Coarse facts only: no hostname, user, serial number or address. */

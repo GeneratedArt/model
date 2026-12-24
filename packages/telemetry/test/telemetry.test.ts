@@ -329,6 +329,62 @@ describe("jobs replayed through the gateway", () => {
     assert.equal(budget.held.tokens, 200);
   });
 
+  it("charges what a failed request reported when that is more than reserved", async () => {
+    const over: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 9000 };
+    const { clock, gateway } = setup([[say, over, done]]);
+    const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
+    await assert.rejects(clock.drive(runWithinBudget(gateway, budget, request())), /output_limit/);
+    assert.equal(budget.held.tokens, 9004);
+    assert.equal(budget.signal.aborted, true);
+  });
+
+  it("adds the reported use of every attempt", async () => {
+    const late: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 146 };
+    const fine: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 1 };
+    const { clock, gateway } = setup([
+      [late, { type: "fail", kind: "transient" }],
+      [fine, done],
+    ]);
+    const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
+    await clock.drive(runWithinBudget(gateway, budget, request()));
+    assert.equal(budget.held.tokens, 250);
+  });
+
+  it("keeps a finished result when the rate fails, and charges it as reserved", async () => {
+    for (const later of [NaN, -1, Infinity, null]) {
+      const { clock, gateway } = setup([[usage, done]]);
+      const budget = new Budget({ requests: null, tokens: null, busyMs: null, costMicros: 10 });
+      let asked = 0;
+      const result = await clock.drive(
+        runWithinBudget(gateway, budget, request(), () => (asked++ === 0 ? 7 : later)),
+      );
+      assert.equal(result.output.kind, "text");
+      assert.equal(budget.held.costMicros, 7);
+    }
+  });
+
+  it("reserves the whole deadline before it starts", async () => {
+    const { gateway } = setup([]);
+    const busyMs = request().deadlineMs - 1;
+    const budget = new Budget({ requests: null, tokens: null, busyMs, costMicros: null });
+    await assert.rejects(runWithinBudget(gateway, budget, request()), /busyMs/);
+  });
+
+  it("charges a partial report that is larger than the reservation", async () => {
+    const partial: FakeStep = { type: "usage", inputTokens: 140, outputTokens: null };
+    const { clock, gateway } = setup([[partial, done]]);
+    const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
+    await clock.drive(runWithinBudget(gateway, budget, request()));
+    assert.equal(budget.held.tokens, 140);
+  });
+
+  it("charges the time and cost that were measured", async () => {
+    const { clock, gateway } = setup([[wait(250), usage, done]]);
+    const budget = new Budget({ requests: null, tokens: null, busyMs: 9999, costMicros: 9999 });
+    await clock.drive(runWithinBudget(gateway, budget, request(), (ms) => ms * 2));
+    assert.deepEqual([budget.held.busyMs, budget.held.costMicros], [250, 500]);
+  });
+
   it("keeps a finished result when the alert for a stopped budget fails", async () => {
     const limits = { requests: null, tokens: null, busyMs: null, costMicros: 10 };
     // A rejection nobody handles would end the test process.
@@ -379,6 +435,20 @@ describe("budget", () => {
     assert.equal(budget.held.busyMs, 60);
     budget.reserve(amount(10)).settle({ busyMs: 50 });
     assert.equal(budget.signal.aborted, true);
+  });
+
+  it("does not call an unknown cost zero", () => {
+    const budget = new Budget(limits);
+    assert.equal(budget.held.costMicros, 0);
+    const [first, second] = [budget.reserve(amount(1)), budget.reserve(amount(1))];
+    assert.equal(budget.held.costMicros, null);
+    first.settle({ costMicros: 5 });
+    first.settle({ costMicros: 5 });
+    assert.equal(budget.held.costMicros, null);
+    second.settle({ costMicros: 6 });
+    assert.equal(budget.held.costMicros, 11);
+    budget.reserve(amount(1)).settle({});
+    assert.equal(budget.held.costMicros, null);
   });
 
   it("does not let an unusable amount disable the cap", () => {
@@ -453,6 +523,24 @@ describe("cost per accepted result", () => {
     });
   });
 
+  it("rounds cost up and refuses more reviewed results than jobs", () => {
+    const both = countReviews([review(0, "reject"), review(1, "reject")], locate, AT);
+    assert.throws(() => report([sample()], period, both, [rate]), /than jobs recorded/);
+    const approved = countReviews([review(0, "approve"), review(1, "approve")], locate, AT);
+    const samples = [sample({ busyUs: 1001 }), sample({ busyUs: 2000 })];
+    const [group] = report(samples, period, approved, [rate]);
+    // 3.001 micro-units over two results.
+    assert.deepEqual([group?.cost?.micros, group?.cost?.microsPerAccepted], [4, 2]);
+  });
+
+  it("reports the highest memory use seen", () => {
+    const [group] = report(
+      [null, 5, 9, 7].map((peakMemoryBytes) => sample({ peakMemoryBytes })),
+      period,
+    );
+    assert.equal(group?.peakMemoryBytes, 9);
+  });
+
   it("uses the latest decision and withdraws revoked approvals", () => {
     const accepted = (...decisions: Decision[]) =>
       countReviews(decisions, locate, AT).filter((r) => r.accepted).length;
@@ -477,6 +565,48 @@ describe("cost per accepted result", () => {
         ["synthetic", 1],
       ],
     );
+  });
+
+  it("does not let a synthetic decision replace an observed one", () => {
+    const located = { ...target, job: "job-1", evidenceClass: "observed" } as const;
+    const provenance = {
+      producer: "verifier-1",
+      method: "human",
+      evidenceClass: "observed",
+      derivedFrom: [],
+    } satisfies Decision["provenance"];
+    const real = review(0, "approve", 0, "review", { provenance });
+    for (const other of [review(0, "reject", 5), review(0, "revoke", 5, "revocation")]) {
+      const observed = countReviews([real, other], () => located, AT).filter(
+        (r) => r.target.evidenceClass === "observed",
+      );
+      assert.deepEqual(
+        observed.map((r) => r.accepted),
+        [true],
+      );
+    }
+  });
+
+  it("judges a tie only when it decides, in any order", () => {
+    const tied = [review(0, "approve"), review(0, "reject")];
+    const later = review(0, "approve", 1);
+    const rest = tied.toReversed();
+    for (const order of [
+      [...tied, later],
+      [later, ...rest],
+      [tied[0]!, later, tied[1]!],
+    ]) {
+      assert.equal(countReviews(order, locate, AT)[0]?.accepted, true);
+    }
+    assert.throws(() => countReviews(rest, locate, AT), /same time/);
+    // The same decision twice is no tie.
+    assert.equal(countReviews([later, later], locate, AT).length, 1);
+  });
+
+  it("needs an exact instant, so an expired approval cannot come back", () => {
+    for (const at of ["2026-01-03", "", "2026-01-03T00:00:00Z", "3"]) {
+      assert.throws(() => countReviews([review(0, "approve")], locate, at), /UTC instant/);
+    }
   });
 
   it("counts several outputs of one job as one result", () => {
@@ -599,6 +729,46 @@ describe("local log", () => {
     const path = join(dir, "later");
     const log = new TelemetryLog(path, allowed, { days: 1, maxBytes: 1e6 }, () => "2026-01-02");
     assert.throws(() => log.append(sample({ day: "2026-01-03" })), /later day/);
+    assert.deepEqual(readdirSync(path), []);
+  });
+
+  it("counts an event it cannot store, instead of losing it silently", () => {
+    const path = join(dir, "events");
+    const log = new TelemetryLog(path, allowed, { days: 1, maxBytes: 1e6 }, () => "2026-01-02");
+    const event: GatewayEvent = {
+      outcome: "ok",
+      reason: null,
+      route: "code",
+      operation: "generate",
+      classification: "internal",
+      modelId: "synthetic-coder",
+      modelRevision: "r1",
+      adapterId: "fake",
+      evidenceClass: "synthetic",
+      refused: false,
+      usage: { inputTokens: 1, outputTokens: 1 },
+      timing: null,
+      totalMs: 1,
+      busyMs: 1,
+      attempts: 1,
+    };
+    const context = {
+      day: "2026-01-02",
+      workload: "repair",
+      device: "synthetic-host",
+      phase: "steady",
+    } as const;
+    assert.equal(log.record(event, context), true);
+    assert.equal(log.record({ ...event, modelId: "undeclared" }, context), false);
+    assert.equal(log.record(event, { ...context, day: "2026-01-03" }), false);
+    const { samples, period: kept } = log.read();
+    assert.deepEqual([samples.length, kept.missingSamples], [1, 2]);
+  });
+
+  it("says that a sample past the window was not stored", () => {
+    const path = join(dir, "old");
+    const log = new TelemetryLog(path, allowed, { days: 1, maxBytes: 1e6 }, () => "2026-01-02");
+    assert.equal(log.append(sample({ day: "2026-01-01" })), false);
     assert.deepEqual(readdirSync(path), []);
   });
 

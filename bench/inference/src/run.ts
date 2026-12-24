@@ -11,7 +11,7 @@ import {
 } from "@generatedart/gateway";
 import { type Percentiles, percentiles } from "@generatedart/telemetry";
 import type { MemoryProbe, MemoryReading } from "./host.ts";
-import { type BlockReason, type Cell, cellId, type PlannedCell } from "./matrix.ts";
+import { type BlockReason, type Cell, cellId, type Pinned, type PlannedCell } from "./matrix.ts";
 import { makeTask, scalesWithContext } from "./workload.ts";
 
 export const WARMUPS = 3;
@@ -110,6 +110,8 @@ export type CellResult = { readonly cell: Cell } & (
   /** Partial rows are kept as evidence and never summarized. */
   | {
       readonly status: "stopped";
+      /** The planned model. Null in a synthetic session. */
+      readonly pinned: Pinned | null;
       readonly machine: string;
       readonly evidenceClass: "synthetic" | "observed";
       readonly reason: StopReason;
@@ -121,6 +123,7 @@ export type CellResult = { readonly cell: Cell } & (
     }
   | {
       readonly status: "complete";
+      readonly pinned: Pinned | null;
       readonly machine: string;
       readonly evidenceClass: "synthetic" | "observed";
       /**
@@ -154,8 +157,11 @@ export interface RunOptions {
   readonly evidenceClass: "synthetic" | "observed";
   /** The operator's name for this machine. Results from different machines are never compared. */
   readonly machine: string;
-  /** Starts or connects to the runtime. For a cold cell it must be a fresh start. */
-  readonly open: (cell: Cell) => Promise<Session>;
+  /**
+   * Starts or connects to the runtime. For a cold cell it must be a fresh start. Stop loading
+   * when the signal aborts, as at the memory floor. The cell waits 30 seconds for that.
+   */
+  readonly open: (cell: Cell, signal: AbortSignal) => Promise<Session>;
   readonly memory: MemoryProbe;
   /** Stop a cell when available memory falls below this or cannot be read. Zero turns it off. */
   readonly memoryFloorBytes: number;
@@ -183,6 +189,42 @@ function closes(session: Session, clock: Clock): Promise<boolean> {
       },
       () => {
         settle(false);
+      },
+    );
+  });
+}
+
+/**
+ * Opens a session, or fails when loading goes on for too long after the cell was stopped. A
+ * session that arrives after that is closed.
+ */
+function opens(
+  open: (signal: AbortSignal) => Promise<Session>,
+  signal: AbortSignal,
+  clock: Clock,
+): Promise<Session> {
+  return new Promise((resolve, reject) => {
+    const wait: { over: boolean; cancel: () => void } = { over: false, cancel: () => undefined };
+    const onAbort = () => {
+      wait.cancel = clock.after(CLOSE_LIMIT_MS, () => {
+        wait.over = true;
+        reject(new Error("the runtime kept loading"));
+      });
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    const settle = () => {
+      signal.removeEventListener("abort", onAbort);
+      wait.cancel();
+    };
+    (async () => open(signal))().then(
+      (session) => {
+        settle();
+        if (wait.over) void closes(session, clock);
+        else resolve(session);
+      },
+      (error: unknown) => {
+        settle();
+        reject(error instanceof Error ? error : new Error("the runtime did not start"));
       },
     );
   });
@@ -301,7 +343,7 @@ function stopFor(error: GatewayError): StopReason | null {
 
 /** Runs one cell with no retries. Any early stop leaves it unscored. */
 export async function runCell(planned: PlannedCell, options: RunOptions): Promise<CellResult> {
-  const { cell } = planned;
+  const { cell, pinned } = planned;
   if (planned.blocked.length > 0) return { cell, status: "blocked", reasons: planned.blocked };
   const clock = options.clock ?? systemClock;
   if (!(options.memoryFloorBytes >= 0)) throw new RangeError("the memory floor is not usable");
@@ -359,7 +401,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     const reason = state.stopped ?? "runtime_not_started";
     const { evidenceClass } = options;
     return {
-      ...{ cell, status: "stopped", machine, evidenceClass },
+      ...{ cell, status: "stopped", pinned, machine, evidenceClass },
       reason,
       seed,
       rows,
@@ -374,7 +416,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   const opening = clock.now();
   let session: Session;
   try {
-    session = await options.open(cell);
+    session = await opens((signal) => options.open(cell, signal), halt.signal, clock);
   } catch {
     // Part of it may still be running, and there is no session to close it with.
     return notStarted(false);
@@ -487,7 +529,10 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     await endSampling();
     if (state.stopped !== null) {
       const reason = state.stopped;
-      return { cell, status: "stopped", machine, evidenceClass, reason, seed, rows, closed: true };
+      return {
+        ...{ cell, status: "stopped", pinned, machine, evidenceClass },
+        ...{ reason, seed, rows, closed: true },
+      };
     }
 
     const toolRows = rows.filter((row) => row.validToolCall !== null);
@@ -495,6 +540,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     return {
       cell,
       status: "complete",
+      pinned,
       machine,
       evidenceClass,
       declaredModel: state.model,
