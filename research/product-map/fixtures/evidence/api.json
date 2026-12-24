@@ -1,0 +1,99 @@
+{
+  "schema": "generatedart.exercise-receipt/v0-proposed",
+  "exercise": "api",
+  "product": {
+    "repository": "GeneratedArt/website",
+    "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+  },
+  "sources": [
+    {
+      "path": "workers/api/src/index.ts",
+      "sha256": "7fdeca1765dc69ae00bf05a09a08e5117b95399a9cbfcd432cd53a5c21d8b6b9"
+    },
+    {
+      "path": "workers/api/src/routes/projects.ts",
+      "sha256": "df7a12b23c4b46a0d3d071495ab451b5737e7b1177c3ee88c5d43a5f2dd6cd3e"
+    },
+    {
+      "path": "workers/api/src/routes/editions.ts",
+      "sha256": "8dfac88881b64bd88a73abbaef63b7e78caccf9ae3d44048987412f909455c71"
+    },
+    {
+      "path": "workers/api/src/lib/github-app.ts",
+      "sha256": "05e3206dfcf47f0842a44619db34ed1b63486eaf2b06ffe57c1e1e3e34c99d93"
+    },
+    {
+      "path": "workers/api/migrations/0001_init.sql",
+      "sha256": "01f3a55afe36a77e818a983364f6c437ee1843570cee42fd69de028a1d6f21fc"
+    }
+  ],
+  "environment": {
+    "node": "v22.24.0",
+    "networkNamespaceIsolated": true,
+    "runner": "session container, not the issue #17 runner"
+  },
+  "dependencies": {
+    "hono": "4.6.0",
+    "zod": "3.23.8",
+    "siwe": "3.0.0",
+    "ulid": "2.3.0"
+  },
+  "observations": [
+    {
+      "check": "publish repeated with an identical body",
+      "statuses": [
+        200,
+        200
+      ],
+      "enqueued": 2
+    },
+    {
+      "check": "publish a different CID while live",
+      "status": 200,
+      "storedCid": "bafySyntheticReplacement"
+    },
+    {
+      "check": "one curator approves a project they own as artist; no revision is supplied",
+      "status": 200,
+      "projectStatus": "approved",
+      "auditDetails": {
+        "slug": "synthetic"
+      }
+    },
+    {
+      "check": "preview job message",
+      "status": 200,
+      "messageKeys": [
+        "project_id",
+        "r2_key",
+        "repo",
+        "requested_by",
+        "slug",
+        "tag",
+        "token_hash",
+        "type"
+      ],
+      "hasCid": false
+    },
+    {
+      "check": "physical request authorised by the D1 owner cache, then repeated",
+      "statuses": [
+        200,
+        409
+      ],
+      "outboundRequests": 0
+    },
+    {
+      "check": "price_eth=1e-7 with no org template",
+      "status": 500,
+      "message": "Cannot convert 1e-7 to a BigInt",
+      "githubCalls": [
+        "POST /app/installations/1/access_tokens",
+        "POST /repos/GeneratedArt/art-template/generate",
+        "POST /orgs/GeneratedArt/repos",
+        "PUT /repos/GeneratedArt/art-tiny/branches/main/protection"
+      ],
+      "projectRows": 0
+    }
+  ]
+}

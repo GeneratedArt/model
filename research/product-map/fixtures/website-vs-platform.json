@@ -1,0 +1,99 @@
+{
+  "schema": "generatedart.namespace-comparison",
+  "version": 1,
+  "left": {
+    "repositoryId": 729939093,
+    "repository": "GeneratedArt/website",
+    "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+  },
+  "right": {
+    "repository": "GeneratedArt/platform",
+    "revision": "a2a32db4e1c11c6f025f961d143013e2bef7e219"
+  },
+  "collisions": [
+    {
+      "kind": "binding",
+      "value": "d1_databases:generatedart",
+      "left": [
+        "binding:api:default:DB",
+        "binding:capture:default:DB",
+        "binding:github-bot:default:DB",
+        "binding:indexer:default:DB"
+      ],
+      "right": [
+        "binding:api:production:DB"
+      ]
+    },
+    {
+      "kind": "binding",
+      "value": "r2_buckets:generatedart-assets",
+      "left": [
+        "binding:api:default:ASSETS",
+        "binding:capture:default:ASSETS",
+        "binding:renderer:default:ASSETS"
+      ],
+      "right": [
+        "binding:api:production:CAPTURES"
+      ]
+    },
+    {
+      "kind": "route",
+      "value": "api.generatedart.com/*",
+      "left": [
+        "route:api:production:api.generatedart.com/*"
+      ],
+      "right": [
+        "route:api:production:api.generatedart.com/*"
+      ]
+    },
+    {
+      "kind": "worker",
+      "value": "generatedart-api",
+      "left": [
+        "worker:api:default"
+      ],
+      "right": [
+        "worker:api:default",
+        "worker:api:production"
+      ]
+    }
+  ],
+  "sharedResources": [
+    {
+      "left": "binding:api:default:DB",
+      "right": "binding:api:production:DB"
+    },
+    {
+      "left": "binding:api:default:RATE_LIMIT",
+      "right": "binding:api:production:RATE_LIMIT"
+    },
+    {
+      "left": "binding:api:default:SESSIONS",
+      "right": "binding:api:production:SESSIONS"
+    },
+    {
+      "left": "binding:capture:default:DB",
+      "right": "binding:api:production:DB"
+    },
+    {
+      "left": "binding:github-bot:default:DB",
+      "right": "binding:api:production:DB"
+    },
+    {
+      "left": "binding:indexer:default:DB",
+      "right": "binding:api:production:DB"
+    }
+  ],
+  "incompatibleEvents": [
+    {
+      "name": "ProjectCreated",
+      "left": "ProjectCreated(address indexed,string,address indexed)",
+      "right": "ProjectCreated(address indexed,address indexed,string,string,uint96,uint256)"
+    },
+    {
+      "name": "Minted",
+      "left": "Minted(address indexed,uint256 indexed,bytes32)",
+      "right": "Minted(uint256 indexed,address indexed,bytes32)"
+    }
+  ]
+}

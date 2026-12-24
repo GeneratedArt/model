@@ -1,0 +1,196 @@
+{
+  "schema": "generatedart.exercise-receipt/v0-proposed",
+  "exercise": "indexer",
+  "product": {
+    "repository": "GeneratedArt/website",
+    "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+  },
+  "sources": [
+    {
+      "path": "workers/indexer/src/index.ts",
+      "sha256": "9b0db17b589ad6b0adc61d9db1301205c6b710e91241e5d8069ae489bb58a245"
+    },
+    {
+      "path": "workers/indexer/wrangler.toml",
+      "sha256": "b70b60459012f2174674bf9c9f65a748465dacdebfeaa9757652c15b021d1811"
+    },
+    {
+      "path": "workers/api/migrations/0001_init.sql",
+      "sha256": "01f3a55afe36a77e818a983364f6c437ee1843570cee42fd69de028a1d6f21fc"
+    }
+  ],
+  "environment": {
+    "node": "v22.24.0",
+    "networkNamespaceIsolated": true,
+    "runner": "session container, not the issue #17 runner"
+  },
+  "dependencies": {
+    "viem": "2.21.0"
+  },
+  "observations": [
+    {
+      "check": "clean backfill of 2 mints and 1 transfer",
+      "minted_count": 2,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      ],
+      "watermark": "110"
+    },
+    {
+      "check": "same range replayed once",
+      "minted_count": 4,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      ],
+      "watermark": "110"
+    },
+    {
+      "check": "overlapping range 102..110 replayed",
+      "minted_count": 5,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      ],
+      "watermark": "110"
+    },
+    {
+      "check": "tokenHashes read fails",
+      "minted_count": 2,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0x"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0x"
+        }
+      ],
+      "watermark": "110"
+    },
+    {
+      "check": "replay with failing reads overwrites a good token hash",
+      "minted_count": 4,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0x"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0x"
+        }
+      ],
+      "watermark": "110"
+    },
+    {
+      "check": "two-block reorg removes the transfer of token 0 and re-mints token 1 to B; next cron tick",
+      "canonicalOwners": {
+        "0": "0x00000000000000000000000000000000000000a1",
+        "1": "0x00000000000000000000000000000000000000b2"
+      },
+      "minted_count": 2,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      ],
+      "watermark": "106"
+    },
+    {
+      "check": "second 2000-block chunk fails, then the next tick succeeds",
+      "afterFailure": {
+        "minted_count": 2,
+        "editionRows": 2,
+        "editions": [
+          {
+            "token_id": 0,
+            "owner_address": "0x00000000000000000000000000000000000000b2",
+            "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          },
+          {
+            "token_id": 1,
+            "owner_address": "0x00000000000000000000000000000000000000a1",
+            "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        ],
+        "watermark": "99"
+      },
+      "minted_count": 4,
+      "editionRows": 2,
+      "editions": [
+        {
+          "token_id": 0,
+          "owner_address": "0x00000000000000000000000000000000000000b2",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        },
+        {
+          "token_id": 1,
+          "owner_address": "0x00000000000000000000000000000000000000a1",
+          "token_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      ],
+      "watermark": "5000"
+    },
+    {
+      "check": "cold start (no watermark) scans head-1000 only",
+      "minted_count": 0,
+      "editionRows": 0,
+      "editions": [],
+      "watermark": "5000"
+    },
+    {
+      "check": "CHAIN_ID=84532 with the same factory address",
+      "watermarkKeys": [
+        "last_block:0x00000000000000000000000000000000000fac70"
+      ],
+      "editionIds": [
+        "0x0000000000000000000000000000000000c0de01:0",
+        "0x0000000000000000000000000000000000c0de01:1"
+      ]
+    }
+  ]
+}

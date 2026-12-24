@@ -1,0 +1,94 @@
+{
+  "schema": "generatedart.exercise-receipt/v0-proposed",
+  "exercise": "renderer",
+  "product": {
+    "repository": "GeneratedArt/website",
+    "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+  },
+  "sources": [
+    {
+      "path": "workers/renderer/src/index.ts",
+      "sha256": "ae822881720ae2ca2c99ccd47fc82ae961fce64c92f10f53fe1edad57c3cf9ac"
+    },
+    {
+      "path": "templates/art-template/index.html",
+      "sha256": "117f6ea91a79f73d3f041d614b5cc2fb6650b143542dabbaf5f35aaf0c4f9138"
+    },
+    {
+      "path": "templates/art-template/src/ga-sdk.js",
+      "sha256": "7b575ae07b9bb440bf15c7adb1f6a361c313341713408676e33decc4c62e83c9"
+    },
+    {
+      "path": "app/src/pages/mint/[slug].astro",
+      "sha256": "24a4edc92b7f9e4d46034bf3d4161e41a51bc182289edc9f976a717635a56ac4"
+    }
+  ],
+  "environment": {
+    "node": "v22.24.0",
+    "networkNamespaceIsolated": true,
+    "runner": "session container, not the issue #17 runner"
+  },
+  "observations": [
+    {
+      "check": "directory CID render",
+      "status": 200,
+      "upstream": [
+        "/ipfs/bafySyntheticDirectory/index.html"
+      ]
+    },
+    {
+      "check": "ZIP file CID render",
+      "status": 502,
+      "upstream": [
+        "/ipfs/bafySyntheticZipFile/index.html"
+      ]
+    },
+    {
+      "check": "HTML has a <base> element pointing at the bundle",
+      "present": false
+    },
+    {
+      "check": "CSP base-uri",
+      "value": "base-uri 'none'"
+    },
+    {
+      "check": "relative template assets requested from the renderer origin",
+      "assets": [
+        {
+          "path": "/vendor/p5.min.js",
+          "status": 404
+        },
+        {
+          "path": "/src/ga-sdk.js",
+          "status": 404
+        },
+        {
+          "path": "/src/sketch.js",
+          "status": 404
+        }
+      ]
+    },
+    {
+      "check": "mint page placeholder hash=0xpreview",
+      "status": 400
+    },
+    {
+      "check": "injected $ga.preview()",
+      "messages": [
+        "ga:preview"
+      ],
+      "events": []
+    },
+    {
+      "check": "template ga-sdk.js replaces window.$ga; its preview()",
+      "messages": [],
+      "events": [
+        "ga:preview-ready"
+      ]
+    },
+    {
+      "check": "injected and bundled PRNG agree for four draws",
+      "equal": true
+    }
+  ]
+}
