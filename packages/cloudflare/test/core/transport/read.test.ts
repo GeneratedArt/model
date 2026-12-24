@@ -498,6 +498,42 @@ void test("data that comes with errors is partial", async () => {
   assert.deepEqual(outcome.provenance.coverage.missing, ["provider errors"]);
 });
 
+void test("an incomplete page still leads to the items that did not fit", async () => {
+  const { http, read, directory } = withUnclear();
+  const build = fixtureRef({ kind: "worker_build", alias: "api" });
+  directory.add("atlas", build, "build_uuid", "build-1");
+  const lines = numbers(1, 60).map(({ id }) => [id, "x"]);
+  http.onSend = () => ok({ lines, truncated: true });
+  const seen: unknown[] = [];
+  let cursor: string | undefined;
+  for (const size of [25, 25, 10]) {
+    const outcome = await read(
+      "workers.builds.logs.list",
+      build,
+      cursor === undefined ? {} : { cursor },
+    );
+    assert.equal(outcome.status, "partial");
+    assert.deepEqual(outcome.provenance.coverage.missing, ["provider errors"]);
+    assert.equal((outcome.data as unknown[]).length, size);
+    seen.push(...(outcome.data as unknown[]));
+    cursor = outcome.nextCursor ?? undefined;
+  }
+  assert.equal(cursor, undefined);
+  assert.deepEqual(seen, lines);
+
+  // Errors on a page that is not the last one do not hide the next page.
+  const more = setup();
+  more.http.answers.push({
+    body: {
+      ...{ success: true, errors: [{ code: 1 }], result: numbers(1, 2) },
+      result_info: { page: 1, per_page: 2, count: 2, total_count: 3 },
+    },
+  });
+  const first = await more.read("queues.list", accountRef);
+  assert.equal(first.status, "partial");
+  assert.notEqual(first.nextCursor, null);
+});
+
 void test("an answer over the size limit is cut off while it arrives", async () => {
   const { http, read } = setup({ responseBytes: 1000 });
   const chunk = Buffer.alloc(400, " ");
