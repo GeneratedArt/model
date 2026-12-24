@@ -144,11 +144,13 @@ const SCHEMA = `
     epoch INTEGER PRIMARY KEY, task TEXT NOT NULL UNIQUE, commit_id TEXT NOT NULL,
     promotion TEXT NOT NULL
   ) STRICT;
-  CREATE TABLE IF NOT EXISTS head (one INTEGER PRIMARY KEY CHECK (one = 1), revision TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS head (one INTEGER PRIMARY KEY CHECK (one = 1), revision TEXT NOT NULL,
+    -- The time of the owner's latest decision on a revision. Empty until there is one.
+    decided TEXT NOT NULL) STRICT;
 `;
 
 /** Raised with every change to the tables. State of another version is refused, not guessed at. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const FINAL: readonly TaskState[] = ["done", "failed", "blocked", "cancelled"];
 const worktreeName = (epoch: number) => `lease-${epoch}`;
@@ -233,7 +235,7 @@ export class Orchestrator {
     const self = new Orchestrator(options);
     try {
       const head = await self.#workspace.resolve(options.branch);
-      self.#run("INSERT OR IGNORE INTO head VALUES (1, ?)", head);
+      self.#run("INSERT OR IGNORE INTO head VALUES (1, ?, '')", head);
       await self.recover();
       return self;
     } catch (error) {
@@ -846,6 +848,8 @@ export class Orchestrator {
       } else {
         const paths = change.files.map((file) => `path:${file}`);
         const author = { id: live.principal, role: task.role };
+        // Covers a result without files too, so that nothing finishes during a halt.
+        this.#requireWorkAllowed("task.lease", [`task:${live.task}`], author, task, live.epoch);
         this.#requireWorkAllowed("repo.write", paths, author, task, live.epoch, change.digest);
       }
     } catch (error) {
@@ -1058,8 +1062,9 @@ export class Orchestrator {
   /**
    * Accepts the branch as it is now, on an owner's approval of `branchDigest` for that exact
    * revision. Submissions whose scope it touched lose their approval and go back to the queue
-   * without being charged a failure. An approval works once, so an old one cannot return the
-   * branch to a revision that was left since. Tasks whose commits are gone stay `done`.
+   * without being charged a failure. An approval works once, and only if it is no older than the
+   * decision behind the current head, so it cannot return the branch to a revision that was
+   * left since. Tasks whose commits are gone stay `done`.
    */
   adopt(decision: Decision): Promise<void> {
     return this.#inTurn(async () => {
@@ -1076,10 +1081,13 @@ export class Orchestrator {
         if (this.#all("SELECT 1 FROM records WHERE digest = ?", decision.digest).length > 0) {
           throw new OrchestratorError("wrong_target", "this approval was already used");
         }
+        if (this.#all("SELECT 1 FROM head WHERE decided > ?", decision.createdAt).length > 0) {
+          throw new OrchestratorError("wrong_target", "the owner has decided something later");
+        }
         this.#requireAllowed(this.#decisionQuery("branch.adopt", `branch:${head}`, decision, null));
         this.#store(decision);
         this.#invalidate(changed);
-        this.#run("UPDATE head SET revision = ?", head);
+        this.#run("UPDATE head SET revision = ?, decided = ?", head, decision.createdAt);
       });
     });
   }
@@ -1302,7 +1310,9 @@ export class Orchestrator {
         this.#setState(task, "done");
         this.#invalidate(JSON.parse(files) as string[]);
         // Anything committed on top of it since is still for an owner to adopt.
-        this.#run("UPDATE head SET revision = ?", commit);
+        const { createdAt } = parseRecord(promotion);
+        // The owner may have adopted something after writing the promotion. That still counts.
+        this.#run("UPDATE head SET revision = ?, decided = max(decided, ?)", commit, createdAt);
       });
     }
   }

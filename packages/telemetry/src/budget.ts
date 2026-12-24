@@ -36,7 +36,7 @@ const RESOURCES = ["requests", "tokens", "busyMs", "costMicros"] as const;
 /**
  * Caps on time, tokens and spend. Work reserves its worst case before starting, so concurrent
  * jobs cannot overshoot together. The first refusal stops the budget for good: `signal`
- * aborts, `onStop` fires once (an error in it is ignored), and only a new budget resumes work.
+ * aborts, `onStop` fires once (a failure in it, now or later, is ignored), and only a new budget resumes work.
  */
 export class Budget {
   readonly #limits: BudgetLimits;
@@ -47,9 +47,12 @@ export class Budget {
     costMicros: 0,
   };
   readonly #controller = new AbortController();
-  readonly #onStop: (resource: BudgetResource) => void;
+  readonly #onStop: (resource: BudgetResource) => unknown;
 
-  constructor(limits: BudgetLimits, onStop: (resource: BudgetResource) => void = () => undefined) {
+  constructor(
+    limits: BudgetLimits,
+    onStop: (resource: BudgetResource) => unknown = () => undefined,
+  ) {
     for (const resource of RESOURCES) {
       const limit = limits[resource];
       if (limit !== null && !(limit >= 0 && Number.isFinite(limit))) {
@@ -74,11 +77,10 @@ export class Budget {
   stop(resource: BudgetResource): void {
     if (this.signal.aborted) return;
     this.#controller.abort(new BudgetExhausted(resource));
-    try {
-      this.#onStop(resource);
-    } catch {
-      // The budget has stopped either way. A finished result must not be lost to its alert.
-    }
+    // The budget has stopped either way. A finished result must not be lost to its alert.
+    void (async () => {
+      await this.#onStop(resource);
+    })().catch(() => undefined);
   }
 
   reserve(worstCase: Amounts): Reservation {

@@ -202,16 +202,17 @@ export function requireArtifacts(
 
 /**
  * `RecordLog` refuses both of these, but a source need not come from one. An older version
- * placed after a newer one would become current, and could bring back a revoked claim.
+ * placed after a newer one would become current, and could bring back a revoked claim. Of two
+ * versions with the same time, nothing says which is current.
  */
-function requireLogOrder(records: readonly EvidenceRecord[]): void {
+export function requireLogOrder(records: readonly EvidenceRecord[]): void {
   if (new Set(records.map((record) => record.digest)).size < records.length) {
     throw new SyncError("invalid_source", "a record is listed twice");
   }
   const newest = new Map<string, string>();
   for (const record of records) {
-    if (record.createdAt < (newest.get(identity(record)) ?? "")) {
-      throw new SyncError("invalid_source", "an older version follows a newer one");
+    if (record.createdAt <= (newest.get(identity(record)) ?? "")) {
+      throw new SyncError("invalid_source", "a version is not newer than the one before it");
     }
     newest.set(identity(record), record.createdAt);
   }

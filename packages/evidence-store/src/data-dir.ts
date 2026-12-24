@@ -46,9 +46,12 @@ export function isInsideWorkTree(path: string): boolean {
   }
 }
 
-/** Throws if the path is in a Git work tree, where private data could be committed. */
+/**
+ * Throws if the path is in a Git work tree, where private data could be committed. Its directory
+ * counts too: a file renamed over a link lands beside the link, not where the link points.
+ */
 export function requireOutsideWorkTree(path: string): void {
-  if (isInsideWorkTree(path)) {
+  if (isInsideWorkTree(path) || isInsideWorkTree(dirname(resolve(path)))) {
     throw new Error("private data must be outside every Git work tree");
   }
 }
