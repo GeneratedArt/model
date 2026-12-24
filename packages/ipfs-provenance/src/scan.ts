@@ -10,6 +10,8 @@ export interface Reference {
   use: Use;
   /** A module name without a path. Only an import map can say which file it means. */
   bare?: boolean;
+  /** False when this may be text that only looks like code. */
+  certain: boolean;
 }
 
 export interface Scan {
@@ -35,27 +37,44 @@ const UNREAD_ATTRIBUTES = ["srcset", "imagesrcset", "srcdoc"];
 const TEXT_ATTRIBUTES = ["title", "alt", "content", "placeholder", "value", "aria-label"];
 const CHARACTER_REFERENCE = /&(?:#|[a-z]+;)/i;
 
+interface Code {
+  /** The source with comments blanked out, as far as they are known to be comments. */
+  text: string;
+  /** Whether the code at a position is known to be code. */
+  certain: (at: number) => boolean;
+  /** Whether a position is known to be inside a string. */
+  quoted: (at: number) => boolean;
+}
+
 /**
- * Drops comments that begin a line, up to the first place where telling a comment from a string or a
- * template needs a full parser. After that nothing is dropped, because a wrong guess would hide an
- * import that a browser loads.
+ * Reads comments and strings exactly, up to the first place where that needs a full parser: a slash
+ * that may divide or begin a regular expression, a template with code in it, or a string that does
+ * not end. Nothing after that place is dropped, and nothing found there is certain.
  */
-function withoutComments(code: string): string {
-  const next = /^[ \t]{0,200}\/\/.*$|^[ \t]{0,200}\/\*|`|\\\r?\n|\/\*/gm;
-  let out = "";
+function readCode(source: string): Code {
+  const token =
+    /"(?:[^"\\\n\r]|\\[^])*"|'(?:[^'\\\n\r]|\\[^])*'|`(?:[^`\\$]|\\[^]|\$(?!\{))*`|\/\/.*|\/\*[^]*?\*\/|["'`/]|<!--|-->/g;
+  const inString = new Uint8Array(source.length);
+  let text = "";
   let at = 0;
-  for (let match = next.exec(code); match !== null; match = next.exec(code)) {
-    const [text] = match;
-    const lineComment = text.trimStart().startsWith("//");
-    const atLineStart =
-      match.index === 0 || /[\n\r\u2028\u2029]/.test(code.charAt(match.index - 1));
-    if (!lineComment && !(atLineStart && text.endsWith("/*"))) break;
-    const end = lineComment ? match.index + text.length : code.indexOf("*/", next.lastIndex) + 2;
-    if (end < match.index + text.length) break;
-    out += code.slice(at, match.index);
-    at = next.lastIndex = end;
+  let end = source.length;
+  for (const match of source.matchAll(token)) {
+    const [found] = match;
+    const comment = found.startsWith("//") || found.startsWith("/*");
+    if (!comment && (found.length === 1 || /^(?:<!|--)/.test(found))) {
+      end = match.index;
+      break;
+    }
+    if (comment) {
+      text += source.slice(at, match.index) + found.replace(/[^\n\r\u2028\u2029]/g, " ");
+      at = match.index + found.length;
+    } else inString.fill(1, match.index, match.index + found.length);
   }
-  return out + code.slice(at);
+  return {
+    text: text + source.slice(at),
+    certain: (index) => index < end,
+    quoted: (index) => inString[index] === 1,
+  };
 }
 
 /** Space, comments and the names in an import list. A string or another keyword ends it. */
@@ -63,13 +82,22 @@ const CLAUSE =
   /(?:\s|\/\*[^]{0,2000}?\*\/|\/\/.*|[*{},]|(?!(?:import|export|from)\b)[\p{ID_Continue}$]+)*/uy;
 const MODULE_NAME = /(["'])((?:(?!\1)[^\\\n])*)\1/y;
 
+/** A name or path, and whether it is known to stand in code. */
+interface Found {
+  to: string;
+  certain: boolean;
+}
+
 /**
  * Reads the `import` and `export` forms that name a file. Each stretch of code is passed once, so the
  * cost is linear. The same words in strings and comments are skipped where what follows them cannot
  * be such a form. A classic script can hold only `import(…)`.
  */
-function moduleNames(code: string, classic: boolean): { names: string[]; complete: boolean } {
-  const names: string[] = [];
+function moduleNames(
+  { text: code, certain, quoted }: Code,
+  classic: boolean,
+): { names: Found[]; complete: boolean } {
+  const names: Found[] = [];
   let complete = true;
   const KEYWORD = /(?<![\p{ID_Continue}$]|(?<!\.\.)\.)(?:import|export)(?![\p{ID_Continue}$])/gu;
   let at = 0;
@@ -88,6 +116,7 @@ function moduleNames(code: string, classic: boolean): { names: string[]; complet
   };
   for (let match = next(); match !== null; match = next()) {
     start = at = KEYWORD.lastIndex;
+    if (quoted(match.index)) continue;
     /** What stands between the keyword and the current position, without comments. */
     const between = (): string =>
       code
@@ -115,8 +144,9 @@ function moduleNames(code: string, classic: boolean): { names: string[]; complet
     const name = form ? take(MODULE_NAME)?.[2] : undefined;
     const rest = code.slice(at, at + 100);
     // `import("./a" + b)` names no file that can be read here.
-    if (name !== undefined && (!dynamic || /^\s*[,)]/.test(rest))) names.push(name);
-    else if (dynamic || /^(?:\/[*/]|\\)/.test(rest)) complete = false;
+    if (name !== undefined && (!dynamic || /^\s*[,)]/.test(rest))) {
+      names.push({ to: name, certain: certain(match.index) });
+    } else if (dynamic || /^(?:\/[*/]|\\)/.test(rest)) complete = false;
     // A string stands here as an unreadable file name, or as a name inside the braces.
     else if (/^["']/.test(rest)) complete &&= !form && !words.includes("{");
     else if (/^(?:import|export)\b/.test(rest)) complete &&= !words.includes("{");
@@ -132,20 +162,26 @@ const JS_WORKER =
 const JS_IMPORT_SCRIPTS = /\bimportScripts\s{0,99}\(\s{0,99}["']([^"'\\\n]{1,2000})["']\s{0,99}\)/g;
 /** Calls that begin with text. One that is given a variable builds its path at run time. */
 const WORKER_TEXT =
-  /\bWorker\s{0,99}(?:\/[*/]|\(\s{0,99}(?:["'`/]|new\s{1,99}URL\s{0,99}\(\s{0,99}["'`/]))/g;
+  /\b(?:Shared)?Worker\s{0,99}(?:\/[*/]|\(\s{0,99}(?:["'`/]|new\s{1,99}URL\s{0,99}\(\s{0,99}["'`/]))/g;
 const IMPORT_SCRIPTS_TEXT = /\bimportScripts\s{0,99}(?:\/[*/]|\(\s{0,99}["'`/])/g;
 const CSS_REFERENCE =
   /(?:@import\s{0,99})?\burl\(\s{0,99}(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})'|([^"'()\s\\]{0,2000}))\s{0,99}\)|@import\s{0,99}(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})')/gi;
 
 /** What a pattern captured, and whether it accounts for every place that `every` finds. */
-function captures(text: string, pattern: RegExp, every: RegExp): { found: string[]; all: boolean } {
-  const matches = [...text.matchAll(pattern)];
-  const found = matches.flatMap((m) => m.slice(1).filter((g) => typeof g === "string"));
-  return { found, all: matches.length === [...text.matchAll(every)].length };
+function captures(code: Code, pattern: RegExp, every: RegExp): { found: Found[]; all: boolean } {
+  const matches = (of: RegExp) => [...code.text.matchAll(of)].filter((m) => !code.quoted(m.index));
+  const read = matches(pattern);
+  const found = read.flatMap((match) =>
+    match
+      .slice(1)
+      .filter((group) => typeof group === "string")
+      .map((to) => ({ to, certain: code.certain(match.index) })),
+  );
+  return { found, all: read.length === matches(every).length };
 }
 
 function scanScript(from: string, code: string, classic: boolean): Scan {
-  const text = withoutComments(code);
+  const text = readCode(code);
   const modules = moduleNames(text, classic);
   const urls = captures(
     text,
@@ -157,25 +193,30 @@ function scanScript(from: string, code: string, classic: boolean): Scan {
   const isPath = (to: string): boolean => /^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(to);
   return {
     references: [
-      ...modules.names.map((to) => ({ from, to, use: "module" as const, bare: !isPath(to) })),
+      ...modules.names.map((n) => ({ ...n, from, use: "module" as const, bare: !isPath(n.to) })),
       // A relative one that ends in a slash is a base for other paths, not a file.
       ...urls.found
         .filter(
-          (to) =>
+          ({ to }) =>
             /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(to) ||
             !/(?:^|\/)\.{0,2}$/.test(to.replace(/[?#].*$/s, "")),
         )
-        .map((to) => ({ from, to, use: "asset" as const })),
-      ...scripts.found.map((to) => ({ from, to, use: "script" as const })),
+        .map((n) => ({ ...n, from, use: "asset" as const })),
+      ...scripts.found.map((n) => ({ ...n, from, use: "script" as const })),
       // A worker's URL is resolved against the page, not against the script that starts it.
-      ...workers.found.map((to) => ({ from: ENTRY, to, use: "module" as const })),
+      ...workers.found.map((n) => ({ ...n, from: ENTRY, use: "module" as const })),
     ],
     complete: modules.complete && urls.all && workers.all && scripts.all,
     importMap: false,
   };
 }
 
-function scanStyle(from: string, css: string): Scan {
+/** Comments in CSS. Strings and addresses are matched too, because they can hold the same characters. */
+const CSS_TOKEN =
+  /"(?:[^"\\\n]|\\[^])*"?|'(?:[^'\\\n]|\\[^])*'?|\burl\(\s*(?!["'\s])[^)]*\)?|\\[^]|\/\*(?:[^]*?\*\/|[^]*$)/gi;
+
+function scanStyle(from: string, source: string): Scan {
+  const css = source.replace(CSS_TOKEN, (token) => (token.startsWith("/*") ? " " : token));
   // Escapes can spell `url`, so they are resolved before counting and never while reading.
   const plain = css.replace(
     /\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi,
@@ -188,6 +229,7 @@ function scanStyle(from: string, css: string): Scan {
   const references = [...css.matchAll(CSS_REFERENCE)].map((match) => ({
     from,
     to: match.slice(1).find((group) => typeof group === "string") ?? "",
+    certain: true,
     use: /^@import/i.test(match[0]) ? ("style" as const) : ("asset" as const),
   }));
   const count = (text: string, pattern: RegExp): number => [...text.matchAll(pattern)].length;
@@ -205,7 +247,9 @@ function scanImportMap(from: string, body: string): Scan {
   try {
     const { imports } = JSON.parse(body) as { imports?: Record<string, unknown> };
     for (const to of Object.values(imports ?? {})) {
-      if (typeof to === "string" && !to.endsWith("/")) references.push({ from, to, use: "module" });
+      if (typeof to === "string" && !to.endsWith("/")) {
+        references.push({ from, to, use: "module", certain: true });
+      }
     }
   } catch {
     // A browser ignores a map that it cannot read. It is incomplete here either way.
@@ -242,7 +286,7 @@ function scanPage(from: string, html: string): Scan {
     );
     const references = [...(LOADING.has(name) ? REFERENCE_ATTRIBUTES : []), "background"]
       .flatMap((key) => attributes.get(key) ?? [])
-      .map((to) => ({ from, to: to.trim(), use: useOf(name, attributes) }));
+      .map((to) => ({ from, to: to.trim(), use: useOf(name, attributes), certain: true }));
     const complete =
       !(name === "base" && attributes.has("href")) &&
       !(name === "meta" && /refresh/i.test(attributes.get("http-equiv") ?? "")) &&
@@ -261,8 +305,8 @@ function scanPage(from: string, html: string): Scan {
       if (value.includes("(")) scans.push(scanStyle(from, value));
     }
   }
-  scans.push(...page.scripts.map((script) => scanInline(from, script)));
-  scans.push(...page.styles.map((body) => scanStyle(from, body)));
+  for (const script of page.scripts) scans.push(scanInline(from, script));
+  for (const body of page.styles) scans.push(scanStyle(from, body));
   return {
     references: scans.flatMap((s) => s.references),
     complete: page.complete && scans.every((s) => s.complete),

@@ -72,12 +72,14 @@ function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
   const add = (code: LayoutCode, path: string, why: string | null = null): void => {
     findings.set(`${code} ${path}`, { code, path, cause: why });
   };
-  const seen = new Set([`page ${ENTRY}`]);
-  const queue: { path: string; use: Use }[] = [{ path: ENTRY, use: "page" }];
-  const bare = new Set<string>();
+  const seen = new Set([`page true ${ENTRY}`]);
+  const queue: { path: string; use: Use; certain: boolean }[] = [
+    { path: ENTRY, use: "page", certain: true },
+  ];
+  const bare: { path: string; certain: boolean }[] = [];
   let importMap = false;
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    const { path, use } = next;
+  // The queue grows while it is read.
+  for (const { path, use, certain } of queue) {
     let text: string;
     try {
       const bytes = reader.readFile(root, path);
@@ -90,7 +92,9 @@ function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
         continue;
       }
     } catch (error) {
-      add(path === ENTRY ? "entry_unresolved" : "dependency_unresolved", path, cause(error));
+      // What only looks like a reference may be text, so its absence is no fault yet.
+      const code = certain ? "dependency_unresolved" : "scan_incomplete";
+      add(path === ENTRY ? "entry_unresolved" : code, path, cause(error));
       continue;
     }
     const scan = scanFile(path, text, use);
@@ -98,24 +102,26 @@ function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
     importMap ||= scan.importMap;
     for (const reference of scan.references) {
       if (reference.bare === true) {
-        bare.add(path);
+        bare.push({ path, certain: reference.certain });
         continue;
       }
       const found = target(reference.from, reference.to);
       if (found === null) continue;
       if ("code" in found) {
-        add(found.code, path);
+        add(reference.certain ? found.code : "scan_incomplete", path);
         continue;
       }
       // A file can be used in more than one way, and each way reads it differently.
-      const key = `${reference.use} ${found.path}`;
+      const key = `${reference.use} ${String(reference.certain)} ${found.path}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      queue.push({ path: found.path, use: reference.use });
+      queue.push({ path: found.path, use: reference.use, certain: reference.certain });
     }
   }
   // Without an import map, a browser refuses a bare module name.
-  if (!importMap) for (const path of bare) add("dependency_not_portable", path);
+  for (const { path, certain } of importMap ? [] : bare) {
+    add(certain ? "dependency_not_portable" : "scan_incomplete", path);
+  }
   return [...findings.values()];
 }
 

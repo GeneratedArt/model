@@ -764,6 +764,7 @@ test("what the scan cannot read is never called clean", () => {
     script("export const a = 1; export { a }; export default a; import.meta.env; a.import(1)"),
     script("new URL('./', import.meta.url); const importance = $import"),
     '<style>p{content:"\\201C"}</style>',
+    "<style>/* url(gone) */p{color:red}</style>",
     "<script>r({'../internals/export':50},e('./import')) // to import from 'x'</script>",
     "<script>g = /^import(?:\\s)/; h = /import(.*)/</script>",
     "<script>typeof importScripts; new Worker(blob); a.importScripts || b</script>",
@@ -844,6 +845,35 @@ test("checking many tokens reads their directory once", () => {
   const roots = { bundleCid: bundle.root, metadataCid: made.root, renderer: RENDERER, tokens };
   assert.deepEqual(checkLayout(reader, roots), []);
   assert.equal(reads, 1);
+});
+
+test("what may be text is reported as unread, not as a missing file", () => {
+  const codes = (js: string, type = "module"): string[] => {
+    const page = `<script type="${type}">${js}</script>`;
+    const made = importDirectory(new Map([["index.html", utf8(page)]]), PARAMETERS);
+    const roots = { bundleCid: made.root, metadataCid: null, renderer: RENDERER, tokens: [] };
+    return checkLayout(new VerifiedReader(from(made.blocks)), roots)
+      .map((f) => f.code)
+      .filter((code) => code !== "metadata_absent");
+  };
+  // Comments and strings before the first slash or template are read exactly.
+  assert.deepEqual(codes('throw Error("failed to import " + m + ".")'), []);
+  assert.deepEqual(codes('// usage: import { a } from "./gone"\nf()'), []);
+  assert.deepEqual(codes('/* import "./gone" */ f("import(\'./gone\')")'), []);
+  // Beyond it, the same words may be either.
+  assert.deepEqual(codes('a = b / c; // import { a } from "./gone"'), ["scan_incomplete"]);
+  assert.deepEqual(codes('t = `${a}`; throw Error("failed to import " + m + ".")'), [
+    "scan_incomplete",
+  ]);
+  assert.deepEqual(codes("a = b / c; import x from 'three'"), ["scan_incomplete"]);
+  assert.deepEqual(codes("import './gone'; a = b / c"), ["dependency_unresolved"]);
+  assert.deepEqual(codes("import x from 'three'; a = b / c"), ["dependency_not_portable"]);
+  assert.deepEqual(codes("new SharedWorker('gone')", ""), ["dependency_unresolved"]);
+  assert.deepEqual(codes(`f("new Worker('gone')", 'importScripts("gone")')`, ""), []);
+  // The file name is not all there, or is written in a way that is not read.
+  assert.deepEqual(codes("import('./index.html' + b)"), ["scan_incomplete"]);
+  assert.deepEqual(codes(`import /*${" ".repeat(3000)}*/ './index.html'`), ["scan_incomplete"]);
+  assert.deepEqual(codes("new SharedWorker(`gone`)", ""), ["scan_incomplete"]);
 });
 
 test("scanning imports passes over each stretch of code once", () => {
@@ -976,7 +1006,7 @@ test("dependencies must resolve inside the bundle", () => {
   const module = (code: string): string[] => check(`<script type=module>${code}</script>`);
   assert.deepEqual(module('export const palette = "warm";'), []);
   assert.deepEqual(module("// import './old.js'\n  /* import './older.js'\n*/ draw()"), []);
-  assert.deepEqual(module("draw(); /* unclosed\nimport './gone'"), ["dependency_unresolved gone"]);
+  assert.deepEqual(module("draw(); /* unclosed\nimport './gone'"), ["scan_incomplete gone"]);
   for (const code of [
     "import'./gone'",
     "import{a}from'./gone'",
