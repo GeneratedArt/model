@@ -353,7 +353,8 @@ export class Orchestrator {
   /**
    * Opens a gate on an owner's approval, and closes it again on a revocation or rejection. The
    * latest decision counts. Work that already landed is not undone. Policy is asked only about
-   * opening: closing takes nothing but an owner, so it also works during a halt.
+   * opening: closing takes nothing but an owner, so it also works during a halt. Closing is
+   * refused with `integrating` while a patch behind the gate is being added to the branch.
    */
   decideGate(gate: string, decision: Decision): void {
     const { project } = this.#options;
@@ -375,7 +376,11 @@ export class Orchestrator {
         if (!newer) throw new OrchestratorError("wrong_target", "a later decision is in force");
       }
       if (decision.verdict === "abstain") return;
-      if (decision.verdict === "approve") {
+      if (decision.verdict !== "approve") {
+        for (const row of this.#all<{ task: string }>("SELECT task FROM integrations")) {
+          if (this.#task(row.task).task.gates.includes(gate)) this.#requireSettled(row.task);
+        }
+      } else {
         this.#requireAllowed(this.#decisionQuery("gate.decide", `gate:${gate}`, decision, null));
       }
       this.#store(decision);
@@ -1053,7 +1058,8 @@ export class Orchestrator {
   /**
    * Accepts the branch as it is now, on an owner's approval of `branchDigest` for that exact
    * revision. Submissions whose scope it touched lose their approval and go back to the queue
-   * without being charged a failure.
+   * without being charged a failure. An approval works once, so an old one cannot return the
+   * branch to a revision that was left since. Tasks whose commits are gone stay `done`.
    */
   adopt(decision: Decision): Promise<void> {
     return this.#inTurn(async () => {
@@ -1066,6 +1072,9 @@ export class Orchestrator {
         this.#requireOwner(decision);
         if (decision.verdict !== "approve") {
           throw new OrchestratorError("not_approved", "an owner must approve this revision");
+        }
+        if (this.#all("SELECT 1 FROM records WHERE digest = ?", decision.digest).length > 0) {
+          throw new OrchestratorError("wrong_target", "this approval was already used");
         }
         this.#requireAllowed(this.#decisionQuery("branch.adopt", `branch:${head}`, decision, null));
         this.#store(decision);
@@ -1098,7 +1107,7 @@ export class Orchestrator {
   /**
    * Adds an approved patch to the branch. It needs an owner's promotion of the same digest,
    * and `verify` must pass on the combined tree, because other work may have landed since the
-   * review. Whoever reviewed the patch cannot also promote it.
+   * review. `verify` must not wait for `integrate`, `adopt` or `recover`: they wait for it. Whoever reviewed the patch cannot also promote it.
    */
   integrate(taskId: string, promotion: Decision, verify: Verifier): Promise<string> {
     return this.#inTurn(() => this.#integrate(taskId, promotion, verify));

@@ -872,8 +872,45 @@ describe("review and integration", () => {
     assert.equal(b.show("src/a.txt") + b.show("docs/c.txt"), "newoutside");
   });
 
+  it("accepts only its own commit when a stranger built on it before it was settled", async () => {
+    await o.addTasks([b.task("one"), b.reader("two")]);
+    const digest = await approve();
+    const before = b.head();
+    await b.withGit(
+      'git "$@"; r=$?; [[ "$*" == *update-ref* ]] && sleep 0.3; exit $r',
+      async () => {
+        const integrating = o.integrate("tsk_one", b.promotion(digest), verified);
+        await until(() => b.head() !== before);
+        b.git("commit", "-q", "--allow-empty", "-m", "planted");
+        await integrating;
+      },
+    );
+    assert.equal(stateOf(o, "tsk_one"), "done");
+    await assert.rejects(o.acquire("tsk_two", "reader-1"), isCode("branch_moved"));
+  });
+
+  it("uses an adoption once, so an old one cannot bring back an old revision", async () => {
+    await o.addTasks([b.task("one")]);
+    const adopted = b.land({ "docs/c.txt": "theirs\n" });
+    const adoption = b.adoption();
+    await o.adopt(adoption);
+    const digest = await approve();
+    await o.integrate("tsk_one", b.promotion(digest), verified);
+    b.git("update-ref", "refs/heads/main", adopted);
+    await assert.rejects(o.adopt(adoption), isCode("wrong_target"));
+    b.now += 1000;
+    await o.adopt(b.adoption());
+    assert.equal(stateOf(o, "tsk_one"), "done");
+  });
+
   it("does not report a withdrawal once the branch may have moved", async () => {
-    await o.addTasks([b.task("one"), b.task("two", { fileScopes: ["docs/"] })]);
+    await o.addTasks([b.task("one", { gates: ["g"] }), b.task("two", { fileScopes: ["docs/"] })]);
+    const owner = { id: "owner-1", role: "owner" } as const;
+    const gate = (name: string, verdict: "approve" | "reject") => {
+      const target = gateDigest("synthetic", name);
+      o.decideGate(name, b.decision(target, { kind: "policy", verdict, decidedBy: owner }));
+    };
+    gate("g", "approve");
     const digest = await approve();
     const before = b.head();
     await b.withGit(
@@ -885,6 +922,10 @@ describe("review and integration", () => {
         assert.throws(() => {
           o.revoke("tsk_one", b.decision(digest, { kind: "revocation", verdict: "revoke" }));
         }, isCode("integrating"));
+        assert.throws(() => {
+          gate("g", "reject");
+        }, isCode("integrating"));
+        gate("other", "reject");
         await assert.rejects(o.acquire("tsk_one", "writer-2"), isCode("not_ready"));
         // Its own commit is on the branch but not settled. That must not look like a stranger's.
         await o.acquire("tsk_two", "writer-2");
