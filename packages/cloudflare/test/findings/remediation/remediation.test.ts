@@ -5,6 +5,7 @@ import type { Context } from "../../../src/core/contracts/index.ts";
 import {
   advance,
   evaluate,
+  itemRefOf,
   type Finding,
   ruleSet,
   type SecuritySnapshot,
@@ -362,22 +363,64 @@ describe("a check after the fix", () => {
     assert.equal(renamed.outcome, "unknown");
   });
 
-  it("counts things that have no name", () => {
+  it("confirms the fix of one of several things only if each can be told apart", () => {
     const resource = ref("ruleset", "extra");
-    const rule = (action: string) =>
-      add("waf_rules", resource, {
-        ...{ phase: "http_request_firewall_custom", ruleset: "managed", action, enabled: true },
-      });
-    const both =
-      (first: string, second: string): NonNullable<Spoil["rows"]> =>
+    const refOf = (id: string) => itemRefOf("atlas", "waf_rules", id);
+    const list =
+      (...rules: [action: string, id?: string][]): NonNullable<Spoil["rows"]> =>
       (rows) => {
-        for (const action of [first, second]) rule(action)(rows);
+        for (const [action, id] of rules) {
+          const fields = { phase: "http_request_firewall_custom", ruleset: "managed", action };
+          const itemRef = id === undefined ? undefined : refOf(id);
+          add("waf_rules", resource, { ...fields, enabled: true }, itemRef)(rows);
+        }
       };
-    const spoil = { rows: both("block", "skip") };
-    assert.equal(retest({ rows: rule("block") }, { spoil }).outcome, "unknown");
-    assert.equal(retest({ rows: both("block", "block") }, { spoil }).outcome, "fixed");
-    const deleted = { spoil, change: { ...change, removed: true } };
-    assert.equal(retest({ rows: rule("block") }, deleted).outcome, "fixed");
+    type Rules = Parameters<typeof list>;
+    const outcome = (before: Rules, after: Rules, removed = false) =>
+      retest(
+        { rows: list(...after) },
+        { spoil: { rows: list(...before) }, change: { ...change, removed } },
+      ).outcome;
+    // Without a reference nobody can say which rule is which.
+    const both: Rules = [["block"], ["skip"]];
+    for (const after of [
+      [["block"]],
+      [["block"], ["block"]],
+      [["block"], ["log"]],
+      [["log"], ["log"], ["block"]],
+    ] as Rules[]) {
+      assert.equal(outcome(both, after), "unknown", JSON.stringify(after));
+    }
+    assert.equal(outcome(both, [["block"]], true), "fixed");
+    assert.equal(outcome([["skip"]], [["log"]]), "fixed", "the only one there is");
+    assert.equal(outcome([["skip"]], []), "unknown");
+    assert.equal(outcome([["skip"]], [["log"], ["block"]]), "unknown");
+    const known: Rules = [
+      ["block", "a"],
+      ["skip", "b"],
+    ];
+    const one = ["block", "a"] as [string, string];
+    assert.equal(outcome(known, [one, ["log", "b"]]), "fixed");
+    assert.equal(outcome(known, [one, one, ["log", "b"], ["log", "c"]]), "fixed");
+    for (const after of [[one], [one, one], [one, ["log", "c"]], [one, ["log"]]] as Rules[]) {
+      assert.equal(outcome(known, after), "unknown", JSON.stringify(after));
+    }
+    assert.equal(outcome([["skip", "b"]], [["log", "c"]]), "unknown", "another one took its place");
+  });
+
+  it("does not take the same name twice for two things", () => {
+    const resource = ref("worker", "shop-api", "main");
+    const packages =
+      (...versions: string[]): NonNullable<Spoil["rows"]> =>
+      (rows) => {
+        for (const version of versions) {
+          add("dependencies", resource, { package: "router-lib", version })(rows);
+        }
+      };
+    const spoil = { rows: packages("3.0.1", "9.0.0") };
+    assert.equal(retest({ rows: packages("9.0.0") }, { spoil }).outcome, "unknown");
+    assert.equal(retest({ rows: packages("9.0.0", "9.0.0") }, { spoil }).outcome, "unknown");
+    assert.equal(retest({ rows: packages("9.0.0", "9.0.1") }, { spoil }).outcome, "fixed");
   });
 
   it("is refused to whoever proposed or made the change, and to other projects", () => {

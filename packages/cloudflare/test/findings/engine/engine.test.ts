@@ -71,6 +71,15 @@ describe("a snapshot", () => {
         /elsewhere/,
       ],
       [first({ items: [{ ...item, resource: ref("dns_record", "a".repeat(32)) }] }), /provider ID/],
+      [first({ items: [{ ...item, resource: ref("dns_record", "ip-203-0-113-7") }] }), /an alias/],
+      [first({ scopeAlias: "ip-203-0-113-7" }), /scopeAlias: not an alias/],
+      [first({ items: [{ ...item, itemRef: "0123456789abcdef0123456789abcdef" }] }), /itemRef/],
+      ...["origin.example.com", "0a".repeat(16), "dns.records.delete", "dns.records.made_up"].map(
+        (operationId): [() => unknown, RegExp] => [
+          first({ operationId: operationId.replace(/^0/, "a") }),
+          /not a known reading/,
+        ],
+      ),
     ];
     for (const [parse, rule] of cases) {
       assert.throws(parse, (error: Error) => {
@@ -124,6 +133,11 @@ describe("a code", () => {
       "nodejs_compat_populate_process_env",
       "minTlsVersionForThisDomain",
       "A1b2C3d4",
+      "NPM_TOKEN",
+      "asia-northeast",
+      "2025-01-31",
+      "cfg_name",
+      "disk-usage",
       "1.2",
     ]) {
       assert.ok(kept(value), value);
@@ -138,9 +152,19 @@ describe("a code", () => {
       "abcdefghijklmnop1",
       "a1B2-c3D4_e5F6-g7H8_i9J0-k1L2_m3N4-o5P6",
       "Kd-fHs_QwE-rTy_UiO-pAs_DfG-hJk_LzX-cVb",
-      "11111111-1111-1111-1111-111111111111",
+      "abcdef01-abcd-abcd-abcd-abcdefabcdef",
       ["sk", "live", "abcdefghijkl"].join("_"),
       ["ghp", "short"].join("_"),
+      ["x-sk", "live", "abc"].join("_"),
+      ["MY_SK", "LIVE", "ABC"].join("_"),
+      ["my-npm", "abcdefgh"].join("_"),
+      ["my-AKIA", "ABCDEFGH"].join(""),
+      "203-0-113-7",
+      "ip-203-0-113-7",
+      "ip_203_0_113_7",
+      "4111-1111-1111-1111",
+      "4111111111111111",
+      "xK9mQ2vR7pL4",
     ]) {
       assert.ok(!kept(value), value);
     }
@@ -161,13 +185,25 @@ describe("a field of a package", () => {
       ["@acme/date.tools", "1.2.3-beta.1+build.5"],
       ["router_lib", "4.1"],
       ["left", "1.0.0-canary-main.20250101"],
-      ["left", "1.0.0-0"],
-      ["left", "5+1"],
+      ["left", "5+build"],
+      ["socket.io", "4.8.1"],
+      ["lodash.merge", "4.6.2"],
       ["a", "2"],
     ]) {
       assert.deepEqual(fields(name, version), { package: name, version });
     }
     const nothing = { package: null, version: null };
+    for (const name of [
+      "origin.example.com",
+      "db1.internal.example.com",
+      "acme.com",
+      "db1.internal",
+      "ip-203.0.113.7",
+      `my.${["sk", "live", "abcdefgh"].join("_")}`,
+      `my-${["sk", "live", "abcdefgh"].join("-")}`,
+    ]) {
+      assert.deepEqual(fields(name, "1.0.0"), { package: null, version: "1.0.0" }, name);
+    }
     assert.deepEqual(fields("203.0.113.7", "203.0.113.7"), nothing);
     assert.deepEqual(fields("https://example.com/x", "latest"), nothing);
     assert.deepEqual(fields("a@example.com", "1.2.3-0a1b2c3d4e5f60718"), nothing);
@@ -177,6 +213,9 @@ describe("a field of a package", () => {
       "1.0.0+origin.example.com",
       "1.0.0+203.0.113.7",
       "1.2.3.4",
+      "203.0.113-7",
+      "203.0.113+7",
+      `1.0.0-${["sk", "live", "abcdefgh"].join("-")}`,
     ]) {
       assert.deepEqual(fields("left", version), { package: "left", version: null }, version);
     }

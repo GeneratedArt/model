@@ -19,7 +19,13 @@ findings = applyExceptions(advance(findings, report), profile, now);
 | A wrong structure is refused                        | The error names the place and not the value.                                                  |
 | A value that does not fit its field becomes unknown | Prose, addresses, provider IDs, UUIDs and keys cannot reach a finding, a model or a decision. |
 | A section says how much was read                    | `complete`, `partial`, `denied`, `not_entitled` or `failed`. The last three hold no items.    |
+| A reading is an operation of the manifest           | Any other name is refused. `local` is for files such as a lockfile.                           |
 | Something that was read has a receipt               | Its digest is the evidence of every finding.                                                  |
+
+Two things are left to the adapter:
+
+- **Never put a secret, an address or a provider ID into a field.** The check goes by shape. A short random word looks like any other word, and a host such as `acme.io` like a package.
+- Set `itemRef` to `itemRefOf(projectKey, kind, providerId)` for WAF rules and whatever else can be there several times for one resource. Without it the items cannot be told apart, and the fix of one of them stays `unknown`.
 
 ## The answer
 

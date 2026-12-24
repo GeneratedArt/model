@@ -33,36 +33,41 @@ export interface MadeChange {
   readonly removed: boolean;
 }
 
-/** What tells several items about one resource apart. Without a name only their number counts. */
+/** The field that tells several items about one resource apart, where the kind has one. */
 const NAMED_BY: Record<SectionKind, string | null> = {
   ...{ dns_records: null, zone_settings: "setting", waf_rules: null, access_apps: null },
   ...{ access_policies: null, api_operations: null, r2_buckets: null, r2_domains: "domain" },
   ...{ workers: null, worker_bindings: "name", dependencies: "package", advisories: "advisory" },
 };
 
-/** Whether something about this resource was listed before and is not any more. */
+/** Whether something about this resource was listed before, and nothing shows that it still is. */
 function isGone(
   { finding: { resource }, scopeAlias, retest }: Proposal,
   before: SecuritySnapshot,
   after: SecuritySnapshot,
 ): boolean {
-  const listed = (snapshot: SecuritySnapshot) => {
-    const counts = new Map<string, number>();
-    const names = snapshot.sections
-      .filter((s) => s.scopeAlias === scopeAlias && retest.sections.includes(s.kind))
-      .flatMap(({ kind, items }) =>
-        items
-          .filter((item) => refKey(item.resource) === refKey(resource))
-          .map(({ fields }) => {
-            const name = (fields as Readonly<Record<string, unknown>>)[NAMED_BY[kind] ?? ""];
-            return canonicalize([kind, name ?? null]);
-          }),
-      );
-    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-    return counts;
-  };
-  const now = listed(after);
-  return [...listed(before)].some(([name, count]) => (now.get(name) ?? 0) < count);
+  const listed = (snapshot: SecuritySnapshot, kind: string) =>
+    snapshot.sections
+      .filter((s) => s.scopeAlias === scopeAlias && s.kind === kind)
+      .flatMap((s) => s.items.filter((item) => refKey(item.resource) === refKey(resource)));
+  return retest.sections.some((kind) => {
+    const [was, is] = [listed(before, kind), listed(after, kind)];
+    const field = NAMED_BY[kind];
+    const nameOf = ({ itemRef = null, fields }: (typeof was)[number]) =>
+      itemRef ?? (field && (fields as Readonly<Record<string, unknown>>)[field]);
+    // Only one is left, and none has a name. Then the resource is the name, if it was alone before.
+    if (is.length <= 1 && [...was, ...is].every((i) => nameOf(i) === null)) {
+      return is.length < was.length;
+    }
+    // The same item twice, as from pages that overlap, is one item.
+    const count = (items: typeof was, name: unknown) =>
+      new Set(items.filter((item) => nameOf(item) === name).map((item) => canonicalize(item))).size;
+    return was.some((item) => {
+      const name = nameOf(item);
+      if (name === null) return true;
+      return item.itemRef ? count(is, name) === 0 : count(is, name) < count(was, name);
+    });
+  });
 }
 
 export interface Retest {

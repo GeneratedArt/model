@@ -10,6 +10,7 @@ import {
   RESOURCE_REF_SCHEMA,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
+import { MANIFEST } from "../../core/operations/index.ts";
 
 /**
  * What a field may hold. Null always means unknown.
@@ -59,6 +60,11 @@ export type Fields<K extends SectionKind> = {
 };
 export interface Item<K extends SectionKind = SectionKind> {
   readonly resource: ResourceRef;
+  /**
+   * `itemRefOf` the provider's ID of this item, null if it has none. It tells apart several items
+   * about one resource. Without it, no fix of one of them can be confirmed.
+   */
+  readonly itemRef?: Sha256 | null;
   readonly fields: Fields<K>;
 }
 
@@ -70,7 +76,7 @@ export interface Section<K extends SectionKind = SectionKind> {
   readonly kind: K;
   readonly scopeAlias: string;
   readonly state: SectionState;
-  /** The operation that read it, or `local`. */
+  /** The operation of the manifest that read it, or `local`. */
   readonly operationId: string;
   /** Digest of the receipt of that reading. Null only when nothing was read. */
   readonly receipt: Sha256 | null;
@@ -93,28 +99,40 @@ export const NOT_GRANTED = "not_granted";
 const CODE = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,79}|[0-9]\.[0-9])$/;
 /** `1.2.3`, and then a release such as `-rc.1` and a build such as `+build.5`. */
 const VERSION =
-  /^[0-9]{1,8}(?:\.[0-9]{1,8}){0,2}(?:-(?:[0-9]{1,8}|[A-Za-z][A-Za-z0-9-]{0,29}(?:\.[0-9]{1,8})?))?(?:\+(?:[0-9]{1,8}|[A-Za-z][A-Za-z0-9-]{0,29}(?:\.[0-9]{1,8})?))?$/;
+  /^[0-9]{1,8}(?:\.[0-9]{1,8}){0,2}(?:-[A-Za-z][A-Za-z0-9-]{0,29}(?:\.[0-9]{1,8})?)?(?:\+[A-Za-z][A-Za-z0-9-]{0,29}(?:\.[0-9]{1,8})?)?$/;
 const PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]{0,59}\/)?[a-z0-9][a-z0-9._-]{0,99}$/i;
-const NUMBERS = /^[0-9.]+$/;
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
-/** How keys of well-known providers begin. */
-const KEY =
-  /^(?:(?:sk|pk|rk|whsec)[_-]|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|npm_|cf[a-z]{1,3}_|AIza|AKIA|ASIA|eyJ)/;
+/** How keys of well-known providers begin, at the start of any part of a text. */
+const KEYS = [
+  /(?:^|[^a-z0-9])(?:(?:sk|pk|rk|whsec)[_-]|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|cf(?:ut|at|k)_|aiza|eyj)/i,
+  // Written exactly like this, because `NPM_TOKEN` and `asia` are harmless.
+  /(?:^|[^A-Za-z0-9])(?:npm_[A-Za-z0-9]{8}|A[KS]IA[A-Z0-9]{8})/,
+];
+/** Four groups of digits, whatever sign stands between them: an address or the number of a card. */
+const FOUR_NUMBERS = /(?:^|[^0-9])[0-9]{1,4}(?:[^0-9A-Za-z]{1,3}[0-9]{1,4}){3}(?![0-9])/;
+/** Three names with dots, or an ending that only a host has. Packages have neither. */
+const HOST = /\..*\.|\.(?:com|net|org|internal|local|localhost|lan|example)$/i;
 /** Where a word goes from letters to digits or from small to capital letters, or back. */
 const TURNS = /(?<=[a-z])(?=[A-Z0-9])|(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])/g;
+const turns = (text: string) => [...text.matchAll(TURNS)].length;
 
 /**
- * IDs and keys: known beginnings, UUIDs, long runs that are mixed or longer than any word, and
- * text that turns between kinds of characters more often than names do. A short key of small
- * letters alone looks like a word, and nothing here can tell.
+ * IDs, addresses and keys, as far as their shape shows it. A short random word looks like any
+ * other word, so an adapter must not put a secret or a provider ID into a field to begin with.
  */
 function isOpaque(text: string): boolean {
-  const runs = text.match(/[A-Za-z0-9]{16,}/g) ?? [];
+  const runs = text.match(/[A-Za-z0-9]{10,}/g) ?? [];
   return (
-    KEY.test(text) ||
+    KEYS.some((key) => key.test(text)) ||
     UUID.test(text) ||
-    runs.some((run) => run.length > 30 || (/[0-9]/.test(run) && /[A-Za-z]/.test(run))) ||
-    (text.length >= 20 && [...text.matchAll(TURNS)].length > 5)
+    FOUR_NUMBERS.test(text) ||
+    runs.some(
+      (run) =>
+        run.length > 30 ||
+        /[0-9]{12}/.test(run) ||
+        (/[0-9]/.test(run) && /[A-Za-z]/.test(run) && (run.length > 15 || turns(run) > 4)),
+    ) ||
+    (text.length >= 20 && turns(text) > 5)
   );
 }
 const matches = (pattern: RegExp) => (value: unknown) =>
@@ -131,7 +149,7 @@ const VALID: Record<FieldType, (value: unknown) => boolean> = {
   codes: listOf(isCode),
   version: isVersion,
   versions: listOf(isVersion),
-  package: (value) => isPackage(value) && !NUMBERS.test(value as string),
+  package: (value) => isPackage(value) && !HOST.test(value as string),
   alias: (value) => value === NOT_GRANTED || (isAlias(value) && !isOpaque(value)),
 };
 
@@ -159,16 +177,28 @@ const SHAPE = closed({
       items: {
         ...{ type: "array", maxItems: 5000 },
         // The names of the fields depend on the kind, and are checked below.
-        items: closed({
-          resource: RESOURCE_REF_SCHEMA,
-          fields: { type: "object", additionalProperties: true },
-        }),
+        items: {
+          ...{ type: "object", additionalProperties: false, required: ["resource", "fields"] },
+          properties: {
+            resource: RESOURCE_REF_SCHEMA,
+            itemRef: { oneOf: [digest, { type: "null" }] },
+            fields: { type: "object", additionalProperties: true },
+          },
+        },
       },
     }),
   },
 });
 const checkShape: Check<SecuritySnapshot> = compileSchema<SecuritySnapshot>(SHAPE);
 const refuse = (rule: string) => new ConnectorError("invalid_request", rule);
+
+/** What can have read a section. Free text would be a way for a name or an ID to get in. */
+const READS = new Set([
+  "local",
+  ...MANIFEST.list()
+    .filter(({ descriptor }) => descriptor.risk === "READ")
+    .map(({ descriptor }) => descriptor.id),
+]);
 
 /**
  * Reads a snapshot. A wrong structure is refused. A value that is not of its field's type, such
@@ -179,13 +209,16 @@ export function parseSnapshot(value: unknown): SecuritySnapshot {
   const sections = snapshot.sections.map((section, i): Section => {
     const at = `/sections/${i}`;
     if (!isTimestamp(section.observedAt)) throw refuse(`${at}/observedAt: not an instant`);
-    if (!isAlias(section.scopeAlias)) throw refuse(`${at}/scopeAlias: not an alias`);
+    if (!READS.has(section.operationId)) throw refuse(`${at}/operationId: not a known reading`);
+    if (!isAlias(section.scopeAlias) || isOpaque(section.scopeAlias))
+      throw refuse(`${at}/scopeAlias: not an alias`);
     const hasData = section.state === "complete" || section.state === "partial";
     if (!hasData && section.items.length > 0) throw refuse(`${at}/items: nothing was read`);
     if (hasData && section.receipt === null) throw refuse(`${at}/receipt: evidence is missing`);
     const types: Readonly<Record<string, FieldType>> = SECTIONS[section.kind];
     const items = section.items.map((item, j) => {
       const resource = parseResourceRef(item.resource);
+      if (isOpaque(resource.alias)) throw refuse(`${at}/items/${j}/resource: not an alias`);
       if (
         resource.environment !== snapshot.environment ||
         resource.scopeAlias !== section.scopeAlias
@@ -202,12 +235,16 @@ export function parseSnapshot(value: unknown): SecuritySnapshot {
           return [name, VALID[type](field) ? field : null];
         }),
       );
-      return { resource, fields: fields };
+      return { ...item, resource, fields };
     });
     return { ...section, items };
   });
   return { ...snapshot, sections };
 }
+
+/** For adapters: tells items apart, and does not show the provider's ID. */
+export const itemRefOf = (projectKey: string, kind: SectionKind, providerId: string): Sha256 =>
+  structuredDigest("cloudflare-snapshot-item/v1", [projectKey, kind, providerId]);
 
 export const snapshotDigest = (snapshot: SecuritySnapshot): Sha256 =>
   structuredDigest("cloudflare-security-snapshot/v1", snapshot);

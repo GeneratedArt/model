@@ -8,6 +8,7 @@ import { fixtureContext, VirtualClock } from "../../../src/core/fixtures/index.t
 import {
   evaluate,
   type Fields,
+  type Item,
   parseSnapshot,
   type Report,
   type SectionKind,
@@ -85,7 +86,11 @@ export const PROFILE: SecurityProfile = parseProfile({
 type Rows = {
   [K in SectionKind]: { scope: string; operationId: string; items: Row<K>[] };
 };
-export type Row<K extends SectionKind = SectionKind> = [ResourceRef, Fields<K>];
+export type Row<K extends SectionKind = SectionKind> = [
+  resource: ResourceRef,
+  fields: Fields<K>,
+  itemRef?: Item["itemRef"],
+];
 
 const managed = "http_request_firewall_managed";
 const custom = "http_request_firewall_custom";
@@ -223,7 +228,13 @@ export function snapshot(spoil: Spoil = {}): SecuritySnapshot {
         ...{ kind, scopeAlias: scope, state, operationId },
         receipt: hasData ? `sha256:${"ab".repeat(32)}` : null,
         observedAt: iso(spoil.times?.[kind] ?? spoil.at ?? START - HOUR),
-        items: hasData ? items.map(([resource, fields]) => ({ resource, fields })) : [],
+        items: hasData
+          ? items.map(([resource, fields, itemRef]) => ({
+              resource,
+              fields,
+              ...(itemRef === undefined ? {} : { itemRef }),
+            }))
+          : [],
       };
     });
   return parseSnapshot({
@@ -264,9 +275,10 @@ export function add<K extends SectionKind>(
   kind: K,
   resource: ResourceRef,
   fields: Record<keyof Fields<K>, unknown>,
+  itemRef?: Item["itemRef"],
 ): (rows: Rows) => void {
   return (rows) => {
-    (rows[kind].items as [ResourceRef, unknown][]).push([resource, fields]);
+    (rows[kind].items as unknown[]).push([resource, fields, itemRef]);
   };
 }
 export function drop(kind: SectionKind, alias: string, nth = 0): (rows: Rows) => void {
