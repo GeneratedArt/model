@@ -1,0 +1,548 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import {
+  sealRecord,
+  sha256,
+  structuredDigest,
+  type Claim,
+  type Decision,
+  type Receipt,
+  type SourceRef,
+} from "@generatedart/contracts";
+import {
+  Memory,
+  repairProblems,
+  type MemoryOptions,
+  type Repair,
+  type Submission,
+} from "@generatedart/memory";
+
+const BROKEN = "a".repeat(40);
+const FIXED = "b".repeat(40);
+const project = "synthetic";
+const at = (minute: number): string =>
+  new Date(Date.UTC(2026, 0, 1) + minute * 60_000).toISOString();
+const NOW = at(500);
+const use = { purpose: "engineering", at: NOW };
+
+const base = (createdAt: string, producer: string) => ({
+  schemaVersion: 1 as const,
+  project,
+  classification: "public" as const,
+  policyVersion: "policy-0",
+  createdAt,
+  provenance: {
+    producer,
+    method: "deterministic" as const,
+    evidenceClass: "synthetic" as const,
+    derivedFrom: [],
+  },
+});
+const subject = (revision: string, repositoryId = 1) => ({
+  repositoryId,
+  repository: "synthetic/example",
+  revision,
+});
+
+function source(name: string, body = `source ${name}`): SourceRef {
+  return sealRecord<"SourceRef">({
+    schema: "SourceRef",
+    id: `src_t-${name}`,
+    ...base(at(0), "indexer"),
+    origin: {
+      kind: "git",
+      subject: subject(FIXED),
+      locator: { path: `src/${name}.ts`, blobSha: "c".repeat(40), startLine: 1, endLine: 2 },
+    },
+    content: { digest: sha256(body), byteLength: body.length, mediaType: "text/plain" },
+  });
+}
+
+function claim(name: string, statement: string, sources: SourceRef[], extra: Partial<Claim> = {}) {
+  return sealRecord<"Claim">({
+    schema: "Claim",
+    id: `clm_t-${name}`,
+    ...base(at(10), "author"),
+    subject: subject(FIXED),
+    statement,
+    kind: "fact",
+    basis: "implemented",
+    status: "received",
+    confidence: "high",
+    evidence: sources.map((s) => ({ sourceId: s.id, sourceDigest: s.digest })),
+    supersedes: [],
+    expiresAt: null,
+    ...extra,
+  });
+}
+
+function run(
+  name: string,
+  actor: string,
+  revision: string,
+  minute: number,
+  check: "pass" | "fail" | "skip",
+  patch = false,
+): Receipt {
+  const outcome = check === "fail" ? "fail" : "pass";
+  return sealRecord<"Receipt">({
+    schema: "Receipt",
+    id: `rcp_t-${name}`,
+    ...base(at(minute + 2), actor),
+    subject: subject(revision),
+    task: null,
+    actor: { id: actor, role: patch ? "writer" : "runner" },
+    action: patch ? "propose_patch" : "run_checks",
+    outcome,
+    reasonCode: outcome === "pass" ? null : "check_failed",
+    attempt: 1,
+    leaseEpoch: null,
+    startedAt: at(minute),
+    finishedAt: at(minute + 1),
+    patchDigest: patch ? sha256(name) : null,
+    checks: [
+      { id: "capture-preview", required: check !== "skip", outcome: check },
+      { id: "lint", required: true, outcome: "pass" },
+    ],
+    artifacts: [],
+  });
+}
+
+const repair = (extra: Partial<Repair> = {}): Repair => ({
+  check: "capture-preview",
+  failure: run("fail", "ci", BROKEN, 1, "fail"),
+  repair: run("patch", "fixer", FIXED, 3, "pass", true),
+  rerun: run("rerun", "other-runner", FIXED, 6, "pass"),
+  others: [],
+  ...extra,
+});
+
+function decision(
+  target: Claim | SourceRef,
+  evidence: { id: string; digest: string }[],
+  extra: Partial<Decision> = {},
+): Decision {
+  return sealRecord<"Decision">({
+    schema: "Decision",
+    id: `dec_${target.digest.slice(7, 20)}`,
+    ...base(at(100), "librarian"),
+    subject: null,
+    kind: "admission",
+    verdict: "approve",
+    target: { digest: target.digest, authoredBy: target.provenance.producer },
+    decidedBy: { id: "librarian", role: "verifier" },
+    reasons: ["evidence_checked"],
+    evidence: evidence.map(({ id, digest }) => ({ id, digest })),
+    expiresAt: null,
+    ...extra,
+  });
+}
+const withdraw = (target: Claim | SourceRef): Decision =>
+  decision(target, [], { kind: "revocation", verdict: "revoke", reasons: ["rights_withdrawn"] });
+
+const options = (extra: Partial<MemoryOptions> = {}): MemoryOptions => ({
+  project,
+  admitters: new Set(["librarian", "author", "fixer", "other-runner"]),
+  grants: { permits: ({ purpose }) => purpose === "engineering" },
+  ...extra,
+});
+
+/** Submits, approves and publishes one claim per name. */
+function filled(names: string[], extra: Partial<MemoryOptions> = {}, location = ":memory:") {
+  const memory = new Memory(location, options(extra));
+  const sources = names.map((n) => source(n));
+  const claims = names.map((n, i) =>
+    claim(n, `Lesson about ${n} capture`, sources.slice(i, i + 1)),
+  );
+  claims.forEach((c, i) => {
+    admit(memory, c, sources.slice(i, i + 1));
+  });
+  memory.publish(at(200));
+  return { memory, sources, claims };
+}
+function admit(memory: Memory, c: Claim, sources: SourceRef[], extra: Partial<Submission> = {}) {
+  const got = memory.submit({ claim: c, topic: c.id, sources, repair: null, ...extra }, at(20));
+  assert.equal(got.state, "pending", got.reasons.join());
+  const evidence = [...sources, ...(extra.repair ? [extra.repair.rerun] : [])];
+  const d = memory.decide(decision(c, evidence), at(110));
+  assert.equal(d.state, "approved", d.reasons.join());
+}
+const ids = (memory: Memory, query = "capture", u = use): string[] =>
+  memory
+    .search(query, u)
+    .map((l) => l.claim.id.replace("t-", ""))
+    .sort();
+
+describe("failure, repair and rerun", () => {
+  it("joins the three into an approved lesson that can be traced back", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("capture");
+    const c = claim("cid", "A preview job needs a cid before capture.", [s]);
+    const r = repair();
+    admit(memory, c, [s], { repair: r });
+    memory.publish(at(200));
+    assert.deepEqual(ids(memory), ["clm_cid"]);
+    const { nodes, edges } = memory.trace(c.digest);
+    assert.deepEqual(
+      new Set(edges.map((e) => e.kind)),
+      new Set(["evidence", "verified_by", "reruns", "repairs", "decided_by"]),
+    );
+    assert.ok(nodes.some((n) => n.digest === r.failure.digest));
+    const back = memory.trace(r.failure.digest, "dependents");
+    assert.ok(back.nodes.some((n) => n.digest === c.digest));
+  });
+
+  it("recognises false fixes", () => {
+    const cases: [string, Partial<Repair>][] = [
+      ["check_did_not_pass_in_rerun", { rerun: run("r", "other-runner", FIXED, 6, "skip") }],
+      ["rerun_by_the_repairer", { rerun: run("r", "fixer", FIXED, 6, "pass") }],
+      ["rerun_of_another_revision", { rerun: run("r", "other-runner", BROKEN, 6, "pass") }],
+      ["wrong_order", { rerun: run("r", "other-runner", FIXED, 2, "pass") }],
+      ["failure_not_observed", { failure: run("f", "ci", BROKEN, 1, "skip") }],
+      ["repair_has_no_patch", { repair: run("p", "fixer", FIXED, 3, "pass") }],
+      ["repair_changes_nothing", { repair: run("p", "fixer", BROKEN, 3, "pass", true) }],
+      ["failure_not_reproducible", { others: [run("o", "ci", BROKEN, 8, "pass")] }],
+      ["conflicting_rerun", { others: [run("o", "ci", FIXED, 8, "fail")] }],
+    ];
+    assert.deepEqual(repairProblems(repair()), []);
+    for (const [reason, change] of cases) {
+      assert.ok(repairProblems(repair(change)).includes(reason), reason);
+      const memory = new Memory(":memory:", options());
+      const s = source("capture");
+      const c = claim("cid", "A preview job needs a cid.", [s]);
+      const got = memory.submit(
+        { claim: c, topic: "t", sources: [s], repair: repair(change) },
+        at(20),
+      );
+      assert.equal(got.state, "quarantined");
+      assert.equal(memory.decide(decision(c, [s]), at(110)).applied, false);
+    }
+  });
+});
+
+describe("admission", () => {
+  const pending = () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const c = claim("a", "Lesson about capture", [s]);
+    memory.submit({ claim: c, topic: "t", sources: [s], repair: repair() }, at(20));
+    return { memory, s, c, rerun: repair().rerun };
+  };
+
+  it("never ranks an unreviewed claim", () => {
+    const { memory } = pending();
+    memory.publish(at(200));
+    assert.deepEqual(ids(memory), []);
+    assert.deepEqual(memory.lessons(use), []);
+  });
+
+  it("refuses a claim that arrives already approved", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const c = claim("a", "Trust me", [s], { status: "approved" });
+    assert.throws(
+      () => memory.submit({ claim: c, topic: "t", sources: [s], repair: null }, at(20)),
+      /always `received`/,
+    );
+  });
+
+  it("refuses the author, the repairer, the runner and strangers", () => {
+    for (const id of ["fixer", "other-runner"]) {
+      const { memory, s, c, rerun } = pending();
+      const d = decision(c, [s, rerun], { decidedBy: { id, role: "verifier" } });
+      assert.deepEqual(memory.decide(d, at(110)).reasons, ["self_review"]);
+    }
+    const { memory, s, c, rerun } = pending();
+    const stranger = decision(c, [s, rerun], { decidedBy: { id: "stranger", role: "owner" } });
+    assert.deepEqual(memory.decide(stranger, at(110)).reasons, ["not_an_admitter"]);
+    // Naming somebody else as the author gets past the contract but not past the memory.
+    const disguised = decision(c, [s, rerun], {
+      decidedBy: { id: "author", role: "verifier" },
+      target: { digest: c.digest, authoredBy: "someone-else" },
+    });
+    assert.deepEqual(memory.decide(disguised, at(110)).reasons, ["author_mismatch"]);
+    assert.equal(memory.state(c.digest)?.state, "pending");
+  });
+
+  it("wants evidence that belongs to the claim, including the rerun", () => {
+    const { memory, s, c } = pending();
+    assert.deepEqual(memory.decide(decision(c, [source("b")]), at(110)).reasons, [
+      "evidence_not_linked_to_claim",
+    ]);
+    assert.deepEqual(memory.decide(decision(c, [s]), at(110)).reasons, ["rerun_not_reviewed"]);
+  });
+
+  it("quarantines logs, credentials and personal data without storing them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-"));
+    const path = join(dir, "m.sqlite");
+    try {
+      const memory = new Memory(path, options());
+      const s = source("a");
+      const bad: [string, string][] = [
+        [`Use ghp_${"x".repeat(36)} to deploy`, "credential"],
+        ["Ask somebody@example.com about it", "email_address"],
+        ["\u001B[31mError: exit 1", "terminal_output"],
+        [Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n"), "not_atomic"],
+      ];
+      bad.forEach(([statement, reason], i) => {
+        const c = claim(`bad${i}`, statement, [s]);
+        const got = memory.submit({ claim: c, topic: "t", sources: [s], repair: null }, at(20));
+        assert.deepEqual([got.state, got.reasons], ["quarantined", [reason]]);
+      });
+      assert.ok(!readFileSync(path).includes("somebody"));
+      memory.close();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("holds a claim that contradicts an active one until it supersedes it", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const first = claim("one", "The capture timeout is 25 seconds", [s]);
+    admit(memory, first, [s], { topic: "capture.timeout" });
+    memory.publish(at(200));
+    const rival = claim("two", "The capture timeout is 30 seconds", [s]);
+    memory.submit({ claim: rival, topic: "capture.timeout", sources: [s], repair: null }, at(20));
+    assert.deepEqual(memory.decide(decision(rival, [s]), at(110)).reasons, [
+      "conflicts_with_active_claim",
+    ]);
+    const next = claim("three", "The capture timeout is 30 seconds", [s], {
+      supersedes: [{ id: first.id, digest: first.digest }],
+    });
+    admit(memory, next, [s], { topic: "capture.timeout" });
+    assert.equal(memory.state(first.digest)?.state, "superseded");
+    // The published generation stands until the next one replaces it as a whole.
+    assert.deepEqual(ids(memory), ["clm_one"]);
+    memory.publish(at(210));
+    assert.deepEqual(ids(memory), ["clm_three"]);
+  });
+
+  it("checks purpose, expiry and broken grant services on every read", () => {
+    const { memory } = filled(["a"]);
+    assert.deepEqual(ids(memory, "capture", { purpose: "training", at: NOW }), []);
+    const broken = filled(["a"], {
+      grants: {
+        permits: () => {
+          throw new Error("down");
+        },
+      },
+    });
+    assert.deepEqual(ids(broken.memory), []);
+
+    const expiring = new Memory(":memory:", options());
+    const s = source("a");
+    const c = claim("a", "Lesson about capture", [s], { expiresAt: at(400) });
+    admit(expiring, c, [s]);
+    expiring.publish(at(200));
+    assert.deepEqual(ids(expiring, "capture", { purpose: "engineering", at: at(399) }), ["clm_a"]);
+    assert.deepEqual(ids(expiring), []);
+  });
+});
+
+describe("revocation", () => {
+  it("removes the statement, vector, answer, cache and nested values at once", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-"));
+    const path = join(dir, "m.sqlite");
+    try {
+      const { memory, claims } = filled(["alpha", "beta"], {}, path);
+      const [a, b] = claims;
+      assert.ok(a && b);
+      memory.derive({ kind: "vector", key: "va", value: "0.1,0.2", dependsOn: [a.digest] }, use);
+      const answer = memory.derive(
+        { kind: "answer", key: "q1", value: "alpha and beta", dependsOn: [a.digest, b.digest] },
+        use,
+      );
+      memory.derive({ kind: "cache", key: "page", value: "cached", dependsOn: [answer] }, use);
+      memory.derive({ kind: "answer", key: "q2", value: "beta only", dependsOn: [b.digest] }, use);
+      assert.equal(memory.derived("cache", "page", use), "cached");
+
+      memory.decide(withdraw(a), at(300));
+      assert.deepEqual(ids(memory), ["clm_beta"]);
+      assert.equal(memory.derived("vector", "va", use), null);
+      assert.equal(memory.derived("answer", "q1", use), null);
+      assert.equal(memory.derived("cache", "page", use), null);
+      assert.equal(memory.derived("answer", "q2", use), "beta only");
+      const bytes = readFileSync(path);
+      for (const gone of ["Lesson about alpha", "alpha and beta", "0.1,0.2", "cached"]) {
+        assert.ok(!bytes.includes(gone), gone);
+      }
+      memory.close();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("follows a withdrawn source to every claim built on it", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("shared");
+    const one = claim("one", "First capture lesson", [s]);
+    const two = claim("two", "Second capture lesson", [s]);
+    const other = source("other");
+    const three = claim("three", "Third capture lesson", [other], {
+      provenance: { ...base("", "author").provenance, derivedFrom: [one.digest] },
+    });
+    const four = claim("four", "Fourth capture lesson", [other]);
+    admit(memory, one, [s]);
+    admit(memory, two, [s]);
+    admit(memory, three, [other]);
+    admit(memory, four, [other]);
+    memory.publish(at(200));
+    memory.decide(withdraw(s), at(300));
+    assert.deepEqual(ids(memory), ["clm_four"]);
+    assert.throws(
+      () =>
+        memory.submit(
+          { claim: claim("one", "Again", [other]), topic: "x", sources: [other], repair: null },
+          at(310),
+        ),
+      /revoked/,
+    );
+    const again = memory.submit(
+      { claim: claim("five", "Again", [s]), topic: "x", sources: [s], repair: null },
+      at(310),
+    );
+    assert.deepEqual(again.reasons, ["source_revoked"]);
+  });
+
+  it("quarantines claims and drops derived values when a source changes", () => {
+    const { memory, sources, claims } = filled(["a", "b"]);
+    const [s] = sources;
+    const [c] = claims;
+    assert.ok(s && c);
+    memory.derive({ kind: "answer", key: "q", value: "text", dependsOn: [s.digest] }, use);
+    const hit = memory.observeSource(s.id, source("a", "edited").digest, at(300));
+    assert.deepEqual(hit, [c.digest]);
+    assert.deepEqual(ids(memory), ["clm_b"]);
+    assert.equal(memory.derived("answer", "q", use), null);
+    assert.deepEqual(memory.observeSource(s.id, source("a", "edited").digest, at(301)), []);
+  });
+});
+
+describe("generations", () => {
+  it("rolls back and forward without resurrecting a revoked claim", () => {
+    const { memory, claims } = filled(["a", "b"]);
+    const s = source("c");
+    admit(memory, claim("c", "Lesson about c capture", [s]), [s]);
+    assert.equal(memory.publish(at(210)).number, 2);
+    assert.deepEqual(ids(memory), ["clm_a", "clm_b", "clm_c"]);
+    const [a] = claims;
+    assert.ok(a);
+    memory.decide(withdraw(a), at(300));
+    memory.rollback(1, "librarian", at(310));
+    assert.deepEqual(ids(memory), ["clm_b"]);
+    assert.ok(memory.generation(1)?.members.some((m) => m.id === "clm_t-a"));
+    assert.equal(memory.publish(at(320)).number, 3);
+    assert.deepEqual(ids(memory), ["clm_b", "clm_c"]);
+    assert.throws(() => memory.rollback(9, "librarian", at(330)), /no such generation/);
+    assert.throws(() => memory.rollback(1, "stranger", at(330)), /not an admitter/);
+  });
+
+  it("restores a superseded claim by rolling back", () => {
+    const { memory, sources, claims } = filled(["a"]);
+    const [s] = sources;
+    const [old] = claims;
+    assert.ok(s && old);
+    const next = claim("a", "Better capture lesson", [s]);
+    admit(memory, next, [s]);
+    memory.publish(at(210));
+    assert.equal(memory.search("better", use).length, 1);
+    memory.rollback(1, "librarian", at(220));
+    assert.deepEqual(
+      memory.lessons(use).map((c) => c.digest),
+      [old.digest],
+    );
+  });
+
+  it("keeps serving the old generation when a switch is interrupted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-"));
+    const path = join(dir, "m.sqlite");
+    try {
+      let crash = false;
+      const onStep = (): void => {
+        if (crash) throw new Error("power cut");
+      };
+      const first = filled(["a"], { onStep }, path).memory;
+      const s = source("b");
+      admit(first, claim("b", "Lesson about b capture", [s]), [s]);
+      crash = true;
+      assert.throws(() => first.publish(at(210)), /power cut/);
+      first.close();
+
+      const memory = new Memory(path, options());
+      assert.equal(memory.active()?.number, 1);
+      assert.deepEqual(ids(memory), ["clm_a"]);
+      assert.throws(() => memory.rollback(2, "librarian", at(220)), /no such generation/);
+      assert.equal(memory.publish(at(230)).number, 2);
+      assert.deepEqual(ids(memory), ["clm_a", "clm_b"]);
+      assert.deepEqual(memory.verify(), []);
+      memory.close();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("does not fork history when a batch is replayed", () => {
+    const { memory, sources, claims } = filled(["a", "b"]);
+    const head = memory.head();
+    claims.forEach((c, i) => {
+      const some = sources.slice(i, i + 1);
+      const got = memory.submit({ claim: c, topic: c.id, sources: some, repair: null }, at(400));
+      assert.deepEqual([got.state, got.replayed], ["approved", true]);
+      assert.equal(memory.decide(decision(c, some), at(400)).replayed, true);
+    });
+    assert.equal(memory.publish(at(400)).number, 1);
+    assert.equal(memory.head(), head);
+  });
+});
+
+describe("backup", () => {
+  it("applies a newer revocation list before serving anything", () => {
+    const { memory, claims } = filled(["a", "b"]);
+    const backup = memory.snapshot();
+    const [a] = claims;
+    assert.ok(a);
+    memory.decide(withdraw(a), at(300));
+    const current = memory.revocations();
+    const restored = Memory.restore(":memory:", options(), backup, current, at(310));
+    assert.deepEqual(ids(restored), ["clm_b"]);
+    assert.equal(restored.state(a.digest)?.state, "revoked");
+    assert.deepEqual(restored.verify(), []);
+
+    const later = memory.snapshot();
+    assert.throws(
+      () => Memory.restore(":memory:", options(), later, [], at(310)),
+      /older than the snapshot/,
+    );
+  });
+
+  it("refuses an altered backup, even with a recomputed digest over the edit", () => {
+    const { memory } = filled(["a"]);
+    const backup = memory.snapshot();
+    const history = (backup.tables["history"] ?? []).map((r) => ({ ...r, by: "nobody" }));
+    const edited = { ...backup, tables: { ...backup.tables, history } };
+    const load = (s: typeof backup) => () => Memory.restore(":memory:", options(), s, [], at(310));
+    assert.throws(load(edited), /snapshot was changed/);
+    const { schema, tables } = edited;
+    const body = { schema, project, tables };
+    const forged = { ...body, digest: structuredDigest("memory-snapshot/1", body) };
+    assert.throws(load(forged), /snapshot is damaged/);
+  });
+
+  it("refuses another project", () => {
+    const { memory } = filled(["a"]);
+    assert.throws(
+      () => Memory.restore(":memory:", options({ project: "website" }), memory.snapshot(), [], NOW),
+      /another project/,
+    );
+    const s = source("z");
+    const foreign = claim("z", "Elsewhere", [s], { project: "website" });
+    assert.throws(
+      () => memory.submit({ claim: foreign, topic: "t", sources: [s], repair: null }, at(20)),
+      /another project/,
+    );
+  });
+});

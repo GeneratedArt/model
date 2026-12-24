@@ -1,0 +1,935 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import {
+  ContractError,
+  resolveEvidence,
+  structuredDigest,
+  validateRecord,
+  type Claim,
+  type Decision,
+  type EvidenceRecord,
+  type Receipt,
+  type SourceRef,
+} from "@generatedart/contracts";
+import { repairProblems, type Repair } from "./repair.ts";
+import { statementProblems } from "./sanitize.ts";
+
+export type State = Claim["status"];
+
+/** Answers whether a source may be used for a purpose now. Errors count as no. */
+export interface GrantPort {
+  permits(request: {
+    readonly sourceId: string;
+    readonly purpose: string;
+    readonly at: string;
+  }): boolean;
+}
+
+export interface Submission {
+  readonly claim: Claim;
+  /** What the claim is about, such as `preview.job`. Two active claims cannot share one. */
+  readonly topic: string;
+  readonly sources: readonly SourceRef[];
+  readonly repair: Repair | null;
+}
+
+export interface Result {
+  readonly state: State;
+  readonly reasons: readonly string[];
+  /** True when this exact record was handled before and nothing changed. */
+  readonly replayed: boolean;
+}
+
+export interface Generation {
+  readonly schema: "memory-generation/1";
+  readonly number: number;
+  readonly parent: number | null;
+  readonly project: string;
+  readonly createdAt: string;
+  readonly members: readonly { readonly id: string; readonly digest: string }[];
+  /** Head of the history when this was built. */
+  readonly history: string;
+  readonly revocations: number;
+  readonly digest: string;
+}
+
+export interface Revocation {
+  readonly seq: number;
+  readonly digest: string;
+  readonly reason: string;
+  readonly at: string;
+}
+
+export interface HistoryEntry {
+  readonly seq: number;
+  readonly subject: string;
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly reason: string;
+  readonly by: string;
+  readonly at: string;
+  readonly previous: string;
+  readonly digest: string;
+}
+
+export interface Lesson {
+  readonly claim: Claim;
+  readonly topic: string;
+  readonly generation: number;
+  readonly score: number;
+}
+
+export interface Use {
+  readonly purpose: string;
+  readonly at: string;
+}
+
+export interface Derived {
+  /** `passage`, `vector`, `answer` and `cache` are all removed the same way. */
+  readonly kind: "passage" | "vector" | "answer" | "cache";
+  readonly key: string;
+  readonly value: string;
+  /** Digests of claims, sources or other derived values. */
+  readonly dependsOn: readonly string[];
+}
+
+export interface Snapshot {
+  readonly schema: "memory-snapshot/1";
+  readonly project: string;
+  readonly tables: Readonly<Record<string, readonly Record<string, string | number | null>[]>>;
+  readonly digest: string;
+}
+
+export interface MemoryOptions {
+  readonly project: string;
+  /** Who may admit and revoke. Nobody else's decision has any effect. */
+  readonly admitters: ReadonlySet<string>;
+  readonly grants: GrantPort;
+  /** Called between the steps of a publication. Tests throw here to simulate a crash. */
+  readonly onStep?: (step: "staged") => void;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS records (
+  digest TEXT PRIMARY KEY, id TEXT NOT NULL, schema TEXT NOT NULL, body TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS claims (
+  digest TEXT PRIMARY KEY, id TEXT NOT NULL, topic TEXT NOT NULL, state TEXT NOT NULL,
+  reasons TEXT NOT NULL, author TEXT NOT NULL, participants TEXT NOT NULL,
+  expiresAt TEXT, decisionExpiresAt TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS claims_id ON claims(id);
+CREATE TABLE IF NOT EXISTS links (
+  "from" TEXT NOT NULL, "to" TEXT NOT NULL, kind TEXT NOT NULL,
+  PRIMARY KEY ("from", "to", kind)
+) STRICT;
+CREATE INDEX IF NOT EXISTS links_to ON links("to");
+CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, digest TEXT) STRICT;
+CREATE TABLE IF NOT EXISTS decisions (digest TEXT PRIMARY KEY) STRICT;
+CREATE TABLE IF NOT EXISTS revocations (
+  seq INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, at TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS generations (
+  number INTEGER PRIMARY KEY, state TEXT NOT NULL, manifest TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS members (
+  generation INTEGER NOT NULL, claim TEXT NOT NULL, PRIMARY KEY (generation, claim)
+) STRICT;
+CREATE TABLE IF NOT EXISTS derived (
+  digest TEXT PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+  UNIQUE (kind, key)
+) STRICT;
+CREATE TABLE IF NOT EXISTS history (
+  seq INTEGER PRIMARY KEY, subject TEXT NOT NULL, id TEXT NOT NULL, "from" TEXT NOT NULL,
+  "to" TEXT NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL,
+  previous TEXT NOT NULL, digest TEXT NOT NULL
+) STRICT;
+CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(claim UNINDEXED, text);
+`;
+
+/** Everything needed to rebuild. The search table is derived from it. */
+const TABLES = [
+  "meta",
+  "records",
+  "claims",
+  "links",
+  "sources",
+  "decisions",
+  "revocations",
+  "generations",
+  "members",
+  "derived",
+  "history",
+] as const;
+
+const GENESIS = structuredDigest("memory-history/1", null);
+
+type Row = Record<string, string | number | null>;
+
+/**
+ * Admitted lessons for one project. The published generation decides which claims are in force.
+ * Revocation, expiry, changed evidence and grants are checked on every read, so no generation,
+ * old or new, can serve a claim that lost its standing.
+ */
+export class Memory {
+  readonly #db: DatabaseSync;
+  readonly #options: MemoryOptions;
+
+  constructor(location: string, options: MemoryOptions) {
+    this.#options = options;
+    this.#db = new DatabaseSync(location);
+    this.#db.exec("PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON;");
+    this.#db.exec(SCHEMA);
+    this.#db.exec("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)");
+    const project = this.#meta("project");
+    if (project === null) this.#setMeta("project", options.project);
+    else if (project !== options.project) throw new Error("memory belongs to another project");
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  #run(sql: string, ...values: SQLInputValue[]): number {
+    return Number(this.#db.prepare(sql).run(...values).changes);
+  }
+  #all(sql: string, ...values: SQLInputValue[]): Row[] {
+    return this.#db.prepare(sql).all(...values) as Row[];
+  }
+  #get(sql: string, ...values: SQLInputValue[]): Row | undefined {
+    return this.#db.prepare(sql).get(...values) as Row | undefined;
+  }
+  #meta(key: string): string | null {
+    const row = this.#get("SELECT value FROM meta WHERE key = ?", key);
+    return row === undefined ? null : String(row["value"]);
+  }
+  #setMeta(key: string, value: string): void {
+    this.#run("INSERT OR REPLACE INTO meta VALUES (?, ?)", key, value);
+  }
+  #transaction<T>(body: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = body();
+      this.#db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Each entry covers the one before it, so an edited or missing entry is detectable. */
+  #log(entry: Omit<HistoryEntry, "seq" | "previous" | "digest">): void {
+    const last = this.#get("SELECT seq, digest FROM history ORDER BY seq DESC LIMIT 1");
+    const seq = Number(last?.["seq"] ?? 0) + 1;
+    const previous = String(last?.["digest"] ?? GENESIS);
+    const digest = structuredDigest("memory-history/1", { ...entry, seq, previous });
+    this.#run(
+      "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      seq,
+      entry.subject,
+      entry.id,
+      entry.from,
+      entry.to,
+      entry.reason,
+      entry.by,
+      entry.at,
+      previous,
+      digest,
+    );
+  }
+
+  #keep(record: EvidenceRecord): void {
+    this.#run(
+      "INSERT OR IGNORE INTO records VALUES (?, ?, ?, ?)",
+      record.digest,
+      record.id,
+      record.schema,
+      JSON.stringify(record),
+    );
+  }
+  #link(from: string, to: string, kind: string): void {
+    this.#run("INSERT OR IGNORE INTO links VALUES (?, ?, ?)", from, to, kind);
+  }
+
+  state(digest: string): { state: State; reasons: string[] } | null {
+    const row = this.#get("SELECT state, reasons FROM claims WHERE digest = ?", digest);
+    if (row === undefined) return null;
+    return {
+      state: String(row["state"]) as State,
+      reasons: JSON.parse(String(row["reasons"])) as string[],
+    };
+  }
+
+  #move(digest: string, to: State, reasons: readonly string[], by: string, at: string): void {
+    const row = this.#get("SELECT id, state FROM claims WHERE digest = ?", digest);
+    if (row === undefined) throw new Error("unknown claim");
+    this.#run(
+      "UPDATE claims SET state = ?, reasons = ? WHERE digest = ?",
+      to,
+      JSON.stringify(reasons),
+      digest,
+    );
+    this.#log({
+      subject: digest,
+      id: String(row["id"]),
+      from: String(row["state"]),
+      to,
+      reason: reasons.join(",") || "ok",
+      by,
+      at,
+    });
+    if (to === "quarantined" || to === "revoked") this.#invalidate(digest);
+  }
+
+  /** Takes a claim as far as `pending`. Nothing submitted can approve itself. */
+  submit(input: Submission, at: string): Result {
+    const claim = validateRecord(input.claim);
+    if (claim.schema !== "Claim") throw new ContractError("unknown_schema", "not a claim");
+    if (claim.project !== this.#options.project) {
+      throw new ContractError("project_mismatch", "claim belongs to another project");
+    }
+    if (claim.status !== "received") {
+      throw new ContractError("semantic_violation", "a submission is always `received`", "/status");
+    }
+    return this.#transaction(() => {
+      const known = this.state(claim.digest);
+      if (known !== null) return { ...known, replayed: true };
+      const gone = this.#get(
+        "SELECT 1 FROM claims WHERE id = ? AND state = 'revoked' LIMIT 1",
+        claim.id,
+      );
+      if (gone !== undefined || this.#revoked(claim.digest)) {
+        throw new ContractError("semantic_violation", "claim was revoked");
+      }
+      const receipts: Receipt[] = input.repair
+        ? [
+            input.repair.failure,
+            input.repair.repair,
+            input.repair.rerun,
+            ...input.repair.others,
+          ].map((r) => {
+            const record = validateRecord(r);
+            if (record.schema !== "Receipt") {
+              throw new ContractError("unknown_schema", "not a receipt");
+            }
+            return record;
+          })
+        : [];
+      const people = [claim.provenance.producer, ...receipts.map((r) => r.actor.id)];
+      this.#run(
+        "INSERT INTO claims VALUES (?, ?, ?, 'received', '[]', ?, ?, ?, NULL)",
+        claim.digest,
+        claim.id,
+        input.topic,
+        claim.provenance.producer,
+        JSON.stringify([...new Set(people)]),
+        claim.expiresAt,
+      );
+      this.#log({
+        subject: claim.digest,
+        id: claim.id,
+        from: "none",
+        to: "received",
+        reason: "ok",
+        by: claim.provenance.producer,
+        at,
+      });
+      const problems = this.#validate(input, claim, receipts);
+      if (problems.length > 0) return this.#quarantine(claim, problems, at);
+      this.#move(claim.digest, "validated", [], "memory", at);
+      // The statement is stored only once it is known to be safe to store.
+      const unsafe = statementProblems(claim.statement);
+      if (unsafe.length > 0) return this.#quarantine(claim, unsafe, at);
+      this.#keep(claim);
+      this.#move(claim.digest, "sanitized", [], "memory", at);
+      this.#move(claim.digest, "pending", [], "memory", at);
+      return { state: "pending", reasons: [], replayed: false };
+    });
+  }
+
+  #quarantine(claim: Claim, reasons: string[], at: string): Result {
+    this.#move(claim.digest, "quarantined", reasons, "memory", at);
+    return { state: "quarantined", reasons, replayed: false };
+  }
+
+  #validate(input: Submission, claim: Claim, receipts: readonly Receipt[]): string[] {
+    const out: string[] = [];
+    const sources = new Map<string, SourceRef>();
+    for (const s of input.sources) {
+      const source = validateRecord(s);
+      if (source.schema === "SourceRef") sources.set(source.id, source);
+    }
+    try {
+      for (const source of resolveEvidence(claim, (id) => sources.get(id))) {
+        if (this.#revoked(source.digest)) out.push("source_revoked");
+        const current = this.#get("SELECT digest FROM sources WHERE id = ?", source.id);
+        if (current !== undefined && current["digest"] !== source.digest) out.push("source_stale");
+        else {
+          this.#run("INSERT OR IGNORE INTO sources VALUES (?, ?)", source.id, source.digest);
+          this.#keep(source);
+          this.#link(claim.digest, source.digest, "evidence");
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      out.push(error.code);
+    }
+    for (const parent of claim.provenance.derivedFrom) {
+      if (this.#revoked(parent)) out.push("derived_from_revoked");
+      this.#link(claim.digest, parent, "derived_from");
+    }
+    for (const old of claim.supersedes) {
+      const row = this.#get(
+        "SELECT digest FROM claims WHERE id = ? AND digest = ?",
+        old.id,
+        old.digest,
+      );
+      if (row === undefined) out.push("supersedes_unknown_claim");
+      else this.#link(claim.digest, old.digest, "supersedes");
+    }
+    if (input.repair !== null) {
+      out.push(...repairProblems(input.repair));
+      if (receipts.some((r) => r.project !== claim.project)) out.push("receipt_of_another_project");
+      if (
+        claim.provenance.evidenceClass === "observed" &&
+        receipts.some((r) => r.provenance.evidenceClass === "synthetic")
+      ) {
+        out.push("observed_claim_on_synthetic_run");
+      }
+      for (const r of receipts) this.#keep(r);
+      const { failure, repair, rerun, others } = input.repair;
+      this.#link(claim.digest, rerun.digest, "verified_by");
+      this.#link(rerun.digest, repair.digest, "reruns");
+      this.#link(repair.digest, failure.digest, "repairs");
+      for (const r of others) this.#link(claim.digest, r.digest, "considered");
+    }
+    return [...new Set(out)];
+  }
+
+  /** Applies an admission or revocation. Refusals are recorded with the reason. */
+  decide(value: Decision, at: string): Result & { applied: boolean } {
+    const d = validateRecord(value);
+    if (d.schema !== "Decision") throw new ContractError("unknown_schema", "not a decision");
+    if (d.project !== this.#options.project) {
+      throw new ContractError("project_mismatch", "decision belongs to another project");
+    }
+    return this.#transaction(() => {
+      const target = d.target.digest;
+      const now = (): { state: State; reasons: string[] } =>
+        this.state(target) ?? { state: "received", reasons: ["unknown_target"] };
+      if (this.#get("SELECT 1 FROM decisions WHERE digest = ?", d.digest) !== undefined) {
+        return { ...now(), replayed: true, applied: false };
+      }
+      const refuse = (reason: string): Result & { applied: boolean } => {
+        const { state } = now();
+        this.#run("INSERT INTO decisions VALUES (?)", d.digest);
+        const id = this.#get("SELECT id FROM claims WHERE digest = ?", target)?.["id"];
+        this.#log({
+          subject: target,
+          id: String(id ?? "unknown"),
+          from: state,
+          to: state,
+          reason: `refused:${reason}`,
+          by: d.decidedBy.id,
+          at,
+        });
+        return { state, reasons: [reason], replayed: false, applied: false };
+      };
+      if (!this.#options.admitters.has(d.decidedBy.id)) return refuse("not_an_admitter");
+      if (d.createdAt > at || (d.expiresAt !== null && d.expiresAt <= at)) {
+        return refuse("decision_not_current");
+      }
+      if (d.kind === "revocation") {
+        this.#run("INSERT INTO decisions VALUES (?)", d.digest);
+        this.#keep(d);
+        this.#revoke(target, d.reasons.join(","), d.decidedBy.id, at);
+        return { ...now(), replayed: false, applied: true };
+      }
+      if (d.kind !== "admission") return refuse("not_an_admission");
+      const row = this.#get("SELECT * FROM claims WHERE digest = ?", target);
+      if (row === undefined) return refuse("unknown_target");
+      // The contract only compares the names inside the decision, so check them against ours.
+      if (row["author"] !== d.target.authoredBy) return refuse("author_mismatch");
+      if ((JSON.parse(String(row["participants"])) as string[]).includes(d.decidedBy.id)) {
+        return refuse("self_review");
+      }
+      if (row["state"] !== "pending") return refuse("not_pending");
+      if (d.verdict === "abstain") return refuse("abstained");
+      if (d.verdict === "approve") {
+        const reason = this.#admissible(row, d, at);
+        if (reason !== null) return refuse(reason);
+      }
+      this.#run("INSERT INTO decisions VALUES (?)", d.digest);
+      this.#keep(d);
+      this.#link(target, d.digest, "decided_by");
+      if (d.verdict !== "approve") {
+        this.#move(target, "quarantined", d.reasons, d.decidedBy.id, at);
+        return { ...now(), replayed: false, applied: true };
+      }
+      for (const old of this.#replaced(target, String(row["id"]))) {
+        this.#move(old, "superseded", ["replaced"], d.decidedBy.id, at);
+      }
+      this.#run("UPDATE claims SET decisionExpiresAt = ? WHERE digest = ?", d.expiresAt, target);
+      this.#move(target, "approved", d.reasons, d.decidedBy.id, at);
+      return { ...now(), replayed: false, applied: true };
+    });
+  }
+
+  #replaced(digest: string, id: string): string[] {
+    return this.#all(
+      `SELECT digest FROM claims WHERE state = 'approved' AND digest <> ? AND (id = ?
+         OR digest IN (SELECT "to" FROM links WHERE "from" = ? AND kind = 'supersedes'))`,
+      digest,
+      id,
+      digest,
+    ).map((r) => String(r["digest"]));
+  }
+
+  #admissible(row: Row, d: Decision, at: string): string | null {
+    const digest = String(row["digest"]);
+    if (row["expiresAt"] !== null && String(row["expiresAt"]) <= at) return "claim_expired";
+    if (this.#staleSources(digest)) return "evidence_changed";
+    // The reviewer must point at evidence this claim actually rests on.
+    const graph = new Set(this.trace(digest).nodes.map((n) => n.digest));
+    if (!d.evidence.every((e) => graph.has(e.digest) && e.digest !== digest)) {
+      return "evidence_not_linked_to_claim";
+    }
+    const rerun = this.#get(
+      `SELECT "to" FROM links WHERE "from" = ? AND kind = 'verified_by'`,
+      digest,
+    )?.["to"];
+    if (rerun !== undefined && !d.evidence.some((e) => e.digest === rerun)) {
+      return "rerun_not_reviewed";
+    }
+    const replaced = new Set(this.#replaced(digest, String(row["id"])));
+    const rival = this.#all(
+      "SELECT digest FROM claims WHERE topic = ? AND state = 'approved' AND digest <> ?",
+      row["topic"] ?? "",
+      digest,
+    ).some((r) => !replaced.has(String(r["digest"])));
+    return rival ? "conflicts_with_active_claim" : null;
+  }
+
+  #revoked(digest: string): boolean {
+    return this.#get("SELECT 1 FROM revocations WHERE digest = ?", digest) !== undefined;
+  }
+
+  /** Withdraws a claim or source, then everything built on it. */
+  #revoke(digest: string, reason: string, by: string, at: string): void {
+    if (this.#revoked(digest)) return;
+    this.#run(
+      `INSERT INTO revocations VALUES (
+         (SELECT coalesce(max(seq), 0) + 1 FROM revocations), ?, ?, ?)`,
+      digest,
+      reason,
+      at,
+    );
+    const dependents = this.#all(
+      `SELECT DISTINCT "from" AS d FROM links JOIN claims ON claims.digest = "from"
+       WHERE "to" = ? AND kind IN ('evidence', 'derived_from')`,
+      digest,
+    ).map((r) => String(r["d"]));
+    const state = this.state(digest);
+    if (state !== null && state.state !== "revoked") {
+      this.#move(digest, "revoked", [reason], by, at);
+    } else this.#invalidate(digest);
+    this.#run("DELETE FROM records WHERE digest = ?", digest);
+    for (const d of dependents) this.#revoke(d, "depends_on_revoked", by, at);
+  }
+
+  revocations(): Revocation[] {
+    return this.#all("SELECT * FROM revocations ORDER BY seq").map((r) => ({
+      ...r,
+    })) as unknown as Revocation[];
+  }
+
+  /** Records what a source looks like now. Null means it is gone. */
+  observeSource(sourceId: string, digest: string | null, at: string): string[] {
+    return this.#transaction(() => {
+      const known = this.#get("SELECT digest FROM sources WHERE id = ?", sourceId);
+      if (known?.["digest"] === digest) return [];
+      this.#run("INSERT OR REPLACE INTO sources VALUES (?, ?)", sourceId, digest);
+      const old = known?.["digest"];
+      if (typeof old !== "string") return [];
+      this.#invalidate(old);
+      const hit = this.#all(
+        `SELECT digest FROM claims WHERE state IN ('pending', 'approved', 'superseded')
+         AND digest IN (SELECT "from" FROM links WHERE "to" = ? AND kind = 'evidence')`,
+        old,
+      ).map((r) => String(r["digest"]));
+      for (const d of hit) this.#move(d, "quarantined", ["evidence_changed"], "memory", at);
+      return hit;
+    });
+  }
+
+  #staleSources(claim: string): boolean {
+    return (
+      this.#get(
+        `SELECT 1 FROM links l JOIN records r ON r.digest = l."to"
+         LEFT JOIN sources s ON s.id = r.id
+         WHERE l."from" = ? AND l.kind = 'evidence' AND s.digest IS NOT r.digest LIMIT 1`,
+        claim,
+      ) !== undefined
+    );
+  }
+
+  /** Removes the searchable text and every derived value that rests on `digest`. */
+  #invalidate(digest: string): void {
+    this.#run("DELETE FROM search WHERE claim = ?", digest);
+    const seen = new Set<string>();
+    let next = [digest];
+    while (next.length > 0) {
+      const found = next.flatMap((d) =>
+        this.#all(`SELECT "from" AS d FROM links WHERE "to" = ? AND kind = 'uses'`, d).map((r) =>
+          String(r["d"]),
+        ),
+      );
+      next = found.filter((d) => !seen.has(d));
+      for (const d of next) seen.add(d);
+    }
+    for (const d of seen) {
+      this.#run("DELETE FROM derived WHERE digest = ?", d);
+      this.#run(`DELETE FROM links WHERE "from" = ? AND kind = 'uses'`, d);
+    }
+  }
+
+  /**
+   * Builds the next generation beside the active one, then switches in one transaction. A crash
+   * in between leaves the old generation serving and the unfinished one is replaced later.
+   */
+  publish(at: string): Generation {
+    const manifest = this.#transaction(() => {
+      this.#run(
+        "DELETE FROM members WHERE generation IN (SELECT number FROM generations WHERE state = 'staged')",
+      );
+      this.#run("DELETE FROM generations WHERE state = 'staged'");
+      const members = this.#all(
+        "SELECT id, digest FROM claims WHERE state = 'approved' ORDER BY id, digest",
+      ).map((r) => ({ id: String(r["id"]), digest: String(r["digest"]) }));
+      const parent = this.active();
+      if (parent !== null && JSON.stringify(parent.members) === JSON.stringify(members)) {
+        return parent;
+      }
+      const last = this.#get("SELECT max(number) AS n FROM generations")?.["n"];
+      const body: Omit<Generation, "digest"> = {
+        schema: "memory-generation/1",
+        number: Number(last ?? 0) + 1,
+        parent: parent?.number ?? null,
+        project: this.#options.project,
+        createdAt: at,
+        members,
+        history: this.head(),
+        revocations: this.revocations().length,
+      };
+      const next = { ...body, digest: structuredDigest("memory-generation/1", body) };
+      this.#run(
+        "INSERT INTO generations VALUES (?, 'staged', ?)",
+        next.number,
+        JSON.stringify(next),
+      );
+      for (const m of members)
+        this.#run("INSERT INTO members VALUES (?, ?)", next.number, m.digest);
+      return next;
+    });
+    if (manifest.number === this.active()?.number) return manifest;
+    this.#options.onStep?.("staged");
+    this.#transaction(() => {
+      this.#run("UPDATE generations SET state = 'published' WHERE number = ?", manifest.number);
+      this.#activate(manifest, "published", "memory", at);
+    });
+    return manifest;
+  }
+
+  #activate(g: Generation, reason: string, by: string, at: string): void {
+    const before = this.#meta("active") ?? "none";
+    this.#setMeta("active", String(g.number));
+    this.#run("DELETE FROM search");
+    this.#run(
+      `INSERT INTO search(claim, text)
+       SELECT c.digest, json_extract(r.body, '$.statement') || ' ' || c.topic
+       FROM members m JOIN claims c ON c.digest = m.claim JOIN records r ON r.digest = c.digest
+       WHERE m.generation = ? AND c.state IN ('approved', 'superseded') ORDER BY c.digest`,
+      g.number,
+    );
+    this.#log({
+      subject: g.digest,
+      id: "generation",
+      from: before,
+      to: String(g.number),
+      reason,
+      by,
+      at,
+    });
+  }
+
+  active(): Generation | null {
+    const n = this.#meta("active");
+    return n === null ? null : this.generation(Number(n));
+  }
+  generation(number: number): Generation | null {
+    const row = this.#get(
+      "SELECT manifest FROM generations WHERE number = ? AND state = 'published'",
+      number,
+    );
+    return row === undefined ? null : (JSON.parse(String(row["manifest"])) as Generation);
+  }
+
+  /** Serves an earlier generation again. Claims revoked or quarantined since then stay out. */
+  rollback(number: number, by: string, at: string): Generation {
+    return this.#transaction(() => {
+      const g = this.generation(number);
+      if (g === null) throw new Error("no such generation");
+      if (!this.#options.admitters.has(by)) throw new Error("not an admitter");
+      this.#activate(g, "rollback", by, at);
+      return g;
+    });
+  }
+
+  /** The single test for whether a claim may be used. Everything that reads goes through it. */
+  #inForce(use: Use): Map<string, Claim> {
+    const rows = this.#all(
+      `SELECT c.digest, r.body FROM members m JOIN claims c ON c.digest = m.claim
+       JOIN records r ON r.digest = c.digest
+       WHERE m.generation = (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'active')
+         AND c.state IN ('approved', 'superseded')
+         AND c.digest NOT IN (SELECT digest FROM revocations)
+         AND (c.expiresAt IS NULL OR c.expiresAt > ?)
+         AND (c.decisionExpiresAt IS NULL OR c.decisionExpiresAt > ?)
+       ORDER BY c.digest`,
+      use.at,
+      use.at,
+    );
+    const out = new Map<string, Claim>();
+    for (const r of rows) {
+      const claim = JSON.parse(String(r["body"])) as Claim;
+      if (this.#staleSources(claim.digest)) continue;
+      if (claim.evidence.every((e) => this.#granted(e.sourceId, use))) out.set(claim.digest, claim);
+    }
+    return out;
+  }
+
+  #granted(sourceId: string, use: Use): boolean {
+    try {
+      // Compared with `true` because a port could return a promise by mistake.
+      return (this.#options.grants.permits({ sourceId, ...use }) as unknown) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  lessons(use: Use): Claim[] {
+    return [...this.#inForce(use).values()];
+  }
+
+  search(query: string, use: Use & { limit?: number }): Lesson[] {
+    const terms = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
+    const allowed = this.#inForce(use);
+    if (terms.length === 0 || allowed.size === 0) return [];
+    const generation = Number(this.#meta("active"));
+    return this.#all(
+      `SELECT search.claim, -bm25(search) AS score, c.topic FROM search
+       JOIN claims c ON c.digest = search.claim
+       WHERE search MATCH ? AND search.claim IN (SELECT value FROM json_each(?))
+       ORDER BY score DESC, search.claim LIMIT ?`,
+      `text : (${terms.map((t) => `"${t}"`).join(" OR ")})`,
+      JSON.stringify([...allowed.keys()]),
+      use.limit ?? 10,
+    ).flatMap((r) => {
+      const claim = allowed.get(String(r["claim"]));
+      return claim === undefined
+        ? []
+        : [{ claim, topic: String(r["topic"]), generation, score: Number(r["score"]) }];
+    });
+  }
+
+  /** Registers something computed from claims or sources, so it can be found and removed. */
+  derive(value: Derived, use: Use): string {
+    if (value.dependsOn.length === 0) throw new Error("a derived value names what it came from");
+    return this.#transaction(() => {
+      const inForce = this.#inForce(use);
+      if (!value.dependsOn.every((d) => this.#usable(d, inForce, use))) {
+        throw new Error("a dependency is not in force");
+      }
+      const digest = structuredDigest("memory-derived/1", {
+        kind: value.kind,
+        key: value.key,
+        value: value.value,
+        dependsOn: [...value.dependsOn].sort(),
+      });
+      const old = this.#get(
+        "SELECT digest FROM derived WHERE kind = ? AND key = ?",
+        value.kind,
+        value.key,
+      )?.["digest"];
+      if (old === digest) return digest;
+      if (typeof old === "string") {
+        this.#invalidate(old);
+        this.#run("DELETE FROM derived WHERE digest = ?", old);
+        this.#run(`DELETE FROM links WHERE "from" = ? AND kind = 'uses'`, old);
+      }
+      this.#run(
+        "INSERT INTO derived VALUES (?, ?, ?, ?)",
+        digest,
+        value.kind,
+        value.key,
+        value.value,
+      );
+      for (const d of value.dependsOn) this.#link(digest, d, "uses");
+      return digest;
+    });
+  }
+
+  #usable(digest: string, inForce: ReadonlyMap<string, Claim>, use: Use, depth = 0): boolean {
+    if (depth > 16 || this.#revoked(digest)) return false;
+    if (inForce.has(digest)) return true;
+    const source = this.#get(
+      `SELECT r.id FROM records r JOIN sources s ON s.id = r.id AND s.digest = r.digest
+       WHERE r.digest = ? AND r.schema = 'SourceRef'`,
+      digest,
+    )?.["id"];
+    if (typeof source === "string") return this.#granted(source, use);
+    if (this.#get("SELECT 1 FROM derived WHERE digest = ?", digest) === undefined) return false;
+    const uses = this.#all(`SELECT "to" FROM links WHERE "from" = ? AND kind = 'uses'`, digest);
+    return (
+      uses.length > 0 && uses.every((r) => this.#usable(String(r["to"]), inForce, use, depth + 1))
+    );
+  }
+
+  /** A derived value, only while everything beneath it is in force for this purpose. */
+  derived(kind: Derived["kind"], key: string, use: Use): string | null {
+    const row = this.#get(
+      "SELECT digest, value FROM derived WHERE kind = ? AND key = ?",
+      kind,
+      key,
+    );
+    if (row === undefined) return null;
+    return this.#usable(String(row["digest"]), this.#inForce(use), use)
+      ? String(row["value"])
+      : null;
+  }
+
+  /** Everything `digest` rests on, and optionally everything that rests on it. */
+  trace(
+    digest: string,
+    direction: "evidence" | "dependents" = "evidence",
+  ): {
+    nodes: { digest: string; id: string; schema: string }[];
+    edges: { from: string; to: string; kind: string }[];
+  } {
+    const seen = new Set([digest]);
+    const edges: { from: string; to: string; kind: string }[] = [];
+    const [here, there] = direction === "evidence" ? ["from", "to"] : ["to", "from"];
+    for (const d of seen) {
+      for (const r of this.#all(
+        `SELECT * FROM links WHERE "${here}" = ? ORDER BY "${there}", kind`,
+        d,
+      )) {
+        const e = { from: String(r["from"]), to: String(r["to"]), kind: String(r["kind"]) };
+        edges.push(e);
+        seen.add(direction === "evidence" ? e.to : e.from);
+      }
+    }
+    const nodes = [...seen].map((d) => {
+      const r = this.#get("SELECT id, schema FROM records WHERE digest = ?", d);
+      const made = this.#get("SELECT kind, key FROM derived WHERE digest = ?", d);
+      if (r !== undefined) return { digest: d, id: String(r["id"]), schema: String(r["schema"]) };
+      if (made !== undefined)
+        return { digest: d, id: String(made["key"]), schema: String(made["kind"]) };
+      return { digest: d, id: "", schema: this.#revoked(d) ? "revoked" : "unavailable" };
+    });
+    return { nodes, edges };
+  }
+
+  history(id?: string): HistoryEntry[] {
+    const rows =
+      id === undefined
+        ? this.#all("SELECT * FROM history ORDER BY seq")
+        : this.#all("SELECT * FROM history WHERE id = ? ORDER BY seq", id);
+    return rows.map((r) => ({ ...r })) as unknown as HistoryEntry[];
+  }
+  head(): string {
+    return String(
+      this.#get("SELECT digest FROM history ORDER BY seq DESC LIMIT 1")?.["digest"] ?? GENESIS,
+    );
+  }
+
+  /** Recomputes the history chain and every stored record's digest. */
+  verify(): string[] {
+    const out: string[] = [];
+    let previous = GENESIS;
+    for (const { digest, ...entry } of this.history()) {
+      if (entry.previous !== previous) out.push(`history_gap:${entry.seq}`);
+      if (structuredDigest("memory-history/1", entry) !== digest) {
+        out.push(`history_changed:${entry.seq}`);
+      }
+      previous = digest;
+    }
+    for (const r of this.#all("SELECT digest, body FROM records ORDER BY digest")) {
+      try {
+        if (validateRecord(JSON.parse(String(r["body"]))).digest !== r["digest"]) throw new Error();
+      } catch {
+        out.push(`record_changed:${String(r["digest"])}`);
+      }
+    }
+    return out;
+  }
+
+  snapshot(): Snapshot {
+    const tables = Object.fromEntries(
+      TABLES.map((t) => [t, this.#all(`SELECT * FROM ${t}`).map((r) => ({ ...r }))]),
+    );
+    const body = { schema: "memory-snapshot/1" as const, project: this.#options.project, tables };
+    return { ...body, digest: structuredDigest("memory-snapshot/1", body) };
+  }
+
+  /**
+   * Rebuilds from a backup. The caller must bring the current revocation list, because the backup
+   * cannot know what was withdrawn after it was made. An older list is refused.
+   */
+  static restore(
+    location: string,
+    options: MemoryOptions,
+    snapshot: Snapshot,
+    revocations: readonly Revocation[],
+    at: string,
+  ): Memory {
+    const { digest, ...body } = snapshot;
+    if (structuredDigest("memory-snapshot/1", body) !== digest) {
+      throw new ContractError("digest_mismatch", "snapshot was changed");
+    }
+    if (snapshot.project !== options.project) {
+      throw new ContractError("project_mismatch", "snapshot belongs to another project");
+    }
+    const listed = new Set(revocations.map((r) => r.digest));
+    if (!(snapshot.tables["revocations"] ?? []).every((r) => listed.has(String(r["digest"])))) {
+      throw new ContractError("semantic_violation", "revocation list is older than the snapshot");
+    }
+    const memory = new Memory(location, options);
+    if (memory.head() !== GENESIS || memory.revocations().length > 0) {
+      memory.close();
+      throw new Error("restore needs an empty memory");
+    }
+    memory.#transaction(() => {
+      for (const table of TABLES) {
+        memory.#run(`DELETE FROM ${table}`);
+        for (const row of snapshot.tables[table] ?? []) {
+          const columns = Object.keys(row);
+          if (!columns.every((c) => /^[A-Za-z]+$/.test(c))) throw new Error("bad column");
+          memory.#run(
+            `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")})
+             VALUES (${columns.map(() => "?").join(", ")})`,
+            ...Object.values(row),
+          );
+        }
+      }
+      const problems = memory.verify();
+      if (problems.length > 0) throw new ContractError("digest_mismatch", "snapshot is damaged");
+      for (const r of revocations) memory.#revoke(r.digest, r.reason, "restore", at);
+      const g = memory.active();
+      if (g !== null) memory.#activate(g, "restored", "restore", at);
+    });
+    return memory;
+  }
+}

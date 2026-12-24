@@ -1,5 +1,63 @@
-# Admission, supersession and revocation of engineering memory
+# Engineering memory
 
-Owned by [#13](https://github.com/GeneratedArt/model/issues/13).
+Owned by [#13](https://github.com/GeneratedArt/model/issues/13). Keeps lessons that somebody
+other than their author has checked, and can take each one back completely.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```ts
+import { Memory } from "@generatedart/memory";
+
+const memory = new Memory(path, { project: "website", admitters, grants });
+memory.submit({ claim, topic: "preview.job", sources, repair }, at); // pending, or quarantined
+memory.decide(decision, at); // an admitter who took no part in the work
+memory.publish(at); // one atomic generation
+memory.search("capture cid", { purpose: "engineering", at });
+```
+
+Records are the shared contracts: `Claim`, `SourceRef`, `Receipt` and `Decision`. The path must be
+private and outside every Git work tree.
+
+## Life of a claim
+
+`received → validated → sanitized → pending → approved → superseded`, with `quarantined` and
+`revoked` reachable from any state.
+
+| Step      | Fails when                                                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Validated | Evidence is missing, stale, revoked, more restricted, from another project, or synthetic under an observed claim             |
+| Repair    | The check was skipped, the fix has no patch, the failure or the pass does not repeat, or the repairer did the rerun          |
+| Sanitized | The statement has a credential, private link, email address, terminal output or more than 12 lines. It is never stored       |
+| Admitted  | The reviewer is not an admitter, took part in the work, cites unrelated evidence, skipped the rerun, or a rival claim stands |
+
+A claim that contradicts an active one on the same topic must supersede it. A lesson without a
+repair is allowed; it just has no `verified_by` link.
+
+## Generations and removal
+
+- `publish` stages the next generation, then switches in one transaction. After a crash the old
+  one still serves.
+- `rollback` serves an earlier generation again, superseded claims included.
+- Every read also checks state, revocation, expiry, current evidence and purpose. A generation can
+  therefore never bring back something revoked, and grants take effect without a publish.
+- Revoking a claim or source follows evidence and `derivedFrom` links, deletes statements and
+  removes every passage, vector, answer and cache entry registered with `derive`.
+- `observeSource` quarantines claims whose source changed.
+- `restore` needs the current revocation list and refuses one older than the backup.
+- Replaying a batch changes nothing. History is a digest chain that `verify` recomputes.
+
+## For Session 3 (#10)
+
+`Repair` in [`src/repair.ts`](src/repair.ts) takes three receipts and every other known run of either
+revision. Each receipt needs the same check ID, the exact SHA, a non-null `patchDigest` on the
+repair, and an actor. An adapter in `packages/ci-receipts` can build it from CI runs. Only
+synthetic receipts have been used so far.
+
+## Limits
+
+- Principals are asserted, not authenticated. The caller must know who sent a decision.
+- Conflict detection works by topic. Two claims with different topics can still disagree.
+- A backup holds the statements that existed when it was made. Delete old backups after a
+  revocation that requires erasure.
+- `observeSource` must be told about changes. It does not watch anything.
+- One writer at a time.
+
+Rollback: revert the commit that added this package and delete the private memory file.
