@@ -751,14 +751,15 @@ describe("withdrawn artifacts", () => {
   it("admits only a pending blob, even if the withdrawal lands during the check", () => {
     const { control, remote } = setup();
     push(source(), remote);
-    // It was sent last, so its admission is the last batch.
+    // Blobs are admitted in the order they were sent, one batch each.
+    const position = plan(source()).blobs.findIndex((b) => b.digest === digest) + 1;
     let batches = 0;
     control.fault = (operation, when) => {
       if (operation !== "db.batch" || when !== "before") return;
-      if (++batches === records.length + 2) push(withdrawing(), remote);
+      if (++batches === position) push(withdrawing(), remote);
     };
     consume(remote);
-    assert.ok(batches > records.length + 2);
+    assert.ok(batches > position);
     const [row] = remote.query("SELECT state FROM blobs WHERE digest = ?", digest);
     assert.equal(row?.["state"], "withdrawn");
     assert.deepEqual(remote.query("SELECT 1 FROM admissions WHERE digest = ?", digest), []);
