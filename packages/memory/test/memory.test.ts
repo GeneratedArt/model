@@ -193,7 +193,7 @@ describe("failure, repair and rerun", () => {
     const { nodes, edges } = memory.trace(c.digest);
     assert.deepEqual(
       new Set(edges.map((e) => e.kind)),
-      new Set(["evidence", "verified_by", "reruns", "repairs", "decided_by"]),
+      new Set(["evidence", "verified_by", "reruns", "repairs", "considered", "decided_by"]),
     );
     assert.ok(nodes.some((n) => n.digest === r.failure.digest));
     const back = memory.trace(r.failure.digest, "dependents");
@@ -263,7 +263,8 @@ describe("what Session 01 found", () => {
     const again = sealRecord<"SourceRef">({ ...body, createdAt: at(5) });
     assert.notEqual(again.digest, s.digest);
     const got = memory.decide(withdraw(again), at(300));
-    assert.deepEqual([got.applied, got.reasons], [false, ["unknown_target"]]);
+    assert.deepEqual([got.applied, got.reasons], [false, ["not_seen_yet"]]);
+    assert.deepEqual(ids(memory), ["clm_a"], "nothing links that digest to the source held here");
     assert.deepEqual(memory.verify(), []);
 
     // Once the source itself is withdrawn, no other seal of it is accepted, not even after a
@@ -292,6 +293,114 @@ describe("what Session 01 found", () => {
     assert.equal(memory.submit(input, at(202)).state, "pending");
     memory.decide(withdraw(s), at(300));
     assert.equal(memory.state(c.digest)?.state, "revoked");
+  });
+
+  const sealed = (r: Receipt, extra: Partial<Receipt>): Receipt => {
+    const body = { ...r };
+    Reflect.deleteProperty(body, "digest");
+    return sealRecord<"Receipt">({ ...body, ...extra });
+  };
+  const lesson = (name: string, s: SourceRef, extra: Partial<Submission> = {}) => ({
+    claim: claim(name, `Lesson ${name} about capture`, [s]),
+    topic: name,
+    sources: [s],
+    repair: null,
+    participants: [],
+    ...extra,
+  });
+
+  it("stays sound when decisions on a withdrawn source are refused", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-"));
+    try {
+      const file = join(dir, "m.sqlite");
+      const { memory, sources } = filled(["a", "b"], {}, file);
+      const [a, b] = sources;
+      assert.ok(a && b);
+      memory.decide(withdraw(a), at(300));
+      const stranger = { decidedBy: { id: "stranger", role: "owner" } } as const;
+      const late = { kind: "revocation", verdict: "revoke", ...stranger } as const;
+      for (const reasons of [["one"], ["two"]] as [string][]) {
+        const got = memory.decide(decision(a, [], { ...late, reasons }), at(301));
+        assert.deepEqual([got.replayed, got.reasons], [false, ["not_an_admitter"]]);
+      }
+      assert.equal(memory.history().filter((h) => h.reason.startsWith("refused:")).length, 2);
+      const again = memory.decide(withdraw(a), at(302));
+      assert.deepEqual([again.replayed, again.state], [true, "revoked"]);
+      memory.close();
+      const reopened = new Memory(file, options());
+      assert.deepEqual([reopened.verify(), ids(reopened)], [[], ["clm_b"]]);
+      assert.equal(reopened.decide(withdraw(b), at(303)).applied, true);
+      const copy = Memory.restore(
+        ":memory:",
+        options(),
+        reopened.snapshot(),
+        reopened.revocations(),
+        at(304),
+      );
+      assert.deepEqual(copy.verify(), []);
+      reopened.close();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("does not withdraw a genuine receipt with one that borrows its ID", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const r = repair();
+    const c = claim("cid", "A capture job needs a cid.", [s]);
+    admit(memory, c, [s], { repair: r });
+    memory.publish(at(200));
+    const bogus = sealed(r.rerun, { project: "elsewhere", createdAt: at(9) });
+    const bad = lesson("bad", s, { repair: repair({ rerun: bogus }) });
+    assert.equal(memory.submit(bad, at(210)).state, "quarantined");
+    assert.equal(memory.decide(withdraw(bogus), at(211)).reasons.includes("unknown_target"), false);
+    assert.deepEqual(ids(memory), ["clm_cid"]);
+    // Nor through a genuine fix that a bad submission joins to a bogus failure.
+    const failure = sealed(r.failure, { actor: { id: "nobody", role: "runner" } });
+    memory.submit(lesson("joined", s, { repair: repair({ failure }) }), at(211));
+    assert.equal(memory.decide(withdraw(failure), at(211)).applied, true);
+    assert.deepEqual(ids(memory), ["clm_cid"]);
+    // The genuine receipt under another seal is the same receipt.
+    const again = sealed(r.rerun, { createdAt: at(9) });
+    memory.submit(lesson("other", s, { repair: repair({ rerun: again }) }), at(212));
+    assert.equal(memory.decide(withdraw(again), at(213)).applied, true);
+    assert.deepEqual(ids(memory), []);
+    assert.deepEqual(memory.verify(), []);
+  });
+
+  it("refuses a source that was withdrawn before it came, under any seal", () => {
+    const memory = new Memory(":memory:", options());
+    const s = source("a");
+    const body = { ...s };
+    Reflect.deleteProperty(body, "digest");
+    const again = sealRecord<"SourceRef">({ ...body, createdAt: at(5) });
+    memory.decide(withdraw(s), at(105));
+    assert.deepEqual(memory.submit(lesson("a", s), at(106)).reasons, ["source_revoked"]);
+    assert.ok(memory.submit(lesson("b", again), at(107)).reasons.includes("source_revoked"));
+    assert.deepEqual(memory.verify(), []);
+  });
+
+  it("withdraws the copy in use when an early revocation meets its record", () => {
+    const { memory, s } = plainClaim();
+    const body = { ...s };
+    Reflect.deleteProperty(body, "digest");
+    const again = sealRecord<"SourceRef">({ ...body, createdAt: at(5) });
+    assert.equal(memory.decide(withdraw(again), at(210)).applied, false);
+    assert.deepEqual(ids(memory), ["clm_a"]);
+    memory.submit(lesson("b", again), at(211));
+    assert.deepEqual(ids(memory), []);
+    assert.deepEqual(memory.verify(), []);
+  });
+
+  it("withdraws a source through a seal that was only seen in a refused submission", () => {
+    const { memory, s } = plainClaim();
+    const body = { ...s };
+    Reflect.deleteProperty(body, "digest");
+    const again = sealRecord<"SourceRef">({ ...body, createdAt: at(5) });
+    assert.deepEqual(memory.submit(lesson("b", again), at(210)).reasons, ["source_stale"]);
+    assert.equal(memory.decide(withdraw(again), at(211)).applied, true);
+    assert.deepEqual(ids(memory), []);
   });
 
   it("asks for a grant even when a claim rests on nothing", () => {
@@ -364,6 +473,31 @@ describe("what Session 01 found", () => {
         "unsettled_run_not_reviewed",
       ]);
       assert.equal(memory.decide(decision(c, [s, r.rerun, odd]), at(110)).state, "approved");
+    }
+    // Neither a run that stopped before the check nor the fixer's own timeout goes unmentioned.
+    const stopped = sealed(run("odd", "ci", FIXED, 8, "pass"), {
+      outcome: "incomplete",
+      reasonCode: "stopped",
+      checks: [],
+    });
+    const slow = sealed(repair().repair, {
+      outcome: "timeout",
+      reasonCode: "slow",
+      checks: [{ id: "capture-preview", required: true, outcome: "timeout" }],
+    });
+    for (const [extra, odd] of [
+      [{ others: [stopped] }, stopped],
+      [{ repair: slow }, slow],
+    ] as const) {
+      const memory = new Memory(":memory:", options());
+      const s = source("a");
+      const r = repair(extra);
+      const input = lesson("a", s, { repair: r });
+      assert.equal(memory.submit(input, at(20)).state, "pending");
+      const less = memory.decide(decision(input.claim, [s, r.rerun]), at(110));
+      assert.deepEqual(less.reasons, ["unsettled_run_not_reviewed"]);
+      const full = memory.decide(decision(input.claim, [s, r.rerun, odd]), at(110));
+      assert.equal(full.state, "approved");
     }
     const failed = run("patch", "fixer", FIXED, 3, "fail", true);
     assert.ok(repairProblems(repair({ repair: failed })).includes("conflicting_rerun"));
@@ -702,13 +836,12 @@ describe("standing", () => {
     const memory = new Memory(":memory:", options());
     const input = { topic: "t", sources: [s], repair: r, participants: [] };
     const early = withdraw(r.rerun);
-    assert.deepEqual(memory.decide(early, at(105)).reasons, ["unknown_target"]);
-    memory.submit({ claim: c, ...input }, at(106));
-    assert.equal(
-      memory.decide(early, at(107)).applied,
-      true,
-      "the same decision, once it is known",
-    );
+    const first = memory.decide(early, at(105));
+    assert.deepEqual([first.applied, first.reasons], [false, ["not_seen_yet"]]);
+    assert.deepEqual(memory.decide(early, at(105)).reasons, ["not_seen_yet"]);
+    assert.deepEqual(memory.submit({ claim: c, ...input }, at(106)).reasons, ["receipt_revoked"]);
+    const later = memory.decide(early, at(107));
+    assert.deepEqual([later.replayed, later.state], [true, "revoked"], "now it has taken effect");
     const next = claim("next", "Another lesson on the same run", [s]);
     assert.deepEqual(memory.submit({ claim: next, ...input }, at(108)).reasons, [
       "receipt_revoked",

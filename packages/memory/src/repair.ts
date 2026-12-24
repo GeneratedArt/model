@@ -52,13 +52,14 @@ export function repairProblems(x: Repair): string[] {
 }
 
 /**
- * Other runs of the fixed revision that included the check and did not settle it, such as a
- * timeout. They prove nothing either way, so a reviewer has to look at each one.
+ * Runs of the fixed revision that did not settle the check: it timed out or was skipped, or the
+ * run failed or stopped without reaching it. They prove nothing either way, so a reviewer has to
+ * look at each one.
  */
 export function unsettledRuns({ check, repair, others }: Repair): Receipt[] {
-  return others.filter(
-    (r) =>
-      r.subject.revision === repair.subject.revision &&
-      !["pass", "fail", "absent"].includes(outcome(r, check)),
-  );
+  return [repair, ...others].filter((r) => {
+    const got = outcome(r, check);
+    if (r.subject.revision !== repair.subject.revision || got === "pass") return false;
+    return got === "absent" ? r.outcome !== "pass" : got !== "fail";
+  });
 }

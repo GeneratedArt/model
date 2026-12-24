@@ -147,6 +147,11 @@ CREATE TABLE IF NOT EXISTS revocations (
   seq INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, at TEXT NOT NULL,
   identity TEXT
 ) STRICT;
+CREATE TABLE IF NOT EXISTS identities (digest TEXT PRIMARY KEY, identity TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS identities_same ON identities(identity);
+CREATE TABLE IF NOT EXISTS refusals (
+  decision TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (decision, reason)
+) STRICT;
 CREATE TABLE IF NOT EXISTS generations (
   number INTEGER PRIMARY KEY, state TEXT NOT NULL, manifest TEXT NOT NULL
 ) STRICT;
@@ -174,6 +179,8 @@ const TABLES = [
   "sources",
   "decisions",
   "revocations",
+  "identities",
+  "refusals",
   "generations",
   "members",
   "derived",
@@ -186,22 +193,31 @@ const GENESIS = structuredDigest("memory-history/1", null);
 const PRINCIPAL = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const TOPIC = /^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$/;
 
-/** Links that carry standing. Taking away the target takes away what points at it. */
+/**
+ * Links that carry standing. Taking away the target takes away what points at it. All of them
+ * start at a claim. `reruns` and `repairs` join receipts and are shared by every claim that names
+ * the same ones, so a bad submission could use them to pull down a good claim.
+ */
 const RESTS_ON =
-  "'evidence', 'derived_from', 'verified_by', 'reruns', 'repairs', 'considered', 'unsettled', 'decided_by'";
+  "'evidence', 'derived_from', 'verified_by', 'considered', 'unsettled', 'decided_by'";
 
 type Row = Record<string, string | number | null>;
 
 /**
  * What a source or receipt is, whenever it was sealed. The digest also covers the time of the
- * record, so the same thing sealed twice has two digests.
+ * record, so the same thing sealed twice has two digests. An ID alone is not enough, because
+ * anyone can put a known ID on another receipt.
  */
-function identityOf(record: EvidenceRecord): string | null {
+function identityOf(record: SourceRef | Receipt): string {
   if (record.schema === "SourceRef") {
-    return structuredDigest("memory-identity/1", [record.id, record.content.digest]);
+    const { project, id, content } = record;
+    return structuredDigest("memory-identity/1", [project, id, content.digest]);
   }
-  return record.schema === "Receipt" ? structuredDigest("memory-identity/1", [record.id]) : null;
+  const rest = Object.entries(record).filter(([k]) => k !== "digest" && k !== "createdAt");
+  return structuredDigest("memory-identity/1", Object.fromEntries(rest));
 }
+/** Stands in the history for a withdrawn record that has not arrived yet. */
+const UNSEEN = "unseen";
 
 /** The reason a reviewer gives after checking that a fix did not change its test. */
 const TEST_CHECKED = "test_definition_checked";
@@ -414,7 +430,7 @@ export class Memory {
         by: claim.provenance.producer,
         at,
       });
-      const problems = this.#validate(input, claim, receipts);
+      const problems = this.#validate(input, claim, receipts, at);
       if (problems.length > 0) return this.#quarantine(claim, problems, at);
       this.#move(claim.digest, "validated", [], "memory", at);
       // The statement is stored only once it is known to be safe to store.
@@ -441,16 +457,17 @@ export class Memory {
     return { state: "quarantined", reasons, replayed: false };
   }
 
-  #validate(input: Submission, claim: Claim, receipts: readonly Receipt[]): string[] {
+  #validate(input: Submission, claim: Claim, receipts: readonly Receipt[], at: string): string[] {
     const out: string[] = [];
     const sources = new Map<string, SourceRef>();
     for (const s of input.sources) {
       const source = validateRecord(s);
       if (source.schema === "SourceRef") sources.set(source.id, source);
     }
+    for (const record of [...sources.values(), ...receipts]) this.#identify(record, at);
     try {
       for (const source of resolveEvidence(claim, (id) => sources.get(id))) {
-        if (this.#withdrawn(source)) out.push("source_revoked");
+        if (this.#revoked(source.digest)) out.push("source_revoked");
         const current = this.#get("SELECT digest FROM sources WHERE id = ?", source.id);
         if (current !== undefined && current["digest"] !== source.digest) out.push("source_stale");
         else {
@@ -488,17 +505,16 @@ export class Memory {
       if (receipts.some((r) => rank(r.classification) > rank(claim.classification))) {
         out.push("less_restricted_than_receipt");
       }
-      if (receipts.some((r) => this.#withdrawn(r))) out.push("receipt_revoked");
+      if (receipts.some((r) => this.#revoked(r.digest))) out.push("receipt_revoked");
       else for (const r of receipts) this.#keep(r);
       const { failure, repair, rerun, others } = input.repair;
       this.#link(claim.digest, rerun.digest, "verified_by");
       this.#link(rerun.digest, repair.digest, "reruns");
       this.#link(repair.digest, failure.digest, "repairs");
-      const unsettled = new Set(unsettledRuns(input.repair).map((r) => r.digest));
-      for (const r of others) {
-        const kind = unsettled.has(r.digest) ? "unsettled" : "considered";
-        this.#link(claim.digest, r.digest, kind);
+      for (const r of [failure, repair, ...others]) {
+        this.#link(claim.digest, r.digest, "considered");
       }
+      for (const r of unsettledRuns(input.repair)) this.#link(claim.digest, r.digest, "unsettled");
     }
     return [...new Set(out)];
   }
@@ -515,7 +531,7 @@ export class Memory {
     return this.#transaction(() => {
       const target = d.target.digest;
       const now = (): { state: State; reasons: string[] } =>
-        this.state(target) ?? { state: "received", reasons: ["unknown_target"] };
+        this.state(target) ?? this.#withdrawal(target);
       if (this.#get("SELECT 1 FROM decisions WHERE digest = ?", d.digest) !== undefined) {
         return { ...now(), replayed: true, applied: false };
       }
@@ -526,15 +542,11 @@ export class Memory {
         if (final && d.kind !== "revocation") {
           this.#run("INSERT INTO decisions VALUES (?)", d.digest);
         } else {
-          const written = this.#get(
-            "SELECT 1 FROM history WHERE subject = ? AND reason = ? AND by = ?",
-            target,
-            `refused:${reason}`,
-            d.decidedBy.id,
-          );
-          if (written !== undefined) {
+          const seen = "SELECT 1 FROM refusals WHERE decision = ? AND reason = ?";
+          if (this.#get(seen, d.digest, reason) !== undefined) {
             return { state, reasons: [reason], replayed: true, applied: false };
           }
+          this.#run("INSERT INTO refusals VALUES (?, ?)", d.digest, reason);
         }
         const held = this.state(target) === null ? "none" : state;
         const id = this.#get("SELECT id FROM claims WHERE digest = ?", target)?.["id"];
@@ -555,14 +567,13 @@ export class Memory {
         return refuse("decision_not_current", false);
       }
       if (d.kind === "revocation") {
-        // Success here would tell the caller that something was withdrawn.
-        if (!this.#seen(target)) return refuse("unknown_target");
+        // A record that has not arrived is refused when it does. Until then nothing was
+        // withdrawn, and the answer must not suggest that it was.
+        const early = !this.#seen(target);
         this.#run("INSERT INTO decisions VALUES (?)", d.digest);
         this.#keep(d);
         this.#revoke(target, d.reasons.join(","), d.decidedBy.id, at);
-        // A source, receipt or decision has no state of its own beyond this.
-        const after = this.state(target) ?? { state: "revoked" as const, reasons: [...d.reasons] };
-        return { ...after, replayed: false, applied: true };
+        return { ...now(), replayed: false, applied: !early };
       }
       if (d.kind !== "admission") return refuse("not_an_admission");
       const row = this.#get("SELECT * FROM claims WHERE digest = ?", target);
@@ -722,10 +733,47 @@ export class Memory {
     return this.#get("SELECT 1 FROM revocations WHERE digest = ?", digest) !== undefined;
   }
 
-  /** Also true when the same source or receipt was withdrawn under another seal. */
-  #withdrawn(record: EvidenceRecord): boolean {
-    const same = this.#get("SELECT 1 FROM revocations WHERE identity = ?", identityOf(record));
-    return same !== undefined || this.#revoked(record.digest);
+  /** State of something that is not a claim: withdrawn, withdrawn before it came, or unknown. */
+  #withdrawal(digest: string): { state: State; reasons: string[] } {
+    const row = this.#get("SELECT reason FROM revocations WHERE digest = ?", digest);
+    if (row === undefined) return { state: "received", reasons: ["unknown_target"] };
+    const early = this.#revokedAs(digest) === UNSEEN && !this.#seen(digest);
+    return early
+      ? { state: "received", reasons: ["not_seen_yet"] }
+      : { state: "revoked", reasons: String(row["reason"]).split(",") };
+  }
+
+  #revokedAs(digest: string): string {
+    const sql = `SELECT id FROM history WHERE subject = ? AND "to" = 'revoked' ORDER BY seq DESC`;
+    return String(this.#get(sql, digest)?.["id"]);
+  }
+
+  /**
+   * Remembers what a submitted record is, even when the submission is refused. If the same thing
+   * was withdrawn, under this seal or another, this record is withdrawn now.
+   */
+  #identify(record: SourceRef | Receipt, at: string): void {
+    const { digest } = record;
+    const identity = identityOf(record);
+    this.#run("INSERT OR IGNORE INTO identities VALUES (?, ?)", digest, identity);
+    const blind = "SELECT 1 FROM revocations WHERE digest = ? AND identity IS NULL";
+    if (this.#get(blind, digest) !== undefined) {
+      this.#run("UPDATE revocations SET identity = ? WHERE digest = ?", identity, digest);
+      const entry = { subject: digest, id: identity, from: "revoked", to: "revoked" };
+      this.#log({ ...entry, reason: "arrived", by: "memory", at });
+      this.#revokeSame(identity, "memory", at);
+    } else if (this.#get("SELECT 1 FROM revocations WHERE identity = ?", identity) !== undefined) {
+      this.#revoke(digest, "same_record_revoked", "memory", at);
+    }
+  }
+
+  #revokeSame(identity: string, by: string, at: string): void {
+    for (const r of this.#all(
+      "SELECT digest FROM identities WHERE identity = ? ORDER BY digest",
+      identity,
+    )) {
+      this.#revoke(String(r["digest"]), "same_record_revoked", by, at);
+    }
   }
 
   /** Whether anything here is, or points at, this digest. */
@@ -733,15 +781,15 @@ export class Memory {
     const found = this.#get(
       `SELECT 1 FROM records WHERE digest = ?1 UNION SELECT 1 FROM claims WHERE digest = ?1
        UNION SELECT 1 FROM links WHERE "to" = ?1 UNION SELECT 1 FROM derived WHERE digest = ?1
-       UNION SELECT 1 FROM revocations WHERE digest = ?1`,
+       UNION SELECT 1 FROM identities WHERE digest = ?1`,
       digest,
     );
     return found !== undefined;
   }
 
   #identity(digest: string): string | null {
-    const body = this.#get("SELECT body FROM records WHERE digest = ?", digest)?.["body"];
-    return typeof body === "string" ? identityOf(JSON.parse(body) as EvidenceRecord) : null;
+    const row = this.#get("SELECT identity FROM identities WHERE digest = ?", digest);
+    return row === undefined ? null : String(row["identity"]);
   }
 
   /**
@@ -756,6 +804,7 @@ export class Memory {
     identity = this.#identity(digest),
   ): void {
     if (this.#revoked(digest)) return;
+    const seen = this.#seen(digest);
     this.#run(
       `INSERT INTO revocations VALUES (
          (SELECT coalesce(max(seq), 0) + 1 FROM revocations), ?, ?, ?, ?)`,
@@ -774,7 +823,7 @@ export class Memory {
     } else {
       this.#log({
         subject: digest,
-        id: identity ?? "record",
+        id: identity ?? (seen ? "record" : UNSEEN),
         from: "none",
         to: "revoked",
         reason,
@@ -789,13 +838,7 @@ export class Memory {
       if (kind !== "decided_by") this.#revoke(claim, "depends_on_revoked", by, at);
       else this.#withhold([claim], "approval_withdrawn", at);
     }
-    if (identity === null) return;
-    const others = this.#all(
-      "SELECT digest FROM records WHERE schema IN ('SourceRef', 'Receipt') ORDER BY digest",
-    ).map((r) => String(r["digest"]));
-    for (const other of others) {
-      if (this.#identity(other) === identity) this.#revoke(other, "same_record_revoked", by, at);
-    }
+    if (identity !== null) this.#revokeSame(identity, by, at);
   }
 
   revocations(): Revocation[] {
@@ -1204,8 +1247,18 @@ export class Memory {
       if (!revoked.has(d) || !logged.has(d)) out.push(`revocation_changed:${d}`);
     }
     for (const r of this.revocations()) {
-      if (r.identity !== null && last.get(r.digest)?.id !== r.identity) {
+      // Later entries can record refused decisions on the same digest.
+      const id = this.#revokedAs(r.digest);
+      if (r.identity === null ? id.startsWith("sha256:") : id !== r.identity) {
         out.push(`revocation_changed:${r.digest}`);
+      }
+    }
+    for (const r of this.#all(
+      `SELECT r.body, r.digest, i.identity FROM records r LEFT JOIN identities i
+         ON i.digest = r.digest WHERE r.schema IN ('SourceRef', 'Receipt') ORDER BY r.digest`,
+    )) {
+      if (identityOf(JSON.parse(String(r["body"])) as SourceRef | Receipt) !== r["identity"]) {
+        out.push(`identity_changed:${String(r["digest"])}`);
       }
     }
 

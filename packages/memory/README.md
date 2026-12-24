@@ -41,9 +41,13 @@ and `participants` must name whoever did the work, because no receipt does.
   therefore never bring back something revoked, and grants take effect without a publish.
 - A claim is never less restricted than its receipts, sources or parents. A claim that rests on
   nothing needs a grant for its own ID.
-- Revoking covers the same source or receipt under any other seal. A refused revocation can be sent
-  again. One for a record that memory has never seen is refused with `unknown_target`, so look at
-  `applied` and do not assume it worked.
+- Revoking covers the same source or receipt under any other seal that memory has seen, even in a
+  refused submission. The same source has the same project, ID and content. The same receipt has the
+  same everything, apart from the time it was sealed.
+- A revocation can come before its record. It then answers `applied: false` and `not_seen_yet`, and
+  takes effect when that record arrives. Until then nothing links it to other seals of the same
+  source, because a digest does not say what it is of.
+- A refused revocation can be sent again.
 - Revoking a claim, source or receipt follows every link to it, deletes statements and removes
   every passage, vector, answer and cache entry registered with `derive`. Revoking an approval
   quarantines the claim.
@@ -76,8 +80,8 @@ again. A rebased patch has another digest and needs another rerun.
 - A receipt names a check but not the version of the test behind it, so a failure "repaired" by
   weakening the test looks like a real repair. Such a claim is admitted only when the reviewer gives
   the reason `test_definition_checked`. That is their word, and nothing here can check it.
-- Other runs of the fix that ended in a timeout or the like do not block it, but the reviewer must
-  cite each of them.
+- Runs of the fix that did not settle the check, such as a timeout or a job that stopped early, do
+  not block it. The fixer's own run counts. The reviewer must cite each of them.
 - `participants` is what the submitter says. Nothing can prove that a name is missing.
 - Principals are asserted, not authenticated. The caller must know who sent a decision.
 - Conflict detection works by topic. Two claims with different topics can still disagree.
