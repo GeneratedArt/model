@@ -1,8 +1,9 @@
 import { sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
 import {
   ConnectorError,
-  parseResourceRef,
+  placeholderOf,
   refKey,
+  requestDigest,
   requireContext,
   type AliasDirectory,
   type ApprovalGate,
@@ -149,7 +150,10 @@ export const approvalUse = (plan: Plan, approvalRef: string): ApprovalUse => ({
   binding: {
     ...{ planDigest: plan.digest, projectKey: plan.projectKey, requestedBy: plan.requestedBy },
     ...{ environment: plan.environment, risk: plan.risk },
-    steps: plan.steps.map(({ operationId, target }) => ({ operationId, target })),
+    steps: plan.steps.map((step) => ({
+      ...{ operationId: step.operationId, target: step.target },
+      requestDigest: requestDigest(step),
+    })),
     policyRevision: plan.policyRevision,
     grantRevision: plan.grantRevision,
     expiresAt: plan.expiresAt,
@@ -205,7 +209,7 @@ export class PlanExecutor {
     try {
       if (approval === undefined) {
         // Everything that can be checked for free comes before the approval is used up.
-        await this.#checkAll(context, plan);
+        await this.#ports.planner.requireUnchanged(context, plan);
         this.#requireAllowed(plan, await this.#ask(() => approvals.consume(context, use)));
         journal.append(lease, clock.now(), { kind: "approval", approvalRef });
         journal.append(lease, clock.now(), { kind: "status", status: "approved", reason: null });
@@ -343,13 +347,6 @@ export class PlanExecutor {
   #look(context: Context, step: PlanStep): Promise<Observation> {
     const { planner } = this.#ports;
     return planner.reader(context, planner.kind(step.changeKind)).look(step.observer, step.target);
-  }
-
-  /** Whether every first state still is what the plan was made for. */
-  async #checkAll(context: Context, plan: Plan): Promise<void> {
-    for (const step of plan.steps) {
-      if ("digest" in step.before) await this.#requireBefore(context, step, step.before.digest);
-    }
   }
 
   async #requireBefore(context: Context, step: PlanStep, digest: Sha256 | null): Promise<void> {
@@ -496,21 +493,22 @@ export class PlanExecutor {
     const reader = planner.reader(context, planner.kind(changeKind));
     const fill = async (value: Json): Promise<unknown> => {
       if (Array.isArray(value)) return Promise.all((value as readonly Json[]).map(fill));
-      if (!isObject(value)) return value;
-      const { $id: name, $see: observer, output } = value;
-      if (typeof name === "string") {
-        const id = directory.resolve(context, parseResourceRef(value["of"]))?.pathIds[name];
+      const placeholder = placeholderOf(value);
+      if (placeholder?.kind === "id") {
+        const id = directory.resolve(context, placeholder.of)?.pathIds[placeholder.name];
         if (id === undefined) throw denied("a resource in the plan is not granted");
         return id;
       }
-      if (typeof observer === "string" && typeof output === "string") {
-        const { outputs = {} } = await reader.look(observer, parseResourceRef(value["of"]));
+      if (placeholder?.kind === "see") {
+        const { observer, output, of } = placeholder;
+        const { outputs = {} } = await reader.look(observer, of);
         const found = Object.hasOwn(outputs, output) ? outputs[output] : undefined;
         if (found === undefined) {
           throw new ConnectorError("stale_state", `step ${step.id}: a value it needs is gone`);
         }
         return found;
       }
+      if (!isObject(value)) return value;
       const entries = Object.entries(value).map(async ([key, one]) => [key, await fill(one)]);
       return Object.fromEntries((await Promise.all(entries)) as [string, unknown][]);
     };
@@ -521,10 +519,12 @@ export class PlanExecutor {
       }
       return { name, contentType, bytes };
     });
+    const { operationId, target, params, body } = step;
     return {
-      ...{ operationId: step.operationId, target: step.target, files },
-      params: (await fill(step.params)) as Record<string, unknown>,
-      body: (await fill(step.body)) as Record<string, unknown>,
+      ...{ operationId, target, files },
+      proposed: { operationId, target, params, body, files: step.files },
+      params: (await fill(params)) as Record<string, unknown>,
+      body: (await fill(body)) as Record<string, unknown>,
     };
   }
 }

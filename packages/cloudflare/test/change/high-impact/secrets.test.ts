@@ -262,3 +262,12 @@ void test("what cannot be proven is not reported as rotated", async () => {
   const plan = await env.rotator.plan(env.context, request);
   assert.equal((await env.rotator.run(env.context, plan, env.approve(plan))).status, "unknown");
 });
+
+void test("an approval of a rotation names which value it is about", async () => {
+  const { rotator, context } = world();
+  const plan = await rotator.plan(context, request);
+  const digest = (fields: Partial<RotationPlan>) =>
+    rotationApproval({ ...plan, ...fields }, "apr_x").binding.steps[0]?.requestDigest;
+  const all = [{}, { vaultRef: "vlt_new2" }, { secretAlias: "other" }].map(digest);
+  assert.equal(new Set(all).size, 3);
+});

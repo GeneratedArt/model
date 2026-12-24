@@ -4,6 +4,7 @@ import {
   ConnectorError,
   effectiveRisk,
   refKey,
+  requestDigest,
   requireContext,
   RESOURCE_REF_SCHEMA,
   type ActivityEvent,
@@ -139,7 +140,16 @@ export const rotationApproval = (plan: RotationPlan, approvalRef: string): Appro
   binding: {
     ...{ planDigest: plan.digest, projectKey: plan.projectKey, requestedBy: plan.requestedBy },
     ...{ environment: plan.environment, risk: plan.risk },
-    steps: [{ operationId: OPERATION, target: plan.worker }],
+    steps: [
+      {
+        ...{ operationId: OPERATION, target: plan.worker },
+        // The value is not in it, only which one it is.
+        requestDigest: requestDigest({
+          ...{ operationId: OPERATION, target: plan.worker, params: {}, files: [] },
+          body: { secretAlias: plan.secretAlias, vaultRef: plan.vaultRef },
+        }),
+      },
+    ],
     ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
     expiresAt: plan.expiresAt,
   },

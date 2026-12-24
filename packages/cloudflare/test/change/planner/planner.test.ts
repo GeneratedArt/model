@@ -4,11 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { ConnectorError, type ErrorCode, type ResourceRef } from "@generatedart/cloudflare";
+import {
+  ConnectorError,
+  requestDigest,
+  type ErrorCode,
+  type ResourceRef,
+} from "@generatedart/cloudflare";
 import { CREDENTIAL_CANARY, fixtureRef } from "@generatedart/cloudflare/core/fixtures";
 import {
   apply,
   approvalUse,
+  ChangePlanner,
   covers,
   differences,
   planDigest,
@@ -19,6 +25,7 @@ import {
   type Reader,
   type StepDraft,
 } from "@generatedart/cloudflare/change/planner";
+import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { FixtureCloud, Refusal, setup, type Fault } from "../support/cloud.ts";
 
 // Two invented change kinds. `queue.pair` changes two queues, one step each.
@@ -213,6 +220,15 @@ void test("a change kind cannot propose a careless step", async () => {
     "a secret": [{ ...good, operationId: "workers.secrets.put", target: fixtureRef() }],
     "another kind of target": [{ ...good, target: fixtureRef() }],
     "a field the operation does not have": [{ ...good, body: { name: "x" } }],
+    "a malformed placeholder": [{ ...good, body: { settings: { $env: "HOME" } } }],
+    "something of another environment": [
+      {
+        ...good,
+        body: {
+          settings: { $id: "queue_id", of: { ...queueRef, environment: "production" as const } },
+        },
+      },
+    ],
     "no effect": [{ ...good, expected: { delay: 0 } }],
     "the same name twice": [good, step(queueRef, 6, 5)],
     nothing: [],
@@ -232,6 +248,66 @@ void test("a change kind cannot propose a careless step", async () => {
     }
     assert.deepEqual(w.cloud.changes, [], name);
   }
+});
+
+void test("an approver can ask whether a plan is still current", async () => {
+  const w = world();
+  const { ref, plan } = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const ask = (digest = plan.digest, fields = {}) =>
+    w.clock.drive(w.planner.planIsCurrent(w.context(fields), digest));
+  assert.equal(await ask(), true);
+  assert.equal(await ask(planDigest({ ...plan, requestedBy: "agent:other" })), false);
+  assert.equal(await ask(plan.digest, { projectKey: "borealis" }), false);
+  assert.equal(await ask(plan.digest, { environment: "production" }), false);
+  // Same start, so the same name, but another digest.
+  assert.equal(await ask(`${plan.digest.slice(0, 40)}${"0".repeat(31)}`), false);
+
+  w.delays.set("queue-2", 1);
+  assert.equal(await ask(), false);
+  w.delays.set("queue-2", 0);
+  w.authorizer.policyRevision = "policy-2";
+  assert.equal(await ask(), false);
+  w.authorizer.policyRevision = "policy-1";
+  // No clear answer is not a yes.
+  w.delays.delete("queue-2");
+  await assert.rejects(ask(), ConnectorError);
+  w.delays.set("queue-2", 0);
+  w.authorizer.rule = () => false;
+  await assert.rejects(ask(), code("policy_denied"));
+  w.authorizer.rule = () => true;
+  assert.equal(await ask(), true);
+  assert.deepEqual(w.cloud.changes, []);
+  // The operations changed since.
+  const entries = MANIFEST.list().filter(({ descriptor }) => descriptor.id !== "zones.list");
+  const { directory, client, journal, clock } = w;
+  const updated = new ChangePlanner({
+    ...{ kinds: [pair], directory, client, journal, clock, authorizer: w.authorizer },
+    manifest: new OperationManifest(entries),
+  });
+  assert.equal(await clock.drive(updated.planIsCurrent(w.context(), plan.digest)), false);
+
+  const other = await w.plan("queue.one", queueRef, { delay: 7 });
+  assert.equal((await w.run(other)).status, "succeeded");
+  w.delays.set("queue-1", 0);
+  assert.equal(await ask(other.plan.digest), false, "it was carried out");
+  assert.equal(await ask(), true);
+  w.clock.advance(3_600_000);
+  const sent = w.cloud.requests.length;
+  assert.equal(await ask(), false, "it expired");
+  assert.equal(w.cloud.requests.length, sent);
+  assert.ok(ref.startsWith("pln_"));
+});
+
+void test("an approval names each request by its digest", async () => {
+  const w = world();
+  const { plan } = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const [first, second] = approvalUse(plan, "apr_x").binding.steps;
+  assert.ok(first && second && first.requestDigest !== second.requestDigest);
+  const [planned] = plan.steps;
+  assert.ok(planned);
+  assert.equal(first.requestDigest, requestDigest(planned));
+  const body = { settings: { delivery_delay: 6 } };
+  assert.notEqual(first.requestDigest, requestDigest({ ...planned, body }));
 });
 
 void test("production makes ordinary work high risk", async () => {

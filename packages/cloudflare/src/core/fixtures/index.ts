@@ -257,6 +257,8 @@ export class FixtureBroker implements CredentialBroker {
   #revoke = new AbortController();
   available = true;
   acquired = 0;
+  /** Called with everything that is to be signed. A throw refuses the signature. */
+  onSign: ((...args: Parameters<CredentialLease["sign"]>) => unknown) | null = null;
 
   /** Replaces the credential and cancels work that uses the old one. */
   rotate(): void {
@@ -273,7 +275,10 @@ export class FixtureBroker implements CredentialBroker {
     return Promise.resolve({
       generation: `generation-${this.#generation}`,
       revoked: this.#revoke.signal,
-      sign: () => Promise.resolve({ authorization: `Bearer ${CREDENTIAL_CANARY}` }),
+      sign: async (request, call) => {
+        await this.onSign?.(request, call);
+        return { authorization: `Bearer ${CREDENTIAL_CANARY}` };
+      },
     });
   }
 }

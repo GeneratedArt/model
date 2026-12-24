@@ -49,6 +49,15 @@ An observer can also report a `problem`, such as a failed health check. The plan
 
 `execute` throws a `ConnectorError` if nothing was tried. Otherwise the receipt tells how it ended, step by step.
 
+## For approvers and signers
+
+- The binding of an approval has a `requestDigest` for each step. It covers operation, target, parameters, body and files, with the placeholders still in place.
+- The transport refuses a call unless its approval has the digest and filling in the placeholders is the only difference. An ID must be the one the directory gives. A value from an observer is only known to be one line of text, so a reviewer should read `$see` as "whatever the provider or the policy file says at that moment".
+- `CredentialLease.sign(request, call)` gets the approved call for a change and null for a read. `requireSignable` of `core/transport` builds the request again and compares every byte. It is pure, so a signer in another process can use it with its own manifest and directory.
+- `planner.planIsCurrent(context, digest)` tells an approver whether the plan is untried, not expired and still fits its targets. If that cannot be told, it throws.
+- Making a plan asks policy about `PLAN_OPERATION` (`change.plan`). It is local, so a host that only knows the provider's operations must add it.
+- An interrupted plan is continued with the same approval. A gate that also binds the `requestId` needs the one the plan was started with.
+
 ## Limits
 
 - Five minutes is an assumption, not a promise by the provider. A lease ends 30 seconds after the deadline of the request.
