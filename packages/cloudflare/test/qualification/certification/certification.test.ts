@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ConnectorError, HttpFailure } from "../../../src/core/contracts/index.ts";
+import {
+  ConnectorError,
+  HttpFailure,
+  type HttpPort,
+  type OperationClient,
+} from "../../../src/core/contracts/index.ts";
 import {
   certifyConnector,
+  descriptorDigest,
   parseScope,
   planCertification,
   planProblems,
   runReal,
   type Scope,
   TRIAL_STEPS,
+  type TrialStep,
 } from "../../../src/qualification/certification/index.ts";
 import { publicSuite, PUBLIC_SUITE } from "../../../src/qualification/bench/index.ts";
 import { accountByAlias } from "../../../src/qualification/mock/index.ts";
@@ -16,6 +23,7 @@ import { BUILDER, REVISION, World } from "./world.ts";
 
 const facts = { revision: REVISION, preparedBy: BUILDER };
 const OTHER = `sha256:${"9".repeat(64)}` as const;
+const everyStep = (id: string) => Object.fromEntries(TRIAL_STEPS.map((step) => [step, [id]]));
 const code = (wanted: string) => (error: unknown) =>
   error instanceof ConnectorError && error.code === wanted;
 
@@ -93,6 +101,8 @@ test("the plan is a dry run, and every line of it is part of the decision", () =
   assert.equal(plan.leastRequests, 5);
   assert.deepEqual(plan.approvalsNeeded, ["real_read"]);
   assert.deepEqual(planProblems(plan), []);
+  const { operations } = new World("dev_write").plan();
+  assert.equal(operations.find(({ id }) => id === "queues.delete")?.risk, "DESTRUCTIVE");
   assert.ok(plan.operations.every(({ sourceRevision }) => sourceRevision !== null));
   const { scope } = world;
   const changes: Partial<Scope>[] = [
@@ -148,12 +158,24 @@ test("a scope that is unclear or wider than needed is refused", () => {
     ],
     [
       "a transport with one path",
-      { ...write, operations: [{ id: "r2.objects.list", descriptorDigest: OTHER }] },
+      {
+        ...{ ...write, operations: [{ id: "r2.objects.list", descriptorDigest: OTHER }] },
+        trials: { ...write.trials, steps: everyStep("r2.objects.list") },
+      },
     ],
     ["trials in production", { ...write, environment: "production" }],
     ["trials in preview", { ...write, environment: "preview" }],
     ["no trials", { ...write, trials: null }],
-    ["trials without a restore", { ...write, trials: { count: 20 } }],
+    ["trials without a restore", { ...write, trials: { ...write.trials, restoreEvidence: null } }],
+    ["a step without operations", { ...write, trials: { ...write.trials, steps: {} } }],
+    [
+      "a step with a foreign operation",
+      { ...write, trials: { ...write.trials, steps: everyStep("d1.databases.delete") } },
+    ],
+    [
+      "an operation of no step",
+      { ...write, trials: { ...write.trials, steps: everyStep("queues.create") } },
+    ],
   ];
   const reasons = new Map([
     ["a long window", /at most a day/],
@@ -164,6 +186,8 @@ test("a scope that is unclear or wider than needed is refused", () => {
     ["a limit on a single thing", /belongs to lists/],
     ["a write among the reads", /only reads/],
     ["a transport with one path", /only REST/],
+    ["a step with a foreign operation", /not in the scope/],
+    ["an operation of no step", /more than the trials need/],
     ["trials in production", /not disposable/],
     ["trials in preview", /not disposable/],
   ]);
@@ -211,6 +235,30 @@ test("it does not start, and sends nothing, without everything in order", async 
         w.seal();
       },
       "evidence_not_independent",
+    ],
+    [
+      "old evidence",
+      (w) => {
+        w.evidence = { ...w.evidence, takenAt: "2025-12-24T23:59:59.999Z" };
+        w.seal();
+      },
+      "evidence_out_of_date",
+    ],
+    [
+      "evidence from the future",
+      (w) => {
+        w.evidence = { ...w.evidence, takenAt: "2026-01-01T00:00:00.001Z" };
+        w.seal();
+      },
+      "evidence_out_of_date",
+    ],
+    [
+      "evidence without a time",
+      (w) => {
+        w.evidence = { ...w.evidence, takenAt: "yesterday" };
+        w.seal();
+      },
+      "evidence_out_of_date",
     ],
     ["too few requests", (w) => w.edit({ requestCap: 4 }), "request_cap_too_low"],
     [
@@ -371,6 +419,8 @@ test("only the approved operations reach the network", async () => {
     ["GET", `${root}/zones/../accounts`],
     ["GET", "https://api.cloudflare.example/client/v4/zones"],
     ["GET", "http://api.cloudflare.com/client/v4/zones"],
+    ["GET", `${root}/zones/${new World().zoneId}/settings/..%2Fdns_records`],
+    ["GET", `${root}/zones/${new World().zoneId}/settings/%252e`],
     ["GET", "nowhere"],
   ] as const) {
     const { world, ports, wasTried } = send(method, url);
@@ -531,4 +581,347 @@ test("a report that could not be kept is not complete", async () => {
   assert.ok("report" in result);
   assert.equal(result.report.stoppedBy, "output_failed");
   assert.equal(result.report.state, "incomplete");
+});
+
+/** The parts of a run that a host could misuse. */
+function opened(world: World) {
+  const ports = world.ports();
+  const connect = ports.connect.bind(ports);
+  const held: { wrap?: (http: HttpPort) => HttpPort; http?: HttpPort } = {};
+  let trial: (step: TrialStep, trial: number) => Promise<unknown> = () => Promise.resolve();
+  ports.connect = async (scope, guard) => {
+    held.wrap = guard;
+    const connection = await connect(scope, (inner) => (held.http = guard(inner)));
+    return {
+      ...connection,
+      trial: async (step, number, signal) => {
+        await trial(step, number);
+        return connection.trial?.(step, number, signal) ?? "unknown";
+      },
+    };
+  };
+  const send = async (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object) => {
+    const response = await held.http?.send(
+      {
+        ...{ url: `https://api.cloudflare.com/client/v4${path}`, method },
+        headers: {
+          authorization: world.mock.authorization("alpha-dev"),
+          "content-type": "application/json",
+        },
+        body: body === undefined ? null : JSON.stringify(body),
+      },
+      new AbortController().signal,
+    );
+    const parts: Uint8Array[] = [];
+    for await (const part of response?.body ?? []) parts.push(part);
+    return response?.status;
+  };
+  return {
+    ...{ held, send },
+    before: (run: typeof trial) => (trial = run),
+    run: async () => {
+      const { mode, scopeRef } = world.scope;
+      const result = await runReal({ mode, scopeRef, preparedBy: BUILDER }, ports);
+      assert.ok("report" in result, "it started");
+      return result.report;
+    },
+  };
+}
+const refusedByGuard = (error: unknown) => error instanceof HttpFailure && !error.sent;
+const QUEUES = `/accounts/${accountByAlias("alpha").id}/queues`;
+
+test("a real port that sends nothing does not make a synthetic run real", async () => {
+  const world = new World();
+  const { held, run } = opened(world);
+  let isWrapped = false;
+  world.onSend = () => {
+    if (isWrapped) return;
+    isWrapped = true;
+    held.wrap?.({ synthetic: false, send: () => Promise.reject(new HttpFailure(false)) });
+  };
+  const report = await run();
+  assert.equal(report.state, "complete");
+  assert.equal(report.evidenceClass, "mock");
+  assert.equal(report.requests.real, 0);
+});
+
+test("a run cannot use a synthetic and a real provider together", async () => {
+  for (const synthetic of [true, false]) {
+    const world = new World();
+    world.synthetic = synthetic;
+    const { held, run } = opened(world);
+    let sent = 0;
+    world.change = (client) => ({
+      read: async (context, call, signal) => {
+        const other = held.wrap?.({
+          synthetic: !synthetic,
+          send: () => Promise.reject(new HttpFailure(((sent += 1), true))),
+        });
+        const url = "https://api.cloudflare.com/client/v4/zones";
+        await assert.rejects(
+          async () =>
+            other?.send(
+              { url, method: "GET", headers: {}, body: null },
+              new AbortController().signal,
+            ),
+          refusedByGuard,
+        );
+        return client.read(context, call, signal);
+      },
+    });
+    const report = await run();
+    assert.equal(report.stoppedBy, "mixed_networks");
+    assert.equal(report.state, "incomplete");
+    assert.equal(sent, 0);
+    assert.equal(report.requests.real, synthetic ? 0 : report.requests.sent);
+  }
+});
+
+test("an answer that calls itself synthetic is no real evidence, and real requests still show", async () => {
+  const world = new World();
+  world.synthetic = false;
+  assert.equal((await world.report()).evidenceClass, "real_read");
+  const relabelled = new World();
+  relabelled.synthetic = false;
+  relabelled.change = (client) => ({
+    read: async <T>(...[context, call, signal]: Parameters<OperationClient["read"]>) => {
+      const outcome = await client.read<T>(context, call, signal);
+      if (call.operationId !== "queues.list") return outcome;
+      return { ...outcome, provenance: { ...outcome.provenance, evidenceClass: "synthetic" } };
+    },
+  });
+  const report = await relabelled.report();
+  assert.equal(report.evidenceClass, "mock");
+  assert.equal(report.requests.real, report.requests.sent);
+  assert.ok(report.requests.real > 0);
+});
+
+test("after the run the port is closed, however it ended", async () => {
+  for (const mode of ["real_read", "dev_write"] as const)
+    for (const stops of [false, true]) {
+      const world = new World(mode);
+      if (stops) world.token = { status: "disabled" };
+      const { run, send } = opened(world);
+      const report = await run();
+      assert.equal(report.state, stops ? "incomplete" : "complete");
+      const { sent } = world;
+      const { length } = world.mock.recorder.commits;
+      await assert.rejects(send("GET", QUEUES), refusedByGuard);
+      await assert.rejects(send("POST", QUEUES, { queue_name: "late" }), refusedByGuard);
+      await assert.rejects(send("GET", `/accounts/x/tokens/verify`), refusedByGuard);
+      assert.equal(world.sent, sent, mode);
+      assert.equal(world.mock.recorder.commits.length, length);
+    }
+});
+
+test("a decision that is withdrawn stops a list and a step in the middle", async () => {
+  const world = new World();
+  const samples = world.scope.samples.map((one) =>
+    one.id === "records" ? { ...one, limit: 5 } : one,
+  );
+  world.edit({ samples });
+  world.onSend = (sent) => {
+    if (sent === 3) world.owner = null;
+  };
+  const report = await world.report();
+  assert.equal(report.stoppedBy, "approval_withdrawn");
+  assert.equal(world.sent, 4, "the page that was under way, and no other");
+
+  const costly = new World().edit({ samples });
+  costly.cost = (sent) => sent * 300;
+  const capped = await costly.report();
+  assert.equal(capped.stoppedBy, "cost_cap");
+  assert.equal(costly.sent, 4, "it was over the cap after the fourth");
+});
+
+test("trials: a step sends only its own operations, and only to what the trial made", async () => {
+  const seeded = new World().mock.store.listLatest("queue", "alpha", "")[0]?.key ?? "";
+  assert.notEqual(seeded, "");
+  type Send = ReturnType<typeof opened>["send"];
+  const made = (world: World, name: string) =>
+    world.mock.store
+      .listLatest("queue", "alpha", "")
+      .find(({ document }) => document["queue_name"] === name)?.key ?? "none";
+  const cases: [string, TrialStep, number, (send: Send, world: World) => Promise<unknown>][] = [
+    ["a delete while creating", "create", 1, (send) => send("DELETE", `${QUEUES}/${seeded}`)],
+    ["a foreign delete in the cleanup", "cleanup", 1, (s) => s("DELETE", `${QUEUES}/${seeded}`)],
+    ["a foreign change", "deploy", 1, (s) => s("PATCH", `${QUEUES}/${seeded}`, { settings: {} })],
+    ["a second one in the cleanup", "cleanup", 1, (s) => s("POST", QUEUES, { queue_name: "x" })],
+    [
+      "its own, too early",
+      "deploy",
+      1,
+      (send, world) => send("DELETE", `${QUEUES}/${made(world, "cert-1")}`),
+    ],
+  ];
+  for (const [what, at, number, act] of cases) {
+    const world = new World("dev_write");
+    const { before, run, send } = opened(world);
+    let tried = false;
+    before(async (step, trial) => {
+      if (step !== at || trial !== number) return;
+      tried = true;
+      await act(send, world);
+    });
+    const report = await run();
+    assert.ok(tried, what);
+    assert.equal(report.stoppedBy, "unexpected_request", what);
+    assert.equal(report.state, "incomplete", what);
+    const left = world.mock.store.listLatest("queue", "alpha", "");
+    assert.ok(
+      left.some(({ key }) => key === seeded),
+      what,
+    );
+    assert.deepEqual(report.leftBehind, [1], "somebody has to look");
+  }
+});
+
+test("trials: what is lent can be changed and not deleted", async () => {
+  const seeded = new World().mock.store.listLatest("queue", "alpha", "")[0]?.key ?? "";
+  const lend = (at: TrialStep, method: "PATCH" | "DELETE") => {
+    const world = new World("dev_write");
+    const { trials } = world.scope;
+    assert.ok(trials);
+    world.edit({ trials: { ...trials, disposable: [seeded] } });
+    const { before, run, send } = opened(world);
+    before(async (step, trial) => {
+      if (step === at && trial === 1)
+        await send(
+          method,
+          `${QUEUES}/${seeded}`,
+          method === "PATCH" ? { settings: { message_retention_period: 7200 } } : undefined,
+        );
+    });
+    return run();
+  };
+  assert.equal((await lend("deploy", "PATCH")).state, "complete");
+  assert.equal((await lend("cleanup", "DELETE")).stoppedBy, "unexpected_request");
+});
+
+test("trials: a cleanup that only says it is done has failed", async () => {
+  const world = new World("dev_write");
+  const ports = world.ports();
+  const connect = ports.connect.bind(ports);
+  ports.connect = async (scope, guard) => {
+    let http: HttpPort | undefined;
+    const connection = await connect(scope, (inner) => (http = guard(inner)));
+    return {
+      ...connection,
+      trial: async (step, trial, signal) => {
+        if (step !== "cleanup") return connection.trial?.(step, trial, signal) ?? "unknown";
+        const url = `https://api.cloudflare.com/client/v4/accounts/${accountByAlias("alpha").id}/tokens/verify`;
+        const headers = { authorization: world.mock.authorization("alpha-dev") };
+        await http?.send({ url, method: "GET", headers, body: null }, signal);
+        return "done";
+      },
+    };
+  };
+  const request = { mode: "dev_write", scopeRef: "trial.one", preparedBy: BUILDER } as const;
+  const result = await runReal(request, ports);
+  assert.ok("report" in result);
+  assert.equal(result.report.stoppedBy, "cleanup_failed");
+  assert.equal(result.report.state, "failed");
+  assert.deepEqual(result.report.leftBehind, [1]);
+});
+
+test("trials: a create that failed and still made something is left behind", async () => {
+  const world = new World("dev_write");
+  const { before, run, send } = opened(world);
+  before(async (step) => {
+    if (step === "create") await send("POST", QUEUES, { queue_name: "cert-1" });
+  });
+  const report = await run();
+  assert.equal(report.trials[0]?.steps.create, "failed", "the name was taken by then");
+  assert.ok(report.leftBehind.includes(1));
+});
+
+test("trials: a decision covers its own step only, also while the step is running", async () => {
+  const world = new World("dev_write");
+  const ports = world.ports();
+  const decide = ports.decision.bind(ports);
+  let isWithdrawn = false;
+  ports.decision = (digest, purpose) =>
+    isWithdrawn && purpose === "deploy" ? Promise.resolve(null) : decide(digest, purpose);
+  const connect = ports.connect.bind(ports);
+  ports.connect = async (scope, guard) => {
+    const connection = await connect(scope, guard);
+    return {
+      ...connection,
+      trial: (step, trial, signal) => {
+        isWithdrawn = step === "deploy";
+        return connection.trial?.(step, trial, signal) ?? Promise.resolve("unknown");
+      },
+    };
+  };
+  const request = { mode: "dev_write", scopeRef: "trial.one", preparedBy: BUILDER } as const;
+  const result = await runReal(request, ports);
+  assert.ok("report" in result);
+  assert.equal(result.report.stoppedBy, "approval_withdrawn");
+  assert.equal(world.mock.recorder.commits.length, 1, "created, and then nothing");
+});
+
+test("trials: after the last step only the token can be checked", async () => {
+  const world = new World("dev_write");
+  const { trials } = world.scope;
+  assert.ok(trials);
+  const ids = [...world.scope.operations.map(({ id }) => id), "queues.list"];
+  world.edit({
+    operations: ids.map((id) => ({ id, descriptorDigest: descriptorDigest(id) })),
+    trials: {
+      ...{ ...trials, count: 1 },
+      steps: { ...trials.steps, cleanup: ["queues.delete", "queues.list"] },
+    },
+  });
+  const { send, run } = opened(world);
+  let isLate = false;
+  world.onSend = (sent) => {
+    if (sent !== 5) return;
+    isLate = true;
+    void send("GET", QUEUES).catch(() => undefined);
+  };
+  const report = await run();
+  assert.ok(isLate);
+  assert.equal(report.stoppedBy, "unexpected_request");
+});
+
+test("a run that is cancelled while the host answers sends nothing more", async () => {
+  const world = new World();
+  const cancel = new AbortController();
+  world.cost = (sent) => {
+    if (sent === 2) cancel.abort();
+    return 0;
+  };
+  const report = await world.report(cancel.signal);
+  assert.equal(report.stoppedBy, "cancelled");
+  assert.equal(world.sent, 2);
+
+  // The same for a step that does not listen to the signal.
+  const trial = new World("dev_write");
+  const second = new AbortController();
+  let asked = 0;
+  trial.cost = (sent) => {
+    if (sent === 1 && ++asked === 2) second.abort();
+    return 0;
+  };
+  assert.equal((await trial.report(second.signal)).stoppedBy, "cancelled");
+  assert.equal(trial.mock.recorder.commits.length, 0);
+});
+
+test("the end of a run cancels what a host still has under way", async () => {
+  const world = new World("dev_write");
+  const ports = world.ports();
+  const connect = ports.connect.bind(ports);
+  let seen: AbortSignal | undefined;
+  ports.connect = async (scope, guard) => {
+    const connection = await connect(scope, guard);
+    return {
+      ...connection,
+      trial: (step, trial, signal) => {
+        seen = signal;
+        return connection.trial?.(step, trial, signal) ?? Promise.resolve("unknown");
+      },
+    };
+  };
+  await runReal({ mode: "dev_write", scopeRef: "trial.one", preparedBy: BUILDER }, ports);
+  assert.equal(seen?.aborted, true);
 });

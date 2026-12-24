@@ -104,7 +104,15 @@ export class World {
               },
             ],
           }
-        : { trials: { count: 20, restoreEvidence: `sha256:${"1".repeat(64)}` } }),
+        : {
+            trials: {
+              ...{ count: 20, restoreEvidence: `sha256:${"1".repeat(64)}`, disposable: [] },
+              steps: {
+                ...{ create: ["queues.create"], deploy: ["queues.update"] },
+                ...{ rollback: ["queues.update"], cleanup: ["queues.delete"] },
+              },
+            },
+          }),
     };
     if (mode === "real_read") this.seal();
   }

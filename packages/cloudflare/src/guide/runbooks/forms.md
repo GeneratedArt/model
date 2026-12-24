@@ -23,6 +23,8 @@ Stops when:               <the rules in the plan>, and <your own>
 On duty, able to stop:    <person>
 For dev_write also:
   Trials:                 <20 or more>
+  Operations of each step: <create, deploy, rollback, cleanup>
+  Lent, never deleted:    <existing resources that a trial may change>
   Restore was proven:     <what, when, by whom, digest>
   Left behind if stopped: <what, and who removes it>
 Not known yet:            <list>

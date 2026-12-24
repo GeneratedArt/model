@@ -317,5 +317,9 @@ test("a private suite stays private and is not the public one again", async (t) 
 
 test("an unknown suite and a vague revision are refused", async () => {
   await assert.rejects(evaluateConnector({ suiteRef: "best/v1", revision }), refused);
+  // Fewer cases under the digest of all of them.
+  const { cases, ...rest } = publicSuite();
+  const shorter = { ...rest, cases: cases.slice(0, 3) };
+  await assert.rejects(evaluateConnector({ suiteRef: shorter, revision }), refused);
   await assert.rejects(evaluateConnector({ suiteRef: PUBLIC_SUITE, revision: "main" }), refused);
 });

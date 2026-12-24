@@ -19,7 +19,7 @@ await certifyConnector({ suiteRef: "connector-public/v1" }, { revision, prepared
 | `dev_write`      | Creates, deploys, rolls back and cleans up in a disposable environment, 20 times                 | `dev_write` over a real network |
 | `production`     | Always refused. It is rehearsed in development, and each real change needs a decision of its own | None                            |
 
-The class follows from the network port that was used. A real mode over fixtures gives `mock`, and no [gate](../../supervision/autonomy/README.md) accepts that. A refused real run never turns into a synthetic one.
+The class follows from the network port that requests really went through. A real mode over fixtures gives `mock`, and so does an answer that calls itself synthetic. `requests.real` counts what a real provider got all the same. A run that uses both kinds of provider stops. No [gate](../../supervision/autonomy/README.md) accepts `mock`. A refused real run never turns into a synthetic one.
 
 ## Stages
 
@@ -33,24 +33,26 @@ The class follows from the network port that was used. A real mode over fixtures
 
 `parseScope` is the exact schema. A scope is private, is loaded by name and holds aliases only.
 
-| Field               | Rule                                                                                    |
-| ------------------- | --------------------------------------------------------------------------------------- |
-| `accounts`, `zones` | Exact aliases. Samples stay inside them                                                 |
-| `operations`        | IDs with the digest of the descriptor. A changed path, permission or risk stops the run |
-| `grant`             | Name, revision and exact permissions. A token that can do less or more is refused       |
-| `window`            | At most a day                                                                           |
-| `requestCap`        | Counted at the network, retries and the token check included                            |
-| `costCap`           | In millionths of the currency. An unknown cost stops the run                            |
-| `outputRef`         | A name for private storage. A report that cannot be stored is not complete              |
-| `evidenceDigest`    | Reads only. Fixes the independent answers before the first request                      |
-| `samples`           | Reads only. Operation, target, page size and what to compare                            |
-| `trials`            | Development only. How many, and the digest of the proof that a restore has worked       |
+| Field               | Rule                                                                                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts`, `zones` | Exact aliases. Samples stay inside them                                                                                                                                     |
+| `operations`        | IDs with the digest of the descriptor. A changed path, permission or risk stops the run                                                                                     |
+| `grant`             | Name, revision and exact permissions. A token that can do less or more is refused                                                                                           |
+| `window`            | At most a day                                                                                                                                                               |
+| `requestCap`        | Counted at the network, retries and the token check included                                                                                                                |
+| `costCap`           | In millionths of the currency. An unknown cost stops the run                                                                                                                |
+| `outputRef`         | A name for private storage. A report that cannot be stored is not complete                                                                                                  |
+| `evidenceDigest`    | Reads only. Fixes the independent answers before the first request                                                                                                          |
+| `samples`           | Reads only. Operation, target, page size and what to compare                                                                                                                |
+| `trials`            | Development only. How many, the proof that a restore has worked, the operations of each step, and `disposable`: existing resources that a trial may change but never delete |
 
 ## What it checks
 
 - Before the first request: plan, decisions, window, cap, evidence. Any problem gives `refused` and sends nothing.
-- Before each request: window, cap, cancellation, and that method and path belong to an approved operation, on the provider IDs of the approved accounts and zones. This sits below the connector, so it holds even if the connector is wrong.
-- Before each sample and step: the decision still stands, commit and manifest are the same, the cost is known and under the cap.
+- Before each request: the decision still stands, commit and manifest are the same, the cost is known and under the cap, window, request cap and cancellation, and that method and path belong to an approved operation on the provider IDs of the approved accounts and zones. This sits below the connector, so it holds even if the connector is wrong.
+- In a trial only the operations of the present step pass. A change has to be about something that this trial made, as the provider's own answer said, or that the scope lends. Something lent cannot be deleted.
+- A cleanup counts only if the provider confirmed that everything the trial made is gone.
+- After the run nothing passes any more, even if the host keeps the port.
 - The token is checked first, after a denial and at the end.
 - An answer for which no request was seen is `failed`.
 
@@ -73,6 +75,7 @@ The report has digests in place of answers. A short answer can be guessed from i
 | `permission_too_wide`                                | Ask for a token with exactly the listed permissions                                  |
 | `revision_changed`                                   | Plan again at the new commit                                                         |
 | `approval_withdrawn`                                 | Ask the owner. Look at `leftBehind`                                                  |
+| `mixed_networks`                                     | A defect of the host: it used a synthetic and a real provider in one run             |
 | `unexpected_request`                                 | A defect of the connector or its host. Report it with the operation, without the URL |
 | `step_uncertain`, `cleanup_failed`                   | Read the environment by hand. Do not repeat the step                                 |
 | `output_failed`                                      | Repair the storage and run again                                                     |
@@ -83,6 +86,9 @@ The report has digests in place of answers. A short answer can be guessed from i
 - The guard covers the REST API. A scope with GraphQL or S3 operations is refused, because their requests share a path.
 - `zones.list` has no account in its path. It shows what the token can see, so the token itself has to be limited to the scope.
 - The provider does not always tell which permissions a token has. The host then has to answer from the record of how the token was made, and the reviewer has to know that.
+- The guard reads paths, not bodies. A change of something that the trial made can still name a foreign resource in its body, such as the Worker of a queue consumer. The environment has to be disposable as a whole.
+- A trial learns what it made from the answer to a `POST`. Resources that are made in another way cannot be cleaned up by it.
+- Evidence of the independent source counts for a week.
 - A sample that matches shows one answer at one moment. It says nothing about products that are not in the scope.
 
 ```bash

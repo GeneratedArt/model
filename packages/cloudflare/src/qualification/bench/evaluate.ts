@@ -108,6 +108,14 @@ export interface Request {
   readonly revision: string;
 }
 
+/** The digest that a suite brings along is a claim. The card must name the cases that ran. */
+function checked(given: Suite): Suite {
+  const suite = parseSuite({ schemaVersion: 1, ref: given.ref, cases: given.cases });
+  if (suite.digest !== given.digest)
+    throw new ConnectorError("invalid_request", "/suiteRef: the digest belongs to other cases");
+  return suite;
+}
+
 /**
  * Runs a suite against the connector on the mock and writes a scorecard. It has no way to reach a
  * real account. The card has no reviewer: somebody else has to sign its digest.
@@ -123,7 +131,7 @@ export async function evaluateConnector(
   const { subject = CONNECTOR, limits = LIMITS, signal } = options;
   if (!/^[0-9a-f]{40}$/.test(revision))
     throw new ConnectorError("invalid_request", "/revision: needs a full commit");
-  const suite = typeof suiteRef === "string" ? named(suiteRef) : suiteRef;
+  const suite = typeof suiteRef === "string" ? named(suiteRef) : checked(suiteRef);
 
   const results: Result[] = [];
   const wall: number[] = [];

@@ -1,4 +1,5 @@
 import { type Sha256, structuredDigest } from "@generatedart/contracts";
+import type { Risk } from "../../core/contracts/index.ts";
 import { MANIFEST } from "../../core/operations/index.ts";
 import { descriptorDigest, parseScope, type Scope, TRIAL_STEPS } from "./scope.ts";
 
@@ -20,6 +21,7 @@ export const STOP_RULES = [
   "evidence_changed",
   "evidence_not_independent",
   "unexpected_request",
+  "mixed_networks",
   "step_uncertain",
   "cleanup_failed",
   "output_failed",
@@ -34,6 +36,7 @@ export interface CertificationPlan {
   readonly preparedBy: string;
   readonly operations: readonly {
     readonly id: string;
+    readonly risk: Risk;
     readonly method: string | null;
     readonly path: string | null;
     readonly permissionCandidates: readonly string[];
@@ -66,9 +69,9 @@ export function planCertification(
     manifestDigest: MANIFEST.digest,
     preparedBy: facts.preparedBy,
     operations: ids.map((id) => {
-      const { method, path, permissionCandidates, entitlement, sourceRevision } =
+      const { risk, method, path, permissionCandidates, entitlement, sourceRevision } =
         MANIFEST.get(id).descriptor;
-      return { id, method, path, permissionCandidates, entitlement, sourceRevision };
+      return { id, risk, method, path, permissionCandidates, entitlement, sourceRevision };
     }),
     leastRequests: 1 + scope.samples.length + (scope.trials?.count ?? 0) * TRIAL_STEPS.length,
     expectedEvidence:

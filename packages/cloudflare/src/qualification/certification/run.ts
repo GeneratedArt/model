@@ -124,7 +124,8 @@ export interface CertificationReport {
   readonly trials: readonly TrialResult[];
   /** Trials whose resources may still be there. Somebody has to look and remove them. */
   readonly leftBehind: readonly number[];
-  readonly requests: { readonly sent: number; readonly cap: number };
+  /** `real` counts what went to a provider that is not synthetic, whatever the class says. */
+  readonly requests: { readonly sent: number; readonly real: number; readonly cap: number };
   readonly cost: {
     readonly micros: number | null;
     readonly cap: number;
@@ -215,6 +216,8 @@ export async function runReal(
     if (evidenceDigest(evidence) !== scope.evidenceDigest) return no("evidence_changed", plan);
     if (evidence.by === "" || evidence.by === plan.preparedBy)
       return no("evidence_not_independent", plan);
+    const age = clock.now() - Date.parse(evidence.takenAt);
+    if (!(age >= 0 && age <= OLDEST_EVIDENCE)) return no("evidence_out_of_date", plan);
   }
 
   const scopeIds = await ports.scopeIds(scope).catch(() => null);
@@ -236,30 +239,30 @@ export async function runReal(
     stop("cancelled");
   };
   signal.addEventListener("abort", cancel, { once: true });
-  const guard = new Guard(
-    scope,
-    scopeIds,
-    () => {
-      if (stopped() !== null) return stopped();
-      if (isOutside()) return "outside_window";
-      return null;
-    },
-    stop,
-  );
   let cost: number | null = 0;
-  /** Asked before every step, because any of it can change while a run is going on. */
-  const goOn = async (purpose: string): Promise<void> => {
-    const rule = stopped();
-    if (rule !== null) throw new Stop(rule);
-    if (isOutside()) throw new Stop("outside_window");
-    if ((await decide(purpose)) === null) throw new Stop("approval_withdrawn");
+  const main = scope.mode === "real_read" ? "real_read" : "create";
+  /** What the next request is for, and so which decision has to cover it. */
+  let purpose: string = main;
+  /** Asked before every request, because any of it can change while a run is going on. */
+  const problemNow = async (): Promise<StopRule | null> => {
+    if (stopped() !== null) return stopped();
+    if (isOutside()) return "outside_window";
+    if ((await decide(purpose)) === null) return "approval_withdrawn";
     const now = ports.current();
     if (now.revision !== plan.revision || now.manifestDigest !== plan.manifestDigest)
-      throw new Stop("revision_changed");
-    if (guard.sent >= scope.requestCap) throw new Stop("request_cap");
+      return "revision_changed";
+    if (guard.sent >= scope.requestCap) return "request_cap";
     cost = await ports.costSoFar(guard.sent).catch(() => null);
-    if (cost === null) throw new Stop("cost_unknown");
-    if (cost > scope.costCap.micros) throw new Stop("cost_cap");
+    if (cost === null) return "cost_unknown";
+    if (cost > scope.costCap.micros) return "cost_cap";
+    // Something may have ended the run while the host was answering.
+    return stopped() ?? (isOutside() ? "outside_window" : null);
+  };
+  const guard = new Guard(scope, scopeIds, problemNow, stop);
+  const goOn = async (next: string): Promise<void> => {
+    purpose = next;
+    const rule = await problemNow();
+    if (rule !== null) throw new Stop(rule);
   };
   const context = createContext({
     projectKey: scope.projectKey,
@@ -271,7 +274,8 @@ export async function runReal(
 
   const samples: SampleResult[] = [];
   const trials: TrialResult[] = [];
-  const purpose = scope.mode === "real_read" ? "real_read" : "create";
+  const leftBehind = new Set<number>();
+  let hasSyntheticAnswer = false;
   try {
     const connection = await ports.connect(scope, guard.wrap);
     const checkToken = async (): Promise<void> => {
@@ -283,13 +287,21 @@ export async function runReal(
       const problem = guard.sent === before ? "token_not_active" : tokenProblem(facts, scope);
       if (problem !== null) throw new Stop(problem);
     };
-    await goOn(purpose);
+    await goOn(main);
     await checkToken();
     for (const sample of scope.samples) {
-      await goOn(purpose);
-      samples.push(
-        await readSample(connection.client, context, sample, scope, guard, evidence, halt),
+      await goOn(main);
+      const { result, isSynthetic } = await readSample(
+        connection.client,
+        context,
+        sample,
+        scope,
+        guard,
+        evidence,
+        halt,
       );
+      samples.push(result);
+      hasSyntheticAnswer ||= isSynthetic;
       if (samples.at(-1)?.verdict === "denied") await checkToken();
     }
     if (scope.trials !== null) {
@@ -298,16 +310,25 @@ export async function runReal(
           ...{ create: "skipped", deploy: "skipped", rollback: "skipped", cleanup: "skipped" },
         };
         trials.push({ trial, steps: result });
-        await runTrial(connection, trial, result, goOn, guard, halt.signal);
+        leftBehind.add(trial);
+        try {
+          await runTrial(connection, trial, result, goOn, guard, halt.signal);
+        } finally {
+          guard.leave();
+          const mayExist = ["done", "unknown"].includes(result.create) || guard.hasLeftovers;
+          if (!mayExist || result.cleanup === "done") leftBehind.delete(trial);
+        }
       }
     }
     // The permissions could have changed under the last reads.
-    await goOn(purpose);
+    await goOn(main);
     await checkToken();
   } catch (error) {
     stop(error instanceof Stop ? error.rule : "step_uncertain");
   } finally {
     signal.removeEventListener("abort", cancel);
+    guard.close();
+    halt.abort();
   }
 
   cost = await ports.costSoFar(guard.sent).catch(() => null);
@@ -329,7 +350,8 @@ export async function runReal(
     samples.every(({ verdict }) => verdict === "match") &&
     trials.length === (scope.trials?.count ?? 0);
   // Without a single request there is no evidence of any class.
-  const isReal = guard.synthetic === false && guard.sent > 0;
+  const real = guard.synthetic === false ? guard.sent : 0;
+  const isReal = real > 0 && !hasSyntheticAnswer;
   const seal = (rule: StopRule | null): CertificationReport => {
     const base = {
       schemaVersion: 1,
@@ -340,7 +362,7 @@ export async function runReal(
       manifestDigest: plan.manifestDigest,
       state: isWrong ? "failed" : isWhole && rule === null ? "complete" : "incomplete",
       stoppedBy: rule,
-      approvedBy: decisions.get(purpose)?.by ?? "",
+      approvedBy: decisions.get(main)?.by ?? "",
       independentSource:
         evidence === null || scope.evidenceDigest === null
           ? null
@@ -350,12 +372,8 @@ export async function runReal(
         access: accessOf(samples.filter(({ operationId }) => operationId === id)),
       })),
       ...{ samples, trials },
-      leftBehind: trials
-        .filter(
-          ({ steps }) => ["done", "unknown"].includes(steps.create) && steps.cleanup !== "done",
-        )
-        .map(({ trial }) => trial),
-      requests: { sent: guard.sent, cap: scope.requestCap },
+      leftBehind: [...leftBehind],
+      requests: { sent: guard.sent, real, cap: scope.requestCap },
       cost: { micros: cost, cap: scope.costCap.micros, currency: scope.costCap.currency },
       ...{ startedAt, endedAt: new Date(clock.now()).toISOString() },
     } as const;
@@ -384,6 +402,8 @@ function tokenProblem(facts: TokenFacts | null, { accounts, grant }: Scope): Sto
 }
 
 const MAX_PAGES = 100;
+/** After a week too much can have changed for a difference to mean anything. */
+const OLDEST_EVIDENCE = 7 * 24 * 3_600_000;
 
 async function readSample(
   client: OperationClient,
@@ -393,7 +413,7 @@ async function readSample(
   guard: Guard,
   evidence: Evidence | null,
   halt: AbortController,
-): Promise<SampleResult> {
+): Promise<{ readonly result: SampleResult; readonly isSynthetic: boolean }> {
   const { id, operationId, target, limit } = sample;
   const before = guard.sent;
   const outcomes: Outcome<unknown>[] = [];
@@ -414,7 +434,9 @@ async function readSample(
     cursor = outcome.nextCursor;
   } while (cursor !== null && outcomes.length < MAX_PAGES);
 
+  const isSynthetic = outcomes.some(({ provenance }) => provenance.evidenceClass === "synthetic");
   const last = outcomes.at(-1);
+  const judged = (result: SampleResult) => ({ result, isSynthetic });
   const requests = guard.sent - before;
   const wanted =
     evidence !== null && Object.hasOwn(evidence.answers, id) ? evidence.answers[id] : undefined;
@@ -422,17 +444,18 @@ async function readSample(
   const base = { id, operationId, requests, observedAt: last?.provenance.observedAt ?? null };
   const code = last?.error?.code ?? null;
   const without = { ...base, code, got: null, expected };
-  if (last?.status !== "ok" || cursor !== null) return { ...without, verdict: verdictOf(code) };
+  if (last?.status !== "ok" || cursor !== null)
+    return judged({ ...without, verdict: verdictOf(code) });
   // An answer for which nothing was sent came from somewhere else.
-  if (requests === 0) return { ...without, verdict: "failed" };
+  if (requests === 0) return judged({ ...without, verdict: "failed" });
   const parts = outcomes.map(({ data }) => pick(data, sample.pick));
-  if (!parts.every((part) => part !== undefined)) return { ...without, verdict: "failed" };
+  if (!parts.every((part) => part !== undefined)) return judged({ ...without, verdict: "failed" });
   const [first = null] = parts;
   const got: Json = parts.length === 1 ? first : parts.flat();
   const mine = sealed(inOrder(got));
   const verdict =
     expected === null ? "nothing_to_compare" : mine === expected ? "match" : "mismatch";
-  return { ...base, code: null, got: mine, expected, verdict };
+  return judged({ ...base, code: null, got: mine, expected, verdict });
 }
 
 const verdictOf = (code: ErrorCode | null): Verdict =>
@@ -470,10 +493,13 @@ async function runTrial(
     if (step !== "cleanup" && Object.values(result).includes("failed")) continue;
     if (step === "cleanup" && result.create !== "done") continue;
     await goOn(step);
+    guard.enter(step);
     const before = guard.sent;
     const run = connection.trial?.(step, trial, signal) ?? Promise.resolve("unknown" as const);
     const said = await run.catch(() => "unknown" as const);
     result[step] = guard.sent === before ? "unknown" : said;
+    // What the provider confirmed counts, and not what the step says about itself.
+    if (step === "cleanup" && said === "done" && guard.hasLeftovers) result.cleanup = "failed";
     if (result[step] === "unknown") throw new Stop("step_uncertain");
     if (step === "cleanup" && result.cleanup === "failed") throw new Stop("cleanup_failed");
   }
