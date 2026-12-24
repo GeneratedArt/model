@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, openSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -19,6 +19,10 @@ export function dataDirPath(
 
 /** Follows symlinks on the part of the path that already exists. */
 function realish(path: string): string {
+  if (!existsSync(path) && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    // Creating a file here would create it wherever the link points.
+    throw new Error("private data path is a broken link");
+  }
   if (existsSync(path)) return realpathSync(path);
   const parent = dirname(path);
   return parent === path

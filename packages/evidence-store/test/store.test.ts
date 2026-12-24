@@ -97,6 +97,9 @@ describe("private database", () => {
     symlinkSync(join(repo, "inside.sqlite"), join(outside, "link.sqlite"));
     assert.throws(() => openPrivateDatabase(join(repo, "a.sqlite")), /outside every Git/);
     assert.throws(() => openPrivateDatabase(join(outside, "link.sqlite")), /outside every Git/);
+    symlinkSync(join(repo, "absent.sqlite"), join(outside, "broken.sqlite"));
+    assert.throws(() => openPrivateDatabase(join(outside, "broken.sqlite")), /broken link/);
+    assert.throws(() => openDataDir(join(outside, "broken.sqlite", "a")), /broken link/);
   });
 });
 
