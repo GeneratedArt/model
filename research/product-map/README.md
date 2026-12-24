@@ -58,7 +58,7 @@ git -C <website checkout> archive 363e142fb9f636478761e80d94e6dfe752e98159 | tar
 ```
 
 ```bash
-unshare -rn node --no-warnings research/product-map/exercise/run.mjs --product <empty dir> --deps <deps dir> --tools <tools dir> --out research/product-map/fixtures/evidence
+env -i PATH="$PATH" unshare -rn node --no-warnings research/product-map/exercise/run.mjs --product <empty dir> --deps <deps dir> --tools <tools dir> --out research/product-map/fixtures/evidence
 ```
 
 `<deps dir>` holds `node_modules` with esbuild 0.24.0, hono 4.6.0, viem 2.21.0, zod 3.23.8, ulid 2.3.0, siwe 3.0.0 and ethers 6. `<tools dir>` holds `forge` 1.0.0, `solc-0.8.24`, `actionlint` 1.7.7 and a `forge-std` v1.9.6 checkout. The receipts record the tool digests. These tools are not workspace dependencies, and `pnpm check` does not need them.

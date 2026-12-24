@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Exercises the pinned website source offline and writes receipts. Usage:
- *   unshare -rn node research/product-map/exercise/run.mjs \
+ *   env -i PATH="$PATH" unshare -rn node research/product-map/exercise/run.mjs \
  *     --product <git archive of the pinned revision> --deps <dir with node_modules> --tools <dir with forge, solc, actionlint, forge-std> \
  *     --out research/product-map/evidence
  * The product directory must be a disposable export, never a working checkout.
@@ -24,8 +24,11 @@ const arg = (n) => {
   if (i < 0) throw new Error(`missing --${n}`);
   return path.resolve(process.argv[i + 1]);
 };
-// Product code runs in this process and its children. It gets no variable, token or home of ours.
-for (const name of Object.keys(process.env)) if (name !== "PATH") delete process.env[name];
+// Product code runs in this process and its children, and both can read the environment this process
+// started with. Deleting variables here would not remove them from there, so it has to start empty.
+const inherited = fs.readFileSync("/proc/self/environ", "latin1").split("\0").filter(Boolean);
+if (inherited.some((entry) => !entry.startsWith("PATH=")))
+  throw new Error('the environment is not empty; run under `env -i PATH="$PATH" unshare -rn`');
 const product = arg("product"),
   deps = arg("deps"),
   tools = arg("tools"),
