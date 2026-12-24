@@ -42,7 +42,7 @@ const DENIED = [
   new RegExp(`\\b(?:no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
   // A count and not a number like "attempt 0".
   new RegExp(
-    `(?<=^|[,;|(]\\s*|\\b(?:with|and|summary|done|finished|completed?|results?|total):?\\s+)0 ${FAULT}\\b`,
+    `(?<=^|[,;|(]\\s*|\\b(?:with|and|summary|done|finished|completed?|results?|total|ok|passed|succeeded|successful|uploaded):?\\s+(?:- )?|\\b(?:ok|passed|succeeded|success|uploaded)=\\d+\\s+)0 ${FAULT}\\b`,
     "gi",
   ),
   new RegExp(

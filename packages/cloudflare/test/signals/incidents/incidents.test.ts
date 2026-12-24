@@ -630,7 +630,7 @@ void test("a quiet window later does not weaken what the onset showed", async ()
 void test("what an earlier reading lacked stays missing until it is read", async () => {
   const minute = (n: number) => (n >= 10 && n < 100 ? { deadLettered: 1 } : { logs: ["stored"] });
   const p = stage({ ...SCENARIOS.revived, minute });
-  const telemetry = "signals.telemetry.query";
+  const telemetry = "telemetry.events.query";
   const works = p.client.handlers[telemetry];
   assert.ok(works);
   p.client.handlers[telemetry] = () => {
@@ -850,4 +850,21 @@ void test("a history over its limit drops the oldest readings and says so", () =
   assert.equal(history.signals(aliases).length, 50_000);
   assert.ok(!history.signals(aliases).some((s) => s.windowStart === first.windowStart));
   assert.deepEqual(history.view(detected, aliases).gaps, ["history: truncated"]);
+});
+
+void test("a stopped consumer is noticed on a quiet queue too", async () => {
+  // One message every third minute, and no row about work in the minutes between.
+  const minute = (n: number) =>
+    n < 10
+      ? {}
+      : { written: n % 3 === 0 ? 1 : 0, consumed: 0, lagMs: 0, backlog: 1 + Math.floor(n / 3) };
+  const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+  const { incident } = find(packets, "queue_stalled").report;
+  assert.equal(incident.firstSeen.slice(11, 16), "10:02");
+  assert.equal(incident.hypotheses[0]?.id, "consumer_stopped");
+  // Messages that wait without any row about work prove nothing by themselves.
+  const silent = (n: number) => (n < 10 ? {} : { written: 0, consumed: 0, lagMs: 0, backlog: 9 });
+  const quiet = await investigate({ ...SCENARIOS.revived, minute: silent });
+  assert.equal(quiet.packets.length, 0);
+  assert.ok(quiet.outcome.provenance.coverage.missing.includes("queue.consumed: no_rows"));
 });

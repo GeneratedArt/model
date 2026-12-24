@@ -103,7 +103,7 @@ interface Sample {
   readonly end: string;
   /** Null when this window says nothing. */
   readonly value: number | null;
-  /** There was nothing to do. It says nothing, and interrupts nothing either. */
+  /** There was nothing to do, or no row about it. It says and interrupts nothing. */
   readonly isIdle: boolean;
   /** Everything of the window was seen. Only such a sample can close an incident. */
   readonly verified: boolean;
@@ -135,6 +135,9 @@ function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: numb
     }
     const other = beside(rule.unless);
     if (rule.unless !== null && signal.value > 0) {
+      // Something waits, and the provider has no row about work. That proves nothing, but it is
+      // what a quiet queue looks like between two messages, so it does not interrupt either.
+      if (complete && other?.coverage.reason === "no_rows") return { ...nothing, isIdle: true };
       if (other?.value == null || other.coverage.state !== "complete") return nothing;
       const value = other.value > 0 ? 0 : signal.value;
       return complete ? { ...nothing, value, verified: true, evidence: [signal, other] } : nothing;

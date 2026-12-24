@@ -235,7 +235,7 @@ export const SCENARIOS = {
   logsDenied: {
     name: "previews time out and nobody may read the logs",
     minute: slowPages,
-    override: { "signals.telemetry.query": raise("forbidden") },
+    override: { "telemetry.events.query": raise("forbidden") },
     expected: {
       incidents: [
         ["queue_dead_letters", "recovered"],
@@ -272,13 +272,16 @@ export function stage(scenario: Scenario) {
     "signals.queue_backlog.settings": settings,
     "signals.worker_invocations.settings": settings,
     "signals.queue_operations.by_minute": (call) =>
-      rows(call, (ms, now) => [
-        queueRow(ms, "WriteMessage", "", now.written),
-        queueRow(ms, "ReadMessage", "", now.consumed + now.failed, now.lagMs),
-        queueRow(ms, "DeleteMessage", "success", now.consumed),
-        ...(now.deadLettered > 0 ? [queueRow(ms, "DeleteMessage", "dlq", now.deadLettered)] : []),
-        ...(now.failed > 0 ? [queueRow(ms, "DeleteMessage", "fail", now.failed)] : []),
-      ]),
+      // The provider has no row for a kind of operation that did not happen.
+      rows(call, (ms, now) =>
+        [
+          queueRow(ms, "WriteMessage", "", now.written),
+          queueRow(ms, "ReadMessage", "", now.consumed + now.failed, now.lagMs),
+          queueRow(ms, "DeleteMessage", "success", now.consumed),
+          queueRow(ms, "DeleteMessage", "dlq", now.deadLettered),
+          queueRow(ms, "DeleteMessage", "fail", now.failed),
+        ].filter(({ count }) => count > 0),
+      ),
     "signals.queue_backlog.by_minute": (call) =>
       rows(call, (ms, now) => [
         {
@@ -288,7 +291,7 @@ export function stage(scenario: Scenario) {
       ]),
     "signals.worker_invocations.by_minute": (call) =>
       rows(call, (ms, now) => [workerRow(ms, now.requests, now.errors)]),
-    "signals.telemetry.query": (call) => {
+    "telemetry.events.query": (call) => {
       const { from, to } = call.params?.["timeframe"] as { from: number; to: number };
       const list: object[] = [];
       for (let ms = from; ms < to; ms += MIN) {
