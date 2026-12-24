@@ -10,10 +10,27 @@ test("nothing in this package listens on a network", () => {
     f.endsWith(".ts"),
   );
   assert.ok(files.length > 30);
+  // A module is named after `from`, `import` or `require(`. Elsewhere "http" is only a word.
   const listens =
-    /createMcpHandler|createServer|\.listen\(|["'](?:node:)?(?:http|https|http2|net|tls|dgram)["']/;
+    /createMcpHandler|createServer|\.listen\(|["']node:(?:http|https|http2|net|tls|dgram)["']|(?:\bfrom|\bimport|\brequire|getBuiltinModule)\s*\(?\s*["'](?:http|https|http2|net|tls|dgram)["']/;
+  for (const bad of [
+    'import http from "node:http";',
+    'import { connect } from "net";',
+    'import "tls";',
+    'await import("http2")',
+    'require("https")',
+    'process.getBuiltinModule("dgram")',
+    "server.listen(0)",
+  ])
+    assert.match(bad, listens);
+  // These read an address in a text. They open nothing.
+  const parsers =
+    /^import \{ (?:isIP|isIPv4|isIPv6)(?:, (?:isIP|isIPv4|isIPv6))* \} from "node:net";$/gm;
+  const rest = (text: string) => text.replaceAll(parsers, "");
+  assert.doesNotMatch(rest('import { isIPv4, isIPv6 } from "node:net";'), listens);
+  assert.match(rest('import { isIPv4, Server } from "node:net";'), listens);
   for (const file of files)
-    assert.doesNotMatch(readFileSync(new URL(file, SRC), "utf8"), listens, file);
+    assert.doesNotMatch(rest(readFileSync(new URL(file, SRC), "utf8")), listens, file);
 });
 
 // What the SDK leaves to its host. The decision in README.md rests on this. If an update of the
