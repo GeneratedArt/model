@@ -138,6 +138,8 @@ export interface OpenChange {
 }
 
 interface Change extends OpenChange {
+  /** The state it started from, null if nobody said so. */
+  readonly beforeDigest: string | null;
   readonly principalId: string;
   readonly isOpen: boolean;
 }
@@ -153,6 +155,7 @@ const changeIn = (row: Row): Omit<Change, "isOpen"> => ({
   ...{ id: String(row["id"]), requestId: String(row["requestId"]) },
   ...{ principalId: String(row["principalId"]), approvalRef: String(row["approvalRef"]) },
   ...{ operationId: String(row["operationId"]), target: String(row["target"]) },
+  beforeDigest: row["beforeDigest"] as string | null,
   signed: row["signedAt"] !== null,
 });
 
@@ -169,16 +172,20 @@ function changeOf<C extends Change>(
   changes: readonly C[],
 ): C | undefined {
   const { kind, operationId, target, requestId, principalId, approvalRef, attempt } = receipt;
+  const { beforeDigest } = receipt;
   if (target === null) return undefined;
   const isIt = (c: C) => c.operationId === operationId && c.target === refKey(target);
   if (kind === "reconciliation") {
     const steps = changes.filter((c) => c.approvalRef === approvalRef);
     // Nobody knows yet how an open one ended, and a target has one at most.
     const open = steps.find((c) => c.isOpen && isIt(c));
-    if (open !== undefined) return open;
+    // Two steps on one target start from different states, so a late reading of one gives itself away.
+    const starts = ({ beforeDigest: from }: C) =>
+      from === null || beforeDigest === null || from === beforeDigest;
+    if (open !== undefined) return starts(open) ? open : undefined;
     // An intent that ended without being signed changed nothing, so it closes no step.
     const last = steps.findLast((c) => c.signed) ?? steps.at(-1);
-    return last !== undefined && isIt(last) ? last : undefined;
+    return last !== undefined && isIt(last) && starts(last) ? last : undefined;
   }
   const isOwn = (c: C) => c.requestId === requestId && c.principalId === principalId;
   return changes.find((c) => c.isOpen && isIt(c) && isOwn(c) && (!c.signed || attempt > 0));
@@ -474,9 +481,9 @@ export class ActivityLog implements AuditSink {
         throw refuse("an intent names its plan, approval and target");
       }
       this.#store.run(
-        "INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+        "INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
         ...[receipt.id, project, requestId, receipt.principalId, approvalRef, operationId],
-        refKey(receipt.target),
+        ...[refKey(receipt.target), receipt.beforeDigest],
       );
       return;
     }
@@ -521,10 +528,11 @@ export class ActivityLog implements AuditSink {
       }
       if (entry.target === null) continue;
       if (entry.kind === "intent") {
-        const { id, requestId, principalId, approvalRef, operationId, target } = entry;
+        const { id, requestId, principalId, approvalRef, operationId, target, beforeDigest } =
+          entry;
         replayed.push({
           ...{ id, requestId, principalId, approvalRef: approvalRef ?? "", operationId },
-          ...{ target: refKey(target), signed: false, isOpen: true, outcome: null },
+          ...{ target: refKey(target), beforeDigest, signed: false, isOpen: true, outcome: null },
         });
       } else if (entry.kind !== "decision") {
         const change = changeOf(entry, replayed);

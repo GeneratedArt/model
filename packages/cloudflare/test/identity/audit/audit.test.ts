@@ -102,7 +102,7 @@ describe("activity receipts", () => {
       ],
       moved: ["UPDATE events SET project = 'beta'", /broken_link_at_1/],
       invented: [
-        "INSERT INTO changes SELECT id, 'alpha', 'request-9', 'p', 'x', 'y', 'z', NULL, NULL FROM events WHERE seq = 1",
+        "INSERT INTO changes SELECT id, 'alpha', 'request-9', 'p', 'x', 'y', 'z', NULL, NULL, NULL FROM events WHERE seq = 1",
         /changes_differ/,
       ],
     };
@@ -156,7 +156,7 @@ describe("activity receipts", () => {
     const edits = [
       ...["outcome = 'failed'", "outcome = NULL", "signedAt = NULL"],
       ...["approvalRef = 'apr_other'", "target = 'other'", "operationId = 'other.op'"],
-      ...["requestId = 'request-9'", "principalId = 'ops-a'"],
+      ...["requestId = 'request-9'", "principalId = 'ops-a'", "beforeDigest = 'x'"],
     ];
     await withFile(async (path) => {
       const { world, log, ids } = await filled(1, path);
