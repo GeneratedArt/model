@@ -267,7 +267,7 @@ export const SELECTIONS: readonly Selection[] = [
     "POST",
     "queues.consumers.create",
     `${QUEUES}/{queue_id}/consumers`,
-    "queue_consumer",
+    "queue",
     QUEUE_CONSUMER_FIELDS,
   ),
   change(
