@@ -269,12 +269,13 @@ export class ChangePlanner {
     digest: Sha256 | null,
   ): Promise<void> {
     const kind = this.kind(changeKind);
-    const state = await this.reader(context, kind).observe(observer, seenAt);
+    const reader = this.reader(context, kind);
+    const state = await reader.observe(observer, seenAt);
     if (stateDigest(state) !== digest) {
       throw new ConnectorError("stale_state", `step ${id}: the state changed since the plan`);
     }
     if (intent === null) return;
-    await kind.recheck?.({ target: intent.target, spec: intent.desiredSpec, state });
+    await kind.recheck?.({ target: intent.target, spec: intent.desiredSpec, state, reader });
   }
 
   /**

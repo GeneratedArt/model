@@ -15,7 +15,13 @@ import {
   type Schema,
 } from "../../core/contracts/index.ts";
 import { closed, FOREIGN, orNull, PLAN_OPERATION, zoneOf } from "../planner/index.ts";
-import { resolveConfig, type ConfigBinding, type ResolvedConfig } from "../workers/index.ts";
+import {
+  looksSecret,
+  resolveConfig,
+  shown,
+  type ConfigBinding,
+  type ResolvedConfig,
+} from "../workers/index.ts";
 import { parseSource, type Value } from "./parse.ts";
 
 // Reviews of declared infrastructure. They read registered files and exports by reference. None
@@ -126,12 +132,13 @@ export interface InventoryComparison {
   readonly observedAt: string;
   /** Declared and not deployed. */
   readonly missing: readonly string[];
-  /** Declared, but the inventory could not see everything. */
+  /** Declared, but the inventory could not see it, or what it leads to is not known. */
   readonly unknown: readonly string[];
   /** Deployed and not declared. The next deployment removes them. */
   readonly undeclared: readonly string[];
   /** Declared and deployed with another type or resource. */
   readonly different: readonly string[];
+  /** Same names, types and resources. The values of variables are not compared. */
   readonly isSame: boolean;
   readonly evidenceClass: "synthetic";
   readonly digest: Sha256;
@@ -242,6 +249,25 @@ const KINDS: Partial<Record<ConfigBinding["type"], ResourceKind>> = {
   ...{ kv_namespace: "kv_namespace", r2_bucket: "r2_bucket", d1: "d1_database", service: "worker" },
 };
 
+/** They lead to something, but no alias says to what. */
+const UNRESOLVED = new Set<ConfigBinding["type"]>(["queue", "durable_object_namespace"]);
+
+/**
+ * Where a file seems to hold a secret, in any of its environments. Names under
+ * `secrets.required` are only names.
+ */
+export function secretsIn(value: Value, at = "", isTelling = false): string[] {
+  if (Array.isArray(value)) return value.flatMap((one) => secretsIn(one, at, isTelling));
+  if (typeof value !== "object" || value === null) {
+    return looksSecret(isTelling ? "secret" : "", value) ? [at] : [];
+  }
+  return Object.entries(value).flatMap(([key, one]) => {
+    const isList = key === "required" && at.endsWith("/secrets");
+    const inside = !isList && (isTelling || looksSecret(key, "x"));
+    return secretsIn(one, `${at}/${shown(key)}`, inside);
+  });
+}
+
 const sorted = (bindings: readonly BindingReview[]) =>
   bindings.toSorted((a, b) => (a.name < b.name ? -1 : 1));
 
@@ -284,12 +310,20 @@ export class ConfigReviewer extends ReviewDesk {
             })
             .map(({ name }) => name);
           const { isComplete, observedAt } = deployed;
+          const unresolved = [...here.values()]
+            .filter(({ name, type, alias }) => {
+              const isUnclear = alias === null || (there.get(name)?.alias ?? null) === null;
+              return UNRESOLVED.has(type) && there.get(name)?.type === type && isUnclear;
+            })
+            .map(({ name }) => name);
+          const unknown = [...(isComplete ? [] : absent), ...unresolved].toSorted();
+          const changes = absent.length + undeclared.length + different.length;
           const comparison: Omit<InventoryComparison, "digest"> = {
             ...{ schema: "InventoryComparison", version: 1, worker: source.worker, baselineRef },
             ...{ commit: source.commit, sourceDigest: source.digest, observedAt },
-            ...{ missing: isComplete ? absent : [], unknown: isComplete ? [] : absent },
-            ...{ undeclared, different },
-            isSame: isComplete && absent.length + undeclared.length + different.length === 0,
+            ...{ missing: isComplete ? absent : [], unknown, undeclared },
+            different: different.filter((name) => !unresolved.includes(name)),
+            isSame: isComplete && changes + unresolved.length === 0,
             evidenceClass: "synthetic",
           };
           return { ...comparison, digest: structuredDigest("iac-comparison/v1", comparison) };
@@ -314,7 +348,12 @@ export class ConfigReviewer extends ReviewDesk {
     const pick = (wanted: "error" | "warning") =>
       diagnostics.filter(({ level }) => level === wanted).map(({ at, what }) => ({ at, what }));
     problems.push(...pick("error"));
-    const warnings = pick("warning");
+    for (const at of secretsIn(value)) {
+      if (!problems.some((problem) => problem.at === at)) {
+        problems.push({ at, what: "looks like a secret" });
+      }
+    }
+    const warnings = [...pick("warning"), ...this.#others(value, source.section)];
     const bindings: BindingReview[] = [];
     if (config !== null) {
       this.#owner(context, worker, config, problems);
@@ -340,6 +379,36 @@ export class ConfigReviewer extends ReviewDesk {
       ...{ isValid: problems.length === 0, evidenceClass: "synthetic" },
     };
     return { ...review, digest: structuredDigest("iac-config-review/v1", review) };
+  }
+
+  /** What is wrong in the rest of the file, and what deletes data. */
+  #others(value: Value, section: string | null): Problem[] {
+    const top = value as Record<string, Value>;
+    const environments = (top["env"] ?? {}) as Record<string, Record<string, Value>>;
+    const sections = [null, ...Object.keys(environments)].filter((name) => name !== section);
+    const own = section === null ? top : environments[section];
+    const migrations = own?.["migrations"] ?? top["migrations"];
+    const isDeleting =
+      Array.isArray(migrations) &&
+      migrations.some((one) => {
+        const deleted = (one as Record<string, Value> | null)?.["deleted_classes"];
+        return Array.isArray(deleted) && deleted.length > 0;
+      });
+    return [
+      ...sections.flatMap((name) =>
+        resolveConfig(value, name)
+          .diagnostics.filter(({ level }) => level === "error")
+          .map(({ at, what }) => ({ at, what: `another part of the file: ${what}` })),
+      ),
+      ...(isDeleting
+        ? [
+            {
+              at: "/migrations",
+              what: "a migration deletes Durable Object classes with their data",
+            },
+          ]
+        : []),
+    ];
   }
 
   /** The file must configure the Worker it is registered for. */

@@ -76,6 +76,7 @@ void test("a migration that adds something is described and eligible", async () 
   );
   assert.deepEqual([Date.parse(report.inspectedAt), report.restoredAt], [NOW, null]);
   assert.ok(!JSON.stringify(report).includes("canary"));
+  assert.ok(report.notes.some((note) => note.includes("ON CONFLICT REPLACE")));
   assert.deepEqual(
     new Set(asked),
     new Set(["d1.schema.inspect catalogue", "d1.bookmark.get catalogue"]),
@@ -159,6 +160,16 @@ void test("a migration that fails on the present schema is not eligible", async 
     const report = await run(sql);
     assert.equal(report.isEligible, false, sql);
     assert.match(report.problems.join(), problem, sql);
+  }
+  // These only fail if the table has rows.
+  for (const definition of [
+    ...["TEXT DEFAULT CURRENT_TIMESTAMP", "TEXT DEFAULT (datetime('now'))"],
+    ...["TEXT NOT NULL DEFAULT NULL", "INTEGER REFERENCES works (id) DEFAULT 1"],
+    "INTEGER DEFAULT 1 CHECK (a > 5)",
+  ]) {
+    const report = await run(`ALTER TABLE works ADD COLUMN a ${definition}`);
+    assert.equal(report.isEligible, false, definition);
+    assert.match(report.problems.join(), /statement 1 fails/, definition);
   }
   const filled = await run("ALTER TABLE works ADD COLUMN a TEXT NOT NULL DEFAULT ''");
   assert.deepEqual([filled.isEligible, filled.problems], [true, []]);
