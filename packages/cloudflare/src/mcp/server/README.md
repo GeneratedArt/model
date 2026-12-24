@@ -15,7 +15,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - An inventory tool brings its own schemas and operations. Its risk, scope and approval stay as the catalogue has them. A list is returned as `items`, because MCP wants an object.
 - Policy is asked for the tool, then for each operation, then again by the broker before it signs. A grant names tools and operations separately, and both are needed.
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
-- A tool is not offered while its operation is missing from the manifest. Today that holds for `get_account` and `list_accounts`, which need `accounts.get`.
+- A tool is not offered while all its operations are missing from the manifest or disabled.
 - The resource maps hold no names yet. Where Cloudflare gives a name and no ID, as for a queue binding or a dead-letter queue, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
 - Tools for metrics, logs, plans and changes have no adapter here yet and are not offered.
 

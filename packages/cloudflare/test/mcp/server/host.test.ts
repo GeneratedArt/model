@@ -33,7 +33,7 @@ const OPERATIONS = [
   "zones.list",
   "workers.settings.get",
 ];
-const READS = ["Account Settings Read", "Workers Scripts Read", "Zone Read", "Zone Zone Read"];
+const READS = ["Account Settings Read", "Workers Scripts Read", "Zone Read"];
 const at = "2026-01-01T00:00:00Z";
 
 /** What the account holds. Two of the four Workers belong to nobody in this project's grant. */
@@ -135,13 +135,13 @@ test("a real read passes every lane and shows only what was granted", async () =
 
 test("the list of tools says what works today", async () => {
   const { connector, world } = await setUp();
-  // `accounts.get` is not in the manifest yet, so `get_account` is granted and not offered.
+  // All that is granted here has its operations in the manifest and an adapter.
   assert.deepEqual(
     connector
       .tools(world.context())
       .map((t) => t.name)
       .sort(),
-    ["get_worker_configuration", "get_zone", "list_workers", "list_zones"],
+    ["get_account", "get_worker_configuration", "get_zone", "list_workers", "list_zones"],
   );
   assert.deepEqual(connector.tools(world.context({ projectKey: "beta" })), []);
 });
@@ -177,6 +177,14 @@ test("a link that has only a name is missing, and not reported as not granted", 
   assert.deepEqual([bindings, variables], [[], ["MODE"]]);
   assert.ok(got.provenance.coverage.missing.some((m) => m.includes("binding")));
   assert.doesNotMatch(JSON.stringify(got), /not_granted|private-/);
+});
+
+test("an account is described by its alias, without its ID", async () => {
+  const { invoke } = await setUp();
+  const got = await invoke("get_account", { accountAlias: "shared" });
+  assert.equal(got.status, "ok", JSON.stringify(got.error));
+  assert.equal((got.data as { ref: { alias: string } }).ref.alias, "shared");
+  assert.ok(!JSON.stringify(got).includes(id("account shared")));
 });
 
 test("whatever is not granted reaches no provider", async () => {
