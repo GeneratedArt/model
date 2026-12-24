@@ -19,6 +19,7 @@ import {
   openCheckpoint,
   requireArtifacts,
   requireFresh,
+  requireLogOrder,
   SyncError,
 } from "./checkpoint.ts";
 
@@ -135,7 +136,10 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   requireArtifacts(withdrawn, records);
   const known = new Set(records.map((record) => record.digest));
   const added = revocations.filter((d) => !known.has(d.digest));
-  writeAtomic(log, serializeJsonl(merge(records, added)));
+  const merged = merge(records, added);
+  // A log that a later publish refuses would leave this machine without a backup.
+  requireLogOrder(merged);
+  writeAtomic(log, serializeJsonl(merged));
   return {
     head,
     records: records.length + added.length,
