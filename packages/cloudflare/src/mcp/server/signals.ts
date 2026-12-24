@@ -181,7 +181,10 @@ export function tighten(schema: unknown): unknown {
   const node = schema as Schema;
   const { type, enum: values } = node;
   if (Array.isArray(type)) {
-    const kinds = type as string[];
+    // A list of words without null does not allow null, whatever the types say.
+    const kinds = (type as string[]).filter(
+      (one) => one !== "null" || !Array.isArray(values) || values.includes(null),
+    );
     const own = Object.entries(node).filter(([key]) => key !== "type");
     const rest = Object.fromEntries(own);
     return {
