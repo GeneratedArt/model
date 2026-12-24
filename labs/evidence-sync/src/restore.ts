@@ -11,7 +11,12 @@ import {
   type Sha256,
   sha256,
 } from "@generatedart/contracts";
-import { DigestStore, openDataDir, writeAtomic } from "@generatedart/evidence-store";
+import {
+  DigestStore,
+  openDataDir,
+  removeLeftovers,
+  writeAtomic,
+} from "@generatedart/evidence-store";
 import {
   type Authenticator,
   type Backup,
@@ -98,6 +103,7 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   requireFresh(head, options.trusted);
 
   openDataDir(target);
+  removeLeftovers(log);
   const objects = new DigestStore(join(target, "objects"));
   const withdrawn = new Set([...(options.revocations?.withdrawn ?? []), ...checkpoint.withdrawn]);
   const foreign = objects
@@ -162,10 +168,14 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
  */
 export function activeClaims(records: readonly EvidenceRecord[], now: string): Claim[] {
   const current = new Map<string, EvidenceRecord>();
+  /** The version of each decision that counts now. A later one replaces nothing yet. */
+  const decided = new Map<string, Decision>();
   const verdicts = new Map<string, Decision>();
   const revoked = new Set<Sha256>();
   for (const record of records) {
-    current.set(`${record.project}/${record.id}`, record);
+    const key = `${record.project}/${record.id}`;
+    current.set(key, record);
+    if (record.schema === "Decision" && record.createdAt <= now) decided.set(key, record);
   }
   for (const record of records) {
     if (record.schema !== "Decision" || record.verdict === "abstain") continue;
@@ -173,7 +183,8 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
     const key = `${record.project}/${digest}`;
     if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(digest);
     // A later version of a decision replaces it. Only a revocation cannot be taken back.
-    if (current.get(`${record.project}/${record.id}`) !== record) continue;
+    const isReplaced = decided.get(`${record.project}/${record.id}`) !== record;
+    if (isReplaced && record.createdAt <= now) continue;
     if (record.verdict === "approve") {
       // Promoting a patch or opening a gate is no judgement of a claim.
       if (record.kind !== "review" && record.kind !== "admission") continue;

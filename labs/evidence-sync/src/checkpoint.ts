@@ -244,8 +244,13 @@ export function plan(source: Source): Plan {
   const held = new Set<EvidenceRecord>();
   /** What a withheld record names and no record is. An artifact is as restricted as that. */
   const keep = new Set<string>();
-  const hold = (records: readonly EvidenceRecord[] = []) => {
+  const hold = (records: readonly EvidenceRecord[]) => {
     records.forEach((record) => held.add(record));
+  };
+  /** Once for each ID or digest, or many versions of one ID would take quadratic time. */
+  const holdMentioning = (link: string) => {
+    hold(mentioning.get(link) ?? []);
+    mentioning.delete(link);
   };
   hold(
     source.records.filter(
@@ -256,9 +261,9 @@ export function plan(source: Source): Plan {
   );
   // Iterating a set also visits what is added on the way, so each record is handled once.
   for (const record of held) {
-    hold(mentioning.get(record.digest));
+    holdMentioning(record.digest);
     // Includes its other versions, which hold the same ID.
-    hold(mentioning.get(record.id));
+    holdMentioning(record.id);
     if (record.schema === "Decision") {
       const target = byDigest.get(record.target.digest);
       if (target !== undefined) hold([target]);

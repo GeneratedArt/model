@@ -30,6 +30,9 @@ export class StoreError extends Error {
   }
 }
 
+/** What follows the name of the target. SQLite adds the journal. */
+const LEFTOVER = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp(-journal)?$/;
+
 export function isNotFound(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
@@ -52,6 +55,21 @@ export function writeAtomic(path: string, bytes: string | Uint8Array): void {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * Deletes the temporary files that writes to a path left behind when they were killed. It
+ * cannot tell them from those of a write that is still running, which then fails.
+ */
+export function removeLeftovers(path: string): void {
+  const directory = dirname(path);
+  const prefix = `${basename(path)}.`;
+  for (const name of readdirSync(directory)) {
+    if (name.startsWith(prefix) && LEFTOVER.test(name.slice(prefix.length))) {
+      rmSync(join(directory, name), { force: true });
+    }
+  }
+  syncDirectory(directory);
 }
 
 /** Content-addressed bytes on local disk. Every read is verified against its digest. */

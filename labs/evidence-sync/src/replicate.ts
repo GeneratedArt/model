@@ -5,6 +5,7 @@ import {
   type Blob,
   type Head,
   nextCheckpoint,
+  openCheckpoint,
   plan,
   type PublishOptions,
   type Source,
@@ -155,12 +156,13 @@ export function publish(
   if (waiting.length > 0) {
     throw new SyncError("not_admitted", `${waiting.length} blobs are not admitted`, waiting);
   }
-  const present = [...source.withdrawn].filter((digest) => remote.get(blobKey(digest)) !== null);
-  if (present.length > 0) {
-    // The checkpoint would say that these are gone.
-    throw new SyncError("withdrawn", "push the withdrawal first", present);
-  }
   const next = nextCheckpoint(planned, remoteBackup(remote), options, remote.now(), authenticator);
+  // It says that these are gone, including those that only an earlier checkpoint lists.
+  const { withdrawn } = openCheckpoint(next.stored, authenticator).checkpoint;
+  const present = withdrawn.filter((gone) => remote.get(blobKey(gone)) !== null);
+  if (present.length > 0) {
+    throw new SyncError("withdrawn", "push the withdrawal of these first", present);
+  }
   if (!next.isNew) return next.head;
   const { seq, digest } = next.head;
   store(remote, checkpointKey(digest), digest, next.stored.bytes);

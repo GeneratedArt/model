@@ -432,6 +432,16 @@ describe("record index", () => {
     second.close();
   });
 
+  it("deletes what a killed rebuild left, and nothing else", () => {
+    const root = openDataDir(fresh());
+    const id = "00000000-0000-4000-8000-000000000000";
+    const others = [`index.${id}.tmp.old`, "index.notes.tmp", `other.${id}.tmp`];
+    const left = [`index.${id}.tmp`, `index.${id}.tmp-journal`];
+    for (const name of [...others, ...left]) writeFileSync(join(root, name), "x");
+    RecordIndex.rebuild(join(root, "index"), golden).close();
+    assert.deepEqual(readdirSync(root).sort(), ["index", ...others].sort());
+  });
+
   it("keeps the old index when a rebuild fails", () => {
     const root = openDataDir(fresh());
     const path = join(root, "index");
@@ -481,11 +491,16 @@ describe("record index", () => {
     assert.deepEqual(ids(index, "seed", { now: expiresAt }), []);
   });
 
-  it("limits the terms of a query, not counting repeats", () => {
+  it("limits the words of a query, not counting repeats", () => {
     const index = RecordIndex.inMemory([approved]);
     assert.deepEqual(ids(index, "seed ".repeat(1000)), ["clm_approved"]);
     const many = Array.from({ length: 65 }, (_, i) => `w${i}`).join(" ");
-    assert.throws(() => ids(index, many), /too many terms/);
+    const han = String.fromCodePoint(...Array.from({ length: 65 }, (_, i) => 0x4e00 + i));
+    for (const query of [many, many.replaceAll(" ", "_"), han, "生".repeat(65), "x".repeat(1001)]) {
+      assert.throws(() => ids(index, query), /too long/);
+    }
+    assert.deepEqual(ids(index, han.slice(1)), []);
+    assert.deepEqual(ids(index, "x".repeat(1000)), []);
   });
 
   it("finds the current version without reading the old ones", () => {

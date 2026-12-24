@@ -13,7 +13,7 @@ import {
   type Sha256,
 } from "@generatedart/contracts";
 import { openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
-import { StoreError } from "./digest-store.ts";
+import { removeLeftovers, StoreError } from "./digest-store.ts";
 
 const SCHEMA = `
   CREATE TABLE records (
@@ -38,12 +38,16 @@ export interface SearchOptions {
   readonly limit?: number;
 }
 
-/** More terms than this make one query hold up the process. */
-const MAX_TERMS = 64;
+/** More words or characters than this make one query hold up the process. */
+const MAX_WORDS = 64;
+const MAX_LENGTH = 1000;
 
 /** These scripts put no spaces between words, so each character is a word of its own. */
 const spaced = (text: string): string =>
   text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu, " $& ");
+
+/** The index also splits at an underscore, so one term can hold many words. */
+const wordsIn = (term: string): number => spaced(term).match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
 
 /**
  * A disposable SQLite view of a record log. The last record for an ID is its current version.
@@ -88,11 +92,15 @@ export class RecordIndex {
     return new RecordIndex(db);
   }
 
-  /** Builds beside the target and swaps it in, so a failed rebuild leaves the old index. */
+  /**
+   * Builds beside the target and swaps it in, so a failed rebuild leaves the old index. Also
+   * deletes what a killed rebuild left, so only one may run at a time.
+   */
   static rebuild(path: string, records: Iterable<EvidenceRecord>): RecordIndex {
     requireOutsideWorkTree(path);
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
+      removeLeftovers(path);
       closeSync(openPrivateFile(temporary, "wx"));
       const db = new DatabaseSync(temporary);
       try {
@@ -145,7 +153,9 @@ export class RecordIndex {
     if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError("limit is not a count");
     const terms = [...new Set(query.match(/[\p{L}\p{N}_]+/gu))];
     if (terms.length === 0) return [];
-    if (terms.length > MAX_TERMS) throw new RangeError("the query has too many terms");
+    const words = terms.reduce((sum, term) => sum + wordsIn(term), 0);
+    const { length } = terms.join(" ");
+    if (words > MAX_WORDS || length > MAX_LENGTH) throw new RangeError("the query is too long");
     const rows = this.#db
       .prepare(
         `SELECT r.body FROM claim_text

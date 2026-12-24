@@ -958,7 +958,16 @@ describe("withdrawn artifacts", () => {
     assert.throws(announce, failsWith("withdrawn"));
     assert.equal(held(remote), true);
     push(withdrawing(), remote);
-    assert.equal(announce().seq, 2);
+    const trusted = announce();
+    assert.equal(trusted.seq, 2);
+    // A slow push puts them back, and this source does not know of the withdrawal.
+    remote.put(`blobs/${digest.slice(7)}`, Buffer.from("x"));
+    const unaware = { ...withdrawing(), withdrawn: new Set<Sha256>() };
+    unaware.artifacts.delete(digest);
+    assert.throws(
+      () => publish(unaware, remote, authenticator, { trusted }),
+      failsWith("withdrawn"),
+    );
   });
 
   it("removes what an interrupted write left of a withdrawn artifact", () => {
@@ -971,9 +980,12 @@ describe("withdrawn artifacts", () => {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const partial = `${hex.slice(2)}.00000000-0000-4000-8000-000000000000.tmp`;
     writeFileSync(join(directory, partial), "render t");
+    const log = "records.jsonl.00000000-0000-4000-8000-000000000000.tmp";
+    writeFileSync(join(target, log), "{");
     const revocations = { decisions: [], withdrawn: new Set([digest]) };
     restore(remoteBackup(remote), target, options({ revocations }));
     assert.ok(!existsSync(directory) || readdirSync(directory).length === 0);
+    assert.deepEqual(readdirSync(target).sort(), ["objects", "records.jsonl"]);
   });
 
   it("stays withdrawn when a later run lacks the list", () => {
@@ -1182,6 +1194,14 @@ describe("active claims", () => {
     assert.equal(ids(one, decide(one), other, decide(other, "approve", version)), 1, "moved");
     const undone = decide(one, "approve", { id: revoke.id, createdAt: day(4) });
     assert.equal(ids(one, revoke, undone), 0, "a revocation cannot be replaced");
+    const june = "2026-06-01T00:00:00.000Z";
+    const no = decide(one, "reject", { id: "dec_rejection", createdAt: day(3) });
+    const later = (verdict: "approve" | "abstain" | "reject") =>
+      decide(one, verdict, { id: no.id, createdAt: june });
+    for (const verdict of ["approve", "abstain"] as const) {
+      assert.equal(ids(one, decide(one), no, later(verdict)), 0, "not replaced yet");
+    }
+    assert.equal(ids(one, decide(one), later("reject")), 0, "a later rejection is heeded early");
     const received = claim("one", { status: "received" });
     assert.equal(ids(received, decide(received)), 0);
   });

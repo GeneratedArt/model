@@ -25,7 +25,7 @@ The simulation restored the same claims from a folder as from the remote. The re
 
 Calls are counted in the simulation. Prices are from Cloudflare's public documentation, read 2026-12-24. This is not a bill or a quote.
 
-For N blobs, a first backup takes N + 1 object writes, N object reads, 3N + 1 table rows and 3N queue operations. An unchanged backup takes 1 object read. A restore takes N + 1 object reads.
+For N blobs, a first backup takes N + 1 object writes, N object reads, 3N + 1 table rows and 3N queue operations. An unchanged backup takes 1 object read, and 1 more for each withdrawn artifact, to check that it is gone. A restore takes N + 1 object reads.
 
 | Item                | Included each month        | Beyond that                                                               |
 | ------------------- | -------------------------- | ------------------------------------------------------------------------- |
