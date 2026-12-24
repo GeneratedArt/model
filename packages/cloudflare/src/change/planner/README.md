@@ -27,18 +27,20 @@ A lane registers a `ChangeKind`: a closed schema for what is wanted, observers t
 - it says what can be done afterwards. `reversible` and `compensable` steps bring their recovery call along. A `reversible` one must lead back to exactly the state before it. `inert`, `forward_only` and `irreversible` steps have none. An `inert` one, such as an uploaded version without traffic, may stay behind;
 - it holds no provider ID. `{ "$id": "zone_id", "of": ref }` and `{ "$see": "versions", "of": ref, "output": "v3" }` stand in for provider values until the request is sent.
 
-An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. An observer always returns the same fields, with null for what is not set.
+Undoing is a change of its own. A recovery call can carry a `risk` above that of its step, and `notes` for whoever approves it: undoing a longer retention deletes messages. If a kind gives no notes, the recovery plan says that they are missing.
+
+An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. A recovery does not stop for it: once the former state is back, the recovery `succeeded`, its reason names the problem, and the resources are free for another plan. An observer always returns the same fields, with null for what is not set.
 
 ## States
 
-| Status                               | Meaning                                              | Next                                        |
-| ------------------------------------ | ---------------------------------------------------- | ------------------------------------------- |
-| `validated`                          | Checked and stored. A refused start leaves it here   | approve and `execute`                       |
-| `approved`, `executing`, `verifying` | Running, or its executor was interrupted             | `execute` continues, `reconcile` only reads |
-| `succeeded`                          | Every effect was seen                                | `planRecovery` can undo it                  |
-| `failed`                             | None of it is in place, or it was undone             | make a new plan                             |
-| `recovery_required`                  | Some steps are in place and the rest will not follow | `planRecovery`                              |
-| `unknown`                            | A step was sent and its effect cannot be told        | `reconcile`                                 |
+| Status                               | Meaning                                              | Next                                                                       |
+| ------------------------------------ | ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| `validated`                          | Checked and stored. A refused start leaves it here   | approve and `execute`                                                      |
+| `approved`, `executing`, `verifying` | Running, or its executor was interrupted             | `execute` continues, `reconcile` only reads                                |
+| `succeeded`                          | Every effect was seen                                | `planRecovery` can undo it                                                 |
+| `failed`                             | None of it is in place, or it was undone             | make a new plan                                                            |
+| `recovery_required`                  | Some steps are in place and the rest will not follow | `planRecovery`, or `reconcile` if somebody already brought everything back |
+| `unknown`                            | A step was sent and its effect cannot be told        | `reconcile`                                                                |
 
 ## What is guaranteed
 
@@ -54,7 +56,8 @@ An observer can also report a `problem`, such as a failed health check. The plan
 - Five minutes is an assumption, not a promise by the provider. A lease ends 30 seconds after the deadline of the request.
 - The provider has no conditional writes for most operations. Somebody else can still change a target between the last check and the request.
 - The journal is SQLite on one machine, in a private directory outside every Git work tree. It holds no provider IDs.
-- There is no way yet to close an `unknown` plan by hand.
+- There is no way yet to close by hand an `unknown` plan, or a stopped one with a step that cannot be undone.
+- Whoever continues an interrupted plan needs the principal and the request ID it was started with, because the approval may be bound to both.
 
 ```bash
 node --test "packages/cloudflare/test/change/planner/*.test.ts"
