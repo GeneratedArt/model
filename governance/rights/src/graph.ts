@@ -46,6 +46,7 @@ export function graphProblems(value: unknown): string[] {
     return seen;
   };
   const nodes = ids("node", g.nodes);
+  const kinds = new Map(g.nodes.map((n) => [n.id, n.kind]));
   const grants = ids("grant", g.grants);
   ids("event", g.events);
   const events = new Map(g.events.map((e) => [e.id, e]));
@@ -53,6 +54,9 @@ export function graphProblems(value: unknown): string[] {
   for (const e of g.edges) {
     for (const end of [e.from, e.to])
       if (!nodes.has(end)) out.push(`edge names unknown node ${end}`);
+    // Turned round, or drawn from something else, it would hide what a model learned from.
+    if (e.relation === "trained-on" && kinds.get(e.from) !== "model-weights")
+      out.push(`trained-on edge starts at ${e.from}, which is not model weights`);
   }
   for (const x of g.grants) {
     if (!nodes.has(x.subject)) out.push(`grant ${x.id} names unknown node ${x.subject}`);
@@ -84,9 +88,14 @@ export function graphProblems(value: unknown): string[] {
 }
 
 /** The subject and everything it needs rights in, following edges transitively. */
-export function dependencies(g: RightsGraph, subject: string): string[] {
+export function dependencies(
+  g: RightsGraph,
+  subject: string,
+  /** Edges to follow. All of them unless told otherwise. */
+  follow: (from: string) => boolean = () => true,
+): string[] {
   return reach(
-    g.edges.map((e) => [e.from, e.to] as [string, string]),
+    g.edges.filter((e) => follow(e.from)).map((e) => [e.from, e.to] as [string, string]),
     subject,
   );
 }

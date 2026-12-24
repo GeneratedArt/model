@@ -382,6 +382,26 @@
         "outcome": "pending_review",
         "code": "TRAINING_NEEDS_EXPLICIT_CONSENT"
       }
+    },
+    {
+      "name": "an icon inside a tool does not say what weights learned from",
+      "subject": "weights-icon",
+      "purpose": "commercial",
+      "at": "2026-03-01T00:00:00.000Z",
+      "expect": {
+        "outcome": "pending_review",
+        "code": "INPUTS_NOT_DECLARED"
+      }
+    },
+    {
+      "name": "tuning a model needs its owner's consent to training",
+      "subject": "weights-tuned",
+      "purpose": "commercial",
+      "at": "2026-03-01T00:00:00.000Z",
+      "expect": {
+        "outcome": "denied",
+        "code": "PURPOSE_NOT_GRANTED"
+      }
     }
   ]
 }

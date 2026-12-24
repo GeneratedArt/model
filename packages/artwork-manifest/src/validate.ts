@@ -352,6 +352,14 @@ export function lineageProblems(manifests: ArtworkManifest[]): ManifestProblem[]
         const before = tokenIdentity(parent);
         // A correction may not turn one minted token into another.
         if (before !== null && before !== tokenIdentity(m)) add("changes the token identity");
+        const [was, is] = [parent.intentApproval, m.intentApproval];
+        // One act of approval has one example, whatever a later record says.
+        if (
+          was.status === "approved" &&
+          is.approvedAt === was.approvedAt &&
+          is.sampleDigest !== was.sampleDigest
+        )
+          add("changes the approved sample");
       }
     }
   }

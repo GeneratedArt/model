@@ -292,6 +292,9 @@ describe("lineage", () => {
     const moved = structuredClone(corrected);
     moved.token!.tokenId = "8";
     assert.deepEqual(rules(minted, moved), ["changes the token identity"]);
+    const swapped = structuredClone(corrected);
+    swapped.intentApproval.sampleDigest = `sha256:${"7".repeat(64)}`;
+    assert.deepEqual(rules(minted, swapped), ["changes the approved sample"]);
     assert.deepEqual(rules(minted, minted), ["manifest identifiers repeat"]);
   });
 });

@@ -15,7 +15,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.3.0";
+export const POLICY_VERSION = "rights-policy/1.4.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -149,19 +149,20 @@ function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
   const closure = dependencies(g, req.subject);
   const kinds = new Map(g.nodes.map((n) => [n.id, n.kind]));
   const is = (set: ReadonlySet<string>, id: string) => set.has(kinds.get(id) ?? "");
-  // Whatever weights are built from taught them, however the edge is labelled and also when it
-  // came through a tool. The tools themselves did not.
+  // Whatever weights are built from taught them, other weights included, however the edge is
+  // labelled and also when it came through a tool. The tools themselves did not.
   const taught = new Set(
     g.edges
       .filter((e) => closure.includes(e.from) && e.relation === "trained-on")
       .flatMap((e) => dependencies(g, e.to)),
   );
   for (const weights of closure.filter((id) => kinds.get(id) === "model-weights")) {
-    for (const id of dependencies(g, weights))
-      if (kinds.get(id) !== "model-weights" && !is(TOOLS, id)) taught.add(id);
+    for (const id of dependencies(g, weights)) if (id !== weights && !is(TOOLS, id)) taught.add(id);
   }
+  // An icon inside a tool says nothing about what was made with the tool.
+  const direct = (id: string) => dependencies(g, id, (from) => !is(TOOLS, from));
   const undeclared = closure.filter(
-    (id) => is(MADE_FROM_INPUTS, id) && !dependencies(g, id).some((to) => is(MATERIAL, to)),
+    (id) => is(MADE_FROM_INPUTS, id) && !direct(id).some((to) => is(MATERIAL, to)),
   );
   return [
     ...closure.map((id) => judgeNode(g, id, req)),
@@ -184,7 +185,7 @@ const readableContext = (context: unknown): boolean =>
       ([key, v]) =>
         v === undefined ||
         ((key === "territory" || key === "venue") && typeof v === "string") ||
-        (key === "copies" && typeof v === "number"),
+        (key === "copies" && Number.isSafeInteger(v) && Number(v) >= 1),
     ));
 
 const stated = (context: unknown): StatedContext => {
@@ -317,9 +318,11 @@ export function isCurrent(
   graph: RightsGraph,
   use: EligibilityRequest,
 ): boolean {
+  // Callers without types can pass anything. What cannot be read is not current.
+  if (decisionProblems(d).length > 0 || graphProblems(graph).length > 0) return false;
+  if (typeof (use as unknown) !== "object" || (use as unknown) === null) return false;
   const now = stated(use.context);
   return (
-    decisionProblems(d).length === 0 &&
     readableContext(use.context) &&
     d.outcome === "eligible" &&
     d.policyVersion === POLICY_VERSION &&

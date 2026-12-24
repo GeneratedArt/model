@@ -137,6 +137,26 @@
       "id": "font-trainable",
       "kind": "font",
       "material": "synthetic"
+    },
+    {
+      "id": "icon",
+      "kind": "asset",
+      "material": "synthetic"
+    },
+    {
+      "id": "studio",
+      "kind": "platform-software",
+      "material": "synthetic"
+    },
+    {
+      "id": "weights-icon",
+      "kind": "model-weights",
+      "material": "synthetic"
+    },
+    {
+      "id": "weights-tuned",
+      "kind": "model-weights",
+      "material": "synthetic"
     }
   ],
   "edges": [
@@ -249,6 +269,21 @@
       "from": "trainer",
       "to": "ds-open",
       "relation": "contains"
+    },
+    {
+      "from": "weights-icon",
+      "to": "studio",
+      "relation": "uses"
+    },
+    {
+      "from": "studio",
+      "to": "icon",
+      "relation": "contains"
+    },
+    {
+      "from": "weights-tuned",
+      "to": "weights-consented",
+      "relation": "derived-from"
     }
   ],
   "grants": [
@@ -1278,6 +1313,162 @@
     {
       "id": "g-font-trainable",
       "subject": "font-trainable",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-icon",
+      "subject": "icon",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-studio",
+      "subject": "studio",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-icon",
+      "subject": "weights-icon",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-tuned",
+      "subject": "weights-tuned",
       "basis": {
         "type": "agreement"
       },

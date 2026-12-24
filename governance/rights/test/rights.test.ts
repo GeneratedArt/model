@@ -238,7 +238,16 @@ test("a context that cannot be read is never taken as an answer", () => {
   const use = { subject: "out-lattice", purpose: "index", at: MARCH } as const;
   const plain = decide(g, use);
   assert.equal(plain.outcome, "eligible");
-  for (const context of [{ venu: "venue-1" }, { venue: 1 }, { copies: "5" }, null, "PT"]) {
+  for (const context of [
+    { venu: "venue-1" },
+    { venue: 1 },
+    { copies: "5" },
+    { copies: -1 },
+    { copies: 1.5 },
+    { copies: NaN },
+    null,
+    "PT",
+  ]) {
     const bad = { ...use, context } as unknown as EligibilityRequest;
     const d = decide(g, bad);
     assert.deepEqual([d.outcome, d.reasons[0]?.code], ["pending_review", "INVALID_CONTEXT"]);
@@ -247,6 +256,16 @@ test("a context that cannot be read is never taken as an answer", () => {
   const old: Record<string, unknown> = { ...plain, schemaVersion: "eligibility-decision/1" };
   delete old["context"];
   assert.ok(!isCurrent(old as unknown as typeof plain, g, use));
+  const nothing = undefined as unknown;
+  assert.ok(!isCurrent(plain, nothing as typeof g, use));
+  assert.ok(!isCurrent(plain, g, nothing as EligibilityRequest));
+});
+
+test("only model weights are trained on something", () => {
+  const g = gallery();
+  g.edges.push({ from: "ds-open", to: "weights", relation: "trained-on" });
+  assert.equal(graphProblems(g).length, 1);
+  assert.equal(outcome(g, "weights", "commercial"), "pending_review");
 });
 
 test("a circle of made things does not declare its inputs", () => {
@@ -424,7 +443,8 @@ function randomGraph(rand: () => number): RightsGraph {
         .map((b) => ({
           from: a.id,
           to: b.id,
-          relation: chance(0.3) ? ("trained-on" as const) : ("uses" as const),
+          relation:
+            a.kind === "model-weights" && chance(0.5) ? ("trained-on" as const) : ("uses" as const),
         })),
     ),
   };

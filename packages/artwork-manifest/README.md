@@ -66,13 +66,14 @@ Mapping names are permanent. `ga-first8-mulberry32/1` is the product's current r
 pnpm test packages/artwork-manifest
 ```
 
-Six valid fixtures, 31 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
+Six valid fixtures, 34 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
 
 ## Limits
 
 - Session 2 reviewed the digests and `judgeReplay` at `a29be5c`, but not the schema or fixtures in full. Its findings are fixed and the fixes are not yet reviewed. The digests' second implementation has the same author.
 - The fixtures use placeholder digests. Manifests of rendered synthetic works are in `bench/p5/fixtures/manifests` and `bench/three/fixtures/manifests`.
 - Drive documents named in #21 could not be read from this session.
+- A minted record alone cannot prove which sample was approved. `lineageProblems` compares it with the record it supersedes, so keep that link and check it.
 - An approval records a claim that the artist agreed. Whoever accepts it must check the evidence.
 
 To roll back, revert the commit that added this package.

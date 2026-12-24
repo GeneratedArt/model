@@ -11,10 +11,10 @@ import sys
 WEAK = {"platform-default", "public-url", "unknown"}
 
 
-def closure(graph, start):
+def closure(graph, start, stop=frozenset()):
     found, frontier = {start}, {start}
     while frontier:
-        frontier = {e["to"] for e in graph["edges"] if e["from"] in frontier} - found
+        frontier = {e["to"] for e in graph["edges"] if e["from"] in frontier - stop} - found
         found |= frontier
     return found
 
@@ -89,8 +89,8 @@ def decide(graph, r):
     for n in needed:
         inside = closure(graph, n)
         if kind[n] == "model-weights":
-            seen |= {node_outcome(graph, x, "training", at, ctx) for x in inside if kind[x] not in tools | {"model-weights"}}
-        if kind[n] in made and {kind[x] for x in inside} <= tools | made | {"font"}:
+            seen |= {node_outcome(graph, x, "training", at, ctx) for x in inside if kind[x] not in tools and x != n}
+        if kind[n] in made and {kind[x] for x in closure(graph, n, {t for t in kind if kind[t] in tools})} <= tools | made | {"font"}:
             seen.add("pending_review")
     return "denied" if "denied" in seen else "pending_review" if "pending_review" in seen else "eligible"
 
