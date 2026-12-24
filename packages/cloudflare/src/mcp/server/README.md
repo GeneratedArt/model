@@ -14,7 +14,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 
 - An inventory tool brings its own schemas and operations. Its risk, scope and approval stay as the catalogue has them. A list is returned as `items`, because MCP wants an object.
 - Policy is asked for the tool, then for each operation, then again by the broker before it signs. A grant names tools and operations separately, and both are needed.
-- `list_worker_builds` is refused, and so is `inspect_r2_bucket` for a bucket with a granted folder. The grants do not accept a target with an entry that the path does not use.
+- `list_worker_builds` is off, because nobody has settled yet which permission it needs. `inspect_r2_bucket` describes a bucket, but not the objects of a folder: they need S3, which the broker does not sign.
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.

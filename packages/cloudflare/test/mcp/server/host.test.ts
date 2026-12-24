@@ -74,6 +74,10 @@ function provider(request: HttpRequest) {
     const value = setting === "ssl" ? "strict" : "1.2";
     return answer({ success: true, errors: [], result: { id: setting, value, modified_on: at } });
   }
+  if (path.endsWith("/r2/buckets/alpha-media")) {
+    const result = { name: "alpha-media", creation_date: at, storage_class: "Standard" };
+    return answer({ success: true, errors: [], result });
+  }
   return answer({ success: false, errors: [{ code: 7003, message: "no route" }] }, 404);
 }
 
@@ -99,7 +103,8 @@ async function setUp(
   const identity = createIdentity({
     ...{ path: ":memory:", http, clock: world.clock },
     keys: [keys.issuer.trusted],
-    manifest: (name) => MANIFEST.list().find((e) => e.descriptor.id === name)?.descriptor,
+    manifest: MANIFEST,
+    localOperations: [],
     vault: { read: (name, generation) => world.vaultRead(`${name}/${generation}`) },
     planIsCurrent: () => Promise.resolve(true),
   });
@@ -285,7 +290,7 @@ test("a cancelled call sends no further request", async () => {
   assert.equal(http.requests.length, 1);
 });
 
-test("settings work with the real map, builds and folders do not yet", async () => {
+test("settings and buckets work with the real map, builds are off and objects are missing", async () => {
   const operations = ["zones.settings.get", "workers.builds.list"];
   const { invoke, http } = await setUp(
     {
@@ -312,7 +317,13 @@ test("settings work with the real map, builds and folders do not yet", async () 
         ],
       },
     ],
-    ["Zone Settings Read", "Workers Scripts Read", "Workers CI Read", "Workers R2 Storage Read"],
+    [
+      "Zone Settings Read",
+      "Workers Scripts Read",
+      "Workers CI Read",
+      "com.cloudflare.edge.r2.bucket.read",
+      "Workers R2 Storage Bucket Item Read",
+    ],
   );
   const tls = await invoke("inspect_tls_configuration", { zoneAlias: "main-zone" });
   const { settings } = tls.data as { settings: { setting: string; value: string }[] };
@@ -329,15 +340,24 @@ test("settings work with the real map, builds and folders do not yet", async () 
   assert.ok(tls.provenance.coverage.missing.includes("setting/tls_1_3: policy_denied"));
   assert.ok(!JSON.stringify(tls).includes("withheld"));
 
-  // The grants refuse a target with an entry that the path of an operation does not use. So a
-  // build with its Worker, and a bucket with its folder, are granted and still not reachable.
+  // The operation for builds is off until somebody knows which permission it needs.
   const before = http.requests.length;
-  for (const [tool, input] of [
-    ["list_worker_builds", { workerAlias: "api-dev" }],
-    ["inspect_r2_bucket", { bucketAlias: "media", prefix: "captures/" }],
-  ] as const)
-    assert.equal((await invoke(tool, input)).error?.code, "policy_denied", tool);
+  const builds = await invoke("list_worker_builds", { workerAlias: "api-dev" });
+  assert.equal(builds.error?.code, "operation_disabled");
   assert.equal(http.requests.length, before);
+
+  // A granted folder no longer takes the bucket away. The objects need S3, which is not signed.
+  const ask = (prefix: string) => invoke("inspect_r2_bucket", { bucketAlias: "media", prefix });
+  const folder = await ask("captures/");
+  assert.equal(folder.status, "partial", JSON.stringify(folder.error));
+  const { bucket, objects } = folder.data as { bucket: { ref: { alias: string } }; objects: null };
+  assert.deepEqual([bucket.ref.alias, objects], ["media", null]);
+  assert.deepEqual(folder.provenance.coverage.missing, ["objects: policy_denied"]);
+  assert.ok(!JSON.stringify(folder).includes("alpha-media"));
+  const sent = http.requests.length;
+  assert.equal(sent, before + 1);
+  assert.equal((await ask("private/")).error?.code, "policy_denied");
+  assert.equal(http.requests.length, sent);
 });
 
 test("every part and reason of the inventory has a name", () => {
