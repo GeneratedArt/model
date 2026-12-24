@@ -28,8 +28,10 @@ export default async function* reporter(source: AsyncIterable<Event>): AsyncGene
       yield `${JSON.stringify({ kind: "file", file: relative(cwd, data.file) })}\n`;
     } else if (type === "test:pass" || type === "test:fail") {
       const file = data.file === undefined ? "" : relative(cwd, data.file);
-      // A file without tests, or one that crashed, is reported as a test named after itself.
-      if (nesting === 0 && name === file) yield `${JSON.stringify({ kind: "file", file })}\n`;
+      // A crashed file is reported as a failed test named after itself. A pass under that name is no
+      // end: the file held no tests, or it exited early and hid the tests that were still to come.
+      if (nesting === 0 && name === file && type === "test:fail")
+        yield `${JSON.stringify({ kind: "file", file })}\n`;
       const path = [...stack.slice(0, nesting), name].join(" > ");
       const outcome =
         data.skip !== undefined && data.skip !== false

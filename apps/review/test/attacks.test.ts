@@ -219,6 +219,7 @@ describe("results that say too little", { concurrency: 3 }, () => {
       "bad.test.mjs": `${test}test("x", () => { throw 1; });`,
       "[a].test.mjs": `${test}test("x", () => { throw 1; });`,
       "empty.test.mjs": "",
+      "exits.test.mjs": `${test}test("x", () => { process.exit(0); });\ntest("y", () => { throw 1; });`,
       "syntax.test.mjs": "syntax error(",
       "shared.mjs": `${test}export const run = () => test("shared", () => {});`,
       "uses.test.mjs": 'import { run } from "./shared.mjs";\nrun();',
@@ -238,10 +239,10 @@ describe("results that say too little", { concurrency: 3 }, () => {
       };
       return requireComplete(spec, await localExecutor.run(spec)).status;
     };
-    for (const name of ["bad", "empty", "syntax", "uses"]) {
+    for (const name of ["bad", "syntax", "uses"]) {
       assert.equal(await run("good.test.mjs", `${name}.test.mjs`), "completed", name);
     }
-    for (const name of ["[a]", "absent"]) {
+    for (const name of ["[a]", "absent", "empty", "exits"]) {
       assert.equal(await run("good.test.mjs", `${name}.test.mjs`), "incomplete", name);
     }
     // The other file may or may not have reported before the runner was killed.

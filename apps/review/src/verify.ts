@@ -275,12 +275,16 @@ export async function verifyPatch(input: VerifyInput): Promise<Verification> {
       check("no-new-skips", outcomeOf(suiteHead, body.suite.newlySkipped.length === 0));
 
       const allowed = new Set(task.expectationChangesAllowed);
+      const ranAtHead = ["completed", "incomplete"].includes(suiteHead.status);
       body.integrity = inspectTests(files, isTest).filter(
         (f) => f.rule !== "assertion_removed_or_changed" || !allowed.has(f.path),
       );
       check(
         "test-integrity",
-        outcomeOf(suiteHead, body.integrity.length === 0 && body.suite.removedTests.length === 0),
+        // A run cut short cannot excuse what is already known to be gone.
+        body.integrity.length > 0 || (ranAtHead && body.suite.removedTests.length > 0)
+          ? "fail"
+          : outcomeOf(suiteHead, true),
       );
       if (touchesTests) {
         const mixed = overlayTests(trees.copy(headDir), baseDir, isTest, files, allowed);
