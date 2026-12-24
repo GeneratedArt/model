@@ -139,6 +139,23 @@ describe("the configured graph", () => {
     }
   });
 
+  it("keeps a Worker that is called and has no file here", () => {
+    const service = '[[services]]\nbinding = "MAIL"\nservice = "demo-mail"\n';
+    const edit = (path: string, t: string) => (path.includes("bot") ? `${t}\n${service}` : t);
+    const rows = [...baseRows(), row("worker", "mail", "demo-mail")];
+    const called = graphOf(source({ edit }), rows);
+    const mail = node(called, "main/worker/mail");
+    assert.deepEqual([mail?.state, mail?.reason], ["unknown", "not_declared"]);
+    const link = edge(called, "main/worker/bot", "main/worker/mail");
+    assert.deepEqual([link?.via, link?.state], ["MAIL", "unknown"]);
+    assert.ok(!codes(called).includes("dangling_reference"));
+    const declared = graphOf(
+      source({ edit: (path, t) => edit(path, t).replace('"demo-mail"', '"demo-api"') }),
+    );
+    assert.equal(node(declared, "main/worker/api")?.state, "configured");
+    assert.equal(edge(declared, "main/worker/bot", "main/worker/api")?.state, "configured");
+  });
+
   it("does not choose between two files that declare one Worker", () => {
     const twice = graphOf(
       source({ edit: (path, t) => (path.includes("bot") ? t.replace("demo-bot", "demo-api") : t) }),

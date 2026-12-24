@@ -22,6 +22,7 @@ import {
   row,
   SESSIONS,
   single,
+  type Page,
   STATE,
   type TestHost,
   testHost,
@@ -222,6 +223,36 @@ describe("storage and queues", () => {
     const torn = await check(inspectQueue, h, { queueAlias: "render-jobs" });
     assert.equal(torn.data?.consumerState, "unknown");
     assert.deepEqual(torn.provenance.coverage.missing, ["consumers: conflict"]);
+  });
+
+  it("does not read a cut-off empty list, or a consumer without a name, as no consumer", async () => {
+    for (const page of [
+      { result: [], cut: true },
+      { result: [{ type: "worker", settings: {} }] },
+    ]) {
+      const h = make();
+      h.client.answers.set(`${A}/queues/${DEAD}`, single({ queue_id: DEAD, producers: [] }));
+      h.client.answers.set(`${A}/queues/${DEAD}/consumers`, [page]);
+      const o = await check(inspectQueue, h, { queueAlias: "render-dlq" });
+      assert.equal(o.status, "partial");
+      assert.deepEqual([o.data.consumers, o.data.consumerState], [null, "unknown"]);
+    }
+  });
+
+  it("tells a namespace that is gone from one it could not read", async () => {
+    const h = make();
+    const answer = async (page: Page) => {
+      h.client.answers.set(`${A}/workers/durable_objects/namespaces`, [page]);
+      return (await check(inspectDurableObject, h, { namespaceAlias: "locks" })).error?.code;
+    };
+    const path = `${A}/workers/durable_objects/namespaces`;
+    const [page] = h.client.answers.get(path) as { result: Record<string, unknown>[] }[];
+    const mine = page?.result.find((n) => n["class"] === "Locks");
+    assert.ok(mine !== undefined);
+    assert.equal(await answer({ result: [] }), "not_found");
+    assert.equal(await answer({ result: [], cut: true }), "provider_unavailable");
+    assert.equal(await answer({ result: [{ ...mine, use_sqlite: "yes" }] }), "malformed_response");
+    assert.equal(await answer({ result: [{ class: "Lock" }] }), "malformed_response");
   });
 
   it("keeps the rest of a queue whose producers the provider left out", async () => {

@@ -237,6 +237,13 @@ export const listKvNamespaces = lister({
   fields: { jurisdiction },
 }).tool;
 
+/** An empty list that was cut off does not say that there are none. */
+function requireSome(listed: unknown[], complete: boolean): void {
+  if (listed.length === 0 && !complete) {
+    throw new ConnectorError("provider_unavailable", "the list could not be read to its end");
+  }
+}
+
 const consumer = shape({
   type: oneOf("worker", "http_pull"),
   /** Null with type `worker` when the Worker is not granted. */
@@ -274,11 +281,13 @@ export const inspectQueue = defineTool<{ queueAlias: string }, QueueDetails>({
     const ref = findGranted(session, "queue", queueAlias);
     const { host, context } = session;
     const scope = ref.scopeAlias;
-    const { data } = await session.read("queues.get", ref);
+    const { data, complete } = await session.read("queues.get", ref);
     requireSame(session, ref, dig(data, "queue_id"));
-    const senders = await session.part("producers", () =>
-      Promise.resolve(
-        rows(data, "producers").map((item) => {
+    const senders = await session.part("producers", () => {
+      const listed = rows(data, "producers");
+      requireSome(listed, complete);
+      return Promise.resolve(
+        listed.map((item) => {
           const type = oneOf("worker", "r2_bucket").read(dig(item, "type"));
           const target =
             type === "worker"
@@ -288,26 +297,32 @@ export const inspectQueue = defineTool<{ queueAlias: string }, QueueDetails>({
                 : null;
           return { type, ref: target };
         }),
-      ),
-    );
+      );
+    });
     const total = dig(data, "producers_total_count");
     if (senders !== null && typeof total === "number" && total !== senders.length) {
       session.miss("producers", "the provider listed only some");
     }
     const consumers = await session.part("consumers", async () => {
-      const listed = rows((await session.read("queues.consumers.list", ref)).data);
+      const reply = await session.read("queues.consumers.list", ref);
+      const listed = rows(reply.data);
+      requireSome(listed, reply.complete);
       const expected = dig(data, "consumers_total_count");
       if (typeof expected === "number" && expected !== listed.length) {
         throw new ConnectorError("conflict", "the provider contradicts itself about consumers");
       }
       return listed.map((item) => {
         const type = oneOf("worker", "http_pull").read(dig(item, "type"));
+        const script = dig(item, "script_name");
+        if (type === "worker" && (typeof script !== "string" || script === "")) {
+          throw new ConnectorError("malformed_response", "a consumer has no name");
+        }
         const dead = dig(item, "dead_letter_queue");
         const named = typeof dead === "string" && dead !== "";
         const letters = named ? host.directory.aliasOfName(context, "queue", scope, dead) : null;
         return {
           type,
-          worker: refOf(session, "worker", scope, dig(item, "script_name")),
+          worker: refOf(session, "worker", scope, script),
           deadLetterQueue: letters,
           deadLetter: !named ? "none" : letters === null ? "not_granted" : "granted",
           batchSize: optional(integer()).read(dig(item, "settings.batch_size")),
@@ -352,7 +367,7 @@ export const inspectDurableObject = defineTool<{ namespaceAlias: string }, Durab
         kind: only.kind,
         scopeAlias: only.scopeAlias,
         rows,
-        match: (item) => refOf(session, only.kind, only.scopeAlias, dig(item, "id")),
+        idPath: "id",
         read: (item, ref) => ({
           ref,
           ...shape(namespaceFields).read(item),

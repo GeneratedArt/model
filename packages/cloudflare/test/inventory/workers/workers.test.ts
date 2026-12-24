@@ -291,6 +291,10 @@ describe("Workers, versions, builds and Pages", () => {
     const o = await check(getWorkerConfiguration, h, worker);
     assert.equal(o.data?.routes, null);
     assert.ok(o.provenance.coverage.missing.includes("routes of zone/site-zone: forbidden"));
+    h.directory.rows = h.directory.rows.filter((r) => r.ref.kind !== "zone");
+    const none = await check(getWorkerConfiguration, h, worker);
+    assert.equal(none.data?.routes, null);
+    assert.ok(none.provenance.coverage.missing.includes("routes: no zone is granted"));
   });
 
   it("shows traffic by version and does not guess a commit", async () => {

@@ -74,7 +74,7 @@ export interface Edge {
   from: string;
   to: string;
   type: EdgeType;
-  /** The binding or variable that makes the link, when there is one. */
+  /** The binding, variable or route pattern that makes the link, or `custom_domain`. */
   via: string | null;
   origin: Origin;
   state: State;

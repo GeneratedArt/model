@@ -104,6 +104,20 @@ export function platformPart(kind: (typeof LOCAL_KINDS)[number], worker: string)
   return { key: localKey(kind, worker.split("/")[2] ?? ""), kind, ref: null };
 }
 
+/** Marks the whole hostname as the Worker's. No route pattern can read like this. */
+export const CUSTOM_DOMAIN = "custom_domain";
+/** One spelling for a route pattern: no scheme, and the hostname in small letters. */
+export function routeOf(written: string): { hostname: string; pattern: string } {
+  const [host = "", ...path] = written.replace(/^https?:\/\//i, "").split("/");
+  const hostname = host.toLowerCase();
+  return { hostname, pattern: [hostname, ...path].join("/") };
+}
+interface Route {
+  hostname: string;
+  via: string;
+  zone: string | null;
+}
+
 type SourceEvidence = Extract<Evidence, { origin: "source" }>;
 type Identity = Pick<Node, "key" | "kind" | "ref">;
 
@@ -124,6 +138,9 @@ class Reader {
     string,
     { evidence: Evidence[]; readers: Edge[]; deadLetter: boolean }
   >();
+
+  /** Workers that others call. */
+  readonly #services: Node[] = [];
 
   constructor(source: SourceSnapshot, names: Names) {
     this.#source = source;
@@ -159,6 +176,7 @@ class Reader {
     const hosts = this.#hosts(workers);
     for (const worker of workers) this.#worker(worker, hosts);
     this.#settleQueues();
+    this.#settleServices();
     return { nodes: this.#nodes, edges: this.#edges, issues: this.#issues };
   }
 
@@ -242,18 +260,15 @@ class Reader {
     return { name: string(own["name"]) ?? `${base}-${wanted}`, own };
   }
 
-  #routes(config: TomlTable, own: TomlTable): { hostname: string; zone: string | null }[] {
+  #routes(config: TomlTable, own: TomlTable): Route[] {
     const from = [own, config].find((c) => c["routes"] !== undefined || c["route"] !== undefined);
     const listed = Array.isArray(from?.["routes"]) ? from["routes"] : [];
     return [...listed, ...(from?.["route"] === undefined ? [] : [from["route"]])].flatMap(
       (item) => {
-        const pattern = string(item) ?? string(table(item)["pattern"]);
-        const hostname = pattern
-          ?.replace(/^https?:\/\//, "")
-          .split("/")[0]
-          ?.toLowerCase();
-        if (hostname === undefined || hostname === "") return [];
-        return [{ hostname, zone: string(table(item)["zone_name"]) }];
+        const place = routeOf(string(item) ?? string(table(item)["pattern"]) ?? "");
+        if (place.hostname === "") return [];
+        const via = table(item)["custom_domain"] === true ? CUSTOM_DOMAIN : place.pattern;
+        return [{ hostname: place.hostname, via, zone: string(table(item)["zone_name"]) }];
       },
     );
   }
@@ -349,8 +364,9 @@ class Reader {
     }
     for (const item of tables(own["services"])) {
       const { to, via } = bind("worker", item, string(item["service"]));
-      // The service may be a Worker this repository also declares. Its own file describes it.
-      this.#nodes.pop();
+      // The Worker may have a file here, which then describes it. See #settleServices.
+      const target = this.#nodes.pop();
+      if (target !== undefined) this.#services.push(target);
       this.#edge(self, "calls_service", to, evidence, { via });
     }
     for (const item of tables(table(own["durable_objects"])["bindings"])) {
@@ -404,10 +420,10 @@ class Reader {
       this.#edge(self, "serves", to, evidence, { via: string(assets["binding"]) });
     }
 
-    for (const { hostname, zone } of this.#routes(config, own)) {
+    for (const { hostname, via, zone } of this.#routes(config, own)) {
       const place = this.#identify("worker_route", hostname);
       const route = this.#node(place, evidence, { hostname }, { parent: self });
-      this.#edge(route, "routes_to", self, evidence);
+      this.#edge(route, "routes_to", self, evidence, { via });
       if (zone !== null) {
         const holder = this.#node(this.#identify("zone", zone.toLowerCase()), evidence);
         this.#edge(holder, "has_route", route, evidence);
@@ -444,6 +460,16 @@ class Reader {
     known.evidence.push(evidence);
     this.#queues.set(key, known);
     return known;
+  }
+
+  /** A Worker that is called but has no file here stays in the graph, and nothing is known of it. */
+  #settleServices(): void {
+    const declared = new Set(this.#nodes.map((n) => n.key));
+    for (const node of this.#services) {
+      if (declared.has(node.key)) continue;
+      const known = node.state === "configured";
+      this.#nodes.push(known ? { ...node, state: "unknown", reason: "not_declared" } : node);
+    }
   }
 
   /** A queue takes one consumer Worker. None, or several, is something we cannot settle here. */
