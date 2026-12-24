@@ -12,7 +12,7 @@ await policy.consume(context, use); // ApprovalGate, for the plan executor (#83)
 policy.explain(request); // every reason against, for an operator
 ```
 
-`manifest` returns the reviewed descriptor of an operation. A descriptor that differs from it in any field is refused, so an operation cannot claim a lower risk. Tools and operations are granted separately, and both are needed.
+`manifest` returns the reviewed descriptor of an operation. A descriptor that differs from it in any field is refused, so an operation cannot claim a lower risk. Tools and operations are granted separately, and both are needed. The planner's own `PLAN_OPERATION` is not in the provider's manifest, so the host has to add it to `manifest`. Without it nobody can make a plan.
 
 | Risk                  | Roles                       | Approval                                 |
 | --------------------- | --------------------------- | ---------------------------------------- |
@@ -35,7 +35,7 @@ requestDigest({ operationId, query, body }); // query without "?", body as sent
 A step whose body holds a value that exists only after an earlier step, such as a new version ID, has no digest yet and cannot be approved. That is open between this lane and #83.
 
 - The caller presents an opaque reference, and nobody approves their own request.
-- One request uses an approval up, once, in any process and after any restart. The planner must confirm that the plan is still current, and no answer means no.
+- One request uses an approval up, once, in any process and after any restart. Whoever continues an interrupted plan needs the same principal and request ID. The planner must confirm that the plan is still current, and no answer means no.
 - Steps run in order, each once. A step that clearly failed may be tried again. After an uncertain result nothing else touches that target until a reading settles it.
 - An approval ends with its expiry, after an hour, or with any change to the grant or the policy.
 

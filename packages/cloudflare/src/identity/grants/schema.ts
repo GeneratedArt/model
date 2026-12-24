@@ -5,6 +5,7 @@ import {
   instant,
   integer,
   list,
+  nullable,
   object,
   oneOf,
   operationName,
@@ -24,12 +25,18 @@ const revision = integer(1, 1_000_000_000);
 export const ROLES = ["session", "operator", "reviewer"] as const;
 export type Role = (typeof ROLES)[number];
 
+/**
+ * What the provider calls it where it gives no ID, such as a queue in a binding or a zone in a
+ * Worker route. Null if that is not known, or if its ID is its name.
+ */
+const providerName = nullable(text(/^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/));
+
 const mapShape = object({
   schema: oneOf(["resource-map/1"]),
   projectKey,
   revision,
   accounts: list(object({ alias, id: providerId }), 50),
-  zones: list(object({ alias, accountAlias: alias, id: providerId }), 500),
+  zones: list(object({ alias, accountAlias: alias, id: providerId, name: providerName }), 500),
   resources: list(
     object({
       kind: oneOf(RESOURCE_KINDS),
@@ -37,6 +44,7 @@ const mapShape = object({
       /** A zone for what a zone owns, and an account for what an account owns. */
       scopeAlias: alias,
       environment,
+      name: providerName,
       /**
        * What fills the placeholders of a path below the scope, outermost first. The last one is
        * the resource's own ID. Empty means that it does not exist yet and may be created.

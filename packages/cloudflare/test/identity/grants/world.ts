@@ -68,17 +68,21 @@ const worker = (
   scopeAlias = "shared",
 ): ResourceMap["resources"][number] => ({
   ...{ kind: "worker", alias, scopeAlias, environment },
+  name: null,
   path: [{ name: "script_name", id: script }],
 });
 const record = (alias: string, name: string): ResourceMap["resources"][number] => ({
   ...{ kind: "dns_record", alias, scopeAlias: "main-zone", environment: "development" },
+  name: null,
   path: [{ name: "dns_record_id", id: id(name) }],
 });
 const shared = {
   schema: "resource-map/1",
   revision: 1,
   accounts: [{ alias: "shared", id: id("account shared") }],
-  zones: [{ alias: "main-zone", accountAlias: "shared", id: id("zone main") }],
+  zones: [
+    { alias: "main-zone", accountAlias: "shared", id: id("zone main"), name: "alpha.example" },
+  ],
 } as const;
 /** `alpha` and `beta` share one account and one zone. `gamma` has its own account. */
 export const maps = {
@@ -93,7 +97,7 @@ export const maps = {
       {
         // It does not exist yet, so it has no ID.
         ...{ kind: "d1_database", alias: "new-db", scopeAlias: "shared" },
-        ...{ environment: "development", path: [] },
+        ...{ environment: "development", name: null, path: [] },
       },
     ],
   },

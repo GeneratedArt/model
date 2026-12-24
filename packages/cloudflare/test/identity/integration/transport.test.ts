@@ -199,6 +199,20 @@ describe("with the real transport", () => {
     assert.deepEqual(world.identity.log.verify("alpha").problems, []);
   });
 
+  it("can hold a credential for every permission that an operation names", async () => {
+    const world = await connected();
+    const names = MANIFEST.list().flatMap((e) => e.descriptor.permissionCandidates);
+    // This one is not a permission. It marks the check of a token, which the broker does itself.
+    const permissions = [...new Set(names)].filter((name) => name !== "(any active token)");
+    assert.ok(permissions.some((name) => name.includes(".")));
+    for (const [i, name] of permissions.entries()) {
+      world.identity.broker.register({
+        ...{ alias: `all-${i}`, projectKey: "alpha", environment: "production" },
+        ...{ accountAlias: "shared", use: "read", tokenType: "account", permissions: [name] },
+      });
+    }
+  });
+
   it("leaves a change open when its answer is lost", async () => {
     const sent = await bytes();
     const world = await connected();
@@ -217,7 +231,9 @@ describe("with the real transport", () => {
     assert.equal(world.identity.log.open("alpha").length, 1);
     assert.deepEqual(world.identity.log.verify("alpha").problems, []);
     const reading = { kind: "reconciliation", status: "ok" } as const;
-    await world.identity.log.append(world.event(world.ops(), wish(), reading));
+    await world.identity.log.append(
+      world.event(world.ops(), { ...wish(), use: approval }, reading),
+    );
     assert.deepEqual(world.identity.log.open("alpha"), []);
   });
 
