@@ -2,15 +2,15 @@
 
 For [#78](https://github.com/GeneratedArt/model/issues/78). Shared rules, errors and limits are in the [graph README](../graph/README.md).
 
-| Tool                        | Operations                                                            |
-| --------------------------- | --------------------------------------------------------------------- |
-| `list_workers`              | `workers.scripts.list`                                                |
-| `get_worker`                | `workers.scripts.list`, `workers.scripts.source`                      |
-| `get_worker_configuration`  | `workers.settings.get`, `workers.routes.list`, `workers.domains.list` |
-| `inspect_worker_deployment` | `workers.deployments.list`, `workers.versions.list`                   |
-| `list_worker_builds`        | `workers.builds.list`                                                 |
-| `list_pages_projects`       | `pages.projects.list`                                                 |
-| `inspect_pages_deployments` | `pages.deployments.list`                                              |
+| Tool                        | Operations                                                                                     |
+| --------------------------- | ---------------------------------------------------------------------------------------------- |
+| `list_workers`              | `workers.scripts.list`                                                                         |
+| `get_worker`                | `workers.scripts.list`, `workers.scripts.source`                                               |
+| `get_worker_configuration`  | `workers.settings.get`, `workers.schedules.get`, `workers.routes.list`, `workers.domains.list` |
+| `inspect_worker_deployment` | `workers.deployments.list`, `workers.versions.list`                                            |
+| `list_worker_builds`        | `workers.builds.list`                                                                          |
+| `list_pages_projects`       | `pages.projects.list`                                                                          |
+| `inspect_pages_deployments` | `pages.deployments.list`                                                                       |
 
 - Variables appear by name, secrets as a count. No value is returned. Bindings point at aliases, or say that the target is `not_granted` or `missing`.
 - The newest deployment serves traffic. If its shares do not add up to 100, `traffic` is `inconsistent`.
