@@ -165,6 +165,9 @@ importers:
       '@generatedart/evidence-store':
         specifier: workspace:*
         version: link:../evidence-store
+      '@generatedart/gateway':
+        specifier: workspace:*
+        version: link:../gateway
       '@modelcontextprotocol/server':
         specifier: 2.6.0
         version: 2.6.0
