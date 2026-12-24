@@ -49,6 +49,7 @@ export function syncDirectory(path: string): void {
 
 /** Writes through a temporary file so readers see the old content or the new, never a part. */
 export function writeAtomic(path: string, bytes: string | Uint8Array): void {
+  requireOutsideWorkTree(path);
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const fd = openPrivateFile(temporary, "wx");
