@@ -120,6 +120,8 @@ export function checkApproval(
     return "APPROVAL_STALE";
   if (revoked.has(approval.approvalId)) return "APPROVAL_REVOKED";
   // Consumed last, so a rejected request never burns a valid approval.
-  if (!nonces.consume(approval.nonce)) return "APPROVAL_REPLAYED";
+  // An asynchronous store would return a promise, which is not a yes.
+  const fresh: unknown = nonces.consume(approval.nonce);
+  if (fresh !== true) return "APPROVAL_REPLAYED";
   return null;
 }

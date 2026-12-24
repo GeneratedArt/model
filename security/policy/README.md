@@ -30,7 +30,7 @@ This engine decides. It does not enforce. The component that performs the action
 ## Permission matrix
 
 <!-- prettier-ignore-start -->
-Policy `2026-12-24.1`, digest `sha256:12c053524f590945d460dfd877d230ace94729eff139eecf1e1725bc044ea332`. A dash means denied.
+Policy `2026-12-24.2`, digest `sha256:e3217d566e2932616e0a5df757a1aaed0e265766df2b2661668bce67f0707eae`. A dash means denied.
 
 | Tool | research-reader | repository-reader | engineering-writer | execution-worker | artwork-worker | gpu-worker | ci-collector | independent-reviewer | human-approver |
 |---|---|---|---|---|---|---|---|---|---|
@@ -50,36 +50,43 @@ Policy `2026-12-24.1`, digest `sha256:12c053524f590945d460dfd877d230ace94729eff1
 | `gpu.render` | — | — | — | — | — | if isolation:vm + gpu-isolation + admission | — | — | — |
 | `review.submit` | — | — | — | — | — | — | — | if not-author | — |
 | `approval.record` | — | — | — | — | — | — | — | — | if approval |
-| `patch.promote` | — | — | — | — | — | — | — | — | if approval |
+| `patch.promote` | — | — | — | — | — | — | — | — | if reviewed + approval |
 | `receipt.append` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `runtime.halt` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | sign, spend, deploy, train, merge, publish-evidence, read-credential, external-inference, change-policy-at-runtime | never | never | never | never | never | never | never | never | never |
 <!-- prettier-ignore-end -->
 
-`programme-owner` maps to the only principal that can promote, and only with a signed approval. Protected paths
-(`.github`, `security/policy`, `packages/runner/profiles.json`, `OWNERSHIP.md`, `AGENTS.md`, `CODEOWNERS`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`) need the same approval even with a lease.
+`programme-owner` maps to the only principal that can promote, and only with a signed approval and a review of the same digest by someone else.
+
+A lease alone is enough to write to these paths: `adapters/*/src`, `adapters/*/test`, `bench/*/src`, `bench/*/test`, `packages/*/src`, `packages/*/test`. Everything else needs human
+approval as well, including `security`, `packages/artwork-sandbox`, `packages/ci-receipts`, `packages/contracts`, `packages/evidence-store`, `packages/gateway`, `packages/orchestrator`, `packages/runner` and these names in any directory:
+`.claude`, `.github`, `.npmrc`, `.pnpmfile.cjs`, `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS`, `package.json`. The approver signs `pathSubject(path, digest)`, so an approval for one file does not
+fit another.
+
+The forbidden operations and resources, the known tools and the minimum conditions of each tool are also fixed in
+`src/policy.ts`. A policy file that drops one of them does not load.
 
 The issues require 20 role profiles but do not list them. The names in `policy.json` are proposals. The authority of each
 one comes only from its principal, so renaming a profile does not change a permission.
 
 ## Data flows
 
-| Crossing                               | Carries                              | Denied when                                                                 | Threats  |
-| -------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- | -------- |
-| drive-document → research-reader       | untrusted text                       | consent missing, stale or revoked                                           | T01, T09 |
-| product-repo → repository-reader       | untrusted source                     | project outside scope, or a tool request originates in repository content   | T01, T02 |
-| repository-reader → engineering-writer | claims                               | the claim is used as authority; only a host-issued lease grants write       | T01, T05 |
-| engineering-writer → model-repo        | patch bytes                          | no live lease, path outside scope, or protected path without human approval | T05, T12 |
-| dependency → execution-worker          | toolchain and packages               | digest absent, unpinned or mismatched                                       | T03      |
-| model-weights → execution-worker       | weights                              | digest unpinned or format can carry code                                    | T04      |
-| execution-worker → evidence-store      | artifacts                            | job incomplete, artifact undeclared or over limit                           | T08, T11 |
-| ci-artifact → ci-collector             | test output                          | attribution or trusted digest missing                                       | T10      |
-| artwork-job → artwork-worker           | artist code                          | no VM boundary or no admission receipt                                      | T07, T08 |
-| gpu-job → gpu-worker                   | shaders                              | GPU isolation not proven                                                    | T07      |
-| patch → independent-reviewer           | diff                                 | reviewer authored the subject                                               | T06      |
-| independent-reviewer → human-approver  | review result                        | review covers a different digest                                            | T06      |
-| human-approver → model-repo            | signed approval                      | signature, subject, policy digest, window or nonce fails                    | T06, T13 |
-| any → secret                           | credentials, wallet and signing keys | always                                                                      | T05, T14 |
+| Crossing                               | Carries                              | Denied when                                                                          | Threats  |
+| -------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ | -------- |
+| drive-document → research-reader       | untrusted text                       | consent missing, stale or revoked                                                    | T01, T09 |
+| product-repo → repository-reader       | untrusted source                     | project outside scope, or a tool request originates in repository content            | T01, T02 |
+| repository-reader → engineering-writer | claims                               | the claim is used as authority; only a host-issued lease grants write                | T01, T05 |
+| engineering-writer → model-repo        | patch bytes                          | no live lease, path outside scope, or a path that is not open without human approval | T05, T12 |
+| dependency → execution-worker          | toolchain and packages               | digest absent, unpinned or mismatched                                                | T03      |
+| model-weights → execution-worker       | weights                              | digest unpinned or format can carry code                                             | T04      |
+| execution-worker → evidence-store      | artifacts                            | job incomplete, artifact undeclared or over limit                                    | T08, T11 |
+| ci-artifact → ci-collector             | test output                          | attribution or trusted digest missing                                                | T10      |
+| artwork-job → artwork-worker           | artist code                          | no VM boundary or no admission receipt                                               | T07, T08 |
+| gpu-job → gpu-worker                   | shaders                              | GPU isolation not proven                                                             | T07      |
+| patch → independent-reviewer           | diff                                 | reviewer authored the subject                                                        | T06      |
+| independent-reviewer → human-approver  | review result                        | no review, a review of a different digest, or a review by the author                 | T06      |
+| human-approver → model-repo            | signed approval                      | signature, subject, policy digest, window or nonce fails                             | T06, T13 |
+| any → secret                           | credentials, wallet and signing keys | always                                                                               | T05, T14 |
 
 ## Recovery procedures
 
@@ -93,6 +100,7 @@ Nobody has rehearsed them end to end, and no person has been named as recovery o
 3. Discard worktrees, runner state and leases. Advance every lease epoch.
 4. Check out the last reviewed revision into a new directory and run every test suite.
 5. A human signs the `releaseSubject()` digest on their own device. An approval for an earlier halt is refused.
+   If the halt record is damaged there is nothing to sign: call `halt()` again first.
 
 ### R2 Quarantine a source and purge what was derived from it
 
@@ -123,6 +131,7 @@ Nobody has rehearsed them end to end, and no person has been named as recovery o
 ## Open gaps
 
 - No human approver key is enrolled, and key custody is undecided. Promotion is therefore impossible outside tests.
+- The kill switch protects against races and damage, not against a process that can write its files. Keep them where agents cannot write.
 - `MemoryNonceStore` forgets used nonces on restart. A durable store is needed before real approvals are accepted.
 - The external anchor for the receipt log is not provisioned.
 - The orchestrator (#16) must supply the trusted context and call the engine. Until then nothing enforces these decisions.

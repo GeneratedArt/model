@@ -3,7 +3,6 @@ import {
   constants,
   fchmodSync,
   fstatSync,
-  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -20,6 +19,9 @@ export class InputRejected extends Error {
     this.reason = reason;
   }
 }
+
+const isLinkOrFile = (err: unknown) =>
+  ["ELOOP", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
 
 /** Reads a regular file without following a link in the last component. */
 export function readRegular(path: string, maxBytes: number): Buffer {
@@ -43,7 +45,9 @@ export function readRegular(path: string, maxBytes: number): Buffer {
 
 /**
  * Copies the input so that the job sees a fixed set of bytes, whatever happens
- * to the source during the run. Links, devices and sockets are refused.
+ * to the source during the run. Links, devices and sockets are refused. The walk
+ * holds each directory open and names its entries relative to that descriptor,
+ * so a directory that is swapped for a link during the copy is not followed.
  */
 export function snapshotInput(
   source: string,
@@ -53,9 +57,20 @@ export function snapshotInput(
   const listing: [string, string][] = [];
   let bytes = 0;
   let count = 0;
-  const walk = (relative: string) => {
-    const from = join(source, relative);
-    if (!lstatSync(from).isDirectory()) throw new InputRejected("NOT_A_DIRECTORY");
+  const walk = (path: string, relative: string) => {
+    let fd: number;
+    try {
+      fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    } catch (err) {
+      throw isLinkOrFile(err) ? new InputRejected("NOT_A_DIRECTORY") : err;
+    }
+    try {
+      copy(`/proc/self/fd/${fd}`, relative);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  const copy = (from: string, relative: string) => {
     mkdirSync(join(target, relative), { recursive: true, mode: 0o755 });
     for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : 1,
@@ -64,10 +79,10 @@ export function snapshotInput(
       if (safeRelativePath(path) === null) throw new InputRejected("BAD_PATH");
       if (++count > limits.inputFiles) throw new InputRejected("TOO_MANY_FILES");
       if (entry.isDirectory()) {
-        walk(path);
+        walk(join(from, entry.name), path);
         continue;
       }
-      const data = readRegular(join(source, path), limits.inputBytes - bytes);
+      const data = readRegular(join(from, entry.name), limits.inputBytes - bytes);
       bytes += data.length;
       const fd = openSync(join(target, path), "wx", 0o444);
       try {
@@ -79,6 +94,6 @@ export function snapshotInput(
       listing.push([path, sha256(data)]);
     }
   };
-  walk("");
+  walk(source, "");
   return { digest: digestOf(listing), files: new Set(listing.map(([p]) => p)) };
 }

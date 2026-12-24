@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { evaluate, MemoryNonceStore, type Reason, type TrustedContext } from "../src/index.ts";
+import {
+  evaluate,
+  MemoryNonceStore,
+  pathSubject,
+  type Reason,
+  type TrustedContext,
+} from "../src/index.ts";
 import { approve, context, D, loaded, NOW, promoteContext, request } from "./helpers.ts";
 
 const expect = (req: unknown, ctx: TrustedContext, reason: Reason) => {
@@ -11,7 +17,7 @@ const expect = (req: unknown, ctx: TrustedContext, reason: Reason) => {
 };
 const lease = {
   project: "generatedart-model",
-  paths: ["packages/runner"],
+  paths: ["packages/memory"],
   epoch: 3,
   expiresAt: NOW + 1000,
 };
@@ -58,7 +64,7 @@ test("no profile can use a forbidden operation or reach a forbidden resource", (
 
 test("the intended path works for each kind of principal", () => {
   expect(request("repo.read", "model-repo"), context("repository-qa"), "ALLOWED");
-  expect(write("packages/runner/src/a.ts"), writer(), "ALLOWED");
+  expect(write("packages/memory/src/a.ts"), writer(), "ALLOWED");
   expect(
     request("runner.execute", "engineering-job"),
     context("engineering-runner", { isolation: { level: "container", gpu: false } }),
@@ -105,7 +111,11 @@ test("T01 instructions found in content cannot call a tool", () => {
     "model-output",
     "ci-output",
   ] as const) {
-    expect(write("packages/runner/a.ts"), writer({ instructionOrigin }), "INJECTED_INSTRUCTION");
+    expect(
+      write("packages/memory/src/a.ts"),
+      writer({ instructionOrigin }),
+      "INJECTED_INSTRUCTION",
+    );
     expect(
       request("drive.read", "drive-document"),
       context("drive-librarian", { instructionOrigin }),
@@ -118,19 +128,19 @@ test("T02 hostile repository paths are refused", () => {
   const bad = [
     "../x",
     "/etc/passwd",
-    "packages/runner/../../x",
-    "packages\\runner\\x",
-    "packages/runner/.git/hooks/pre-commit",
-    "packages/runner/.GIT/config",
-    "packages/runner//x",
-    "packages/runner/x\u0000.ts",
-    "packages/runner/\u202ets.x",
-    "packages/runner/e\u0301.ts",
+    "packages/memory/../../x",
+    "packages\\memory\\x",
+    "packages/memory/.git/hooks/pre-commit",
+    "packages/memory/.GIT/config",
+    "packages/memory//x",
+    "packages/memory/x\u0000.ts",
+    "packages/memory/\u202ets.x",
+    "packages/memory/e\u0301.ts",
     "C:/x",
     "",
   ];
   for (const path of bad) expect(write(path), writer(), "PATH_REJECTED");
-  expect(write("packages/runner-evil/x.ts"), writer(), "PATH_OUTSIDE_LEASE");
+  expect(write("packages/memory-evil/x.ts"), writer(), "PATH_OUTSIDE_LEASE");
 });
 
 test("T03 dependency bytes must match a reviewed pin", () => {
@@ -162,7 +172,11 @@ test("T04 weight formats that can run code are refused even when pinned", () => 
     ["pickle", "FORMAT_CAN_EXECUTE"],
     ["pt", "FORMAT_CAN_EXECUTE"],
     ["", "FORMAT_CAN_EXECUTE"],
+    ["zip", "FORMAT_CAN_EXECUTE"],
+    ["tarball", "FORMAT_CAN_EXECUTE"],
+    ["binary", "FORMAT_CAN_EXECUTE"],
     ["safetensors", "ALLOWED"],
+    ["gguf", "ALLOWED"],
   ] as const) {
     expect(
       weights,
@@ -334,37 +348,73 @@ test("T09 consent is checked per purpose, expiry and withdrawal", () => {
   expect(read, c({ revoked: true }), "CONSENT_STALE");
   expect(read, c({ revoked: undefined }), "CONSENT_STALE");
   expect(read, c({ expiresAt: NaN }), "CONSENT_STALE");
-  expect(read, { ...c(), now: NaN }, "CONSENT_STALE");
+  expect(read, { ...c(), now: NaN }, "HOST_CONTEXT");
   expect(read, c({ purpose: "ingest" }), "CONSENT_STALE");
 });
 
 test("T12 writes need a live, matching lease", () => {
-  expect(write("packages/runner/a.ts"), context("typescript-engineer"), "LEASE_MISSING");
-  expect(write("packages/runner/a.ts"), writer({ currentLeaseEpoch: 4 }), "LEASE_STALE");
+  expect(write("packages/memory/src/a.ts"), context("typescript-engineer"), "LEASE_MISSING");
+  expect(write("packages/memory/src/a.ts"), writer({ currentLeaseEpoch: 4 }), "LEASE_STALE");
   expect(
-    write("packages/runner/a.ts"),
+    write("packages/memory/src/a.ts"),
     writer({ lease: { ...lease, expiresAt: NOW } }),
     "LEASE_STALE",
   );
-  expect(write("packages/runner/a.ts"), writer({ now: NaN }), "LEASE_STALE");
+  expect(write("packages/memory/src/a.ts"), writer({ now: NaN }), "HOST_CONTEXT");
   expect(write("bench/a.ts"), writer(), "PATH_OUTSIDE_LEASE");
   expect(request("repo.write", "model-repo"), writer(), "PATH_REJECTED");
 });
 
 test("T13 a lease over a protected path still needs human approval", () => {
-  const wide = { ...lease, paths: ["security", ".github", "SECURITY"] };
+  const wide = {
+    ...lease,
+    paths: [
+      ...["security", ".github", "SECURITY", "CLAUDE.md", ".npmrc", ".pnpmfile.cjs", ".claude"],
+      ...["scripts", "docs", "packages"],
+    ],
+  };
   for (const path of [
     "security/policy/policy.json",
     ".github/workflows/x.yml",
     "SECURITY/Policy/policy.json",
+    "CLAUDE.md",
+    ".npmrc",
+    ".pnpmfile.cjs",
+    ".claude/settings.json",
+    "scripts/test.mjs",
+    "docs/adr/x.md",
+    "packages/runner/src/oci.ts",
+    "packages/memory/package.json",
+    "packages/memory/src/CLAUDE.md",
+    "packages/memory/src/.Claude/settings.json",
+    "packages/memory/src",
+    "packages/memory/SRC/a.ts",
   ]) {
     expect(write(path, D("a")), writer({ lease: wide }), "APPROVAL_MISSING");
   }
   expect(
     write("security/policy/policy.json", D("a")),
-    { ...promoteContext(approve({ tool: "repo.write" })), ...writer({ lease: wide }) },
+    {
+      ...promoteContext(
+        approve({
+          tool: "repo.write",
+          subjectDigest: pathSubject("security/policy/policy.json", D("a")),
+        }),
+      ),
+      ...writer({ lease: wide }),
+    },
     "ALLOWED",
   );
+  // The same content elsewhere, or a signature over the content alone.
+  for (const subjectDigest of [pathSubject("security/policy/README.md", D("a")), D("a")])
+    expect(
+      write("security/policy/policy.json", D("a")),
+      {
+        ...promoteContext(approve({ tool: "repo.write", subjectDigest })),
+        ...writer({ lease: wide }),
+      },
+      "APPROVAL_WRONG_SUBJECT",
+    );
 });
 
 test("T14 a task cannot read or write another project", () => {
@@ -388,4 +438,48 @@ test("T14 a task cannot read or write another project", () => {
     context("drive-librarian", { project: "generatedart-website" }),
     "CROSS_PROJECT",
   );
+});
+
+test("missing host evidence denies", () => {
+  const without = (ctx: TrustedContext, key: keyof TrustedContext) => {
+    const rest = { ...ctx };
+    Reflect.deleteProperty(rest, key);
+    return rest;
+  };
+  const review = context("security-reviewer", { subjectAuthor: "someone" });
+  expect(request("review.submit", "patch"), without(review, "subject"), "HOST_CONTEXT");
+  expect(request("review.submit", "patch"), { ...review, subject: "" }, "HOST_CONTEXT");
+  const noEpoch = { ...lease };
+  Reflect.deleteProperty(noEpoch, "epoch");
+  expect(
+    write("packages/memory/src/a.ts"),
+    without(writer({ lease: noEpoch }), "currentLeaseEpoch"),
+    "LEASE_STALE",
+  );
+  const promote = request("patch.promote", "patch", { digest: D("a") });
+  expect(promote, without(promoteContext(approve()), "revokedApprovals"), "HOST_CONTEXT");
+  const later = { consume: () => Promise.resolve(false) as unknown as boolean };
+  expect(promote, promoteContext(approve(), { nonces: later }), "APPROVAL_REPLAYED");
+  expect(
+    request("repo.read", "model-repo"),
+    context("repository-qa", { now: NaN }),
+    "HOST_CONTEXT",
+  );
+  // Stopping the system needs none of this.
+  const lost = context("repository-qa", { now: NaN, subject: "" });
+  expect(request("runtime.halt", "runtime"), lost, "ALLOWED");
+});
+
+test("promotion needs a review of the same digest by someone else", () => {
+  const promote = request("patch.promote", "patch", { digest: D("a") });
+  const author = "typescript-engineer-agent";
+  for (const review of [
+    { reviewer: "security-reviewer-agent", digest: D("b") },
+    { reviewer: author, digest: D("a") },
+    { reviewer: "", digest: D("a") },
+  ])
+    expect(promote, promoteContext(approve(), { review }), "REVIEW_MISSING");
+  const rest = promoteContext(approve());
+  delete rest.review;
+  expect(promote, rest, "REVIEW_MISSING");
 });

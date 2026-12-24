@@ -23,6 +23,8 @@ export interface ZipEntry {
   crc?: number;
   flags?: number;
   method?: number;
+  /** Extra field, written to both headers. */
+  extra?: Buffer;
 }
 
 /** Test-only writer. It can produce inconsistent headers; real tools do not. */
@@ -53,7 +55,9 @@ export function makeZip(
       lh.writeUInt32LE(size, 22);
     }
     lh.writeUInt16LE(localName.length, 26);
-    const parts = [lh, localName, packed];
+    const extra = e.extra ?? Buffer.alloc(0);
+    lh.writeUInt16LE(extra.length, 28);
+    const parts = [lh, localName, extra, packed];
     if (e.streamed) {
       const d = Buffer.alloc(16);
       d.writeUInt32LE(0x08074b50, 0);
@@ -72,9 +76,10 @@ export function makeZip(
     ch.writeUInt32LE(packed.length, 20);
     ch.writeUInt32LE(size, 24);
     ch.writeUInt16LE(name.length, 28);
+    ch.writeUInt16LE(extra.length, 30);
     ch.writeUInt32LE(((e.mode ?? 0o100644) << 16) >>> 0, 38);
     ch.writeUInt32LE(at, 42);
-    central.push(ch, name);
+    central.push(ch, name, extra);
     local.push(...parts);
     at += parts.reduce((n, b) => n + b.length, 0);
   }

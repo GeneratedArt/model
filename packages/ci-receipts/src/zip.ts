@@ -73,6 +73,9 @@ export function readZip(zip: Buffer, limits: ArchiveLimits): Map<string, Buffer>
     const end = p + 46 + nameLength + extraLength + commentLength;
     if (end > eocd) throw bad("directory entry length");
     const raw = decodeName(zip.subarray(p + 46, p + 46 + nameLength));
+    if ((flags & 0x0800) === 0 && /[^\x20-\x7e]/.test(raw))
+      throw new Reject("ARCHIVE_PATH", "name encoding is not declared");
+    checkExtra(zip.subarray(p + 46 + nameLength, p + 46 + nameLength + extraLength));
     if (flags & ~0x080e) throw new Reject("ARCHIVE_UNSUPPORTED", "flags");
     if (method !== 0 && method !== 8) throw new Reject("ARCHIVE_UNSUPPORTED", "method");
     const type = unixMode & 0o170000;
@@ -123,6 +126,7 @@ export function readZip(zip: Buffer, limits: ArchiveLimits): Map<string, Buffer>
     const start = e.at + 30 + nameLength + zip.readUInt16LE(e.at + 28);
     const end = start + e.packed;
     if (end > cdStart) throw bad("data range");
+    checkExtra(zip.subarray(e.at + 30 + nameLength, start));
     if (
       decodeName(zip.subarray(e.at + 30, e.at + 30 + nameLength)) !==
       (e.dir ? `${e.name}/` : e.name)
@@ -177,6 +181,17 @@ export function readZip(zip: Buffer, limits: ArchiveLimits): Map<string, Buffer>
   }
   if (cursor !== cdStart) throw bad("unlisted data");
   return out;
+}
+
+/** Some readers take the name from extra field 0x7075, so another name could hide there. */
+function checkExtra(extra: Buffer): void {
+  let at = 0;
+  while (at < extra.length) {
+    if (at + 4 > extra.length) throw new Reject("ARCHIVE_MALFORMED", "extra field");
+    if (extra.readUInt16LE(at) === 0x7075) throw new Reject("ARCHIVE_PATH", "second name");
+    at += 4 + extra.readUInt16LE(at + 2);
+  }
+  if (at !== extra.length) throw new Reject("ARCHIVE_MALFORMED", "extra field");
 }
 
 function decodeName(bytes: Buffer): string {

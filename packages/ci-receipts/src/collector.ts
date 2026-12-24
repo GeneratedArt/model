@@ -36,8 +36,10 @@ export async function collect(
   deps: CollectDeps,
 ): Promise<CollectResult> {
   const runKey = ReceiptStore.runKey(want);
+  let attributed = false;
   try {
     checkProvider(want, provider);
+    attributed = true;
     const bytes = await download(provider.artifact.downloadUrl, deps.transport, {
       ...deps.transfer,
       trustedDigest: provider.artifact.digest,
@@ -101,13 +103,24 @@ export async function collect(
       // The digest column holds a real digest or a fixed word, never raw input.
       const digest = provider.artifact.digest;
       const claimed = digest !== null && SHA256.test(digest) ? digest : "none";
-      deps.store.quarantine(runKey, err.reason, claimed);
+      deps.store.quarantine(runKey, err.reason, claimed, attributed);
     } catch {
       return { status: "unavailable", runKey };
     }
     return { status: "quarantined", runKey, reason: err.reason };
   }
 }
+
+const IDENTITY = [
+  "repository",
+  "testedSha",
+  "workflowPath",
+  "runId",
+  "attempt",
+  "job",
+  "patchDigest",
+  "oracleDigest",
+] as const;
 
 export interface Assessment {
   verdict: "verified-pass" | "fail" | "not-proven";
@@ -118,8 +131,10 @@ export interface Assessment {
 /**
  * Compares observations with an inventory fixed in advance. Only a complete
  * set of real passes is verified. `null` observations mean no usable evidence.
+ * Rows from another run, or two rows for one assertion, are an error.
  */
 export function assess(
+  want: Expectation,
   required: readonly string[],
   observations: readonly Observation[] | null,
 ): Assessment {
@@ -131,7 +146,16 @@ export function assess(
     missing: 0,
     advisory: 0,
   };
-  const seen = new Map((observations ?? []).map((o) => [o.assertionId, o.outcome]));
+  const seen = new Map<string, Outcome>();
+  for (const row of observations ?? []) {
+    if (
+      IDENTITY.some((k) => row[k] !== want[k]) ||
+      row.artifactDigest !== observations?.[0]?.artifactDigest
+    )
+      throw new Reject("ATTRIBUTION_MISMATCH", "observation");
+    if (seen.has(row.assertionId)) throw new Reject("DUPLICATE_ASSERTION");
+    seen.set(row.assertionId, row.outcome);
+  }
   const wanted = new Set(required);
   for (const id of wanted) byOutcome[seen.get(id) ?? "missing"]++;
   let unexpected = 0;
@@ -150,13 +174,16 @@ export function assess(
   return { verdict, byOutcome, unexpected };
 }
 
-/** Reports the two side by side. The gate value is passed through untouched. */
+/**
+ * Reports the two side by side. The gate value is passed through untouched. A
+ * gate that is neither success nor failure has nothing to compare.
+ */
 export function compareWithGate<G extends string | null>(
   gate: G,
   sidecar: Assessment["verdict"],
 ): { gate: G; sidecar: Assessment["verdict"]; agrees: boolean | null } {
   const agrees =
-    sidecar === "not-proven" || gate === null
+    sidecar === "not-proven" || (gate !== "success" && gate !== "failure")
       ? null
       : (gate === "success") === (sidecar === "verified-pass");
   return { gate, sidecar, agrees };

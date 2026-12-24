@@ -62,7 +62,7 @@ test("kill switch fails closed and only a signed approval for this halt releases
   assert.equal(sw.halted, true);
   writeFileSync(
     file,
-    JSON.stringify({ schema: "generatedart.killswitch/v1", state: "running", epoch: 1, extra: 1 }),
+    JSON.stringify({ schema: "generatedart.killswitch/v2", haltId: "a".repeat(32), extra: 1 }),
   );
   assert.equal(sw.halted, true, "unknown property is halted");
 
@@ -77,8 +77,19 @@ test("kill switch fails closed and only a signed approval for this halt releases
     nonces: new MemoryNonceStore(),
   };
   const sign = () =>
-    approve({ tool: "runtime.release", author: "monitor", subjectDigest: sw.releaseSubject() });
+    approve({
+      tool: "runtime.release",
+      author: "monitor",
+      subjectDigest: sw.releaseSubject() ?? "",
+    });
   assert.equal(sw.release(undefined, opts), "APPROVAL_MISSING");
+  // Signed for this halt and unused, then the record is damaged and halted again.
+  const early = sign();
+  writeFileSync(file, "{not json");
+  assert.equal(sw.releaseSubject(), null);
+  assert.equal(sw.release(early, opts), "NO_HALT_RECORD");
+  sw.halt();
+  assert.equal(sw.release(early, opts), "APPROVAL_WRONG_SUBJECT");
   const first = sign();
   sw.halt();
   assert.equal(
@@ -89,4 +100,30 @@ test("kill switch fails closed and only a signed approval for this halt releases
   assert.equal(sw.halted, true);
   assert.equal(sw.release(sign(), opts), null);
   assert.equal(sw.halted, false);
+  sw.halt();
+  assert.equal(sw.halted, true);
+  // Another process halts after the approval was checked and before the release is written.
+  const nonces = {
+    consume: () => {
+      new KillSwitch(file).halt();
+      return true;
+    },
+  };
+  assert.equal(sw.release(sign(), { ...opts, nonces }), "HALTED_AGAIN");
+  assert.equal(sw.halted, true);
+});
+
+test("a hostile request or a lost clock still leaves a receipt", () => {
+  const log = new ReceiptLog(loaded);
+  const id = JSON.parse('{"toString":0,"valueOf":0}') as string;
+  for (const [r, ctx] of [
+    [request("repo.read", "model-repo", { id, path: id }), context("repository-qa")],
+    [request("repo.read", "model-repo"), context("repository-qa", { now: NaN })],
+  ] as const) {
+    const receipt = log.append(r, ctx, evaluate(loaded, r, ctx));
+    assert.equal(receipt.effect, "deny");
+  }
+  assert.equal(log.receipts[1]?.at, null);
+  (log.receipts as unknown[]).length = 0;
+  assert.equal(log.receipts.length, 2, "a caller cannot empty the log");
 });

@@ -148,6 +148,9 @@ export class Runner {
     for (const p of [...job.entries, ...job.artifacts.map((a) => a.path)]) {
       if (safeRelativePath(p) === null || p.startsWith("-")) return end("REJECTED", "BAD_PATH");
     }
+    // `node --test` expands patterns, and could then run a file nobody approved.
+    if (profile.arguments.includes("--test") && job.entries.some((e) => /[[\]{}()!+@]/.test(e)))
+      return end("REJECTED", "ENTRY_IS_PATTERN");
     if (new Set(job.artifacts.map((a) => a.path)).size !== job.artifacts.length)
       return end("REJECTED", "DUPLICATE_ARTIFACT");
     const limits: Limits = { ...profile.limits };
@@ -197,6 +200,7 @@ export class Runner {
       receipt.wallMs = r.wallMs;
       receipt.survivors = r.survivors;
       receipt.exitCode = r.stop ? null : r.exitCode;
+      if (r.survivors > 0) receipt.clean = false;
       if (r.survivors > 0) result = end("CLEANUP_FAILED", "SURVIVING_PROCESS");
       else if (r.stop) result = end(r.stop);
       else if (Number.isNaN(r.oomKills) || Number.isNaN(r.pidLimitHits) || r.exitCode === null)
@@ -204,7 +208,7 @@ export class Runner {
       else if (r.oomKills > 0) result = end("OOM_KILLED");
       else if (r.pidLimitHits > 0) result = end("PID_LIMIT");
       else {
-        const collected = collectArtifacts(workspace.output, job);
+        const collected = collectArtifacts(workspace.output, job, limits.outputBytes);
         receipt.undeclaredFiles = collected.undeclared;
         if (collected.problem) result = end("ARTIFACT_REJECTED", collected.problem);
         else {
@@ -240,10 +244,12 @@ export class Runner {
 function collectArtifacts(
   root: string,
   job: Job,
+  maxTotal: number,
 ): { files: Map<string, Buffer>; undeclared: number; problem: string | null } {
   const files = new Map<string, Buffer>();
   const declared = new Set(job.artifacts.map((a) => a.path));
   let undeclared = 0;
+  let left = maxTotal;
   const walk = (relative: string, depth: number) => {
     for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
       const path = relative ? `${relative}/${entry.name}` : entry.name;
@@ -263,7 +269,8 @@ function collectArtifacts(
       return { files, undeclared, problem: "ARTIFACT_MISSING" };
     let data: Buffer;
     try {
-      data = readRegular(path, a.maxBytes);
+      data = readRegular(path, Math.min(a.maxBytes, left));
+      left -= data.length;
     } catch (err) {
       return {
         files,

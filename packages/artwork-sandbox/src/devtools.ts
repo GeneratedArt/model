@@ -31,13 +31,20 @@ export class Devtools {
       this.close();
     });
     input.on("data", (chunk: Buffer) => {
+      if (this.#closed) return;
       let rest = chunk;
       for (let end = rest.indexOf(0); end !== -1; end = rest.indexOf(0)) {
         const message = Buffer.concat([...this.#parts, rest.subarray(0, end)]).toString("utf8");
         this.#parts = [];
         this.#size = 0;
         rest = rest.subarray(end + 1);
-        this.#receive(JSON.parse(message) as Json, listener);
+        try {
+          this.#receive(JSON.parse(message) as Json, listener);
+        } catch {
+          // A thrown error here would end the host process. The browser is not trusted.
+          this.close();
+          return;
+        }
       }
       this.#size += rest.length;
       if (this.#size > MAX_MESSAGE) this.close();

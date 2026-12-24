@@ -39,7 +39,7 @@ The script scan is a heuristic. It finds honest mistakes, and determined code ca
 
 ## Interfaces for other packages
 
-- `admit()` and `receiptCovers()` for intake. The rights record digest comes from #7 and the asset map from #21.
+- `AdmissionRegister` for intake. It keeps the host's own receipts, because a receipt from a caller could be forged. The register is in memory only. Rights are read again from the #7 ledger at each use. The asset map comes from #21.
 - `requestArtworkPreview()` is the only entry for real bundles.
 - `ARTWORK_HEADERS`, `HOST_PAGE` and `auditEmbedding()` describe and compare embedding policies.
 
@@ -49,7 +49,7 @@ The script scan is a heuristic. It finds honest mistakes, and determined code ca
 
 - Everything observed here is synthetic. It says nothing about how a real artwork behaves.
 - A container shares the host kernel. A VM backend, its GPU isolation and its review are still to do.
-- The positive control does not cover popups, geolocation, camera, WebGL, WebGPU or parent access. Headless Chromium denies those for other reasons, so they are weaker evidence.
+- The positive control does not cover popups, geolocation, camera, WebGL, WebGPU, parent access or service workers. In direct mode there is no top page to navigate away from, so `topNavigation` always reports `denied` there. Those are denied for other reasons too, so they are weaker evidence.
 - Frame count is not limited. CPU share and wall time bound the work instead.
 - The harness needs Linux, root to build the namespaces, cgroup v1 controllers and Chromium. Cgroup v2 reports as blocked.
 - The Chromium build comes from the host. Its version is recorded and not pinned.

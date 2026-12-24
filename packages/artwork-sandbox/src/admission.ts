@@ -200,11 +200,7 @@ export function admit(
 
   const { rights } = request;
   if (!rights || !SHA256.test(rights.recordDigest)) add("RIGHTS_MISSING");
-  else {
-    if ((rights.revoked as unknown) !== false) add("RIGHTS_REVOKED");
-    if (rights.purpose !== "isolated-preview") add("RIGHTS_PURPOSE");
-    if (!(opts.now < rights.expiresAt)) add("RIGHTS_EXPIRED");
-  }
+  else for (const problem of rightsProblems(rights, opts.now)) add(problem);
 
   if (files) {
     const declared = new Map(request.assets.map((a) => [a.path, a]));
@@ -254,15 +250,47 @@ export function admit(
   return { receipt, files: state === "preview" ? files : null };
 }
 
-/** True when the receipt is intact, admits a preview and covers exactly these bytes. */
-export function receiptCovers(
-  receipt: AdmissionReceipt,
-  files: ReadonlyMap<string, Buffer>,
-): boolean {
-  const { digest, ...body } = receipt;
-  return (
-    digestOf(body) === digest &&
-    receipt.state === "preview" &&
-    receipt.bundleDigest === bundleDigest(files)
-  );
+/**
+ * The host's own record of what it admitted. A receipt's digest has no key, so
+ * anybody can make a consistent one. Only a receipt that this register added
+ * counts, and it is looked up by digest instead of being accepted from a caller.
+ */
+export class AdmissionRegister {
+  readonly #receipts = new Map<string, AdmissionReceipt>();
+
+  /** Runs the intake and remembers the result. */
+  admit(...args: Parameters<typeof admit>): Admission {
+    const admission = admit(...args);
+    this.#receipts.set(admission.receipt.digest, structuredClone(admission.receipt));
+    return admission;
+  }
+
+  /**
+   * True when this register admitted exactly these bytes and the rights record
+   * it relied on still permits a preview now. `rights` is read from the rights
+   * ledger at the time of use, so a withdrawal takes effect.
+   */
+  covers(
+    digest: string,
+    files: ReadonlyMap<string, Buffer>,
+    rights: Rights | null,
+    now: number,
+  ): boolean {
+    const receipt = this.#receipts.get(digest);
+    return (
+      receipt?.state === "preview" &&
+      receipt.bundleDigest === bundleDigest(files) &&
+      rights !== null &&
+      rights.recordDigest === receipt.rightsDigest &&
+      rightsProblems(rights, now).length === 0
+    );
+  }
+}
+
+function rightsProblems(rights: Rights, now: number): Finding[] {
+  const out: Finding[] = [];
+  if ((rights.revoked as unknown) !== false) out.push("RIGHTS_REVOKED");
+  if (rights.purpose !== "isolated-preview") out.push("RIGHTS_PURPOSE");
+  if (!(now < rights.expiresAt)) out.push("RIGHTS_EXPIRED");
+  return out;
 }

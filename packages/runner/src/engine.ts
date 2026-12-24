@@ -49,6 +49,8 @@ export interface ContainerResult {
   /** Read back from the kernel: memory, and memory plus swap. */
   memoryLimit: number;
   swapLimit: number;
+  /** CPUs, read back from the kernel. */
+  cpuLimit: number;
   stdout: Buffer;
   stderr: Buffer;
   wallMs: number;
@@ -62,6 +64,8 @@ export interface ContainerResult {
 export class Engine {
   readonly stateDir: string;
   readonly #runcRoot: string;
+  /** Extra host files to bind read-only. Only the probe uses it. */
+  extraFiles: readonly string[] = [];
 
   constructor(stateDir: string) {
     this.stateDir = stateDir;
@@ -89,11 +93,8 @@ export class Engine {
       renameSync(tmp, path);
     } else if (sha256(readFileSync(path)) !== pin) return null;
     // The binary is pinned at this point, so running the loader on it is safe.
-    const listed = tool("ldd", [path]);
-    if (!listed.ok) return null;
-    const libraries = [...listed.out.matchAll(/(?:=> )?(\/[^\s]+) \(0x/g)].flatMap(
-      (m) => m[1] ?? [],
-    );
+    const libraries = this.librariesOf(path);
+    if (!libraries) return null;
     // Library versions follow the host distribution. They are recorded, not pinned.
     return {
       path,
@@ -101,6 +102,14 @@ export class Engine {
       libraries,
       filesDigest: digestOf([pin, ...libraries.map((l) => [l, sha256(readFileSync(l))])]),
     };
+  }
+
+  /** Runs the loader on the file, so only for files that are already trusted. */
+  librariesOf(path: string): string[] | null {
+    const listed = existsSync(path) ? tool("ldd", [path]) : { ok: false, out: "" };
+    return listed.ok
+      ? [...listed.out.matchAll(/(?:=> )?(\/[^\s]+) \(0x/g)].flatMap((m) => m[1] ?? [])
+      : null;
   }
 
   /** A fresh job directory. `owner` lets a later sweep recognise a dead runner. */
@@ -137,6 +146,10 @@ export class Engine {
     const output = join(w.dir, "output");
     if (isMounted(output)) tool("umount", [output]);
     if (isMounted(output)) return false;
+    // The two tags go last. A partial removal must stay recognisable to a sweep.
+    for (const name of existsSync(w.dir) ? readdirSync(w.dir) : [])
+      if (name !== "owner" && name !== "container")
+        rmSync(join(w.dir, name), { recursive: true, force: true });
     rmSync(w.dir, { recursive: true, force: true });
     return !existsSync(w.dir);
   }
@@ -148,10 +161,11 @@ export class Engine {
     limits: Limits,
     cancel?: AbortSignal,
   ): Promise<ContainerResult> {
+    const libraries = [...toolchain.libraries, ...this.extraFiles];
     const id = `gart-${randomBytes(8).toString("hex")}`;
     for (const d of ["proc", "dev", "scratch", "input", "output", "toolchain"])
       mkdirSync(join(w.rootfs, d), { recursive: true, mode: 0o755 });
-    for (const file of ["/toolchain/node", ...toolchain.libraries]) {
+    for (const file of ["/toolchain/node", ...libraries]) {
       mkdirSync(join(w.rootfs, dirname(file)), { recursive: true, mode: 0o755 });
       closeSync(openSync(join(w.rootfs, file), "a", 0o755));
     }
@@ -160,7 +174,7 @@ export class Engine {
       input: w.input,
       output: w.output,
       toolchain: toolchain.path,
-      libraries: toolchain.libraries,
+      libraries,
       argv,
       limits,
       hostIdBase: w.hostIdBase,
@@ -169,6 +183,7 @@ export class Engine {
     writeFileSync(join(w.dir, "config.json"), JSON.stringify(spec), { mode: 0o600 });
     writeFileSync(join(w.dir, "container"), id);
 
+    const watchdog = this.#watch(id, limits.wallMs);
     const started = performance.now();
     const child = spawn(
       "runc",
@@ -213,6 +228,7 @@ export class Engine {
     const wallMs = Math.round(performance.now() - started);
     const pressure = this.#pressure(id);
     const survivors = this.#remove(id, w.hostIdBase);
+    watchdog();
     return {
       exitCode,
       stop,
@@ -222,6 +238,33 @@ export class Engine {
       wallMs,
       survivors,
     };
+  }
+
+  /**
+   * A detached process that removes the container when this one dies or hangs.
+   * It reads a pipe that only this process holds, so the kernel tells it about
+   * any death, SIGKILL included. The returned function stands it down.
+   */
+  #watch(id: string, wallMs: number): () => void {
+    const child = spawn(
+      "/bin/sh",
+      [
+        "-c",
+        // After a kill the container may still be starting, so removal is repeated.
+        `[ "$(timeout "$1" cat)" = done ] && exit 0
+         for i in $(seq 40); do runc --root "$2" delete --force "$3" 2>/dev/null; sleep 0.25; done`,
+        "watchdog",
+        String(Math.ceil(wallMs / 1000) + 15),
+        this.#runcRoot,
+        id,
+      ],
+      { env: HOST_ENV, stdio: ["pipe", "ignore", "ignore"], detached: true },
+    );
+    child.on("error", () => undefined);
+    child.stdin.on("error", () => undefined);
+    child.unref();
+    if (child.pid === undefined) throw new Error("watchdog did not start");
+    return () => child.stdin.end("done");
   }
 
   /** Killing PID 1 of the namespace makes the kernel kill every descendant. */
@@ -238,7 +281,7 @@ export class Engine {
 
   #pressure(
     id: string,
-  ): Pick<ContainerResult, "oomKills" | "pidLimitHits" | "memoryLimit" | "swapLimit"> {
+  ): Pick<ContainerResult, "oomKills" | "pidLimitHits" | "memoryLimit" | "swapLimit" | "cpuLimit"> {
     // An unreadable counter is NaN, and the runner treats NaN as a fault.
     const read = (path: string | undefined, key = ""): number => {
       if (!path) return NaN;
@@ -252,11 +295,11 @@ export class Engine {
       }
     };
     try {
-      const paths = (
-        JSON.parse(readFileSync(join(this.#runcRoot, id, "state.json"), "utf8")) as {
-          cgroup_paths: Record<string, string>;
-        }
-      ).cgroup_paths;
+      const paths = this.#cgroups(id);
+      const cpu = paths["cpu"];
+      const [quota, period] = cpu
+        ? [read(join(cpu, "cpu.cfs_quota_us")), read(join(cpu, "cpu.cfs_period_us"))]
+        : v2Cpu(paths[""]);
       // On a hybrid host the unified path exists but the controllers are v1.
       const v2 = paths[""];
       const pids = paths["pids"] ?? v2;
@@ -271,19 +314,36 @@ export class Engine {
         swapLimit: paths["memory"]
           ? read(join(paths["memory"], "memory.memsw.limit_in_bytes"))
           : read(v2 && join(v2, "memory.max")) + read(v2 && join(v2, "memory.swap.max")),
+        cpuLimit: quota / period,
         pidLimitHits: read(pids && join(pids, "pids.events"), "max"),
       };
     } catch {
-      return { oomKills: NaN, pidLimitHits: NaN, memoryLimit: NaN, swapLimit: NaN };
+      return { oomKills: NaN, pidLimitHits: NaN, memoryLimit: NaN, swapLimit: NaN, cpuLimit: NaN };
     }
   }
 
-  /** Returns how many processes outlived the container. Zero is required. */
+  #cgroups(id: string): Record<string, string> {
+    return (
+      JSON.parse(readFileSync(join(this.#runcRoot, id, "state.json"), "utf8")) as {
+        cgroup_paths: Record<string, string>;
+      }
+    ).cgroup_paths;
+  }
+
+  /** Counts processes, cgroups and state that outlived the container. Zero is required. */
   #remove(id: string, hostIdBase: number): number {
+    let groups: string[] = [];
+    try {
+      groups = Object.values(this.#cgroups(id));
+    } catch {
+      /* the container never got as far as having any */
+    }
     tool("runc", ["--root", this.#runcRoot, "delete", "--force", id]);
     let left = 0;
     for (let i = 0; i < 20; i++) {
-      left = processesInRange(hostIdBase) + (existsSync(join(this.#runcRoot, id)) ? 1 : 0);
+      left =
+        processesInRange(hostIdBase) +
+        [join(this.#runcRoot, id), ...groups].filter((path) => existsSync(path)).length;
       if (left === 0) break;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
@@ -293,6 +353,9 @@ export class Engine {
   /** Clears what a crashed runner left behind. Live runners are not touched. */
   sweep(): number {
     let swept = 0;
+    // Listed before the jobs, so a job that starts now is not mistaken for an orphan.
+    const containers = readdirSync(this.#runcRoot);
+    const live = new Set<string>();
     for (const name of readdirSync(this.stateDir)) {
       if (!name.startsWith("job-")) continue;
       const dir = join(this.stateDir, name);
@@ -303,17 +366,27 @@ export class Engine {
         /* created but not yet tagged, or damaged */
       }
       const pid = Number(tag.split(":")[0]);
-      if (tag === "" || (pid > 0 && ownerTag(pid) === tag)) continue;
+      let id = "";
       try {
-        const id = readFileSync(join(dir, "container"), "utf8");
-        if (/^gart-[0-9a-f]{16}$/.test(id))
-          tool("runc", ["--root", this.#runcRoot, "delete", "--force", id]);
+        id = readFileSync(join(dir, "container"), "utf8");
       } catch {
         /* no container was started */
       }
-      if (this.destroyWorkspace({ dir })) swept++;
+      if (tag === "" || (pid > 0 && ownerTag(pid) === tag)) {
+        live.add(id);
+        continue;
+      }
+      if (this.#deleteContainer(id) && this.destroyWorkspace({ dir })) swept++;
     }
+    // A container whose job directory is gone has no owner either.
+    for (const id of containers) if (!live.has(id)) this.#deleteContainer(id);
     return swept;
+  }
+
+  #deleteContainer(id: string): boolean {
+    if (!/^gart-[0-9a-f]{16}$/.test(id)) return true;
+    tool("runc", ["--root", this.#runcRoot, "delete", "--force", id]);
+    return !existsSync(join(this.#runcRoot, id));
   }
 }
 
@@ -323,6 +396,13 @@ export interface Workspace {
   output: string;
   rootfs: string;
   hostIdBase: number;
+}
+
+/** cgroup v2 keeps the quota and the period in one file. "max" becomes NaN. */
+function v2Cpu(path: string | undefined): [number, number] {
+  if (path === undefined) return [NaN, NaN];
+  const [quota, period] = readFileSync(join(path, "cpu.max"), "utf8").trim().split(" ");
+  return [Number(quota), Number(period)];
 }
 
 /** Process id plus start time, so a reused pid is not mistaken for the owner. */

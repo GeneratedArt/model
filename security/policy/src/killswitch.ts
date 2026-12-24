@@ -1,63 +1,80 @@
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { dirname } from "node:path";
 import { digestOf } from "./digest.ts";
 import { checkApproval, type ApprovalKey, type NonceStore } from "./approvals.ts";
-import { closed, int, oneOf } from "./shape.ts";
+import { closed, oneOf, str } from "./shape.ts";
 
-export interface SwitchState {
-  schema: "generatedart.killswitch/v1";
-  state: "running" | "halted";
-  epoch: number;
+interface Mark {
+  schema: "generatedart.killswitch/v2";
+  haltId: string;
 }
 const shape = closed({
-  schema: oneOf("generatedart.killswitch/v1"),
-  state: oneOf("running", "halted"),
-  epoch: int(),
+  schema: oneOf("generatedart.killswitch/v2"),
+  haltId: str(/^[0-9a-f]{32}$/),
 });
 
-/** File-backed stop. Missing, unreadable or malformed state reads as halted. */
+/**
+ * File-backed stop. One file names the latest halt and a second one names the
+ * halt that was released. The system runs only while both name the same halt.
+ *
+ * `halt` and `release` never write the same file, so a halt that arrives during
+ * a release cannot be overwritten, and no lock can delay a halt. Missing,
+ * unreadable or malformed state reads as halted.
+ */
 export class KillSwitch {
-  readonly #file: string;
+  readonly #halt: string;
+  readonly #released: string;
   constructor(file: string) {
-    this.#file = file;
+    this.#halt = file;
+    this.#released = `${file}.released`;
   }
 
-  read(): SwitchState | null {
+  #read(file: string): string | null {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(this.#file, "utf8"));
-      return shape(parsed, "switch") ? null : (parsed as SwitchState);
+      const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+      return shape(parsed, "switch") ? null : (parsed as Mark).haltId;
     } catch {
       return null;
     }
   }
 
   get halted(): boolean {
-    return this.read()?.state !== "running";
+    // Release first: a halt between the two reads is then still seen.
+    const released = this.#read(this.#released);
+    return released === null || released !== this.#read(this.#halt);
   }
 
-  #write(state: SwitchState): void {
-    const tmp = `${this.#file}.${process.pid}.tmp`;
-    const fd = openSync(tmp, "w", 0o600);
+  #write(file: string, haltId: string): void {
+    const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, JSON.stringify(state));
+      writeSync(fd, JSON.stringify({ schema: "generatedart.killswitch/v2", haltId }));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
-    renameSync(tmp, this.#file);
+    renameSync(tmp, file);
+    const dir = openSync(dirname(file), "r");
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
   }
 
   /** Any principal may stop the system. */
   halt(): void {
-    this.#write({
-      schema: "generatedart.killswitch/v1",
-      state: "halted",
-      epoch: (this.read()?.epoch ?? 0) + 1,
-    });
+    this.#write(this.#halt, randomBytes(16).toString("hex"));
   }
 
-  /** The digest a human must sign to restart. It names this exact halt. */
-  releaseSubject(): string {
-    return digestOf({ action: "release-killswitch", epoch: this.read()?.epoch ?? 0 });
+  /**
+   * The digest a human must sign to restart. It names this exact halt. Null when
+   * the halt record is missing or damaged: call `halt` first.
+   */
+  releaseSubject(): string | null {
+    const haltId = this.#read(this.#halt);
+    return haltId === null ? null : subjectOf(haltId);
   }
 
   release(
@@ -72,12 +89,14 @@ export class KillSwitch {
       nonces: NonceStore;
     },
   ): string | null {
+    const haltId = this.#read(this.#halt);
+    if (haltId === null) return "NO_HALT_RECORD";
     const failure = checkApproval(
       approval,
       {
         project: opts.project,
         tool: "runtime.release",
-        subjectDigest: this.releaseSubject(),
+        subjectDigest: subjectOf(haltId),
         policyDigest: opts.policyDigest,
         author: opts.haltedBy,
         now: opts.now,
@@ -87,11 +106,10 @@ export class KillSwitch {
       opts.nonces,
     );
     if (failure) return failure;
-    this.#write({
-      schema: "generatedart.killswitch/v1",
-      state: "running",
-      epoch: (this.read()?.epoch ?? 0) + 1,
-    });
-    return null;
+    this.#write(this.#released, haltId);
+    // A newer halt may have arrived. It stands, and the caller is told.
+    return this.halted ? "HALTED_AGAIN" : null;
   }
 }
+
+const subjectOf = (haltId: string) => digestOf({ action: "release-killswitch", haltId });

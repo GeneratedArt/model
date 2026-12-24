@@ -32,6 +32,7 @@ Every fixture is synthetic and is built in `test/helpers.ts`.
 ## Limits
 
 - No product workflow emits the manifest this package requires. Until one does, real product artifacts are quarantined. Adding it is a change to `GeneratedArt/website`, which is out of scope here.
+- GitHub's records contain no job, tested commit, patch digest or oracle digest. For `C08` and `C12` those four are compared only with the manifest inside the artifact, which the workflow wrote. A dishonest workflow can state them falsely.
 - GitHub's artifact record does not state the run attempt. The caller must take it from the run record. The manifest's claim alone is not enough.
 - The Foundry and Playwright parsers were written against the documented report shapes and synthetic samples. They have not read a report from a real product run.
 - Redaction finds known credential shapes and planted markers. It cannot find an unknown secret format.

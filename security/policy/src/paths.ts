@@ -17,6 +17,14 @@ export function safeRelativePath(raw: string): string | null {
   return raw;
 }
 
+/** Like `isWithin`, where `*` stands for exactly one segment. Always case-sensitive. */
+export function matchesPattern(path: string, pattern: string): boolean {
+  const at = path.split("/");
+  const want = pattern.split("/");
+  // A file must lie below the pattern, so the directory name itself does not match.
+  return at.length > want.length && want.every((w, i) => w === "*" || w === at[i]);
+}
+
 /** Prefix match on whole segments, case-insensitively for protected paths. */
 export function isWithin(path: string, prefix: string, ignoreCase = false): boolean {
   const p = ignoreCase ? path.toLowerCase() : path;

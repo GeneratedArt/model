@@ -101,7 +101,73 @@ test("a policy that widens authority does not load", () => {
       },
     ],
   ];
-  for (const [text, change] of cases)
+  const rule = (p: Policy, principal: string, tool: string) =>
+    p.principals[principal]!.allow.find((r) => r.tools.includes(tool))!;
+  const loosened: [string, (p: Policy) => void][] = [
+    [
+      "unknown property",
+      (p) => {
+        const r = rule(p, "engineering-writer", "repo.write") as unknown as Record<string, unknown>;
+        r["require"] = r["requires"];
+        delete r["requires"];
+      },
+    ],
+    [
+      "repo.write must include lease",
+      (p) => {
+        delete rule(p, "engineering-writer", "repo.write").requires;
+      },
+    ],
+    [
+      "browser.render must include isolation:vm",
+      (p) => {
+        rule(p, "artwork-worker", "browser.render").requires = ["admission"];
+      },
+    ],
+    [
+      "neverGranted must include sign",
+      (p) => {
+        p.neverGranted = [];
+      },
+    ],
+    [
+      "neverReachable must include wallet",
+      (p) => {
+        p.neverReachable = [];
+      },
+    ],
+    [
+      "not known to the engine",
+      (p) => {
+        p.tools["wallet.open"] = { operation: "read", resourceTypes: ["memory"] };
+      },
+    ],
+    [
+      "wider than the engine allows",
+      (p) => {
+        p.tools["repo.write"]!.resourceTypes.push("product-repo");
+      },
+    ],
+    [
+      "openPaths is too wide",
+      (p) => {
+        p.openPaths.push("security/*/src");
+      },
+    ],
+    [
+      "protectedPaths must include security",
+      (p) => {
+        p.protectedPaths = [];
+      },
+    ],
+    [
+      "protectedNames must include CLAUDE.md",
+      (p) => {
+        p.protectedNames = [];
+      },
+    ],
+  ];
+  for (const [text, change] of [...cases, ...loosened])
     assert.ok(
       mutate(change).some((m) => m.includes(text)),
       text,

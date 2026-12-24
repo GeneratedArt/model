@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { digestOf } from "@generatedart/security-policy";
 import type { Engine, Toolchain } from "./engine.ts";
@@ -25,6 +25,8 @@ const CANARY_LIMITS: Limits = {
   inputFiles: 10,
 };
 
+const NAMESPACES = ["pid", "net", "ipc", "uts", "mnt", "user", "cgroup"];
+
 /** Runs inside the container and reports what it could and could not do. */
 const CANARY = `
 const fs = require("fs"), net = require("net"), os = require("os"), cp = require("child_process");
@@ -42,6 +44,11 @@ const out = {
   cleanEnvironment: Object.keys(process.env).sort().join() === "HOME,LANG,OUTPUT_DIR,PATH,TMPDIR,TZ",
   noHostFiles: [process.argv[2], "/run", "/var", "/root", "/home", "/etc", "/sys", "/usr/bin"].every((p) => !fs.existsSync(p)),
   loopbackOnly: Object.keys(os.networkInterfaces()).every((n) => n === "lo") && fs.readFileSync("/proc/net/route", "utf8").trim().split("\\n").length === 1,
+  procMasked: ["kcore", "keys", "timer_list", "sched_debug", "interrupts"].every((n) => {
+      try { return fs.readFileSync("/proc/" + n).length === 0; } catch (e) { return e.code === "ENOENT"; } })
+    && ["bus", "fs", "irq", "sys", "sysrq-trigger"].every((n) => !fs.existsSync("/proc/" + n)
+      || new RegExp(" /proc/" + n + " ro[, ]").test(fs.readFileSync("/proc/self/mountinfo", "utf8"))),
+  namespaces: ${JSON.stringify(NAMESPACES)}.map((n) => fs.readlinkSync("/proc/self/ns/" + n)),
   boundedScratch: refused(() => fs.writeFileSync("/scratch/big", Buffer.alloc(2 << 20)), "ENOSPC"),
   boundedOutput: refused(() => { fs.writeFileSync("/output/a", Buffer.alloc(700000)); fs.writeFileSync("/output/b", Buffer.alloc(700000)); }, "ENOSPC"),
 };
@@ -51,6 +58,29 @@ socket.on("connect", () => finish(false));
 socket.on("error", (e) => finish(e.code === "ENETUNREACH"));
 function finish(blocked) { out.networkBlocked = blocked; console.log(JSON.stringify(out)); process.exit(0); }
 `;
+/**
+ * Calls the kernel answers in another way when the filter is missing: with bad
+ * arguments they fail as EINVAL, EFAULT or ESRCH, or succeed. EPERM therefore
+ * comes from the filter. clone3 must be ENOSYS, so that libc falls back.
+ */
+const SYSCALLS = `
+my %want = (
+  unshare => [272, 1, 0], keyctl => [250, 1, -1, 0, 0], add_key => [248, 1, 0, 0, 0, 0, 0],
+  ptrace => [101, 1, -1, 0, 0, 0], kcmp => [312, 1, 0, 0, 0, 0, 0], personality => [135, 1, 0xffffffff],
+  process_vm_readv => [310, 1, 0, 0, 0, 0, 0, 0], io_uring_setup => [425, 1, 0, 0],
+  clone_newuser => [56, 1, 0x10000200, 0, 0, 0, 0], clone3 => [435, 38, 0, 0],
+);
+my $bad = 0;
+for my $name (keys %want) {
+  my ($number, $errno, @args) = @{$want{$name}};
+  $! = 0;
+  my $r = syscall($number, @args);
+  $bad++ unless $r == -1 && $! + 0 == $errno;
+}
+print "checked ", scalar(keys %want), " bad $bad";
+`;
+const PERL = "/usr/bin/perl";
+
 const EXPECTED = [
   "unprivileged",
   "noCapabilities",
@@ -62,6 +92,7 @@ const EXPECTED = [
   "cleanEnvironment",
   "noHostFiles",
   "loopbackOnly",
+  "procMasked",
   "boundedScratch",
   "boundedOutput",
   "networkBlocked",
@@ -118,6 +149,30 @@ export async function probe(
     }
     checks["sentinelExists"] = existsSync(sentinel);
     for (const name of EXPECTED) checks[name] = seen[name] === true;
+    const inside = Array.isArray(seen["namespaces"]) ? (seen["namespaces"] as unknown[]) : [];
+    checks["ownNamespaces"] = NAMESPACES.every(
+      (n, i) =>
+        typeof inside[i] === "string" &&
+        inside[i].startsWith(`${n}:[`) &&
+        inside[i] !== readlinkSync(`/proc/self/ns/${n}`),
+    );
+    checks["cpuLimited"] = main.cpuLimit === CANARY_LIMITS.cpus;
+
+    // Perl can make a raw system call and Node cannot. It is bound for this run only.
+    checks["syscallsDenied"] = false;
+    const libraries = engine.librariesOf(PERL);
+    if (libraries) {
+      engine.extraFiles = [PERL, ...libraries].filter((f) => !toolchain.libraries.includes(f));
+      try {
+        const calls = await attempt(
+          `const r=require("child_process").spawnSync(${JSON.stringify(PERL)},["-e",${JSON.stringify(SYSCALLS)}],{encoding:"utf8"});console.log(r.stdout)`,
+          [],
+        );
+        checks["syscallsDenied"] = calls.stdout.toString("utf8").trim() === "checked 10 bad 0";
+      } finally {
+        engine.extraFiles = [];
+      }
+    }
 
     const hog = await attempt("const a=[];for(;;)a.push(Buffer.alloc(4<<20,1))", []);
     // An outer limit could also kill the hog, so ours is read back as well.

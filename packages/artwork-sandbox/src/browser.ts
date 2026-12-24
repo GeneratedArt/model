@@ -130,6 +130,14 @@ class Cgroups {
   readonly #paths = ["memory", "pids", "cpu"].map((c) => `${CGROUP}/${c}/${this.name}`);
 
   constructor(limits: BrowserLimits) {
+    try {
+      this.#apply(limits);
+    } catch (err) {
+      this.remove();
+      throw err;
+    }
+  }
+  #apply(limits: BrowserLimits) {
     const [memory, pids, cpu] = this.#paths as [string, string, string];
     for (const p of this.#paths) mkdirSync(p);
     const set = (file: string, value: number) => {
@@ -357,7 +365,7 @@ export async function runBrowser(
           break;
         case "Runtime.bindingCalled": {
           const payload = String(params["payload"]);
-          if (payload.length > limits.reportBytes) stop("OUTPUT_LIMIT");
+          if (Buffer.byteLength(payload) > limits.reportBytes) stop("OUTPUT_LIMIT");
           else run.report ??= payload;
           reported();
           break;

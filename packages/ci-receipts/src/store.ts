@@ -52,7 +52,7 @@ export class ReceiptStore {
         run_key TEXT NOT NULL, assertion_id TEXT NOT NULL, outcome TEXT NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY (run_key, assertion_id)) STRICT;
       CREATE TABLE IF NOT EXISTS checkpoints (run_key TEXT PRIMARY KEY, artifact_digest TEXT NOT NULL, content_digest TEXT NOT NULL, rows INTEGER NOT NULL) STRICT;
-      CREATE TABLE IF NOT EXISTS quarantine (run_key TEXT NOT NULL, reason TEXT NOT NULL, artifact_digest TEXT NOT NULL, PRIMARY KEY (run_key, reason, artifact_digest)) STRICT;
+      CREATE TABLE IF NOT EXISTS quarantine (run_key TEXT NOT NULL, reason TEXT NOT NULL, artifact_digest TEXT NOT NULL, attributed INTEGER NOT NULL, PRIMARY KEY (run_key, reason, artifact_digest, attributed)) STRICT;
     `);
   }
 
@@ -97,35 +97,49 @@ export class ReceiptStore {
   }
 
   /**
-   * Records a rejection. When accepted evidence for the same attempt is now
-   * contradicted, that evidence stops being usable as well.
+   * Records a rejection. `attributed` means that the provider confirmed that the
+   * artifact belongs to this run. Such an artifact with other bytes contradicts
+   * accepted evidence, whatever the reason for refusing it.
    */
-  quarantine(runKey: string, reason: RejectReason, artifactDigest: string): void {
+  quarantine(
+    runKey: string,
+    reason: RejectReason,
+    artifactDigest: string,
+    attributed: boolean,
+  ): void {
     this.#db
-      .prepare("INSERT OR IGNORE INTO quarantine VALUES (?, ?, ?)")
-      .run(runKey, reason, artifactDigest);
+      .prepare("INSERT OR IGNORE INTO quarantine VALUES (?, ?, ?, ?)")
+      .run(runKey, reason, artifactDigest, attributed ? 1 : 0);
   }
 
   isDisputed(runKey: string): boolean {
     return (
       this.#db
-        .prepare("SELECT 1 FROM quarantine WHERE run_key = ? AND reason = 'CONFLICT'")
+        .prepare(
+          `SELECT 1 FROM quarantine q LEFT JOIN checkpoints c ON c.run_key = q.run_key
+           WHERE q.run_key = ? AND (q.reason = 'CONFLICT' OR (q.attributed = 1
+             AND q.artifact_digest <> 'none' AND q.artifact_digest <> c.artifact_digest))`,
+        )
         .get(runKey) !== undefined
     );
   }
 
-  /** Null when there is no checkpoint, or when the evidence is disputed. */
+  /** Null when there is no checkpoint, or when the evidence is disputed or altered. */
   observations(runKey: string): Observation[] | null {
     const checkpoint = this.#db
-      .prepare("SELECT rows FROM checkpoints WHERE run_key = ?")
-      .get(runKey) as { rows: number } | undefined;
+      .prepare("SELECT rows, content_digest FROM checkpoints WHERE run_key = ?")
+      .get(runKey) as { rows: number; content_digest: string } | undefined;
     if (!checkpoint || this.isDisputed(runKey)) return null;
     const rows = this.#db
       .prepare("SELECT body FROM observations WHERE run_key = ? ORDER BY assertion_id")
       .all(runKey) as { body: string }[];
-    return rows.length === checkpoint.rows
-      ? rows.map((r) => JSON.parse(r.body) as Observation)
-      : null;
+    if (rows.length !== checkpoint.rows) return null;
+    try {
+      const parsed = rows.map((r) => JSON.parse(r.body) as Observation);
+      return digestOf(parsed) === checkpoint.content_digest ? parsed : null;
+    } catch {
+      return null;
+    }
   }
 
   counts(): { observations: number; checkpoints: number; quarantine: number } {
@@ -158,6 +172,7 @@ export const toJsonl = (rows: readonly Observation[]): string =>
 export function fromJsonl(text: string): Observation[] {
   if (text === "") return [];
   if (!text.endsWith("\n")) throw new Reject("SCHEMA", "truncated last line");
+  const ids = new Set<string>();
   return text
     .slice(0, -1)
     .split("\n")
@@ -165,6 +180,10 @@ export function fromJsonl(text: string): Observation[] {
       const value = parseStrictJson(line);
       const problem = observationShape(value, `line ${i + 1}`);
       if (problem) throw new Reject("SCHEMA", problem);
-      return value as Observation;
+      const row = value as Observation;
+      const id = digestOf([row.repository, row.runId, row.attempt, row.job, row.assertionId]);
+      if (ids.has(id)) throw new Reject("DUPLICATE_ASSERTION");
+      ids.add(id);
+      return row;
     });
 }

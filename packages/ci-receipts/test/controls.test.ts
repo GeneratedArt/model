@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   assess,
@@ -64,7 +68,7 @@ test("positive path: a valid artifact is recorded and verified against an invent
   assert.equal(r.status, "recorded");
   const rows = d.store.observations(r.runKey)!;
   const required = ["adds", "subtracts"].map((n) => assertionId("tap", ["unit.tap", n]));
-  assert.equal(assess(required, rows).verdict, "verified-pass");
+  assert.equal(assess(want, required, rows).verdict, "verified-pass");
   assert.deepEqual([rows[0]!.testedSha, rows[0]!.attempt], [want.testedSha, 2]);
 });
 
@@ -375,6 +379,7 @@ test("C09 a collector outage or quarantine cannot change the CI result", async (
   const r = await collect(want, provider(bytes), d);
   assert.equal(r.status, "unavailable");
   const sidecar = assess(
+    want,
     [assertionId("tap", ["unit.tap", "adds"])],
     d.store.observations(r.runKey),
   ).verdict;
@@ -469,10 +474,10 @@ test("C11 missing, skipped, todo, flaky and cut-off tests never count as passes"
   const d = deps(cut);
   const { runKey } = await collect(want, provider(cut), d);
   const required = ["adds", "subtracts"].map((n) => assertionId("tap", ["unit.tap", n]));
-  const a = assess(required, d.store.observations(runKey));
+  const a = assess(want, required, d.store.observations(runKey));
   assert.equal(a.verdict, "not-proven");
   assert.deepEqual([a.byOutcome.incomplete, a.byOutcome.missing, a.byOutcome.pass], [1, 1, 0]);
-  assert.equal(assess([], []).verdict, "not-proven", "an empty inventory proves nothing");
+  assert.equal(assess(want, [], []).verdict, "not-proven", "an empty inventory proves nothing");
 
   const f = parseFoundry(
     JSON.stringify({
@@ -533,7 +538,7 @@ test("C11 missing, skipped, todo, flaky and cut-off tests never count as passes"
   const adv = artifact(undefined, { advisory: true });
   const ad = deps(adv);
   const got = await collect({ ...want, advisory: true }, provider(adv), ad);
-  assert.equal(assess(required, ad.store.observations(got.runKey)).byOutcome.advisory, 2);
+  assert.equal(assess(want, required, ad.store.observations(got.runKey)).byOutcome.advisory, 2);
 });
 
 test("C12 evidence is bound to the exact patch and to the fixture's meaning", async () => {
@@ -569,4 +574,149 @@ test("C12 evidence is bound to the exact patch and to the fixture's meaning", as
     ]),
   );
   await quarantined("MANIFEST_MISSING", makeZip([{ name: "unit.tap", data: TAP }]));
+});
+
+/** Regressions from the independent review of an earlier revision. */
+test("a TAP directive counts wherever the name is empty or the word is longer", () => {
+  const outcome = (line: string) =>
+    parseTap(`TAP version 13\n${line}\n1..1\n`, "m", redactor()).assertions[0]?.outcome;
+  for (const line of ["ok 1 - a # Skipped: x", "ok 1 - a # SKIPPED", "ok 1 a # skip"])
+    assert.equal(outcome(line), "skip", line);
+  assert.equal(outcome("ok 1 - a # TODO later"), "advisory");
+  assert.equal(outcome("ok 1 - issue \\# skip is a word"), "pass");
+  for (const line of ["ok 1 # SKIP no network", "ok 1 - # SKIP x", "ok # skip x", "ok 1 # TODO"])
+    assert.throws(() => outcome(line), rejects("PARSE"), line);
+});
+
+test("a verdict refuses repeated assertions and rows from another run", async () => {
+  const bytes = artifact();
+  const d = deps(bytes);
+  const got = await collect(want, provider(bytes), d);
+  const rows = d.store.observations(got.runKey) ?? [];
+  const required = rows.map((r) => r.assertionId);
+  const failing = rows.map((r) => ({ ...r, outcome: "fail" as const }));
+  assert.throws(
+    () => assess(want, required, [...failing, ...rows]),
+    rejects("DUPLICATE_ASSERTION"),
+  );
+  assert.throws(() => fromJsonl(toJsonl([...failing, ...rows])), rejects("DUPLICATE_ASSERTION"));
+  for (const over of [
+    { attempt: 1 },
+    { testedSha: "e".repeat(40) },
+    { runId: 9 },
+    { job: "x" },
+    { repository: "x/y" },
+    { workflowPath: "x" },
+    { patchDigest: want.oracleDigest },
+    { oracleDigest: want.patchDigest },
+  ])
+    assert.throws(
+      () => assess({ ...want, ...over }, required, rows),
+      rejects("ATTRIBUTION_MISMATCH"),
+      JSON.stringify(over),
+    );
+  const [first, second] = rows;
+  assert.ok(first && second);
+  assert.throws(
+    () => assess(want, required, [first, { ...second, artifactDigest: want.patchDigest }]),
+    rejects("ATTRIBUTION_MISMATCH"),
+  );
+});
+
+test("a second artifact with other bytes disputes the first, even when it cannot be parsed", async () => {
+  const good = artifact();
+  const bad = artifact([{ path: "unit.tap", data: "not TAP", format: "tap" }]);
+  const d = deps(good);
+  const got = await collect(want, provider(good), d);
+  // An artifact that the provider does not attribute to this run changes nothing.
+  await collect(want, provider(bad, { run: { headSha: "f".repeat(40) } }), d);
+  assert.equal(d.store.isDisputed(got.runKey), false);
+  await collect(want, provider(good, { artifact: { digest: null } }), d);
+  assert.equal(d.store.isDisputed(got.runKey), false);
+  const second = await collect(want, provider(bad), { ...d, transport: transportFor(bad) });
+  assert.equal(second.status, "quarantined");
+  assert.equal(d.store.isDisputed(got.runKey), true);
+  assert.equal(d.store.observations(got.runKey), null);
+});
+
+test("a stored row that was edited is not evidence", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gart-ci-"));
+  try {
+    const bytes = artifact();
+    const file = join(dir, "r.db");
+    const d = deps(bytes, { store: new ReceiptStore(file) });
+    const got = await collect(want, provider(bytes), d);
+    assert.equal(d.store.observations(got.runKey)?.length, 2);
+    const db = new DatabaseSync(file);
+    db.exec(`UPDATE observations SET body = replace(body, '"pass"', '"fail"')`);
+    db.close();
+    assert.equal(d.store.observations(got.runKey), null);
+    d.store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("credentials next to an underscore or split by an invisible character are redacted", () => {
+  const letters = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const gh = ["g", "hp_"].join("");
+  for (const text of [
+    `test_${gh}${letters}()`,
+    `fuzz_${["AK", "IA"].join("")}ABCDEFGHIJKLMNOP`,
+    `${gh}\u0001${letters}`,
+    `${gh.slice(0, 2)}\u200b${gh.slice(2)}${letters}`,
+    `x_${["np", "m_"].join("")}${letters}`,
+    `x_${["xo", "xb-"].join("")}123456-${letters}`,
+    `Authorization: token ${letters}`,
+    `test_${["s", "k_live_"].join("")}${letters}`,
+  ]) {
+    const out = redactor().text(text);
+    assert.ok(!/bcdefgh/i.test(out), JSON.stringify(text));
+    assert.match(out, /\[redacted:/);
+  }
+  assert.equal(redactor().text("transfers_token_to_owner"), "transfers_token_to_owner");
+});
+
+test("damaged reports are quarantined and never look like an outage", async () => {
+  for (const specs of ["{}", "5", "null"])
+    await quarantined(
+      "PARSE",
+      artifact([
+        {
+          path: "p.json",
+          data: `{"errors":[],"suites":[{"title":"a","specs":${specs}}]}`,
+          format: "playwright",
+        },
+      ]),
+    );
+  assert.throws(() => parseStrictJson(`"${"\\n".repeat(7_000_000)}"`), rejects("BAD_JSON"));
+});
+
+test("numbers that would change are refused, and equal spellings are not", () => {
+  for (const n of ["1001.00000000000000001", "0.1000000000000000055", "1e-400", "9007199254740993"])
+    assert.throws(() => parseStrictJson(n), rejects("BAD_JSON"), n);
+  for (const n of ["1.50", "15e-1", "0.0", "-0", "1e3", "0.001", "1e21", "5e-324", "100"])
+    assert.equal(parseStrictJson(n), Number(n), n);
+});
+
+test("an archive cannot carry a second name for a member", () => {
+  const unicodePath = Buffer.from([0x75, 0x70, 2, 0, 1, 0]);
+  const zip = (e: { extra?: Buffer; flags?: number; name?: string }) =>
+    makeZip([{ name: "a.txt", data: "x", ...e }]);
+  const read = (b: Buffer) => readZip(b, CI_ARCHIVE_LIMITS);
+  assert.throws(() => read(zip({ extra: unicodePath })), rejects("ARCHIVE_PATH"));
+  assert.throws(() => read(zip({ name: "é.txt", flags: 0 })), rejects("ARCHIVE_PATH"));
+  assert.throws(
+    () => read(zip({ extra: Buffer.from([1, 0, 9, 0]) })),
+    rejects("ARCHIVE_MALFORMED"),
+  );
+  assert.throws(() => read(zip({ extra: Buffer.from([1]) })), rejects("ARCHIVE_MALFORMED"));
+  assert.equal(read(zip({ extra: Buffer.from([0x55, 0x54, 1, 0, 0]) })).size, 1);
+  assert.equal(read(zip({ name: "é.txt" })).size, 1);
+});
+
+test("a gate without a success or a failure is not compared", () => {
+  for (const gate of ["skipped", "cancelled", "neutral", null])
+    assert.equal(compareWithGate(gate, "fail").agrees, null);
+  assert.equal(compareWithGate("failure", "fail").agrees, true);
 });

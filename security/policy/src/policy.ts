@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Role } from "@generatedart/contracts";
 import { digestOf } from "./digest.ts";
+import { closed, list, str, type Check } from "./shape.ts";
 
 export interface Budget {
   requests: number;
@@ -37,7 +38,12 @@ export interface Policy {
   neverGranted: string[];
   resourceTypes: string[];
   neverReachable: string[];
+  /** Where a lease is enough. Every other path also needs human approval. */
+  openPaths: string[];
+  /** Exceptions inside the open paths. */
   protectedPaths: string[];
+  /** File or directory names that need approval wherever they are. */
+  protectedNames: string[];
   tools: Record<string, { operation: string; resourceTypes: string[] }>;
   principals: Record<string, Principal>;
   profiles: Record<string, string>;
@@ -49,6 +55,7 @@ export const REQUIREMENTS = [
   "lease",
   "provenance",
   "not-author",
+  "reviewed",
   "approval",
   "admission",
   "isolation:container",
@@ -66,12 +73,89 @@ const TOP = [
   "neverGranted",
   "resourceTypes",
   "neverReachable",
+  "openPaths",
   "protectedPaths",
+  "protectedNames",
   "tools",
   "principals",
   "profiles",
   "flows",
 ];
+
+/**
+ * What the policy file cannot loosen. Adding a tool, or dropping a condition,
+ * takes a change to this code and not only to the data file.
+ */
+const NEVER_GRANTED = [
+  "sign",
+  "spend",
+  "deploy",
+  "train",
+  "merge",
+  "publish-evidence",
+  "read-credential",
+  "external-inference",
+  "change-policy-at-runtime",
+];
+const NEVER_REACHABLE = ["secret", "wallet", "production-service", "host-socket", "signing-key"];
+const PROTECTED = ["security", "packages/contracts", "packages/orchestrator", "packages/runner"];
+const PROTECTED_NAMES = [".claude", ".github", ".npmrc", "AGENTS.md", "CLAUDE.md", "package.json"];
+const OPEN = /^(?:adapters|bench|packages)\/\*\/(?:src|test)$/;
+const FLOOR: Record<
+  string,
+  readonly [operation: string, types: readonly string[], requires: readonly string[]]
+> = {
+  "drive.read": ["read", ["drive-document"], ["consent"]],
+  "drive.ingest": ["ingest", ["drive-document"], ["consent"]],
+  "repo.read": ["read", ["product-repo", "model-repo", "patch"], []],
+  "repo.search": ["search", ["product-repo", "model-repo"], []],
+  "repo.write": ["write", ["model-repo"], ["lease"]],
+  "memory.read": ["read", ["memory"], []],
+  "memory.write": ["write", ["memory"], ["consent"]],
+  "memory.revoke": ["revoke", ["memory"], []],
+  "evidence.read": ["read", ["evidence-store", "ci-artifact"], []],
+  "ci.collect": ["collect", ["ci-artifact"], ["provenance"]],
+  "dependency.ingest": ["ingest", ["dependency", "model-weights"], ["provenance"]],
+  "runner.execute": ["execute", ["engineering-job"], ["isolation:container"]],
+  "browser.render": ["render", ["artwork-job"], ["isolation:vm", "admission"]],
+  "gpu.render": ["render", ["gpu-job"], ["isolation:vm", "gpu-isolation", "admission"]],
+  "review.submit": ["review", ["patch"], ["not-author"]],
+  "approval.record": ["approve", ["approval"], ["approval"]],
+  "patch.promote": ["promote", ["patch"], ["reviewed", "approval"]],
+  "receipt.append": ["append-receipt", ["evidence-store"], []],
+  "runtime.halt": ["halt", ["runtime"], []],
+};
+
+const words = list(str(undefined, 100));
+const record =
+  (check: Check): Check =>
+  (v, at) => {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return `${at}: expected object`;
+    for (const value of Object.values(v)) {
+      const problem = check(value, `${at}.*`);
+      if (problem) return problem;
+    }
+    return null;
+  };
+/** Every level is closed, so a misspelt `requires` is an error and not a wider grant. */
+const policyShape = closed({
+  ...Object.fromEntries(TOP.map((key) => [key, words])),
+  schema: str(),
+  version: str(),
+  default: str(),
+  tools: record(closed({ operation: str(), resourceTypes: words })),
+  principals: record(
+    closed({
+      role: str(),
+      maxClassification: str(),
+      projects: words,
+      "budget?": record(() => null),
+      allow: list(closed({ tools: words, "requires?": words })),
+    }),
+  ),
+  profiles: record(str()),
+  flows: list(closed({ from: str(), to: str(), carries: str(), denyWhen: str(), threats: words })),
+});
 
 /** The file as parsed: these fields have their declared type only after the lint. */
 type Unchecked = Omit<Policy, "schema" | "default" | "principals"> & {
@@ -86,6 +170,16 @@ export function lintPolicy(p: Unchecked): string[] {
   for (const key of Object.keys(p)) if (!TOP.includes(key)) out.push(`unknown top-level key`);
   for (const key of TOP) if (!Object.hasOwn(p, key)) out.push(`missing ${key}`);
   if (out.length) return out;
+  const malformed = policyShape(p, "policy");
+  if (malformed) return [malformed];
+  const lacks = (have: readonly string[], need: readonly string[], what: string) => {
+    for (const item of need) if (!have.includes(item)) out.push(`${what} must include ${item}`);
+  };
+  lacks(p.neverGranted, NEVER_GRANTED, "neverGranted");
+  lacks(p.neverReachable, NEVER_REACHABLE, "neverReachable");
+  lacks(p.protectedPaths, PROTECTED, "protectedPaths");
+  lacks(p.protectedNames, PROTECTED_NAMES, "protectedNames");
+  if (!p.openPaths.every((path) => OPEN.test(path))) out.push("openPaths is too wide");
   if (p.schema !== "generatedart.policy/v1") out.push("unsupported schema");
   if (p.default !== "deny") out.push("default must be deny");
   for (const op of p.neverGranted)
@@ -93,6 +187,10 @@ export function lintPolicy(p: Unchecked): string[] {
   for (const r of p.neverReachable)
     if (p.resourceTypes.includes(r)) out.push(`${r} is both reachable and forbidden`);
   for (const [name, tool] of Object.entries(p.tools)) {
+    const floor = Object.hasOwn(FLOOR, name) ? FLOOR[name] : undefined;
+    if (!floor) out.push(`tool ${name}: not known to the engine`);
+    else if (tool.operation !== floor[0] || tool.resourceTypes.some((t) => !floor[1].includes(t)))
+      out.push(`tool ${name}: wider than the engine allows`);
     if (!p.operations.includes(tool.operation)) out.push(`tool ${name}: ungrantable operation`);
     if (tool.resourceTypes.length === 0) out.push(`tool ${name}: no resource types`);
     for (const r of tool.resourceTypes)
@@ -111,8 +209,11 @@ export function lintPolicy(p: Unchecked): string[] {
         out.push(`${name}: unbounded ${k}`);
     }
     for (const rule of principal.allow) {
-      for (const tool of rule.tools)
+      for (const tool of rule.tools) {
         if (!Object.hasOwn(p.tools, tool)) out.push(`${name}: unknown tool ${tool}`);
+        const needs = Object.hasOwn(FLOOR, tool) ? FLOOR[tool]?.[2] : undefined;
+        lacks(rule.requires ?? [], needs ?? [], `${name}: ${tool}`);
+      }
       for (const r of rule.requires ?? []) {
         if (!(REQUIREMENTS as readonly string[]).includes(r))
           out.push(`${name}: unknown requirement ${r}`);

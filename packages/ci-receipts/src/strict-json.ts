@@ -22,7 +22,17 @@ export function parseStrictJson(text: string, maxDepth = 32): unknown {
   } catch {
     throw new Reject("BAD_JSON");
   }
-  // The text is now known to be valid JSON, so a small scanner is enough.
+  try {
+    scan(text, maxDepth);
+  } catch (err) {
+    // The scanner can run out of stack on a very long string of escapes.
+    throw err instanceof Reject ? err : new Reject("BAD_JSON", "cannot be checked");
+  }
+  return value;
+}
+
+/** Runs on text that is already known to be valid JSON. */
+function scan(text: string, maxDepth: number): void {
   const stack: (Set<string> | null)[] = [];
   const token = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]]|-?\d[\d.eE+-]*/g;
   const colon = /[ \t\r\n]*:/y;
@@ -43,10 +53,20 @@ export function parseStrictJson(text: string, maxDepth = 32): unknown {
       keys?.add(key);
     } else if (
       !Number.isFinite(Number(t)) ||
-      (/^-?\d+$/.test(t) && !Number.isSafeInteger(Number(t)))
+      (/^-?\d+$/.test(t) && !Number.isSafeInteger(Number(t))) ||
+      decimal(t) !== decimal(String(Number(t)))
     ) {
       throw new Reject("BAD_JSON", "number loses precision");
     }
   }
-  return value;
+}
+
+/** Significant digits and exponent, so that 1.50, 1.5 and 15e-1 compare equal. */
+function decimal(text: string): string {
+  const [, whole = "", part = "", exponent = "0"] =
+    /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text) ?? [];
+  const digits = `${whole}${part}`.replace(/^0+/, "");
+  const short = digits.replace(/0+$/, "");
+  if (short === "") return "0";
+  return `${short}e${Number(exponent) - part.length + digits.length - short.length}`;
 }

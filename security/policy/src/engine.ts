@@ -4,7 +4,8 @@ import {
   type ApprovalKey,
   type NonceStore,
 } from "./approvals.ts";
-import { isWithin, safeRelativePath } from "./paths.ts";
+import { digestOf } from "./digest.ts";
+import { isWithin, matchesPattern, safeRelativePath } from "./paths.ts";
 import type { Budget, LoadedPolicy } from "./policy.ts";
 import { closed, SHA256, str } from "./shape.ts";
 
@@ -63,6 +64,8 @@ export interface TrustedContext {
   subjectAuthor?: string;
   /** Digest the host computed over the exact bytes about to be acted on. */
   observedDigest?: string;
+  /** The review the host has on file for these bytes. */
+  review?: { reviewer: string; digest: string };
   isolation?: { level: IsolationLevel; gpu: boolean };
   admissionDigest?: string;
   approval?: unknown;
@@ -75,6 +78,7 @@ export type Reason =
   | "ALLOWED"
   | "HALTED"
   | "MALFORMED"
+  | "HOST_CONTEXT"
   | "FORBIDDEN_OPERATION"
   | "FORBIDDEN_RESOURCE"
   | "UNKNOWN_TOOL"
@@ -95,6 +99,7 @@ export type Reason =
   | "PROVENANCE_MISMATCH"
   | "FORMAT_CAN_EXECUTE"
   | "SELF_REVIEW"
+  | "REVIEW_MISSING"
   | "ISOLATION_BLOCKED"
   | "NOT_ADMITTED"
   | ApprovalFailure;
@@ -123,8 +128,25 @@ const isLive = (now: number, expiresAt: number) =>
   Number.isFinite(now) && Number.isFinite(expiresAt) && now < expiresAt;
 
 const ISOLATION_RANK: Record<IsolationLevel, number> = { none: 0, container: 1, vm: 2 };
-/** Weight formats that are pure data. Pickle-based formats run code on load. */
-const DATA_ONLY_FORMATS = new Set(["safetensors", "gguf", "tarball", "zip", "binary"]);
+/**
+ * Accepted formats. For weights these are pure data. A PyTorch checkpoint is a
+ * zip file with pickle inside, so an archive is never accepted as weights.
+ */
+const FORMATS: Record<string, readonly string[]> = {
+  "model-weights": ["safetensors", "gguf"],
+  dependency: ["tarball", "zip"],
+  "ci-artifact": ["zip"],
+};
+
+/**
+ * What a human signs for a change to one file: the content and the place. An
+ * approval for a workflow file is then no use for any other path.
+ */
+export function pathSubject(path: string, contentDigest: string): string {
+  return digestOf({ path, content: contentDigest });
+}
+
+const isName = (value: unknown) => typeof value === "string" && value !== "";
 
 export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): Decision {
   const { policy, digest } = loaded;
@@ -141,6 +163,12 @@ export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedCon
   if (!running && tool !== "runtime.halt") return deny("HALTED");
   if (policy.neverGranted.includes(operation)) return deny("FORBIDDEN_OPERATION");
   if (policy.neverReachable.includes(resource.type)) return deny("FORBIDDEN_RESOURCE");
+  // A host that lost its clock or identity cannot vouch for anything else it says.
+  if (
+    tool !== "runtime.halt" &&
+    !(Number.isSafeInteger(ctx.now) && isName(ctx.subject) && isName(ctx.project))
+  )
+    return deny("HOST_CONTEXT");
   const registered = Object.hasOwn(policy.tools, tool) ? policy.tools[tool] : undefined;
   if (!registered) return deny("UNKNOWN_TOOL");
   if (registered.operation !== operation || !registered.resourceTypes.includes(resource.type)) {
@@ -186,16 +214,23 @@ export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedCon
   }
 
   let approvalNeeded = false;
+  const names = policy.protectedNames.map((n) => n.toLowerCase());
   for (const requirement of rule.requires ?? []) {
     switch (requirement) {
       case "lease": {
         const lease = ctx.lease;
         if (!lease || lease.project !== ctx.project) return deny("LEASE_MISSING");
         if (path === null) return deny("PATH_REJECTED");
+        if (!Number.isSafeInteger(lease.epoch)) return deny("LEASE_STALE");
         if (lease.epoch !== ctx.currentLeaseEpoch || !isLive(ctx.now, lease.expiresAt))
           return deny("LEASE_STALE");
         if (!lease.paths.some((p) => isWithin(path, p))) return deny("PATH_OUTSIDE_LEASE");
-        if (policy.protectedPaths.some((p) => isWithin(path, p, true))) approvalNeeded = true;
+        if (
+          !policy.openPaths.some((p) => matchesPattern(path, p)) ||
+          policy.protectedPaths.some((p) => isWithin(path, p, true)) ||
+          path.split("/").some((s) => names.includes(s.toLowerCase()))
+        )
+          approvalNeeded = true;
         break;
       }
       case "consent":
@@ -214,11 +249,21 @@ export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedCon
           return deny("PROVENANCE_MISSING");
         if (p.expectedDigest !== p.observedDigest || resource.digest !== p.expectedDigest)
           return deny("PROVENANCE_MISMATCH");
-        if (!DATA_ONLY_FORMATS.has(p.format)) return deny("FORMAT_CAN_EXECUTE");
+        const accepted = Object.hasOwn(FORMATS, resource.type) ? FORMATS[resource.type] : undefined;
+        if (!accepted?.includes(p.format)) return deny("FORMAT_CAN_EXECUTE");
         break;
       }
       case "not-author":
         if (!ctx.subjectAuthor || ctx.subjectAuthor === ctx.subject) return deny("SELF_REVIEW");
+        break;
+      case "reviewed":
+        if (
+          !ctx.review?.reviewer ||
+          ctx.review.reviewer === ctx.subjectAuthor ||
+          resource.digest === undefined ||
+          ctx.review.digest !== resource.digest
+        )
+          return deny("REVIEW_MISSING");
         break;
       case "isolation:container":
       case "isolation:vm": {
@@ -245,19 +290,21 @@ export function evaluate(loaded: LoadedPolicy, request: unknown, ctx: TrustedCon
 
   if (approvalNeeded) {
     if (!ctx.observedDigest || !ctx.subjectAuthor || !ctx.nonces) return deny("APPROVAL_MISSING");
+    // Without the list, a withdrawn approval would look valid.
+    if (!(ctx.revokedApprovals instanceof Set)) return deny("HOST_CONTEXT");
     if (resource.digest !== ctx.observedDigest) return deny("APPROVAL_WRONG_SUBJECT");
     const failure = checkApproval(
       ctx.approval,
       {
         project: ctx.project,
         tool,
-        subjectDigest: ctx.observedDigest,
+        subjectDigest: path === null ? ctx.observedDigest : pathSubject(path, ctx.observedDigest),
         policyDigest: digest,
         author: ctx.subjectAuthor,
         now: ctx.now,
       },
       ctx.approvalKeys ?? [],
-      ctx.revokedApprovals ?? new Set(),
+      ctx.revokedApprovals,
       ctx.nonces,
     );
     if (failure) return deny(failure);

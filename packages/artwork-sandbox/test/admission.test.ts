@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sha256 } from "@generatedart/security-policy";
+import { digestOf, sha256 } from "@generatedart/security-policy";
 import { makeZip } from "../../ci-receipts/test/helpers.ts";
 import {
   admit,
+  AdmissionRegister,
   ARTWORK_LIMITS,
   bundleDigest,
   loadLibraries,
-  receiptCovers,
   type AdmissionRequest,
   type Library,
 } from "../src/index.ts";
@@ -29,6 +29,7 @@ function submit(
   files: Record<string, string | Buffer> = GOOD,
   over: Partial<AdmissionRequest> = {},
   libraries: Library[] = [],
+  register = new AdmissionRegister(),
 ) {
   const archive = makeZip(Object.entries(files).map(([name, data]) => ({ name, data })));
   const request: AdmissionRequest = {
@@ -41,7 +42,7 @@ function submit(
     rights: RIGHTS,
     ...over,
   };
-  return admit(archive, request, { now: NOW, libraries });
+  return register.admit(archive, request, { now: NOW, libraries });
 }
 const codes = (a: ReturnType<typeof admit>) => a.receipt.findings.map((f) => f.code);
 
@@ -49,23 +50,42 @@ test("a declared, self-contained bundle is admitted for isolated preview only", 
   const a = submit();
   assert.equal(a.receipt.state, "preview");
   assert.deepEqual(codes(a), []);
-  assert.ok(a.files && receiptCovers(a.receipt, a.files));
+  assert.ok(a.files);
 });
 
-test("the receipt covers exact bytes and cannot be edited", () => {
-  const { receipt, files } = submit();
+test("only the register's own receipt covers exact bytes, and only while the rights last", () => {
+  const register = new AdmissionRegister();
+  const { receipt, files } = submit(GOOD, {}, [], register);
   assert.ok(files);
-  const changed = new Map(files).set("main.js", Buffer.from("other"));
-  assert.equal(receiptCovers(receipt, changed), false);
-  const held = submit({ ...GOOD, "main.js": "fetch('x')" });
-  assert.equal(held.receipt.state, "quarantined");
-  assert.equal(held.files, null);
-  const bytes = new Map([...files.keys()].map((k) => [k, Buffer.from(GOOD[k] ?? "")]));
-  bytes.set("main.js", Buffer.from("fetch('x')"));
+  const covers = (
+    digest: string,
+    bytes = files,
+    rights: typeof RIGHTS | null = RIGHTS,
+    now = NOW,
+  ) => register.covers(digest, bytes, rights, now);
+  assert.equal(covers(receipt.digest), true);
+  assert.equal(covers(receipt.digest, new Map(files).set("main.js", Buffer.from("x"))), false);
+
+  // Withdrawn, expired, replaced or repurposed since the intake.
+  assert.equal(covers(receipt.digest, files, null), false);
+  assert.equal(covers(receipt.digest, files, { ...RIGHTS, revoked: true }), false);
+  assert.equal(covers(receipt.digest, files, { ...RIGHTS, purpose: "training" }), false);
+  assert.equal(covers(receipt.digest, files, { ...RIGHTS, recordDigest: sha256("x") }), false);
+  assert.equal(covers(receipt.digest, files, RIGHTS, RIGHTS.expiresAt), false);
+  assert.equal(covers(receipt.digest, files, RIGHTS, NaN), false);
+
+  const held = submit({ ...GOOD, "main.js": "fetch('x')" }, {}, [], register);
+  assert.deepEqual([held.receipt.state, held.files], ["quarantined", null]);
+  const bytes = new Map(files).set("main.js", Buffer.from("fetch('x')"));
   assert.equal(held.receipt.bundleDigest, bundleDigest(bytes));
-  assert.equal(receiptCovers(held.receipt, bytes), false, "quarantine is not admission");
-  const forged = { ...held.receipt, state: "preview" as const };
-  assert.equal(receiptCovers(forged, bytes), false);
+  assert.equal(covers(held.receipt.digest, bytes), false, "quarantine is not admission");
+  // A consistent forgery: state changed, findings cleared, digest recomputed.
+  const body: Partial<typeof held.receipt> = { ...held.receipt, state: "preview", findings: [] };
+  delete body.digest;
+  assert.equal(covers(digestOf(body), bytes), false);
+  // Editing the caller's copy does not reach the register.
+  (held.receipt as { state: string }).state = "preview";
+  assert.equal(covers(held.receipt.digest, bytes), false);
 });
 
 test("wrong bytes, a missing entry or a damaged archive are rejected", () => {

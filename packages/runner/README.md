@@ -11,19 +11,19 @@ GART_RUNNER_NODE=/path/to/node-22.24.0 GART_REQUIRE_RUNNER=1 pnpm test packages/
 
 ## What a job gets
 
-| Property     | Enforcement                                                                                   |
-| ------------ | --------------------------------------------------------------------------------------------- |
-| Identity     | User namespace, no capabilities, `no_new_privs`, seccomp deny list                            |
-| Input        | Copied, digested and mounted read-only                                                        |
-| Writes       | `tmpfs` scratch and output only, both size-limited                                            |
-| Network      | New network namespace with no interface configured. There is no option to open it             |
-| Host access  | No host sockets, home directory, environment or credentials                                   |
-| Limits       | CPU, memory and swap, process count, wall time, captured output                               |
-| Cancellation | The whole container is killed and the runner counts survivors                                 |
-| Artifacts    | Declared paths only. Links and undeclared files are refused, and digests are recorded         |
-| Cleanup      | Container, mounts, cgroups and state are removed. A leftover makes the receipt `clean: false` |
+| Property     | Enforcement                                                                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity     | User namespace, no capabilities, `no_new_privs`, seccomp deny list                                                                                                   |
+| Input        | Copied, digested and mounted read-only                                                                                                                               |
+| Writes       | `tmpfs` scratch and output only, both size-limited                                                                                                                   |
+| Network      | New network namespace with no interface configured. There is no option to open it                                                                                    |
+| Host access  | No host sockets, home directory, environment or credentials                                                                                                          |
+| Limits       | CPU, memory and swap, process count, wall time, captured output                                                                                                      |
+| Cancellation | The whole container is killed and the runner counts survivors                                                                                                        |
+| Artifacts    | Declared paths only. All of them together stay within the output limit. Links are refused                                                                            |
+| Cleanup      | Container, mounts, cgroups and state are removed. A separate watchdog removes the container if the runner dies or hangs. A leftover makes the receipt `clean: false` |
 
-The probe starts a canary in the same configuration and exercises each property. Reading a configuration file is not proof, so a declared but ineffective limit reports as `BLOCKED`.
+The probe starts a canary in the same configuration and exercises each property. Reading a configuration file is not proof, so a declared but ineffective limit reports as `BLOCKED`. The system call check needs `/usr/bin/perl` on the host and tries 10 of the denied calls.
 
 Every job goes through the [#4](../../security/policy) policy. The runner fills in the isolation level that it measured.
 
@@ -33,5 +33,6 @@ Every job goes through the [#4](../../security/policy) policy. The runner fills 
 - Untrusted artwork needs `vm`, so this runner refuses it.
 - Seccomp uses a deny list, which is weaker than an allow list.
 - Shared libraries come from the host. Their digests are recorded, not pinned.
+- If the runner is killed, its job directory and `tmpfs` stay until the next runner starts on the same state directory. The container does not.
 - Disk throughput is not limited.
 - It needs Linux on x64, root on the host to build the container, and `runc`.

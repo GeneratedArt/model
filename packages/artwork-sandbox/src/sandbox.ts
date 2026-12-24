@@ -3,11 +3,12 @@ import {
   evaluate,
   loadPolicy,
   sha256,
+  SHA256,
   type LoadedPolicy,
   type ReceiptLog,
   type TrustedContext,
 } from "@generatedart/security-policy";
-import { bundleDigest, receiptCovers, type AdmissionReceipt } from "./admission.ts";
+import { bundleDigest, type AdmissionRegister, type Rights } from "./admission.ts";
 import {
   BROWSER_LIMITS,
   PRODUCT_HEADER_RULES,
@@ -174,7 +175,7 @@ export async function runFixture(
   for (const key of Object.keys(limits) as (keyof BrowserLimits)[]) {
     const wanted = opts.limits?.[key];
     if (wanted === undefined) continue;
-    if (!(wanted > 0 && wanted <= BROWSER_LIMITS[key]))
+    if (!(Number.isSafeInteger(wanted) && wanted > 0 && wanted <= BROWSER_LIMITS[key]))
       return { receipt: { ...receipt, outcome: "DENIED", reason: "LIMIT_RAISED" }, run: null };
     limits[key] = wanted;
   }
@@ -210,21 +211,25 @@ export async function runFixture(
  */
 export function requestArtworkPreview(
   files: ReadonlyMap<string, Buffer>,
-  admission: AdmissionReceipt,
+  admissionDigest: string,
   capability: SandboxCapability,
   ctx: Omit<TrustedContext, "isolation" | "admissionDigest">,
+  host: { register: AdmissionRegister; rights: Rights | null },
   opts: { gpu?: boolean; policy?: LoadedPolicy; log?: ReceiptLog } = {},
 ): PreviewReceipt {
   const receipt = {
     ...empty(capability),
     bundleDigest: bundleDigest(files),
-    admissionDigest: admission.digest,
+    admissionDigest: SHA256.test(admissionDigest) ? admissionDigest : null,
   };
   const policy = opts.policy ?? loadPolicy();
   const trusted: TrustedContext = {
     ...ctx,
     isolation: { level: capability.level, gpu: false },
-    ...(receiptCovers(admission, files) ? { admissionDigest: admission.digest } : {}),
+    // Always set, so that a value in `ctx` can never stand in for the register.
+    admissionDigest: host.register.covers(admissionDigest, files, host.rights, ctx.now)
+      ? admissionDigest
+      : "",
   };
   const request = {
     tool: opts.gpu ? "gpu.render" : "browser.render",
@@ -234,7 +239,7 @@ export function requestArtworkPreview(
       project: ctx.project,
       id: receipt.bundleDigest,
       classification: ctx.resourceClassification ?? "unlabelled",
-      digest: admission.digest,
+      digest: admissionDigest,
     },
   };
   const decision = evaluate(policy, request, trusted);

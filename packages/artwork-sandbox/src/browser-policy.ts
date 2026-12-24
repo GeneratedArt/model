@@ -109,6 +109,9 @@ export interface EmbeddingObservation {
   hostOrigin: string;
 }
 
+const EXACT =
+  /^(?:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s*]*)?|'(?:nonce|sha(?:256|384|512))-[a-z0-9+/=_-]+')$/;
+
 /** Names what an embedding is missing. An empty result means that it meets this policy. */
 export function auditEmbedding(o: EmbeddingObservation): string[] {
   const problems: string[] = [];
@@ -135,12 +138,15 @@ export function auditEmbedding(o: EmbeddingObservation): string[] {
   for (const name of ["base-uri", "form-action"])
     if (!none(name, csp.get(name))) problems.push(`csp:${name}`);
   const script = effective("script-src");
-  if (
-    !script ||
-    script.some((v) => ["'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", "*"].includes(v))
-  )
+  // Named origins only. A scheme such as `https:` or a wildcard lets any site in.
+  if (!script?.length || !script.every((v) => v === "'none'" || v === "'self'" || EXACT.test(v)))
     problems.push("csp:script-src");
-  if (!csp.has("frame-ancestors")) problems.push("csp:frame-ancestors");
+  const ancestors = csp.get("frame-ancestors");
+  if (
+    ancestors?.length !== 1 ||
+    ![new URL(o.hostOrigin).origin, "'none'"].includes(ancestors[0] ?? "")
+  )
+    problems.push("csp:frame-ancestors");
   const sandbox = csp.get("sandbox");
   if (!sandbox) problems.push("csp:sandbox-missing-for-direct-capture");
   else if (sandbox.some((t) => t !== "allow-scripts")) problems.push("csp:sandbox");

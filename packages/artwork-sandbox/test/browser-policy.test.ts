@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import { Devtools } from "../src/devtools.ts";
 import { sha256 } from "@generatedart/security-policy";
 import { browserPath, runBrowser } from "../src/browser.ts";
 import { fixtureFiles, type FixtureName } from "../src/fixtures.ts";
 import {
-  admit,
+  AdmissionRegister,
   ARTWORK_HEADERS,
   ARTWORK_ORIGIN,
   auditEmbedding,
@@ -42,7 +45,14 @@ test("T07 an admitted bundle is still refused, because there is no VM boundary",
     "main.js": "1",
   };
   const archive = makeZip(Object.entries(files).map(([name, data]) => ({ name, data })));
-  const admission = admit(
+  const register = new AdmissionRegister();
+  const rights = {
+    recordDigest: sha256("r"),
+    purpose: "isolated-preview",
+    expiresAt: NOW + 1,
+    revoked: false,
+  };
+  const admission = register.admit(
     archive,
     {
       expectedDigest: sha256(archive),
@@ -51,12 +61,7 @@ test("T07 an admitted bundle is still refused, because there is no VM boundary",
         digest: sha256(data),
         role: path === "index.html" ? "entry" : "asset",
       })),
-      rights: {
-        recordDigest: sha256("r"),
-        purpose: "isolated-preview",
-        expiresAt: NOW + 1,
-        revoked: false,
-      },
+      rights,
     },
     { now: NOW, libraries: [] },
   );
@@ -68,9 +73,26 @@ test("T07 an admitted bundle is still refused, because there is no VM boundary",
     ["shader-gpu", true],
   ] as const) {
     const ctx = { ...context, profile };
-    const r = requestArtworkPreview(admission.files, admission.receipt, best, ctx, { gpu });
+    const r = requestArtworkPreview(
+      admission.files,
+      admission.receipt.digest,
+      best,
+      ctx,
+      { register, rights },
+      { gpu },
+    );
     assert.deepEqual([r.outcome, r.reason], ["DENIED", "ISOLATION_BLOCKED"]);
   }
+  // With a VM level that no backend can report today, admission is still checked.
+  const vm = { ...best, level: "vm" as "container" };
+  const digest = admission.receipt.digest;
+  const ask = (host: Parameters<typeof requestArtworkPreview>[4], extra = {}) =>
+    requestArtworkPreview(admission.files ?? new Map(), digest, vm, { ...context, ...extra }, host)
+      .reason;
+  assert.equal(ask({ register, rights }), "NO_VM_BOUNDARY");
+  assert.equal(ask({ register, rights: { ...rights, revoked: true } }), "NOT_ADMITTED");
+  const other = { register: new AdmissionRegister(), rights };
+  assert.equal(ask(other, { admissionDigest: digest }), "NOT_ADMITTED");
   assert.equal(capability.artwork, "BLOCKED");
   assert.equal(capability.gpu, "BLOCKED");
 });
@@ -82,7 +104,7 @@ test("only built-in fixtures can reach the browser", async () => {
   const { receipt, run } = await runFixture("still", none);
   assert.deepEqual([receipt.outcome, receipt.reason, run], ["BLOCKED", "browser", null]);
   const usable = { ...capability, fixtures: "AVAILABLE" as const };
-  for (const wallMs of [BROWSER_LIMITS.wallMs + 1, 0, NaN]) {
+  for (const wallMs of [BROWSER_LIMITS.wallMs + 1, 0, NaN, 0.5]) {
     const raised = await runFixture("still", usable, { limits: { wallMs } });
     assert.equal(raised.receipt.reason, "LIMIT_RAISED");
   }
@@ -146,6 +168,44 @@ test("this policy passes its own audit and the product's observed embedding does
     auditEmbedding({ ...ours, csp: `connect-src *; ${ours.csp}` }).includes("csp:connect-src"),
   );
   assert.ok(auditEmbedding({ ...ours, sandbox: null, csp: null }).length > 5);
+  for (const source of ["https:", "data:", "*", "https://*.x.invalid", "'strict-dynamic'", ""])
+    assert.ok(
+      auditEmbedding({ ...ours, csp: `script-src ${source}; ${ours.csp}` }).includes(
+        "csp:script-src",
+      ),
+      source,
+    );
+  for (const source of ["*", "https:", "", "https://else.invalid"])
+    assert.ok(
+      auditEmbedding({ ...ours, csp: `frame-ancestors ${source}; ${ours.csp}` }).includes(
+        "csp:frame-ancestors",
+      ),
+      source,
+    );
+});
+
+test("a malformed browser message closes the connection and does not throw", async () => {
+  for (const bad of ["{", "null", '{"method":"boom"}']) {
+    const input = new PassThrough();
+    const client = new Devtools(new PassThrough(), input, () => {
+      throw new Error("listener failed");
+    });
+    const pending = client.send("Browser.getVersion");
+    input.write(`${bad}\0`);
+    await assert.rejects(pending, /browser closed/);
+    await assert.rejects(client.send("x"), /browser closed/);
+  }
+});
+
+test("a refused limit leaves no cgroup behind", { skip }, async () => {
+  const groups = () =>
+    ["memory", "pids", "cpu"].flatMap((c) =>
+      readdirSync(`/sys/fs/cgroup/${c}`).filter((n) => n.startsWith("gart-artwork-")),
+    );
+  const before = groups();
+  const limits = { ...BROWSER_LIMITS, cpuPercent: 0.5 };
+  await assert.rejects(runBrowser(fixtureFiles("still"), "embed", limits));
+  assert.deepEqual(groups(), before);
 });
 
 test("the canary passes in embedded and direct mode", { skip }, () => {

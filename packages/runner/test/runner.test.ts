@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { parseTap, Redactor } from "@generatedart/ci-receipts";
 import { loadPolicy, ReceiptLog } from "@generatedart/security-policy";
+import { InputRejected, readRegular, snapshotInput } from "../src/input.ts";
 import { Runner, type Job, type RunContext, type RunOutcome } from "../src/index.ts";
 
 const root = process.getuid?.() === 0;
@@ -396,9 +397,79 @@ test("state left by a killed runner is swept, including its container", needsBou
   assert.equal(readdirSync(join(stateDir, "runc")).length, 1, "the job is running");
   child.kill("SIGKILL");
   await new Promise((r) => child.on("close", r));
+  // Nobody sweeps here. The watchdog alone has to stop the container.
+  const deadline = Date.now() + 5000;
+  while (readdirSync(join(stateDir, "runc")).length > 0 && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(readdirSync(join(stateDir, "runc")), [], "stopped without a new runner");
   const next = await Runner.create({ stateDir });
   assert.equal(next.capability.status, "AVAILABLE");
   nothingLeft();
+});
+
+test("a container without a job directory is swept", needsBoundary, async () => {
+  // A foreign job directory with a dead owner, whose container tag was lost.
+  const dir = join(stateDir, "job-orphan");
+  mkdirSync(join(dir, "output"), { recursive: true });
+  writeFileSync(join(dir, "owner"), "1:0");
+  const id = "gart-0123456789abcdef";
+  mkdirSync(join(stateDir, "runc", id));
+  const next = await Runner.create({ stateDir });
+  assert.equal(next.capability.status, "AVAILABLE");
+  assert.ok(!existsSync(dir));
+  rmSync(join(stateDir, "runc", id), { recursive: true, force: true });
+});
+
+test("artifacts share one output limit, whatever the job declares", needsBoundary, async () => {
+  const paths = ["a", "b", "c"];
+  const r = await script(
+    `const fs=require("fs");for(const p of ${JSON.stringify(paths)}){const f=fs.openSync("/output/"+p,"w");fs.ftruncateSync(f,8<<20)}`,
+    { artifacts: paths.map((path) => ({ path, format: "bytes", maxBytes: 2 ** 31 })) },
+  );
+  failsClosed(r, "ARTIFACT_REJECTED", "ARTIFACT_TOO_LARGE");
+});
+
+test("a test entry that is a pattern is refused", async () => {
+  for (const entry of ["[a].test.js", "{a,b}.test.js", "a!(b).js", "+(a).js", "@(a).js"])
+    failsClosed(
+      await runner.run(job({ profile: "node-test", entries: [entry] }), "/nonexistent", ctx),
+      "REJECTED",
+      "ENTRY_IS_PATTERN",
+    );
+});
+
+test("a directory swapped for a link during the copy is not followed", () => {
+  const outside = input({ secret: "OUTSIDE" });
+  const dir = input({ "d/secret": "inside" });
+  const swapper = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const fs=require("fs");for(;;){try{fs.renameSync("d","x");fs.symlinkSync(${JSON.stringify(outside)},"d");fs.unlinkSync("d");fs.renameSync("x","d")}catch{}}`,
+    ],
+    { cwd: dir, stdio: "ignore" },
+  );
+  try {
+    let copied = 0;
+    for (let i = 0; i < 3000; i++) {
+      const target = mkdtempSync(join(inputs, "t-"));
+      try {
+        const got = snapshotInput(dir, target, { inputBytes: 1000, inputFiles: 10 });
+        for (const path of got.files) {
+          assert.equal(readFileSync(join(target, path), "utf8"), "inside");
+          copied++;
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        assert.ok(err instanceof InputRejected || code === "ENOENT", String(err));
+      }
+      rmSync(target, { recursive: true });
+    }
+    assert.ok(copied > 0, "some copies must succeed, or this proves nothing");
+  } finally {
+    swapper.kill("SIGKILL");
+  }
+  assert.throws(() => readRegular(dir, 10), InputRejected);
 });
 
 test("untrusted artwork is not accepted: this runner never claims a VM boundary", () => {

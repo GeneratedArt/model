@@ -10,7 +10,8 @@ import type { LoadedPolicy } from "./policy.ts";
 export interface DecisionReceipt {
   schema: "generatedart.decision-receipt/v1";
   seq: number;
-  at: number;
+  /** Null when the host had no usable clock. */
+  at: number | null;
   effect: "allow" | "deny";
   reason: string;
   profile: string;
@@ -48,11 +49,13 @@ export class ReceiptLog {
     const res: Partial<CapabilityRequest["resource"]> = object(r.resource);
     const known = (value: unknown, allowed: readonly string[]) =>
       typeof value === "string" && allowed.includes(value) ? value : UNKNOWN;
+    // String() would run code or throw on some request values, and lose the receipt.
+    const text = (value: unknown) => (typeof value === "string" ? value : null);
     const profile = known(ctx.profile, Object.keys(policy.profiles));
     const body = {
       schema: "generatedart.decision-receipt/v1" as const,
       seq: this.#receipts.length,
-      at: ctx.now,
+      at: Number.isSafeInteger(ctx.now) ? ctx.now : null,
       effect: decision.effect,
       reason: decision.reason,
       profile,
@@ -63,7 +66,7 @@ export class ReceiptLog {
       project: known(res.project, policy.projects),
       classification: known(ctx.resourceClassification, policy.classifications),
       resourceTag: createHmac("sha256", this.#key)
-        .update(JSON.stringify([res.type, res.id, res.path].map(String)))
+        .update(JSON.stringify([res.type, res.id, res.path].map(text)))
         .digest("hex"),
       policyDigest: decision.policyDigest,
       previous: this.head,
@@ -77,7 +80,7 @@ export class ReceiptLog {
     return this.#receipts.at(-1)?.digest ?? GENESIS;
   }
   get receipts(): readonly DecisionReceipt[] {
-    return this.#receipts;
+    return [...this.#receipts];
   }
 }
 

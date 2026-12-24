@@ -106,7 +106,8 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
     if (result[2] !== undefined && Number(result[2]) !== level.seen)
       throw new Reject("PARSE", "TAP numbering");
     const [, name = "", directive] =
-      /^(.*?)(?:\s+#\s*(SKIP|TODO)\b.*)?$/i.exec(result[3] ?? "") ?? [];
+      /^(.*?)(?:(?:^|\s+)#\s*(SKIP|TODO).*)?$/i.exec(result[3] ?? "") ?? [];
+    if (name === "") throw new Reject("PARSE", "TAP result without a name");
     let outcome: Outcome = result[1] ? "fail" : "pass";
     if (directive?.toUpperCase() === "SKIP") outcome = "skip";
     if (directive?.toUpperCase() === "TODO") outcome = "advisory";
@@ -170,6 +171,13 @@ export function parseFoundry(text: string, _member: string, redact: Redactor): P
   return { assertions: out.assertions, complete };
 }
 
+/** An absent list is empty. Anything else that is not a list is damage. */
+function listOf(value: unknown): unknown[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Reject("PARSE", "expected a list");
+  return value;
+}
+
 /** Playwright JSON reporter. A flaky test is advisory, never a pass. */
 export function parsePlaywright(text: string, _member: string, redact: Redactor): ParsedReport {
   const out = new Collector("playwright", redact);
@@ -181,7 +189,7 @@ export function parsePlaywright(text: string, _member: string, redact: Redactor)
     if (!isObject(suite) || typeof suite["title"] !== "string" || depth > 20)
       throw new Reject("PARSE", "playwright suite");
     const here = [...path, suite["title"]];
-    for (const spec of (suite["specs"] ?? []) as unknown[]) {
+    for (const spec of listOf(suite["specs"])) {
       if (!isObject(spec) || typeof spec["title"] !== "string" || !Array.isArray(spec["tests"]))
         throw new Reject("PARSE", "playwright spec");
       if (spec["tests"].length === 0) complete = false;
@@ -204,7 +212,7 @@ export function parsePlaywright(text: string, _member: string, redact: Redactor)
         out.add([...here, spec["title"], t["projectName"]], outcome);
       }
     }
-    for (const child of (suite["suites"] ?? []) as unknown[]) visit(child, here, depth + 1);
+    for (const child of listOf(suite["suites"])) visit(child, here, depth + 1);
   };
   for (const suite of root["suites"]) visit(suite, [], 0);
   if (out.assertions.length === 0) complete = false;

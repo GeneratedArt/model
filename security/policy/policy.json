@@ -1,6 +1,6 @@
 {
   "schema": "generatedart.policy/v1",
-  "version": "2026-12-24.1",
+  "version": "2026-12-24.2",
   "default": "deny",
   "projects": ["generatedart-model", "generatedart-website"],
   "classifications": ["public", "internal", "private", "restricted"],
@@ -47,16 +47,33 @@
     "runtime"
   ],
   "neverReachable": ["secret", "wallet", "production-service", "host-socket", "signing-key"],
+  "openPaths": [
+    "adapters/*/src",
+    "adapters/*/test",
+    "bench/*/src",
+    "bench/*/test",
+    "packages/*/src",
+    "packages/*/test"
+  ],
   "protectedPaths": [
+    "security",
+    "packages/artwork-sandbox",
+    "packages/ci-receipts",
+    "packages/contracts",
+    "packages/evidence-store",
+    "packages/gateway",
+    "packages/orchestrator",
+    "packages/runner"
+  ],
+  "protectedNames": [
+    ".claude",
     ".github",
-    "security/policy",
-    "packages/runner/profiles.json",
-    "OWNERSHIP.md",
+    ".npmrc",
+    ".pnpmfile.cjs",
     "AGENTS.md",
+    "CLAUDE.md",
     "CODEOWNERS",
-    "package.json",
-    "pnpm-workspace.yaml",
-    "pnpm-lock.yaml"
+    "package.json"
   ],
   "tools": {
     "drive.read": {
@@ -328,8 +345,12 @@
           "requires": ["consent"]
         },
         {
-          "tools": ["approval.record", "patch.promote"],
+          "tools": ["approval.record"],
           "requires": ["approval"]
+        },
+        {
+          "tools": ["patch.promote"],
+          "requires": ["reviewed", "approval"]
         }
       ]
     }
@@ -382,7 +403,7 @@
       "from": "engineering-writer",
       "to": "model-repo",
       "carries": "patch bytes",
-      "denyWhen": "no live lease, path outside scope, or protected path without human approval",
+      "denyWhen": "no live lease, path outside scope, or a path that is not open without human approval",
       "threats": ["T05", "T12"]
     },
     {
@@ -438,7 +459,7 @@
       "from": "independent-reviewer",
       "to": "human-approver",
       "carries": "review result",
-      "denyWhen": "review covers a different digest",
+      "denyWhen": "no review, a review of a different digest, or a review by the author",
       "threats": ["T06"]
     },
     {

@@ -72,5 +72,7 @@ export const promoteContext = (approval: unknown, over: Partial<TrustedContext> 
     approval,
     approvalKeys: ownerKeys,
     nonces: new MemoryNonceStore(),
+    revokedApprovals: new Set(),
+    review: { reviewer: "security-reviewer-agent", digest: D("a") },
     ...over,
   });
