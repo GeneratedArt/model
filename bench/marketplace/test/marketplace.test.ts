@@ -589,6 +589,9 @@ test("a load check names a reviewer and settles nothing but the scan", () => {
   const settled = reconcile(complete({ artifact: unread, loadChecks: [loadCheck(), loadCheck()] }));
   assert.deepEqual(settled.artworkCheckedBy, ["reviewer-1"]);
   assert.match(explain(settled), /could not read all of the artwork.*"reviewer-1"/);
+  const disputed = [loadCheck(), loadCheck({ reviewer: "reviewer-2", outcome: "file_missing" })];
+  const overruled = reconcile(complete({ artifact: unread, loadChecks: disputed }));
+  assert.deepEqual(overruled.artworkCheckedBy, []);
   const idle = reconcile(complete({ loadChecks: [loadCheck()] }));
   assert.deepEqual(idle.artworkCheckedBy, []);
   assert.doesNotMatch(explain(idle), /Load check/);
@@ -617,6 +620,7 @@ test("the report carries the synthetic label of any of its evidence", () => {
     reconcile(complete({ ...observed, loadChecks: [loadCheck({ evidenceClass })] })).evidenceClass;
   assert.equal(checks("observed"), "observed");
   assert.equal(checks("synthetic"), "synthetic");
+  assert.equal(checks("other" as "observed"), "synthetic");
   assert.equal(
     reconcile(complete({ ...observed, evidenceClass: "synthetic" })).evidenceClass,
     "synthetic",

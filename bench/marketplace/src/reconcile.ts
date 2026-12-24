@@ -157,7 +157,8 @@ function checkArtifact(input: EditionEvidence, out: Findings): string[] {
   if (checks.some((c) => c.outcome !== "nothing_missing")) {
     out.add("diverged", "artwork_broken", blocks, "loadChecks");
   }
-  return unread ? [...new Set(clean.map((c) => c.reviewer))].sort() : [];
+  const settled = unread && checks.length === clean.length;
+  return settled ? [...new Set(clean.map((c) => c.reviewer))].sort() : [];
 }
 
 /** A report about token 0 says nothing about token 1, nor about token 0 with another hash. */
