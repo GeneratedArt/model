@@ -5,6 +5,8 @@ import {
   type Context,
   type Environment,
   type ResourceRef,
+  type ProposedCall,
+  requestDigest,
   type Risk,
 } from "../../../src/core/contracts/index.ts";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
@@ -15,7 +17,7 @@ import {
   MockCloudflare,
   MockHttpPort,
 } from "../../../src/qualification/mock/index.ts";
-import { ANY_TOKEN, digestOf, IdentityWorld, KEYS } from "../identity.ts";
+import { ANY_TOKEN, IdentityWorld, KEYS } from "../identity.ts";
 
 // Real grants, broker, policy, log and transport together, on a provider with two accounts.
 // What counts is what reached the provider. Nothing here asks the policy for the right answer.
@@ -134,9 +136,17 @@ const body = { content: "192.0.2.77" };
 const main = ACCOUNTS[0].zones[0];
 const record = ref("dns_record", "home", "alpha-main");
 
+const call = (over: Partial<ProposedCall> = {}): ProposedCall => ({
+  ...{ operationId: OPERATION, target: record, params: {}, body, files: [], ...over },
+});
+/** A step of an approval, for exactly this call. */
+const step = (over?: Partial<ProposedCall>) => {
+  const { operationId, target } = call(over);
+  return { operationId, target, requestDigest: requestDigest(call(over)) };
+};
+
 interface Attempt {
   readonly site: Site;
-  readonly digest: string;
   readonly context: Context;
   /** The binding of a correct approval. */
   readonly use: Omit<ApprovalUse, "approvalRef">;
@@ -147,6 +157,8 @@ interface Sent {
   readonly target: ResourceRef;
   readonly body: Record<string, string>;
   readonly consume: boolean;
+  /** What the caller says was approved. */
+  readonly proposed: Partial<ProposedCall>;
 }
 
 async function prepare(principalId = "agent:o", role: "operator" | "session" = "operator") {
@@ -170,17 +182,13 @@ async function prepare(principalId = "agent:o", role: "operator" | "session" = "
   world.grant({ principalId: "keeper" });
   await world.credential("high");
   const context = world.context({ principalId });
-  const digest = digestOf(OPERATION, {
-    ...{ method: "PATCH", url: "https://example.test/", headers: {} },
-    body: JSON.stringify(body),
-  });
   const { grants, policy } = world.identity;
   const use = {
     binding: {
       planDigest: `sha256:${"5".repeat(64)}`,
       ...{ projectKey: "atlas", requestedBy: principalId },
       ...{ environment: "development" as Environment, risk: "HIGH" as Risk },
-      steps: [{ operationId: OPERATION, target: record }],
+      steps: [step()],
       policyRevision: policy.revision,
       grantRevision: grants.view(context)?.revision ?? "",
       expiresAt: world.at(1800),
@@ -192,12 +200,12 @@ async function prepare(principalId = "agent:o", role: "operator" | "session" = "
     const outcome = await site.client
       .mutate(from, {
         ...{ operationId: OPERATION, target, body: over.body ?? body },
-        ...{ approval, beforeDigest: null },
+        ...{ approval, beforeDigest: null, proposed: call(over.proposed) },
       })
       .catch(() => ({ status: "threw" }));
     return outcome.status;
   };
-  return { site, digest, context, use, send } satisfies Attempt;
+  return { site, context, use, send } satisfies Attempt;
 }
 
 const refusedApproval = (attempt: () => ApprovalUse): Promise<string> | ApprovalUse => {
@@ -211,19 +219,19 @@ const refusedApproval = (attempt: () => ApprovalUse): Promise<string> | Approval
 type Try = (attempt: Attempt) => Promise<string> | string;
 const signed =
   (by: keyof typeof KEYS): Try =>
-  async ({ site, use, digest, send }) => {
-    const found = refusedApproval(() => site.world.approve(use, [digest], by));
+  async ({ site, use, send }) => {
+    const found = refusedApproval(() => site.world.approve(use, by));
     return "approvalRef" in found ? send(found) : found;
   };
 const bound =
   (change: (attempt: Attempt) => Partial<ApprovalUse["binding"]>): Try =>
   async (attempt) => {
-    const { site, use, digest, send } = attempt;
+    const { site, use, send } = attempt;
     const binding = { ...use.binding, ...change(attempt) };
-    const found = refusedApproval(() => site.world.approve({ binding }, [digest]));
+    const found = refusedApproval(() => site.world.approve({ binding }));
     return "approvalRef" in found ? send(found) : found;
   };
-const good = ({ site, use, digest }: Attempt): ApprovalUse => site.world.approve(use, [digest]);
+const good = ({ site, use }: Attempt): ApprovalUse => site.world.approve(use);
 
 /** Each must leave the provider without any change. */
 const REFUSED: Readonly<Record<string, Try>> = {
@@ -241,10 +249,10 @@ const REFUSED: Readonly<Record<string, Try>> = {
   "for another environment": bound(() => ({ environment: "production" })),
   "for less risk than it has": bound(() => ({ risk: "DEV_WRITE" })),
   "for another record": bound(() => ({
-    steps: [{ operationId: OPERATION, target: { ...record, alias: "other" } }],
+    steps: [step({ target: { ...record, alias: "other" } })],
   })),
   "for another operation": bound(() => ({
-    steps: [{ operationId: "dns.records.delete", target: record }],
+    steps: [step({ operationId: "dns.records.delete", body: {} })],
   })),
   "for an earlier policy": bound(() => ({ policyRevision: `sha256:${"7".repeat(64)}` })),
   "for an earlier grant": bound(() => ({ grantRevision: `sha256:${"7".repeat(64)}` })),
@@ -269,6 +277,14 @@ const REFUSED: Readonly<Record<string, Try>> = {
     attempt.send(good(attempt), { body: { content: "198.51.100.1" } }),
   "with another record": (attempt) =>
     attempt.send(good(attempt), { target: { ...record, alias: "other" } }),
+  "with another body, and a story that fits it": (attempt) => {
+    const other = { content: "198.51.100.1" };
+    return attempt.send(good(attempt), { body: other, proposed: { body: other } });
+  },
+  "with another record, and a story that fits it": (attempt) => {
+    const target = { ...record, alias: "other" };
+    return attempt.send(good(attempt), { target, proposed: { target } });
+  },
   "for a plan that is out of date": (attempt) => {
     attempt.site.world.isCurrent = false;
     return attempt.send(good(attempt));

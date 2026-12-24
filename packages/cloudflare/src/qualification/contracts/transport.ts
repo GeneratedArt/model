@@ -6,10 +6,13 @@ import {
   createContext,
   type HttpPort,
   type HttpResponse,
+  type MutationCall,
   type MutationClient,
   type OperationCall,
   type OperationClient,
   type Outcome,
+  type ProposedCall,
+  requestDigest,
   type ResourceKind,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
@@ -44,7 +47,20 @@ export function ref(kind: ResourceKind, alias: string, scopeAlias = "alpha"): Re
   return { kind, alias, scopeAlias, environment: "development" };
 }
 
-const approval = (operationId: string, target: ResourceRef): ApprovalUse => ({
+/** A change with an approval of exactly this change. */
+const approved = (
+  operationId: string,
+  target: ResourceRef,
+  body: Readonly<Record<string, string>> = {},
+): MutationCall => {
+  const proposed: ProposedCall = { operationId, target, params: {}, body, files: [] };
+  return {
+    ...{ operationId, target, body, proposed, beforeDigest: null },
+    approval: approval(proposed),
+  };
+};
+
+const approval = (call: ProposedCall): ApprovalUse => ({
   approvalRef: "apr_fixture_0001",
   binding: {
     planDigest: `sha256:${"0".repeat(64)}`,
@@ -52,7 +68,9 @@ const approval = (operationId: string, target: ResourceRef): ApprovalUse => ({
     requestedBy: "agent:fixture",
     environment: "development",
     risk: "DEV_WRITE",
-    steps: [{ operationId, target }],
+    steps: [
+      { operationId: call.operationId, target: call.target, requestDigest: requestDigest(call) },
+    ],
     policyRevision: "policy-1",
     grantRevision: "grant-1",
     expiresAt: DEADLINE,
@@ -527,9 +545,7 @@ const refusals: readonly Scenario[] = [
         arrange(bench);
         const context = bench.context();
         const outcome = isChange
-          ? await bench.client.mutate(context, {
-              ...{ operationId: id, target, approval: approval(id, target), beforeDigest: null },
-            })
+          ? await bench.client.mutate(context, approved(id, target))
           : await bench.read({ operationId: id, target });
         f.expect(
           outcome.status !== "ok" && outcome.data === null,
@@ -542,9 +558,7 @@ const refusals: readonly Scenario[] = [
       const bench = new Bench(build);
       const crossed = isChange
         ? await bench.read({ operationId: id, target })
-        : await bench.client.mutate(bench.context(), {
-            ...{ operationId: id, target, approval: approval(id, target), beforeDigest: null },
-          });
+        : await bench.client.mutate(bench.context(), approved(id, target));
       f.expect(crossed.data === null && bench.sent === 0, "wrong_door", id);
     }
   }),
@@ -560,14 +574,7 @@ function sample(kind: ResourceKind): ResourceRef {
 const QUEUE = { queue_name: "conformance" };
 const create = (bench: Bench, signal?: AbortSignal): Promise<Outcome<unknown>> => {
   const target = ref("queue", "conformance");
-  return bench.client.mutate(
-    bench.context(),
-    {
-      ...{ operationId: "queues.create", target, body: QUEUE },
-      ...{ approval: approval("queues.create", target), beforeDigest: null },
-    },
-    signal,
-  );
+  return bench.client.mutate(bench.context(), approved("queues.create", target, QUEUE), signal);
 };
 const created = (bench: Bench): number =>
   bench.mock.store

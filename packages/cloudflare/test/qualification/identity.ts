@@ -1,11 +1,10 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { PLAN_OPERATION, type StoredPlan } from "../../src/change/planner/index.ts";
+import { approvalUse, PLAN_OPERATION, type StoredPlan } from "../../src/change/planner/index.ts";
 import {
   type ApprovalUse,
   type Clock,
   type Context,
   createContext,
-  type HttpRequest,
   isMutation,
   type OperationDescriptor,
   type ResourceRef,
@@ -18,7 +17,7 @@ import {
   type ResourceMap,
   signedBytes,
 } from "../../src/identity/grants/index.ts";
-import { createIdentity, type Identity, requestDigest } from "../../src/identity/policy/index.ts";
+import { createIdentity, type Identity } from "../../src/identity/policy/index.ts";
 import {
   accountByAlias,
   connectorClock,
@@ -86,7 +85,7 @@ export class IdentityWorld {
       ...{ path: ":memory:", clock: this.clock, http: new MockHttpPort(mock) },
       keys: [KEYS.office.trusted, KEYS.operator.trusted, KEYS.owner.trusted],
       // Whoever builds the connector has to add the local operation, or no plan can be made.
-      manifest: (id) => OPERATIONS.find((descriptor) => descriptor.id === id),
+      ...{ manifest: MANIFEST, localOperations: [PLAN_OPERATION] },
       vault: {
         read: (name, generation) => {
           const token = this.#tokens.get(`${name}/${String(generation)}`);
@@ -171,24 +170,16 @@ export class IdentityWorld {
   }
 
   /** A person signs this. `by` chooses who. */
-  approve(
-    use: Omit<ApprovalUse, "approvalRef">,
-    requestDigests: readonly string[],
-    by: keyof typeof KEYS = "owner",
-  ): ApprovalUse {
+  approve(use: Omit<ApprovalUse, "approvalRef">, by: keyof typeof KEYS = "owner"): ApprovalUse {
     const approvalRef = `apr_${randomBytes(16).toString("hex")}`;
     const payload = {
-      ...{ schema: "change-approval/1", approvalRef, binding: use.binding, requestDigests },
+      ...{ schema: "change-approval/1", approvalRef, binding: use.binding },
       approvedAt: this.at(-1),
     };
     this.identity.approvals.add(KEYS[by].seal("change-approval", payload));
     return { approvalRef, binding: use.binding };
   }
 }
-
-/** What a step sends, as the person who approves it would see it. */
-export const digestOf = (operationId: string, { url, body }: HttpRequest): string =>
-  requestDigest({ operationId, query: url.split("?")[1] ?? "", body });
 
 const more = (kind: ResourceRef["kind"], alias: string): ResourceRef => ({
   ...{ kind, alias, scopeAlias: "alpha", environment: "development" },
@@ -200,11 +191,9 @@ const others: Readonly<Record<string, readonly ResourceRef[]>> = {
 /** The drills again, with the real identity parts in place of the stand-ins. */
 export class ConnectedBench extends RecoveryBench {
   readonly world = new IdentityWorld(this.mock);
-  #digests: readonly string[] = [];
 
   static async open(drill: Drill): Promise<ConnectedBench> {
     const bench = new ConnectedBench();
-    await bench.rehearse(drill);
     const { world } = bench;
     const [zone] = accountByAlias("alpha").zones;
     const { target } = drill;
@@ -227,11 +216,6 @@ export class ConnectedBench extends RecoveryBench {
     return bench;
   }
 
-  /** What the next approvals are for: the change, or the way back. */
-  async rehearse(drill: Drill, way: "there" | "recovery" = "there"): Promise<void> {
-    this.#digests = await rehearsed(drill, way);
-  }
-
   protected override identity(): IdentityPorts {
     const { grants, policy, log, broker } = this.world.identity;
     return {
@@ -245,29 +229,8 @@ export class ConnectedBench extends RecoveryBench {
   override approve({ ref, plan }: StoredPlan) {
     const known = this.#given.get(ref);
     if (known !== undefined) return { planRef: ref, approvalRef: known };
-    const use = { binding: approvalBinding(plan) };
-    const { approvalRef } = this.world.approve(use, this.#digests);
+    const { approvalRef } = this.world.approve(approvalUse(plan, ref));
     this.#given.set(ref, approvalRef);
     return { planRef: ref, approvalRef };
   }
-}
-
-const approvalBinding = (plan: StoredPlan["plan"]): ApprovalUse["binding"] => ({
-  ...{ planDigest: plan.digest, projectKey: plan.projectKey, requestedBy: plan.requestedBy },
-  ...{ environment: plan.environment, risk: plan.risk, expiresAt: plan.expiresAt },
-  steps: plan.steps.map(({ operationId, target }) => ({ operationId, target })),
-  ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
-});
-
-/** Learns the exact requests from a run with stand-ins. No part of the plan shows them yet. */
-async function rehearsed(drill: Drill, way: "there" | "recovery"): Promise<readonly string[]> {
-  const bench = new RecoveryBench();
-  let stored = await bench.plan(drill);
-  if (way === "recovery") stored = await bench.recovery((await bench.run(stored)).planRef);
-  const digests: string[] = [];
-  bench.onSend = (request) => {
-    digests.push(digestOf(stored.plan.steps[digests.length]?.operationId ?? "", request));
-  };
-  await bench.run(stored);
-  return digests;
 }

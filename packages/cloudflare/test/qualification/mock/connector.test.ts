@@ -149,7 +149,7 @@ void test("a rotated credential stops at once, and its lease says so", async () 
   const url = `/accounts/${alpha.id}/workers/scripts`;
   const status = async (from: typeof lease) => {
     const plain = request(mock, url, { headers: {} });
-    const headers = await from.sign(plain);
+    const headers = await from.sign(plain, null);
     return (await port.send({ ...plain, headers }, mock.clock.deadline(5000))).status;
   };
   assert.equal(await status(lease), 200);

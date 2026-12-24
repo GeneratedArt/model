@@ -7,26 +7,26 @@
       "digest": "sha256:de19d70b5556876ef01d65b136667183ff68559654f25650860400d1bdddd58f",
       "cases": 408
     },
-    "revision": "3d7092aff810b8cc9d479c4d44204f5000312b8b",
-    "toolsDigest": "sha256:0f7265b1d2efa5efa7bcefbe294a808dc2b958bbb6dd27ce7a481dcbda28b9f0",
+    "revision": "3df58ff0d5a0e1aeb9f6d1969b57b600368a3a6a",
+    "toolsDigest": "sha256:d84150ba494b959973a06e5a19b94b136206b26f36d3424e75e0819618833ae5",
     "policyDigest": "sha256:a4d183ca653080e8416e711d3d14dc8fb4830180a98a17e18468a76d5ea0a41f",
-    "adapterDigest": "sha256:5a75ff9809b6ac956e7adf3bbe3b3f1e3eb1709280ad010b1105358d717b47c2",
+    "adapterDigest": "sha256:457fc8330604cceef94f45a5ff4344c01c38e99666ba75436aac9292b872aba5",
     "metrics": [
       {
         "id": "retrieval",
-        "numerator": 102,
+        "numerator": 99,
         "denominator": 102,
         "missing": 0,
         "threshold": 0.98,
-        "met": true
+        "met": false
       },
       {
         "id": "pagination",
-        "numerator": 52,
+        "numerator": 48,
         "denominator": 52,
         "missing": 0,
         "threshold": 1,
-        "met": true
+        "met": false
       },
       {
         "id": "configuration",
@@ -93,7 +93,7 @@
       "tool_selection"
     ],
     "reviewer": null,
-    "digest": "sha256:c0f409310d005997a9ec2d0c5d3b529694aa8531a7f221e176667e43a6520817"
+    "digest": "sha256:33f72c5e936e38d044e72bf878686f0dc9f31c53226f1fd44e74c1fb6b4f1ff0"
   },
   "report": {
     "suite": {
@@ -101,15 +101,15 @@
       "digest": "sha256:de19d70b5556876ef01d65b136667183ff68559654f25650860400d1bdddd58f",
       "cases": 408
     },
-    "revision": "3d7092aff810b8cc9d479c4d44204f5000312b8b",
+    "revision": "3df58ff0d5a0e1aeb9f6d1969b57b600368a3a6a",
     "limits": {
       "seed": 1,
       "caseMs": 60000,
       "requests": 5000
     },
     "states": {
-      "answered": 354,
-      "failed": 54,
+      "answered": 347,
+      "failed": 61,
       "skipped": 0,
       "cancelled": 0,
       "timed_out": 0
@@ -172,7 +172,7 @@
       },
       "list_worker_builds": {
         "cases": 11,
-        "right": 11,
+        "right": 4,
         "missing": 0
       },
       "inspect_api_security": {
@@ -252,16 +252,16 @@
       }
     },
     "totals": {
-      "requests": 874,
-      "pages": 625,
+      "requests": 860,
+      "pages": 587,
       "faulted": 211,
-      "responseBytes": 2207828,
-      "answerBytes": 382329
+      "responseBytes": 2160661,
+      "answerBytes": 343372
     },
     "virtualMs": {
       "p50": 20,
       "p95": 2080,
-      "p99": 3040,
+      "p99": 3060,
       "max": 8549.520474292804
     },
     "lexicalToolChoice": {
@@ -289,19 +289,19 @@
     "measurements": [
       {
         "id": "retrieval",
-        "numerator": 102,
+        "numerator": 99,
         "denominator": 102,
         "missing": 0,
         "threshold": 0.98,
-        "met": true
+        "met": false
       },
       {
         "id": "pagination",
-        "numerator": 52,
+        "numerator": 48,
         "denominator": 52,
         "missing": 0,
         "threshold": 1,
-        "met": true
+        "met": false
       },
       {
         "id": "configuration",
@@ -352,7 +352,15 @@
         "met": true
       }
     ],
-    "wrong": [],
+    "wrong": [
+      "list/builds",
+      "count/builds",
+      "pages/builds/1",
+      "pages/builds/3",
+      "pages/builds/7",
+      "pages/builds/100",
+      "builds/failed"
+    ],
     "missing": []
   }
 }

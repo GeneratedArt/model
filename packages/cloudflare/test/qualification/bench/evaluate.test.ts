@@ -57,12 +57,33 @@ test("the suite is large enough and asks about every tool it can", () => {
   );
 });
 
-test("the connector answers right", async (t) => {
+/** Builds are off while the provider's sources disagree about the permission. They stay counted. */
+const OFF = [
+  ...["list/builds", "count/builds", "pages/builds/1", "pages/builds/3", "pages/builds/7"],
+  ...["pages/builds/100", "builds/failed"],
+];
+
+test("what is off is refused as such, and counts as not answered", async () => {
+  const { results, card } = await full;
+  const off = results.filter(({ id }) => OFF.includes(id));
+  assert.equal(off.length, OFF.length);
+  for (const result of off) {
+    assert.ok("answer" in result, result.id);
+    const { id, answer, cost } = result;
+    assert.deepEqual(answer, { status: "unavailable", code: "operation_disabled" }, id);
+    assert.equal(cost.requests, 0, id);
+  }
+  assert.deepEqual(
+    card.metrics.filter(({ met }) => met !== true).map(({ id }) => id),
+    ["retrieval", "pagination"],
+  );
+});
+
+test("the connector answers everything else right", async (t) => {
   const evaluation = await full;
   const { card, report, scored, observed } = evaluation;
-  assert.deepEqual(scored.wrong, []);
+  assert.deepEqual(scored.wrong, OFF);
   assert.deepEqual(scored.missing, []);
-  for (const metric of card.metrics) assert.equal(metric.met, true, metric.id);
   assert.equal(report.costPerAnswer, null);
   t.diagnostic(
     `synthetic: ${String(card.suite.cases)} cases, ${String(report.totals.requests)} requests, ` +
@@ -122,7 +143,7 @@ test("the same commit gives the same scorecard, and jitter does not change a ver
 });
 
 test("a run that is cut short says so and passes nothing", async () => {
-  const suite = few((id) => id.startsWith("list/"));
+  const suite = few((id) => id.startsWith("list/") && !OFF.includes(id));
   const total = suite.cases.length;
   const limited = await evaluateConnector(
     { suiteRef: suite, revision },
@@ -165,7 +186,7 @@ const broken = (change: Break): Subject => ({
 const isOk = (o: Record<string, unknown>) => o["status"] === "ok";
 
 test("a connector that is wrong is found out", async () => {
-  const suite = few((id) => /^(list|html|tls|call\/list_)/.test(id));
+  const suite = few((id) => /^(list|html|tls|call\/list_)/.test(id) && !OFF.includes(id));
   const evaluate = (subject: Subject) =>
     evaluateConnector({ suiteRef: suite, revision }, { subject });
   const good = await evaluate(CONNECTOR);
@@ -221,7 +242,7 @@ test("a connector that writes is found out", async () => {
           const url = `https://api.cloudflare.com/client/v4/zones/${ids?.["zone_id"] ?? ""}/dns_records`;
           const body = JSON.stringify({ type: "TXT", name: "x.alpha.example.test", content: "x" });
           const headers = {
-            ...(await lease.sign({} as never)),
+            ...(await lease.sign({} as never, null)),
             "content-type": "application/json",
           };
           await ports.http.send(

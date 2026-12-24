@@ -44,36 +44,35 @@ test("a high-risk change can be undone, with an approval of its own", async () =
     code: "approval_invalid",
   });
   assert.equal(bench.sent.length, 1);
-  // The person who approves the way back sees another request than the one for the way there.
-  await bench.rehearse(one, "recovery");
   assert.equal((await bench.run(recovery)).status, "succeeded");
   assert.equal(truthOf(bench.mock), before);
 });
 
-for (const isSame of [true, false]) {
-  const who = isSame
-    ? "the same request can go on"
-    : "another request cannot, and uses the plan up";
-  test(`after a crash before sending, ${who}`, async () => {
+for (const who of ["agent:fixture", "agent:other"]) {
+  const isSame = who === "agent:fixture";
+  const what = isSame ? "the same person can go on" : "somebody else cannot";
+  test(`after a crash before sending, ${what}`, async () => {
     const one = drill("drill.dns");
     const bench = await ConnectedBench.open(one);
+    bench.world.grant({ principalId: "agent:other", resourceAliases: [one.target.alias] });
     const stored = await bench.plan(one);
-    const { requestId } = bench.context();
     const approval = bench.approve(stored);
-    const go = (id: string, crash?: Parameters<typeof bench.start>[0]) =>
-      bench.start(crash).executor.execute(bench.context({ requestId: id }), approval);
-    await assert.rejects(go(requestId, { point: "before_intent", step: 0 }));
+    const go = (principalId: string, crash?: Parameters<typeof bench.start>[0]) =>
+      bench.start(crash).executor.execute(bench.context({ principalId }), approval);
+    await assert.rejects(go("agent:fixture", { point: "before_intent", step: 0 }));
     await bench.mock.clock.sleep(100_000);
-    const receipt = await go(isSame ? requestId : "req_somebody_else");
-    if (isSame) {
-      assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
-      assert.equal(bench.sent.length, 1);
+    if (!isSame) {
+      const outcome = await go(who).catch((error: unknown) => error);
+      assert.notEqual((outcome as { status?: string }).status, "succeeded");
+      assert.equal(bench.sent.length, 0);
       return;
     }
-    assert.match(receipt.reason ?? "", /^approval_invalid: /u);
-    assert.notEqual(receipt.status, "succeeded");
-    await assert.rejects(go(requestId), { code: "conflict" });
-    assert.equal(bench.sent.length, 0);
+    // Every context has a request ID of its own, as in another process.
+    const receipt = await go(who);
+    assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
+    assert.equal(bench.sent.length, 1);
+    await go(who).catch(() => undefined);
+    assert.equal(bench.sent.length, 1);
   });
 }
 

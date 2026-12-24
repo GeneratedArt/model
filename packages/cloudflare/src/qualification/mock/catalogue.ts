@@ -617,6 +617,22 @@ function managedDomain(): Route[] {
     ];
   };
   return [
+    read("r2.custom_domains.list", `${bucket}/domains/custom`, "r2:read", (call) => {
+      const name = param(call, "bucket");
+      need(call, "r2_bucket", "", name, ...GONE);
+      const [zone] = call.account.zones;
+      const domains =
+        name !== "gallery-assets" || zone === undefined
+          ? []
+          : [
+              {
+                ...{ domain: `assets.${zone.name}`, enabled: true, minTLS: "1.2" },
+                ...{ zoneId: zone.id, zoneName: zone.name },
+                status: { ownership: "active", ssl: "active" },
+              },
+            ];
+      return value({ domains });
+    }),
     ...make("public_access", `${bucket}/domains/managed`, { enabled: boolean }, (call) => ({
       bucketId: `${call.account.idPrefix}-${param(call, "bucket")}`,
       domain: `pub-${param(call, "bucket")}.example.test`,

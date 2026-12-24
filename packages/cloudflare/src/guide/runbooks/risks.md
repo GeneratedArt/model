@@ -24,13 +24,17 @@
 
 The test compares this table with the manifest.
 
-| Operation                      | Why                                       | What would change it                                                    |
-| ------------------------------ | ----------------------------------------- | ----------------------------------------------------------------------- |
-| `accounts.list`                | The provider's schema names no permission | A documented permission, confirmed in a real read that the owner allows |
-| `containers.applications.list` | The same                                  | The same                                                                |
-| `r2.lifecycle.get`             | The same                                  | The same                                                                |
-| `r2.lifecycle.update`          | The same                                  | The same, and an approved development trial                             |
-| `billing.usage.get`            | The provider has deprecated it            | A successor in the provider's schema                                    |
+| Operation                      | Why                                               | What would change it                                                    |
+| ------------------------------ | ------------------------------------------------- | ----------------------------------------------------------------------- |
+| `accounts.list`                | The provider's schema names no permission         | A documented permission, confirmed in a real read that the owner allows |
+| `containers.applications.list` | The same                                          | The same                                                                |
+| `r2.lifecycle.get`             | The same                                          | The same                                                                |
+| `r2.lifecycle.update`          | The same                                          | The same, and an approved development trial                             |
+| `billing.usage.get`            | The provider has deprecated it                    | A successor in the provider's schema                                    |
+| `telemetry.events.query`       | The provider's sources name different permissions | The provider names one, or a real read with each that the owner allows  |
+| `workers.builds.get`           | The same                                          | The same                                                                |
+| `workers.builds.list`          | The same                                          | The same                                                                |
+| `workers.builds.logs.list`     | The same                                          | The same                                                                |
 
 ## Permissions that are open
 

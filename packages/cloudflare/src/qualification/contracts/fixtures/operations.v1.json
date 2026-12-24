@@ -135,6 +135,10 @@
       "risk": "READ",
       "sdkPaging": "none"
     },
+    "GET /accounts/{}/r2/buckets/{}/domains/custom": {
+      "risk": "READ",
+      "sdkPaging": "none"
+    },
     "GET /accounts/{}/r2/buckets/{}/domains/managed": {
       "risk": "READ",
       "sdkPaging": "none"
