@@ -3279,6 +3279,67 @@
       "requestDigest": "sha256:40edc8e8b2f123e3262026f4e3d94f47a6d609fc1c96c9fb08d348b61a0ce4a1",
       "responseDigest": "sha256:153739415ff4c012d25c43b45d2093bf1545395b7f7784a380952bffd1ab22dd"
     },
+    "POST /zones/{zone_id}/rulesets/{ruleset_id}/rules": {
+      "operationId": "createZoneRulesetRule",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Response Compression Write",
+        "Account Custom Pages Write",
+        "Custom Pages Write",
+        "Config Settings Write",
+        "Dynamic URL Redirects Write",
+        "Cache Settings Write",
+        "Custom Errors Write",
+        "Origin Write",
+        "Managed headers Write",
+        "Zone Transform Rules Write",
+        "Mass URL Redirects Write",
+        "Magic Firewall Write",
+        "L4 DDoS Managed Ruleset Write",
+        "HTTP DDoS Managed Ruleset Write",
+        "Sanitize Write",
+        "Transform Rules Write",
+        "Select Configuration Write",
+        "Bot Management Write",
+        "Zone WAF Write",
+        "Account WAF Write",
+        "Account Rulesets Write",
+        "Logs Write"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "dry_run": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": [
+        "action",
+        "action_parameters",
+        "categories",
+        "description",
+        "enabled",
+        "exposed_credential_check",
+        "expression",
+        "id",
+        "last_updated",
+        "logging",
+        "position",
+        "ratelimit",
+        "ref",
+        "version"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/rules"],
+      "requestDigest": "sha256:e78ecbc193b19a3a3283da5c796f922a2f77b50a312e9dbf729d11c0ae29d3d4",
+      "responseDigest": "sha256:7bbfc758c8ab9561f6b1221b019037efdbddc7e5c1932bd19ef049685db1ec19"
+    },
     "POST /zones/{zone_id}/workers/routes": {
       "operationId": "worker-routes-create-route",
       "deprecated": false,

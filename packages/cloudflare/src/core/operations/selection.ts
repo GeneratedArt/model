@@ -340,6 +340,15 @@ export const SELECTIONS: readonly Selection[] = [
     "zone_setting",
     ["value"],
   ),
+  // Adds one rule. Replacing the whole list could undo what somebody else just added.
+  change(
+    "HIGH",
+    "POST",
+    "rulesets.zone.rules.create",
+    `${ZONE}/rulesets/{ruleset_id}/rules`,
+    "ruleset",
+    ["ref", "description", "expression", "action", "enabled"],
+  ),
   change("HIGH", "PUT", "rulesets.zone.update", `${ZONE}/rulesets/{ruleset_id}`, "ruleset", [
     "description",
     "rules",

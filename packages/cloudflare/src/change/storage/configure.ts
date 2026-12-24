@@ -1,43 +1,27 @@
+import { ALIAS_SCHEMA, ConnectorError, type ResourceRef } from "../../core/contracts/index.ts";
 import {
-  ALIAS_SCHEMA,
-  ConnectorError,
-  type ResourceRef,
-  type Schema,
-} from "../../core/contracts/index.ts";
-import type {
-  ChangeKind,
-  JsonObject,
-  Observer,
-  Reader,
-  State,
-  StepCall,
+  accountOf,
+  call,
+  closed,
+  conflict,
+  DAY,
+  FOREIGN,
+  impact as impactOf,
+  integer,
+  NOTHING,
+  orNull,
+  requireState,
+  row,
+  rows,
+  type ChangeKind,
+  type JsonObject,
+  type Observer,
+  type Reader,
+  type Row,
 } from "../planner/index.ts";
-import { noImpact, queueSettings, RETENTION } from "./create.ts";
-import { accountOf, conflict, DAY, row, rows, type Row } from "./shared.ts";
+import { queueSettings, RETENTION } from "./create.ts";
 
-const closed = (properties: Record<string, Schema>): Schema => ({
-  ...{ type: "object", additionalProperties: false, properties },
-  required: Object.keys(properties),
-});
-const integer = (minimum: number, maximum: number): Schema => ({
-  ...{ type: "integer", minimum, maximum },
-});
-const orNull = (schema: Schema): Schema => ({ anyOf: [schema, { type: "null" }] });
-const call = (
-  operationId: string,
-  target: ResourceRef,
-  body: JsonObject,
-  observer: string,
-  expected: State,
-  summary: string,
-): StepCall => ({ operationId, target, params: {}, body, files: [], observer, expected, summary });
-
-const requireState = (state: State): JsonObject => {
-  if (state === null) throw conflict("the resource does not exist");
-  return state;
-};
 const isSame = (a: JsonObject, b: JsonObject) => Object.keys(b).every((key) => a[key] === b[key]);
-const NOTHING = { steps: [], impact: noImpact([]), recoveryLimits: [] };
 
 // Queues
 
@@ -73,7 +57,7 @@ const queueConfigure: ChangeKind<QueueSettings> = {
           ...(isShorter ? { risk: "HIGH" as const } : {}),
         },
       ],
-      impact: noImpact([
+      impact: impactOf([
         ...(isShorter ? ["messages older than the new retention are deleted"] : []),
         ...(spec.paused && !old.paused ? ["messages wait, and expire, while it is paused"] : []),
       ]),
@@ -93,8 +77,6 @@ type Consumer = {
   /** Null discards what cannot be delivered. */
   deadLetter: string | null;
 };
-/** Something that this grant has no alias for. No alias looks like this. */
-const FOREIGN = "(not granted)";
 
 /** Queues of the account by provider name. */
 async function queues(reader: Reader, target: ResourceRef) {
@@ -184,7 +166,7 @@ const queueConsumer: ChangeKind<Consumer> = {
       },
     });
     const risk = spec.deadLetter === null ? { risk: "HIGH" as const } : {};
-    const impact = noImpact(notes, [{ ...target, kind: "worker", alias: spec.worker }]);
+    const impact = impactOf(notes, [{ ...target, kind: "worker", alias: spec.worker }]);
     if (old === null) {
       const create = call("queues.consumers.create", target, body(spec), "consumer", spec, "");
       return {
@@ -283,7 +265,7 @@ const bucketPublic: ChangeKind<{ enabled: boolean }> = {
           recoverability: enabled ? "compensable" : "reversible",
         },
       ],
-      impact: noImpact(
+      impact: impactOf(
         enabled
           ? ["every object becomes readable by anybody who knows or guesses its name"]
           : ["public links to the bucket's managed address stop working"],
@@ -404,7 +386,7 @@ const bucketLifecycle: ChangeKind<{ rules: Rule[] }> = {
           ...(deletes ? { risk: "DESTRUCTIVE" as const } : {}),
         },
       ],
-      impact: noImpact([
+      impact: impactOf([
         ...(deletes ? ["objects that are old enough are deleted soon after the change"] : []),
         "every rule that is not listed is removed",
       ]),
@@ -443,7 +425,7 @@ const databaseConfigure: ChangeKind<{ readReplication: boolean }> = {
           ...{ recoverability: "reversible", recovery: set(!readReplication) },
         },
       ],
-      impact: noImpact(["a reader without a session may see older data from a replica"]),
+      impact: impactOf(["a reader without a session may see older data from a replica"]),
       recoveryLimits: [],
     });
   },
