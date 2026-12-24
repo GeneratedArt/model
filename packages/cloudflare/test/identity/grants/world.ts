@@ -13,10 +13,15 @@ import {
   type HttpResponse,
   isMutation,
   type OperationDescriptor,
+  type JsonObject,
+  type MutationCall,
   parseDescriptor,
+  type ProposedCall,
+  requestDigest,
   type ResourceRef,
 } from "../../../src/core/contracts/index.ts";
 import { VirtualClock } from "../../../src/core/fixtures/index.ts";
+import { OperationManifest } from "../../../src/core/operations/index.ts";
 import {
   type Envelope,
   type ProjectGrant,
@@ -30,7 +35,7 @@ import {
   type Approval,
   createIdentity,
   type Identity,
-  requestDigest,
+  type IdentityOptions,
 } from "../../../src/identity/policy/index.ts";
 
 /** Everything here is made up. Tokens and IDs are generated from their names on each run. */
@@ -178,7 +183,22 @@ export const ops = {
     ...{ permissionCandidates: [], entitlement: null, sourceRevision: null, disabledReason: null },
   }),
 } as const;
-const OPERATIONS = new Map<string, OperationDescriptor>(Object.values(ops).map((o) => [o.id, o]));
+const { plan, ...provider } = ops;
+const FIELDS: Record<string, string[]> = {
+  "workers.settings.update": ["mode", "name"],
+  "d1.databases.create": ["name"],
+};
+const OPERATIONS = new OperationManifest(
+  Object.values(provider).map((descriptor) => {
+    const fields = FIELDS[descriptor.id];
+    return {
+      descriptor,
+      query: { type: "object", additionalProperties: false, required: [], properties: {} },
+      ...{ paging: null, itemsAt: "", document: null },
+      body: fields === undefined ? null : { contentType: "application/json", fields, fixed: null },
+    };
+  }),
+);
 
 export const TOOLS = ["workers_list", "workers_configure", "workers_delete"];
 export function grant(over: Partial<ProjectGrant> = {}): ProjectGrant {
@@ -193,7 +213,7 @@ export function grant(over: Partial<ProjectGrant> = {}): ProjectGrant {
     zoneAliases: ["main-zone"],
     resourceAliases: ["api-dev", "jobs-dev", "www", "new-db"],
     allowedToolIds: TOOLS,
-    allowedOperationIds: [...OPERATIONS.keys()],
+    allowedOperationIds: [plan.id, ...OPERATIONS.list().map((e) => e.descriptor.id)],
     issuedAt: at(-60),
     expiresAt: at(7200),
     revision: 1,
@@ -246,8 +266,27 @@ export interface Wish {
   /** Provider IDs a caller found somewhere, in place of the resolved ones. */
   readonly ids?: Record<string, string>;
   readonly request?: Partial<HttpRequest>;
+  /** The body as it was approved, if it holds placeholders. */
+  readonly proposed?: JsonObject;
+  /** What the caller hands over beside the request. */
+  readonly call?: Partial<MutationCall> | null;
 }
 export type Result = { sent: true; status: number } | { sent: false; reason: string };
+
+const bodyOf = (wish: Wish) => JSON.parse(wish.body ?? "{}") as JsonObject;
+export const proposed = (wish: Wish): ProposedCall => ({
+  ...{ operationId: wish.descriptor.id, target: wish.target, params: {} },
+  ...{ body: wish.proposed ?? bodyOf(wish), files: [] },
+});
+export const callOf = (wish: Wish): MutationCall | null => {
+  const { descriptor, target, use = null, call = {} } = wish;
+  if (call === null || use === null || !isMutation(descriptor.risk)) return null;
+  return {
+    ...{ operationId: descriptor.id, target, body: bodyOf(wish) },
+    ...{ approval: use, proposed: proposed(wish), beforeDigest: null },
+    ...call,
+  };
+};
 
 export const readSettings: Wish = { descriptor: ops.settings, target: ref() };
 export const configure: Wish = { descriptor: ops.update, target: ref(), body: '{"mode":"fast"}' };
@@ -256,6 +295,7 @@ export const remove: Wish = { descriptor: ops.remove, target: ref() };
 export class World {
   readonly clock = new VirtualClock(T0);
   readonly http: Recorder;
+  readonly options: IdentityOptions;
   readonly vault = new Map<string, string>();
   vaultRead = (key: string): Promise<string> => {
     const found = this.vault.get(key);
@@ -269,15 +309,17 @@ export class World {
 
   constructor({ path = ":memory:", http = new Recorder() } = {}) {
     this.http = http;
-    this.identity = createIdentity({
+    this.options = {
       path,
       http,
       keys: [keys.issuer.trusted, keys.operator.trusted, keys.owner.trusted],
-      manifest: (operationId) => OPERATIONS.get(operationId),
+      manifest: OPERATIONS,
+      localOperations: [ops.plan],
       vault: { read: (name, generation) => this.vaultRead(`${name}/${generation}`) },
       clock: this.clock,
       planIsCurrent: (context, digest) => this.planIsCurrent(context, digest),
-    });
+    };
+    this.identity = createIdentity(this.options);
   }
 
   get sent(): number {
@@ -329,29 +371,23 @@ export class World {
     wishes: Wish | readonly Wish[],
     over: Partial<ApprovalBinding> = {},
     principalId = "model-a",
-  ): { binding: ApprovalBinding; requestDigests: string[] } {
+  ): ApprovalBinding {
     const list = [wishes].flat();
     const held = this.identity.grants.view(this.context({ principalId }));
     const [first] = list;
     if (first === undefined) throw new Error("a plan has a step");
     return {
-      binding: {
-        planDigest: structuredDigest("fixture-plan/v1", list.length),
-        ...{ projectKey: "alpha", requestedBy: principalId, environment: "development" },
-        risk: first.descriptor.risk,
-        steps: list.map((w) => ({ operationId: w.descriptor.id, target: w.target })),
-        policyRevision: this.identity.policy.revision,
-        grantRevision: held?.revision ?? sha256("none"),
-        expiresAt: at(1800),
-        ...over,
-      },
-      requestDigests: list.map((w) =>
-        requestDigest({
-          operationId: w.descriptor.id,
-          query: w.query ?? "",
-          body: w.body ?? null,
-        }),
-      ),
+      planDigest: structuredDigest("fixture-plan/v1", list.length),
+      ...{ projectKey: "alpha", requestedBy: principalId, environment: "development" },
+      risk: first.descriptor.risk,
+      steps: list.map((w) => ({
+        ...{ operationId: w.descriptor.id, target: w.target },
+        requestDigest: requestDigest(proposed(w)),
+      })),
+      policyRevision: this.identity.policy.revision,
+      grantRevision: held?.revision ?? sha256("none"),
+      expiresAt: at(1800),
+      ...over,
     };
   }
 
@@ -365,7 +401,7 @@ export class World {
     const payload = {
       schema: "change-approval/1",
       approvalRef: `apr_${randomBytes(16).toString("hex")}`,
-      ...this.binding(wishes, over, principalId),
+      binding: this.binding(wishes, over, principalId),
       approvedAt: at(-1),
       ...more,
     };
@@ -393,6 +429,16 @@ export class World {
   url({ descriptor, query }: Wish, ids: Readonly<Record<string, string>>): string {
     const path = (descriptor.path ?? "").replace(/\{(\w+)\}/g, (_, n: string) => ids[n] ?? "none");
     return `${API_ROOT}${path}${query === undefined ? "" : `?${query}`}`;
+  }
+
+  /** The request as the transport builds it. */
+  request(wish: Wish, ids: Readonly<Record<string, string>>): HttpRequest {
+    const type = wish.body === undefined ? {} : { "content-type": "application/json" };
+    return {
+      ...{ method: wish.descriptor.method ?? "GET", url: this.url(wish, ids) },
+      ...{ headers: { accept: "application/json", ...type }, body: wish.body ?? null },
+      ...wish.request,
+    };
   }
 
   /**
@@ -437,14 +483,8 @@ export class World {
     const lease = await attempt(() => broker.acquire(context, descriptor));
     if (typeof lease === "string") return { sent: false, reason: reasons[0] ?? lease };
     before();
-    const request: HttpRequest = {
-      method: descriptor.method ?? "GET",
-      url: this.url(wish, ids),
-      headers: { accept: "application/json" },
-      body: wish.body ?? null,
-      ...wish.request,
-    };
-    const signed = await attempt(() => lease.sign(request));
+    const request = this.request(wish, ids);
+    const signed = await attempt(() => lease.sign(request, callOf(wish)));
     if (typeof signed === "string") return { sent: false, reason: reasons[0] ?? signed };
     const headers = { ...request.headers, ...signed };
     const { status } = await this.http.send({ ...request, headers }, lease.revoked);

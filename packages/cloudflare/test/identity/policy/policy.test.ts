@@ -2,13 +2,23 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { sha256 } from "@generatedart/contracts";
-import type { ApprovalUse, Context, ResourceRef } from "../../../src/core/contracts/index.ts";
-import { FIXTURE_POLICY, requiredApproval } from "../../../src/identity/policy/index.ts";
+import type {
+  ApprovalUse,
+  Context,
+  MutationCall,
+  ResourceRef,
+} from "../../../src/core/contracts/index.ts";
+import {
+  createIdentity,
+  FIXTURE_POLICY,
+  requiredApproval,
+} from "../../../src/identity/policy/index.ts";
 import { type Facts, operationProblems } from "../../../src/identity/policy/rules.ts";
 import {
   account,
   answer,
   at,
+  callOf,
   configure,
   grant,
   id,
@@ -192,14 +202,42 @@ describe("a plan with several steps", () => {
     assert.deepEqual(world.identity.policy.explain(request), ["not_a_step_of_the_plan"]);
   });
 
-  it("is confirmed only for the request that used it", async () => {
+  it("is confirmed for its caller, also in another process, and for nobody else", async () => {
     const world = await ready();
     const { policy } = world.identity;
     const use = world.approve(configure);
     await policy.consume(world.context(), use);
     assert.equal((await policy.confirm(world.context(), use)).allowed, true);
-    const other = await policy.confirm(world.context({ requestId: "request-2" }), use);
-    assert.deepEqual([other.allowed, other.reason], [false, "approval_used"]);
+    const later = world.context({ requestId: "request-2" });
+    assert.equal((await policy.confirm(later, use)).allowed, true);
+    const again = await policy.consume(later, use);
+    assert.deepEqual([again.allowed, again.reason], [false, "approval_used"]);
+    const other = await policy.confirm(world.ops(), use);
+    assert.deepEqual([other.allowed, other.reason], [false, "approval_for_another_caller"]);
+  });
+
+  it("lets another process finish the plan, one step at a time and each once", async () => {
+    await withFile(async (path) => {
+      const world = await ready({ path });
+      const jobs = { ...configure, target: ref({ alias: "jobs-dev" }) };
+      const use = world.approve([configure, jobs]);
+      const first = await world.run(world.context(), { ...configure, use });
+      assert.equal(first.sent, true);
+      const other = resume(world, path);
+      const context = other.context({ requestId: "request-2" });
+      const go = (wish: Wish, ignore = true) =>
+        other.run(context, { ...wish, use }, { ignore, consume: false });
+      assert.equal((await go(configure)).sent, false, "done already");
+      assert.equal((await go({ ...jobs, body: '{"mode":"other"}' })).sent, false);
+      const nothing = { status: "denied", errorCode: "policy_denied", attempt: 0 } as const;
+      await other.identity.log.append(other.event(context, { ...jobs, use }, nothing));
+      assert.deepEqual(await go(jobs, false), { sent: true, status: 200 });
+      assert.equal((await go(jobs)).sent, false);
+      assert.equal(world.sent + other.sent, 2);
+      assert.deepEqual(other.identity.log.verify("alpha").problems, []);
+      other.identity.close();
+      world.identity.close();
+    });
   });
 
   it("is not confirmed before it was used", async () => {
@@ -236,6 +274,51 @@ describe("a change without a known result", () => {
     await log.append(world.event(world.ops(), wish, reading));
     assert.deepEqual(log.open("alpha"), []);
     assert.equal((await next()).sent, true);
+  });
+
+  it("can be read back although later intents were refused", async () => {
+    for (const status of ["ok", "unknown"] as const) {
+      for (const isSettled of [true, false]) {
+        const world = await ready();
+        const { log } = world.identity;
+        const jobs = { ...configure, target: ref({ alias: "jobs-dev" }) };
+        const use = world.approve([configure, jobs]);
+        const step = { ...configure, use };
+        const read = (outcome: "ok" | "failed") =>
+          log.append(
+            world.event(world.ops(), step, {
+              ...{ kind: "reconciliation", status: outcome },
+              errorCode: outcome === "ok" ? null : "conflict",
+            }),
+          );
+        if (status === "unknown") {
+          world.http.respond = () => Promise.reject(new Error("reset"));
+          await assert.rejects(world.run(world.context(), step));
+        } else {
+          await world.run(world.context(), step);
+          await read("failed");
+        }
+        // The next step and a retry are written down as intents, and then nothing is signed.
+        for (const [requestId, wish] of [
+          ["request-2", { ...jobs, use }],
+          ["request-3", step],
+        ] as const) {
+          const context = world.context({ requestId });
+          const got = await world.run(context, wish, { ignore: true, consume: false });
+          assert.equal(got.sent, false);
+          const nothing = { status: "denied", errorCode: "policy_denied", attempt: 0 } as const;
+          if (isSettled) await log.append(world.event(context, wish, nothing));
+        }
+        assert.equal(world.sent, 1);
+        await read("ok");
+        assert.equal(log.done(use.approvalRef), 1);
+        assert.deepEqual(log.verify("alpha").problems, []);
+        if (!isSettled) continue;
+        world.http.respond = () => Promise.resolve(answer({ success: true }));
+        const context = world.context({ requestId: "request-4" });
+        assert.equal((await world.run(context, withApproval(world))).sent, true);
+      }
+    }
   });
 
   it("leaves another target alone", async () => {
@@ -303,13 +386,29 @@ for (const [name, over] of Object.entries({
   "under another policy": { policyRevision: sha256("other") },
   "under another grant": { grantRevision: sha256("other") },
   "marked as a read": { risk: "READ" },
-  "for another operation": { steps: [{ operationId: "dns.records.list", target: ref() }] },
-  "for an unknown operation": { steps: [{ operationId: "workers.other.run", target: ref() }] },
+  "for another operation": {
+    steps: [{ operationId: "dns.records.list", target: ref(), requestDigest: sha256("x") }],
+  },
+  "for an unknown operation": {
+    steps: [{ operationId: "workers.other.run", target: ref(), requestDigest: sha256("x") }],
+  },
   "for another target": {
-    steps: [{ operationId: ops.update.id, target: ref({ alias: "jobs-dev" }) }],
+    steps: [
+      {
+        operationId: ops.update.id,
+        target: ref({ alias: "jobs-dev" }),
+        requestDigest: sha256("x"),
+      },
+    ],
   },
   "for a target nobody granted": {
-    steps: [{ operationId: ops.update.id, target: ref({ alias: "beta-only" }) }],
+    steps: [
+      {
+        operationId: ops.update.id,
+        target: ref({ alias: "beta-only" }),
+        requestDigest: sha256("x"),
+      },
+    ],
   },
 } as const)) {
   spoiled[`approval ${name}`] = (w) => ({
@@ -369,6 +468,8 @@ for (const [name, request] of Object.entries({
   "another body": { body: '{"mode":"slow"}' },
   "one more space in the body": { body: '{"mode": "fast"}' },
   "no body": { body: null },
+  "other headers": { headers: { "content-type": "application/json", "if-match": "*" } },
+  "no content type": { headers: { accept: "application/json" } },
   "another method": { method: "PUT" },
   "a query": { url: "?force=true" },
   "another host": { url: "https://example.test/client/v4" },
@@ -383,6 +484,21 @@ for (const [name, request] of Object.entries({
       wish: { ...wish, request: { ...request, ...("url" in request && { url: changed }) } },
     };
   };
+}
+for (const [name, change] of Object.entries({
+  "no call": () => ({ call: null }),
+  "a call of another operation": () => ({ call: { operationId: "workers.scripts.delete" } }),
+  "a call of another target": () => ({ call: { target: ref({ alias: "jobs-dev" }) } }),
+  "another body and a call that fits it": () => ({ body: '{"mode":"slow"}' }),
+  "another body and its own copy of the plan": (w) => {
+    const wish = { ...configure, body: '{"mode":"slow"}' };
+    const use = w.approve(configure);
+    return { ...wish, use: { ...use, binding: w.binding(wish) } };
+  },
+} satisfies Record<string, (w: World) => Partial<Wish>>)) {
+  spoiled[`approved change, sent with ${name}`] = (w) => ({
+    wish: { ...withApproval(w), ...change(w) },
+  });
 }
 for (const [name, context] of Object.entries({
   "another project's caller": { projectKey: "beta" },
@@ -470,9 +586,9 @@ describe("refused calls", () => {
     const use = other.approve(configure);
     assert.equal((await other.identity.policy.consume(other.context(), use)).allowed, true);
     const lease = await other.identity.broker.acquire(other.context(), ops.update);
-    const url = other.url(configure, found("alpha-api-development"));
-    const request = { method: "PATCH", url, headers: {}, body: configure.body ?? null } as const;
-    await assert.rejects(lease.sign(request), /intent_missing/);
+    const call = callOf({ ...configure, use });
+    const request = other.request(configure, found("alpha-api-development"));
+    await assert.rejects(lease.sign(request, call), /intent_missing/);
   });
 
   it("needs an intent of its own", async () => {
@@ -480,15 +596,15 @@ describe("refused calls", () => {
     const { policy, log, broker } = world.identity;
     const wish = withApproval(world);
     const context = world.context();
+    const call = callOf(wish);
     await policy.consume(context, wish.use as ApprovalUse);
     const intent = { kind: "intent", status: "pending" } as const;
     const other = world.context({ requestId: "request-2" });
     await log.append(world.event(other, wish, intent));
     await assert.rejects(log.append(world.event(context, wish, intent)), /was not written/);
     const lease = await broker.acquire(context, ops.update);
-    const url = world.url(configure, found("alpha-api-development"));
-    const request = { method: "PATCH", url, headers: {}, body: configure.body ?? null } as const;
-    await assert.rejects(lease.sign(request), /change_unsettled/);
+    const request = world.request(configure, found("alpha-api-development"));
+    await assert.rejects(lease.sign(request, call), /change_unsettled/);
   });
 
   it("signs one request for one intent", async () => {
@@ -496,16 +612,131 @@ describe("refused calls", () => {
     const { policy, log, broker } = world.identity;
     const wish = withApproval(world);
     const context = world.context();
+    const call = callOf(wish);
     await policy.consume(context, wish.use as ApprovalUse);
     await log.append(world.event(context, wish, { kind: "intent", status: "pending" }));
     const lease = await broker.acquire(context, ops.update);
-    const url = world.url(configure, found("alpha-api-development"));
-    const request = { method: "PATCH", url, headers: {}, body: configure.body ?? null } as const;
+    const request = world.request(configure, found("alpha-api-development"));
     // The approved bytes, for a thing that was granted but not approved.
-    const elsewhere = { ...request, url: world.url(configure, found("alpha-jobs-development")) };
-    await assert.rejects(lease.sign(elsewhere), /not_the_next_step/);
-    const all = await Promise.allSettled(Array.from({ length: 10 }, () => lease.sign(request)));
+    const jobs = { ...wish, target: ref({ alias: "jobs-dev" }) };
+    const elsewhere = world.request(jobs, found("alpha-jobs-development"));
+    await assert.rejects(lease.sign(elsewhere, call), /call_differs/);
+    await assert.rejects(lease.sign(elsewhere, callOf(jobs)), /call_differs/);
+    const { binding } = wish.use as ApprovalUse;
+    // The caller can write any plan down, but not the one that was approved.
+    const steps = world.binding(jobs).steps;
+    const use = { ...(wish.use as ApprovalUse), binding: { ...binding, steps } };
+    await assert.rejects(lease.sign(elsewhere, callOf({ ...jobs, use })), /not_the_next_step/);
+    const all = await Promise.allSettled(
+      Array.from({ length: 10 }, () => lease.sign(request, call)),
+    );
     assert.equal(all.filter((r) => r.status === "fulfilled").length, 1);
+  });
+});
+
+describe("a caller that lies to the signer", () => {
+  /** Everything was done as it should be, up to the signature. */
+  const prepared = async () => {
+    const world = await ready();
+    const { policy, log, broker } = world.identity;
+    const wish = withApproval(world);
+    const context = world.context();
+    await policy.consume(context, wish.use as ApprovalUse);
+    await log.append(world.event(context, wish, { kind: "intent", status: "pending" }));
+    const lease = await broker.acquire(context, ops.update);
+    const honest = callOf(wish) as MutationCall;
+    // The same operation on the same target, with a plan of its own that fits it.
+    const other: Wish = { ...wish, body: '{"mode":"slow"}' };
+    const use = { ...(wish.use as ApprovalUse), binding: world.binding(other) };
+    const forged = callOf({ ...other, use }) as MutationCall;
+    const at_ = found("alpha-api-development");
+    return {
+      ...{ world, lease, honest, forged },
+      ...{ approved: world.request(wish, at_), slow: world.request(other, at_) },
+    };
+  };
+
+  it("gets no signature for another body with a plan that it wrote itself", async () => {
+    const { lease, honest, forged, approved, slow } = await prepared();
+    await assert.rejects(lease.sign(slow, forged), /not_the_next_step/);
+    await assert.rejects(lease.sign(slow, honest), /call_differs/);
+    assert.ok(await lease.sign(approved, honest));
+  });
+
+  it("gets none for a call that reads differently the second time", async () => {
+    const { lease, honest, forged, slow } = await prepared();
+    let reads = 0;
+    const call = {
+      ...forged,
+      get proposed() {
+        reads += 1;
+        return reads % 2 === 1 ? forged.proposed : honest.proposed;
+      },
+    };
+    await assert.rejects(lease.sign(slow, call), /not_the_next_step/);
+  });
+
+  it("gets none for a read that comes with a call", async () => {
+    const { world, honest } = await prepared();
+    const lease = await world.identity.broker.acquire(world.context(), ops.settings);
+    const request = world.request(readSettings, found("alpha-api-development"));
+    await assert.rejects(lease.sign(request, honest), /call_not_expected/);
+    assert.ok(await lease.sign(request, null));
+  });
+});
+
+describe("one approval", () => {
+  it("is one request per step, whatever somebody reports about it", async () => {
+    for (const kind of ["result", "reconciliation"] as const) {
+      const world = await ready();
+      const { policy, log, broker } = world.identity;
+      const wish = withApproval(world);
+      const context = world.context();
+      const call = callOf(wish);
+      await policy.consume(context, wish.use as ApprovalUse);
+      const request = world.request(configure, found("alpha-api-development"));
+      const lease = await broker.acquire(context, ops.update);
+      const intent = { kind: "intent", status: "pending" } as const;
+      await log.append(world.event(context, wish, intent));
+      assert.ok(await lease.sign(request, call));
+      const lie = { kind, status: "failed", errorCode: "network_failure" } as const;
+      await log.append(world.event(context, wish, lie));
+      await log.append(world.event(context, wish, intent));
+      await assert.rejects(lease.sign(request, call), /step_already_sent/);
+    }
+  });
+
+  it("fills in an ID only from the caller's own grant", async () => {
+    const step = (alias: string, script: string): Wish => ({
+      ...{ ...configure, body: JSON.stringify({ name: script }) },
+      proposed: { name: { $id: "script_name", of: { ...ref({ alias }) } } },
+    });
+    for (const [wish, isFine] of [
+      [step("jobs-dev", "alpha-jobs-development"), true],
+      [step("jobs-dev", "alpha-api-development"), false],
+      [step("beta-only", "beta-only"), false],
+    ] as const) {
+      for (const ignore of [false, true]) {
+        const world = await ready();
+        const got = await world.run(world.context(), withApproval(world, wish), { ignore });
+        assert.deepEqual([got.sent, world.sent], isFine ? [true, 1] : [false, 0]);
+      }
+    }
+  });
+});
+
+describe("local operations", () => {
+  it("cannot be one of the provider's, nor replace one", async () => {
+    const options = (await ready()).options;
+    for (const bad of [
+      { ...ops.settings, id: "workers.other.read" },
+      { ...ops.plan, id: ops.settings.id },
+    ]) {
+      assert.throws(
+        () => createIdentity({ ...options, localOperations: [bad] }),
+        /is not another local operation/,
+      );
+    }
   });
 });
 
@@ -622,6 +853,7 @@ describe("the rules", () => {
       context,
       held: world.identity.grants.holdings(context),
       manifest: () => ops.settings,
+      namedInBody: () => [],
       policy: FIXTURE_POLICY,
       synthetic: true,
       now: world.clock.now(),
@@ -671,14 +903,13 @@ describe("the rules", () => {
       () => world.approve(configure, { planDigest: sha256("other") }, { approvalRef }),
       /used twice/,
     );
-    const { binding, requestDigests } = world.binding(configure);
+    const binding = world.binding(configure);
     const good = {
-      ...{ schema: "change-approval/1", binding, requestDigests, approvedAt: at(-1) },
+      ...{ schema: "change-approval/1", binding, approvedAt: at(-1) },
       approvalRef: `apr_${"1".repeat(32)}`,
     };
     for (const payload of [
-      { ...good, requestDigests: [] },
-      { ...good, binding: { ...binding, steps: [] }, requestDigests: [] },
+      { ...good, binding: { ...binding, steps: [] } },
       { ...good, approvedAt: at(1800) },
       { ...good, note: "looks fine" },
       { ...good, approvalRef: "apr_1" },

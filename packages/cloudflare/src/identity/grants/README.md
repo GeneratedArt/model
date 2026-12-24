@@ -8,7 +8,7 @@ grants.loadMap(envelope); // signed by the issuer
 grants.loadGrant(envelope);
 grants.resolve(context, ref); // AliasDirectory: provider IDs, for the transport only
 grants.aliasOf(context, "worker", "shared", providerId); // null for what the caller may not see
-grants.aliasOfName(context, "queue", "shared", name); // where the provider gives no ID
+grants.aliasOfName(context, "queue", "shared", name); // throws if the map lacks a name that could be it
 grants.granted(context, "queue", "shared"); // references that the caller may see
 grants.view(context); // what the tool registry (#69) needs
 ```
@@ -18,6 +18,7 @@ grants.view(context); // what the tool registry (#69) needs
 Both are strict JSON inside an Ed25519 envelope `{ payload, keyId, signature }`. The signature covers `generatedart:cloudflare/<kind>`, a newline and the canonical payload, so one kind never passes for another. [`schema.ts`](schema.ts) is authoritative.
 
 - `resource-map/1` says which provider IDs a project's aliases stand for. It is private. A resource with an empty `path` does not exist yet and may be created. `name` is what the provider calls a zone or resource, or null if that is unknown or the same as its ID.
+- An alias stands for one thing. A `path` may say more than the address of an operation has a place for, and its last entry must be the thing's own ID. A build has its Worker before it. A bucket may have folders before it, named `object_prefix…`: those are what an adapter may list, and they are not part of what the bucket is.
 - `project-grant/1` belongs to one principal, project and environment. It names a role, **one** account, zones, resources, tools and operations. It lasts 90 days at most.
 
 | Rule                 | Detail                                                                                                                                           |

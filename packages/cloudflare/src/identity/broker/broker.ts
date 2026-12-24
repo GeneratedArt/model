@@ -7,11 +7,17 @@ import {
   type CredentialLease,
   type HttpPort,
   type HttpRequest,
+  isMutation,
+  type MutationCall,
   type OperationDescriptor,
+  requestDigest,
   requireContext,
   type Risk,
 } from "../../core/contracts/index.ts";
+import type { OperationManifest } from "../../core/operations/index.ts";
+import { requireSignable } from "../../core/transport/index.ts";
 import { fits, type GrantRegistry, placeholders } from "../grants/registry.ts";
+import { isFolder } from "../grants/schema.ts";
 import {
   alias,
   environment,
@@ -25,8 +31,8 @@ import {
   text,
 } from "../grants/shape.ts";
 import type { IdentityStore, Row } from "../grants/store.ts";
-import { requestDigest } from "../policy/approvals.ts";
 import type { Policy } from "../policy/policy.ts";
+import { confinedTo, graphqlIds, readProblem } from "./read.ts";
 import { type Json, redact } from "./redact.ts";
 
 /** Where tokens live. The broker reads one for a single signature and keeps no copy. */
@@ -94,6 +100,7 @@ export interface BrokerParts {
   readonly store: IdentityStore;
   readonly grants: GrantRegistry;
   readonly policy: Policy;
+  readonly manifest: OperationManifest;
   readonly vault: Vault;
   readonly http: HttpPort;
   readonly clock: Clock;
@@ -110,8 +117,9 @@ const denied = (rule: string) => new ConnectorError("policy_denied", rule);
 
 /**
  * The only part that ever holds a token, and only while it signs. What it signs is one request
- * whose address, target and approval it checked itself, so a caller that skipped every other
- * check still gets nothing it can send.
+ * whose address, target, content and approval it checked itself, so a caller that skipped every
+ * other check still gets nothing it can send. The header it returns holds the token, so what
+ * receives it, the transport, has to be trusted.
  */
 export class Broker implements CredentialBroker {
   readonly #p: BrokerParts;
@@ -195,6 +203,10 @@ export class Broker implements CredentialBroker {
     if (signal.aborted) return refuse("unknown", "verification_no_answer");
 
     const url = `${API_ROOT}${known.record.tokenType === "user" ? "/user" : `/accounts/${account}`}/tokens/verify`;
+    const check = store.get(
+      "UPDATE generations SET checks = checks + 1 WHERE alias = ? AND generation = ? RETURNING checks",
+      ...[credentialAlias, generation],
+    )?.["checks"];
     let seen: ReturnType<typeof readVerification>;
     try {
       const work = this.#ask(url, secret, signal);
@@ -213,6 +225,10 @@ export class Broker implements CredentialBroker {
       const now = this.#generation(credentialAlias, generation);
       if (this.#credential(credentialAlias)?.revoked !== false || now?.["state"] === "retired") {
         return refuse("refused", "credential_revoked");
+      }
+      // A newer check may have found that the token has ended since. Bad news always counts.
+      if (bad.length === 0 && now?.["checks"] !== check) {
+        return refuse("unknown", "newer_check_started");
       }
       store.run(
         `UPDATE generations SET state = CASE WHEN state = 'active' THEN 'active' ELSE ? END,
@@ -312,7 +328,8 @@ export class Broker implements CredentialBroker {
       return Object.freeze({
         generation: `generation-${chosen.generation}`,
         revoked: stop.signal,
-        sign: (request: HttpRequest) => this.#sign(context, descriptor, chosen, stop, request),
+        sign: (request: HttpRequest, call: MutationCall | null) =>
+          this.#sign(context, descriptor, chosen, stop, request, call),
         scrub: async (value: Json) => {
           const { alias: name } = chosen.record;
           const secret = await this.#read(name, chosen.generation, stop.signal);
@@ -320,7 +337,9 @@ export class Broker implements CredentialBroker {
           if (secret === null) throw unavailable("vault_fault");
           const held = this.#p.grants.holdings(context);
           if ("reason" in held) throw denied(held.reason);
-          const ids = held.items.flatMap((item) => Object.values(item.pathIds));
+          const ids = held.items.flatMap(({ pathIds }) =>
+            Object.entries(pathIds).flatMap(([name, id]) => (isFolder({ name }) ? [] : id)),
+          );
           return redact(value, { secrets: [secret], ids: [...new Set(ids)] });
         },
       });
@@ -333,12 +352,14 @@ export class Broker implements CredentialBroker {
     chosen: Chosen,
     stop: AbortController,
     given: HttpRequest,
+    givenCall: MutationCall | null,
   ): Promise<Readonly<Record<string, string>>> {
-    // A copy, so that the request cannot change while the vault answers.
+    // Copies, so that nothing can change while the vault answers.
+    const call = structuredClone(givenCall);
     const { method, url, headers, body } = given;
     const copy = body === null || typeof body === "string" ? body : Uint8Array.from(body);
     const request = { method, url, headers: { ...headers }, body: copy };
-    this.#check(context, descriptor, request);
+    this.#check(context, descriptor, request, call);
     const secret = await this.#read(chosen.record.alias, chosen.generation, stop.signal);
     if (secret === null) {
       const now = this.#choose(context, descriptor);
@@ -358,36 +379,77 @@ export class Broker implements CredentialBroker {
       ) {
         throw unavailable("credential_rotated");
       }
-      const signing = this.#check(context, descriptor, request);
+      const signing = this.#check(context, descriptor, request, call);
       const refusal = this.#p.policy.signing(signing);
       if (refusal !== null) throw denied(refusal);
       return { authorization: `Bearer ${secret}` };
     });
   }
 
-  /** Reads from the request itself what it is about. What the caller says about it is not used. */
-  #check(context: Context, descriptor: OperationDescriptor, request: HttpRequest) {
+  /**
+   * Reads from the request itself what it is about. What the caller says about it is only
+   * compared: the call of a change has to give exactly these bytes, and its digest is then
+   * looked up in the approval.
+   */
+  #check(
+    context: Context,
+    descriptor: OperationDescriptor,
+    request: HttpRequest,
+    call: MutationCall | null,
+  ) {
     const held = this.#p.grants.holdings(context);
     if ("reason" in held) throw denied(held.reason);
-    if (descriptor.transport !== "rest") throw denied("transport_not_supported");
+    const isGraphql = descriptor.transport === "graphql";
+    if (descriptor.transport !== "rest" && !isGraphql) throw denied("transport_not_supported");
+    // No change is made in GraphQL. What is approved is a REST call.
+    if (isGraphql && isMutation(descriptor.risk)) throw denied("transport_not_supported");
     if (request.method !== descriptor.method) throw denied("method_differs");
-    if (Object.keys(request.headers).some((name) => !HEADERS.includes(name.toLowerCase()))) {
+    const headers = Object.keys(request.headers).map((name) => name.toLowerCase());
+    if (
+      headers.some((name) => !HEADERS.includes(name)) ||
+      new Set(headers).size !== headers.length
+    ) {
       throw denied("header_not_allowed");
     }
-    if (request.method === "GET" && request.body !== null) throw denied("body_not_expected");
     const [address = "", query = "", ...rest] = request.url.split("?");
-    const names = readPath(descriptor.path ?? "", address);
+    const names = readPath(isGraphql ? "/graphql" : (descriptor.path ?? ""), address);
     if (names === null || rest.length > 0 || !/^[\x21-\x7e]*$/.test(query) || query.includes("#")) {
       throw denied("address_differs");
     }
+    const { manifest, grants } = this.#p;
+    const entry = manifest.list().find((one) => one.descriptor.id === descriptor.id);
+    if (entry === undefined) throw denied("unknown_operation");
+    const confine = entry.body?.confine;
+    if (confine !== undefined) {
+      // The address names only the account. Which part of it this is about is in the body.
+      const id = confinedTo(confine, request.body);
+      if (id === null) throw denied("body_differs");
+      names.set(confine.targetId, id);
+    }
+    if (isGraphql) {
+      const ids = query === "" ? graphqlIds(manifest, entry, request) : null;
+      if (ids === null) throw denied("body_differs");
+      for (const [name, id] of ids) names.set(name, id);
+    }
+    const inBody = isGraphql ? [...names.keys()] : confine === undefined ? [] : [confine.targetId];
     const targets = held.items
-      .filter((item) => fits(descriptor, item))
+      .filter((item) => fits(descriptor, item, inBody))
       .filter((item) => [...names].every(([name, value]) => item.pathIds[name] === value))
       .map((item) => item.ref);
     if (targets.length === 0) throw denied("not_granted");
-    const { id: operationId } = descriptor;
-    const digest = requestDigest({ operationId, query, body: request.body });
-    return { context, descriptor, targets, requestDigest: digest };
+    if (!isMutation(descriptor.risk)) {
+      if (call !== null) throw denied("call_not_expected");
+      const problem = isGraphql ? null : readProblem(manifest, entry, query, request);
+      if (problem !== null) throw denied(problem);
+      return { context, descriptor, targets, requestDigest: null };
+    }
+    if (call?.operationId !== descriptor.id) throw denied("call_differs");
+    try {
+      requireSignable({ request, call, context, manifest, directory: grants });
+    } catch {
+      throw denied("call_differs");
+    }
+    return { context, descriptor, targets, requestDigest: requestDigest(call.proposed) };
   }
 
   /** The one credential for this use, or why there is none. It only looks in the store. */

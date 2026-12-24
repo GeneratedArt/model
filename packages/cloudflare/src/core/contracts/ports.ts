@@ -3,6 +3,7 @@ import type { Context } from "./context.ts";
 import type { OperationDescriptor, Risk } from "./descriptor.ts";
 import type { ErrorCode, OutcomeStatus } from "./errors.ts";
 import type { Outcome } from "./outcome.ts";
+import type { ProposedCall } from "./proposal.ts";
 import type { ResourceKind, ResourceRef } from "./resource.ts";
 
 // Every part of the connector that touches something outside it. The host injects them, and
@@ -101,7 +102,12 @@ export interface ApprovalBinding {
   readonly environment: Context["environment"];
   readonly risk: Risk;
   /** Every operation and target of the plan, in order. */
-  readonly steps: readonly { readonly operationId: string; readonly target: ResourceRef }[];
+  readonly steps: readonly {
+    readonly operationId: string;
+    readonly target: ResourceRef;
+    /** From `requestDigest`, over the call with its placeholders. */
+    readonly requestDigest: Sha256;
+  }[];
   readonly policyRevision: string;
   readonly grantRevision: string;
   readonly expiresAt: string;
@@ -126,8 +132,12 @@ export interface CredentialLease {
   readonly generation: string;
   /** Aborts when the credential is revoked or replaced. */
   readonly revoked: AbortSignal;
-  /** The headers that authenticate exactly this request. */
-  sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>;
+  /**
+   * The headers that authenticate exactly this request. For a change it also gets the approved
+   * call, and `requireSignable` of `core/transport` tells whether the two belong together. For a
+   * read that is null.
+   */
+  sign(request: HttpRequest, call: MutationCall | null): Promise<Readonly<Record<string, string>>>;
 }
 
 export interface CredentialBroker {
@@ -194,6 +204,8 @@ export interface MutationCall {
   readonly body?: Readonly<Record<string, unknown>>;
   readonly files?: readonly UploadFile[];
   readonly approval: ApprovalUse;
+  /** The same call as it was approved. Only its placeholders may differ. */
+  readonly proposed: ProposedCall;
   /** Digest of the state that was read before the change. Null if nothing existed. */
   readonly beforeDigest: Sha256 | null;
 }
