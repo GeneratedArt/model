@@ -559,6 +559,71 @@ void test("a token list follows the token and stops when the provider repeats it
   assert.equal(repeated.nextCursor, null);
 });
 
+void test("a provider that goes round in circles is noticed, also across calls", async () => {
+  for (const limit of [2, 50]) {
+    const { http, read } = setup();
+    // t1 leads to t2, t2 to t3, and t3 back to t1.
+    http.onSend = ({ url }) => {
+      const at = Number((new URL(url).searchParams.get("cursor") ?? "t0").slice(1));
+      const items = numbers(at * 2 + 1, at * 2 + 2);
+      return ok({ buckets: items }, { cursor: `t${String((at % 3) + 1)}` });
+    };
+    const seen: unknown[] = [];
+    let cursor: string | undefined;
+    let last;
+    do {
+      last = await read("r2.buckets.list", accountRef, { limit, ...(cursor && { cursor }) });
+      seen.push(...(last.data as unknown[]));
+      cursor = last.nextCursor ?? undefined;
+    } while (cursor !== undefined && http.requests.length < 20);
+    assert.equal(last.status, "partial");
+    assert.equal(last.nextCursor, null);
+    assert.deepEqual(seen, numbers(1, 8), "every page once");
+  }
+});
+
+void test("a list without end stops", async () => {
+  const { http, read } = setup({ requests: 2000 });
+  http.onSend = () => {
+    const at = http.requests.length;
+    return ok({ buckets: numbers(at, at) }, { cursor: `t${String(at)}` });
+  };
+  let cursor: string | undefined;
+  let outcome;
+  do {
+    outcome = await read("r2.buckets.list", accountRef, { limit: 100, ...(cursor && { cursor }) });
+    cursor = outcome.nextCursor ?? undefined;
+  } while (cursor !== undefined && http.requests.length < 1100);
+  assert.equal(outcome.status, "partial");
+  assert.equal(http.requests.length, 1000);
+});
+
+void test("a small limit asks for the smallest page and loses nothing", async () => {
+  const { http, read } = setup();
+  const all = numbers(1, 23);
+  http.onSend = ({ url }) => {
+    const query = new URL(url).searchParams;
+    const [size, page] = [Number(query.get("per_page")), Number(query.get("page"))];
+    if (size < 10) return refused(400);
+    return ok(all.slice((page - 1) * size, page * size), { page, total_count: all.length });
+  };
+  for (const limit of [1, 3, 9, 10, 15]) {
+    const seen: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const outcome = await read("d1.databases.list", accountRef, {
+        ...{ limit },
+        ...(cursor && { cursor }),
+      });
+      assert.equal(outcome.status, "ok");
+      assert.ok((outcome.data as unknown[]).length <= limit);
+      seen.push(...(outcome.data as unknown[]));
+      cursor = outcome.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    assert.deepEqual(seen, all, `limit ${String(limit)}`);
+  }
+});
+
 void test("a provider that ignores the page number is noticed, also across calls", async () => {
   const { http, read } = setup();
   http.onSend = () => ok(numbers(1, 5));
