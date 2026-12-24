@@ -91,9 +91,9 @@ const source = (routes: string, extra = "") =>
   new Map([
     [
       ENTRY,
-      `import { a } from "./routes/a";\nconst app = new Hono<{ B: Env }>();\napp.get("/", (c) => c);\napp.route("/a", a);\n${extra}`,
+      `import { Hono } from "hono"; import { a } from "./routes/a";\nconst app = new Hono<{ B: Env }>();\napp.get("/", (c) => c);\napp.route("/a", a);\n${extra}${extra.includes("export default") ? "" : "\nexport default app;"}`,
     ],
-    ["app/src/routes/a.ts", `export const a = new Hono();\n${routes}`],
+    ["app/src/routes/a.ts", `import { Hono } from "hono"; export const a = new Hono();\n${routes}`],
   ]);
 
 test("the extractor reads mounts, verbs and guards", () => {
@@ -147,6 +147,14 @@ test("a registration that cannot be read is reported, never dropped", () => {
     ["const b = new Hono();", "", "another Hono app"],
     [`new Hono().get("/x", ${h});`, "", "another Hono app"],
     ["a.get(;", "", "file does not parse"],
+    ["a.notFound((c) => c);", "", "notFound in a mounted module"],
+    ['import * as h from "hono"; new h.Hono();', "", "another Hono app"],
+    ['import * as h from "hono";', "", "Hono is not imported by name"],
+    ['import h from "hono"; new h["Hono"]();', "", "another Hono app"],
+    ['import { Hono } from "./mine";', "", "Hono from another module"],
+    ["", `a.get("/late", ${h});`, "a mounted app has another use"],
+    ["", "register(a);", "a mounted app has another use"],
+    ["", "export default { fetch: other };", "the app is not the default export"],
     ["", 'app.route("/b", b);', "mounted module not found"],
     ["", "app.route(P, a);", "mount is not a literal"],
     ["", 'app.route("/b", a).route("/c", a);', unknown],
@@ -159,6 +167,8 @@ test("a registration that cannot be read is reported, never dropped", () => {
     const files = source("").set("app/src/routes/a.ts", `export const a = ${init};`);
     assert.ok(extractRoutes(ENTRY, files).unresolved.length > 0, init);
   }
+  const silent = extractRoutes(ENTRY, source("", "app.notFound(serve);"));
+  assert.deepEqual([silent.unresolved, silent.fallbacks], [[], [{ file: ENTRY, line: 5 }]]);
   assert.equal(extractRoutes(ENTRY, new Map()).unresolved.length, 1);
   // Valid ways to write the accepted form.
   const forms = extractRoutes(
@@ -186,6 +196,7 @@ test("drift between the source and the table is named", () => {
   const found = {
     routes: matrix.routes.map((r) => ({ ...r, guard: r.guard })),
     unresolved: [],
+    fallbacks: [],
     middleware: matrix.middleware,
   };
   assert.deepEqual(compareWithMatrix(matrix, found), []);
@@ -193,6 +204,7 @@ test("drift between the source and the table is named", () => {
   assert.ok(first && second);
   const changed = {
     unresolved: [{ file: "x.ts", line: 3, why: "all registration" }],
+    fallbacks: [],
     middleware: matrix.middleware.slice(1),
     routes: [
       { ...second, guard: "session" },

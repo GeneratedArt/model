@@ -140,7 +140,7 @@ export function isRoutineFile(path: string): boolean {
       (s) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(s) && s.toLowerCase() !== "node_modules",
     ) &&
     (name === "README.md" || /\.(?:ts|json)$/.test(name)) &&
-    !/\.config\.|\.d\.ts$|^[tj]sconfig/i.test(name)
+    !/\.config\.|\.d\..*ts$|\.d\.ts$|^[tj]sconfig/i.test(name)
   );
 }
 /** Whether a lease alone covers this path. A path that ends in `/` is a directory. */

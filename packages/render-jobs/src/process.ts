@@ -129,6 +129,8 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
   const key = outputKey(job);
   const again = attempt < deps.maxAttempts ? "retry" : "dead-letter";
 
+  let pointing = false;
+  const cancelled = () => d.cancel?.aborted === true;
   if (!deps.ledger.claim(id)) return report(again, "missing", ["IN_PROGRESS"], { jobId: id });
   try {
     const settle = (a: Assessment, render: RenderEvidence | null, duplicate = false) =>
@@ -151,7 +153,6 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
         indexed: job.edition ? await within(deps, deps.index.image(editionId(job.edition))) : null,
       });
 
-    const cancelled = () => d.cancel?.aborted === true;
     const stopped: Assessment = { status: "cancelled", reasons: ["CANCELLED"] };
 
     // A repeat is checked against the store and the index again, not assumed.
@@ -187,12 +188,19 @@ export async function processDelivery(d: Delivery, deps: Dependencies): Promise<
     if (cancelled()) return settle(stopped, null);
     if (job.edition) {
       const { replaces } = job.edition;
+      pointing = true;
       // A late repeat of an old job finds a newer pointer here and changes nothing.
       await within(deps, deps.index.setImage(editionId(job.edition), key, replaces));
     }
     return settle(await gather(render), render);
   } catch {
-    // Storage or index failed at an unknown point. The next attempt reads both again.
+    // Storage or index failed at an unknown point. A cancelled job is not tried again, or a later
+    // delivery without the signal would finish it. The pointer may have changed already.
+    if (cancelled())
+      return pointing
+        ? report("dead-letter", "unverified", ["DEPENDENCY_ERROR", "CANCELLED"], { jobId: id })
+        : report("dead-letter", "cancelled", ["CANCELLED"], { jobId: id });
+    // Otherwise the next attempt reads both again.
     return report(again, "unverified", ["DEPENDENCY_ERROR"], { jobId: id });
   } finally {
     deps.ledger.release(id);

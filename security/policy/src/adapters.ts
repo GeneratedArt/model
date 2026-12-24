@@ -63,11 +63,11 @@ export interface AdapterOptions {
   log?: ReceiptLog;
 }
 
-const DECISIONS: Record<string, { tool: string; type: string; evidence: boolean }> = {
-  "repo.review": { tool: "review.submit", type: "patch", evidence: true },
-  "repo.promote": { tool: "patch.promote", type: "patch", evidence: true },
-  "gate.decide": { tool: "gate.decide", type: "gate", evidence: false },
-  "branch.adopt": { tool: "branch.adopt", type: "branch", evidence: false },
+const DECISIONS: Record<string, { tool: string; type: string; on: string[] }> = {
+  "repo.review": { tool: "review.submit", type: "patch", on: ["task", "path"] },
+  "repo.promote": { tool: "patch.promote", type: "patch", on: ["task", "path"] },
+  "gate.decide": { tool: "gate.decide", type: "gate", on: ["gate"] },
+  "branch.adopt": { tool: "branch.adopt", type: "branch", on: ["branch"] },
 };
 
 function ask(
@@ -116,7 +116,15 @@ export function authorizeActions(
     const once: NonceStore = {
       consume: (nonce) =>
         facts.decisionDigest !== undefined &&
-        nonces.bind(nonce, `${query.action} ${query.task?.id ?? ""} ${facts.decisionDigest}`),
+        nonces.bind(
+          nonce,
+          // A promotion is asked about per path. Each of the others is one question.
+          JSON.stringify([
+            query.action,
+            query.action === "repo.promote" ? (query.task?.id ?? null) : query.resource,
+            facts.decisionDigest,
+          ]),
+        ),
     };
     const context: TrustedContext = { ...facts.context, nonces: once };
     const problem = mismatch(loaded, query, context);
@@ -135,8 +143,9 @@ export function authorizeActions(
     if (kind === "path" && safeRelativePath(name.replace(/\/$/, "")) === null)
       return refuse("path_invalid");
     if (decision) {
+      if (!decision.on.includes(kind)) return refuse("unknown_resource");
       if (query.target === null) return refuse("target_missing");
-      if (decision.evidence && facts.evidenceResolved !== true)
+      if (decision.type === "patch" && facts.evidenceResolved !== true)
         return refuse("evidence_unresolved");
       return ask(
         options,

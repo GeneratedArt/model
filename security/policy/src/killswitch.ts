@@ -29,10 +29,16 @@ const shape = closed({
  * `halt` and `release` never write the same file, so a halt that arrives during
  * a release cannot be overwritten, and no lock can delay a halt. Missing,
  * unreadable or malformed state reads as halted.
+ *
+ * If neither the record nor the files can be changed, as on a read-only disk, a
+ * halt holds in this object only. Other processes keep running and must be
+ * stopped by hand.
  */
 export class KillSwitch {
   readonly #halt: string;
   readonly #released: string;
+  /** Set until a halt is on disk. */
+  #latched = false;
   constructor(file: string) {
     this.#halt = file;
     this.#released = `${file}.released`;
@@ -48,6 +54,7 @@ export class KillSwitch {
   }
 
   get halted(): boolean {
+    if (this.#latched) return true;
     // Release first: a halt between the two reads is then still seen.
     const released = this.#read(this.#released);
     return released === null || released !== this.#read(this.#halt);
@@ -83,11 +90,17 @@ export class KillSwitch {
    * new halt first.
    */
   halt(): void {
+    this.#latched = true;
     try {
       this.#write(this.#halt, randomBytes(16).toString("hex"));
+      this.#latched = false;
     } catch (err) {
-      rmSync(this.#released, { force: true });
-      rmSync(this.#halt, { force: true });
+      for (const file of [this.#released, this.#halt])
+        try {
+          rmSync(file, { force: true });
+        } catch {
+          // The other file may still go, and the latch holds in any case.
+        }
       throw err;
     }
   }
@@ -97,7 +110,7 @@ export class KillSwitch {
    * the halt record is missing or damaged: call `halt` first.
    */
   releaseSubject(): string | null {
-    const haltId = this.#read(this.#halt);
+    const haltId = this.#latched ? null : this.#read(this.#halt);
     return haltId === null ? null : subjectOf(haltId);
   }
 
@@ -113,7 +126,7 @@ export class KillSwitch {
       nonces: NonceStore;
     },
   ): string | null {
-    const haltId = this.#read(this.#halt);
+    const haltId = this.#latched ? null : this.#read(this.#halt);
     if (haltId === null) return "NO_HALT_RECORD";
     const failure = checkApproval(
       approval,

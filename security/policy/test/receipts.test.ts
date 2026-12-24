@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -169,6 +169,29 @@ test("a halt that cannot be written still stops the system", () => {
     assert.equal(sw.halted, true);
     assert.equal(sw.releaseSubject(), null, "a restart needs a new halt first");
     assert.deepEqual(readdirSync(dir), []);
+
+    // Neither the record nor the files can be changed.
+    const parent = join(dir, "d");
+    mkdirSync(parent);
+    const stuck = join(parent, "switch");
+    writeFileSync(stuck, mark);
+    writeFileSync(`${stuck}.released`, mark);
+    const held = new KillSwitch(stuck);
+    assert.equal(held.halted, false);
+    renameSync(parent, `${parent}.gone`);
+    // Its parent is now a file, so every write and every removal fails.
+    writeFileSync(parent, "");
+    assert.throws(() => {
+      held.halt();
+    });
+    rmSync(parent);
+    renameSync(`${parent}.gone`, parent);
+    assert.equal(new KillSwitch(stuck).halted, false, "another process does not see it");
+    assert.equal(held.halted, true);
+    assert.equal(held.releaseSubject(), null);
+    held.halt();
+    assert.equal(new KillSwitch(stuck).halted, true, "the next halt reaches the disk");
+    assert.notEqual(held.releaseSubject(), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

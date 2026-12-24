@@ -3,7 +3,7 @@ import {
   type ApprovalFailure,
   type ApprovalKey,
   type NonceStore,
-  PRINCIPAL_ID,
+  isPrincipal,
 } from "./approvals.ts";
 import { digestOf } from "./digest.ts";
 import { isWithin, safeRelativePath } from "./paths.ts";
@@ -260,8 +260,8 @@ function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): De
       }
       case "not-author":
         if (
-          !PRINCIPAL_ID.test(ctx.subject) ||
-          !PRINCIPAL_ID.test(ctx.subjectAuthor ?? "") ||
+          !isPrincipal(ctx.subject) ||
+          !isPrincipal(ctx.subjectAuthor) ||
           ctx.subjectAuthor === ctx.subject
         )
           return deny("SELF_REVIEW");
@@ -270,7 +270,7 @@ function decide(loaded: LoadedPolicy, request: unknown, ctx: TrustedContext): De
         if (
           !ctx.review ||
           ctx.review.verdict !== "approved" ||
-          !PRINCIPAL_ID.test(ctx.review.reviewer) ||
+          !isPrincipal(ctx.review.reviewer) ||
           ctx.review.reviewer === ctx.subjectAuthor ||
           ctx.review.reviewer === ctx.subject ||
           resource.digest === undefined ||

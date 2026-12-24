@@ -390,6 +390,7 @@ test("T13 a lease over a protected path still needs human approval", () => {
       (name) => `packages/memory/src/${name}.md`,
     ),
     "packages/memory/src/\u0430.ts",
+    "packages/memory/src/foo.d.css.ts",
     "packages/memory/src/.Claude/settings.json",
     "packages/memory/src",
     "packages/memory/SRC/a.ts",

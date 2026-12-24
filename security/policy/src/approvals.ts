@@ -50,6 +50,9 @@ export function approvalBytes(approval: Approval): Buffer {
 
 /** One spelling per principal, so that two spellings cannot pass as two people. */
 export const PRINCIPAL_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** A regular expression alone would also accept a list with one name in it. */
+export const isPrincipal = (id: unknown): id is string =>
+  typeof id === "string" && PRINCIPAL_ID.test(id);
 const shape = closed({
   approval: closed({
     schema: oneOf("generatedart.approval/v1"),

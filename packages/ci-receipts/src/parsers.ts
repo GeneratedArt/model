@@ -129,6 +129,13 @@ export function parseTap(text: string, member: string, redact: Redactor): Parsed
       if (outcome === "pass" && inner.failed)
         throw new Reject("PARSE", "parent passes over a failed child");
       if (outcome === "pass" && short) outcome = "incomplete";
+      // A parent passes when nothing below it ran. That is not a pass.
+      if (outcome === "pass" && children.every((c) => c.outcome === "skip")) outcome = "skip";
+      else if (
+        outcome === "pass" &&
+        children.every((c) => c.outcome === "skip" || c.outcome === "advisory")
+      )
+        outcome = "advisory";
     } else if (levels.length > depth + 2) throw new Reject("PARSE", "TAP nesting");
     if (outcome === "fail") level.failed = true;
     siblings.push({ name, outcome, children });

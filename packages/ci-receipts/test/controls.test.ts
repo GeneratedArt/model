@@ -746,6 +746,12 @@ test("every spelling of a TAP directive is honoured", () => {
     ["pass"],
     "an escaped # is part of the name",
   );
+  const parent = (children: string, plan: string) =>
+    outcomes(`${children}    ${plan}\nok 1 - parent`)[0];
+  assert.equal(parent("    ok 1 - a # SKIP\n    ok 2 - b # SKIP\n", "1..2"), "skip");
+  assert.equal(parent("    ok 1 - a # SKIP\n    ok 2 - b # TODO\n", "1..2"), "advisory");
+  assert.equal(parent("    ok 1 - a # SKIP\n    ok 2 - b\n", "1..2"), "pass");
+  assert.equal(parent("", "1..0"), "skip");
   for (const line of ["# SKIP x", "- # SKIP x", "# TODO", "-# skip"])
     assert.throws(() => outcomes(`ok 1 ${line}`), Reject, line);
 });
@@ -769,9 +775,10 @@ test("hostile names cannot make redaction slow", () => {
     "a@a.",
   ]) {
     const text = unit.repeat(Math.ceil(200_000 / unit.length));
-    const started = performance.now();
+    // Processor time, because other tests run beside this one.
+    const started = process.cpuUsage();
     redact.text(text);
-    const ms = performance.now() - started;
+    const ms = process.cpuUsage(started).user / 1000;
     assert.ok(ms < 1500, `${unit} took ${Math.round(ms)} ms`);
   }
   assert.throws(
@@ -831,6 +838,11 @@ test("contradicting metadata disputes evidence, also when nothing can be downloa
     ["other bytes in capitals", { artifact: { digest: `sha256:${"AB".repeat(32)}` } }, true],
     ["other bytes, expired", { artifact: { digest: other, expired: true } }, true],
     ["same bytes, expired", { artifact: { expired: true } }, false],
+    [
+      "other bytes, expired, other attempt",
+      { artifact: { digest: other, expired: true, createdAt: 1 } },
+      false,
+    ],
     ["same bytes, outage", {}, false],
     ["other run", { artifact: { digest: other, runId: 1002 } }, false],
   ];

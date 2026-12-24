@@ -156,11 +156,12 @@ export function checkProvider(want: Expectation, got: ProviderRecord): void {
   if (run.attempt !== want.attempt || run.latestAttempt !== want.attempt)
     throw new Reject("ATTEMPT_STALE");
   if (run.status !== "completed") throw new Reject("RUN_NOT_COMPLETE");
-  if (artifact.expired) throw new Reject("ARTIFACT_EXPIRED");
   // GitHub artifacts name a run and not an attempt. The creation time is the
   // only provider-side evidence of which attempt produced this one.
   if (artifact.createdAt < run.attemptStartedAt || artifact.createdAt > run.attemptEndedAt)
     throw new Reject("ATTEMPT_UNPROVEN");
+  // Last, because an expired artifact of this attempt can still contradict stored evidence.
+  if (artifact.expired) throw new Reject("ARTIFACT_EXPIRED");
 }
 
 /** The manifest is self-reported. It can only contradict, never vouch. */

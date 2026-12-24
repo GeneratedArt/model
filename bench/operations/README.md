@@ -76,5 +76,5 @@ The binding gap matters only if a named environment is the one deployed. A dashb
 ## Limits
 
 - The mock applies the reviewed table. It is not the product code, so a rehearsal shows what the table implies.
-- The extractor reads the syntax tree and accepts one narrow form: a top-level `const app = new Hono()` and top-level `app.method(...)` statements. Any other use of the app is reported as unresolved. It does not look inside a guard or a helper, so a change there shows only as a changed file.
+- The extractor reads the syntax tree and accepts one narrow form: a top-level `const app = new Hono()` and top-level `app.method(...)` statements. Any other use of the app is reported as unresolved. Fallback handlers of the entry file (`notFound`, `onError`) are listed under `fallbacks` and not read. It does not look inside a guard or a helper, so a change there shows only as a changed file.
 - This repository is public. Security observations about the product go to the owner in private and are not listed here.

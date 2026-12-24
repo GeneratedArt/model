@@ -127,6 +127,7 @@ Nobody has rehearsed them end to end, and no person has been named as recovery o
 ### R1 Halt and clean restore
 
 1. Any principal calls `KillSwitch.halt()`. Every tool except `runtime.halt` now returns `HALTED`.
+   If `halt()` throws, other processes may not see the halt: stop them by hand.
 2. Verify the receipt log with `verifyChain` against the external anchor. Treat a mismatch as T13.
 3. Discard worktrees, runner state and leases. Advance every lease epoch.
 4. Check out the last reviewed revision into a new directory and run every test suite.

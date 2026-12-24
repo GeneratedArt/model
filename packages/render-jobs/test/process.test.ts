@@ -304,6 +304,29 @@ test("a cancellation is seen at every step before the last write", async () => {
   }
 });
 
+test("a cancelled job whose store or index then fails is not tried again", async () => {
+  for (const [step, capture] of [
+    ["putIfAbsent", "cancelled"],
+    ["get", "cancelled"],
+    ["setImage", "unverified"],
+  ] as const) {
+    const w = world();
+    const cancel = new AbortController();
+    const fail = () => {
+      cancel.abort();
+      return Promise.reject(new Error("synthetic"));
+    };
+    if (step === "setImage") w.index.setImage = fail;
+    else w.store[step] = fail;
+    const r = await processDelivery(
+      { message: mintJob, attempt: 1, cancel: cancel.signal },
+      w.deps,
+    );
+    assert.deepEqual([r.delivery, r.capture], ["dead-letter", capture], step);
+    assert.ok(r.reasons.includes("CANCELLED"));
+  }
+});
+
 test("a late repeat of an old job does not move the edition pointer back", async () => {
   const w = world((job) => rendered({ bundleDigest: job.bundleDigest }));
   assert.equal((await once(mintJob, w)).capture, "verified");

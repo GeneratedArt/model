@@ -126,6 +126,7 @@ test("one signed approval serves one promotion, however often it is asked about"
   for (const resource of ["task:tsk_a", "path:packages/memory/src/a.ts", "task:tsk_a"])
     assert.deepEqual(ask({ ...promote, resource }), { allow: true, reason: "allowed" });
   assert.equal(log.receipts.length, 3);
+  assert.equal(ask({ ...promote, resource: "gate:rights" }).reason, "unknown_resource");
   assert.equal(ask({ ...promote, resource: "path:../../etc/passwd" }).reason, "path_invalid");
 
   const nonces = new MemoryBoundNonces();
@@ -164,6 +165,10 @@ test("gates and adopted commits need a signed approval of their digest", () => {
     };
     assert.equal(answer(q, {}, signed), "allowed");
     assert.equal(answer(q), "approval_missing");
+    assert.equal(answer({ ...q, resource: "path:packages/memory/src/a.ts" }), "unknown_resource");
+    const twice = setup({}, signed);
+    assert.equal(twice.ask(q).allow, true);
+    assert.equal(twice.ask({ ...q, resource: `${resource}x` }).reason, "approval_replayed");
     assert.equal(answer(q, {}, { ...signed, approval: approve() }), "approval_wrong_subject");
     assert.equal(answer({ ...q, principal: { id: writer, role: "writer" } }), "not_granted");
   }

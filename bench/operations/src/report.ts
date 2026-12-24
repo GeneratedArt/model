@@ -94,7 +94,8 @@ export function report(matrix: Matrix, source: string) {
   for (const worker of WORKERS)
     if (!reviewed.has(`workers/${worker}/wrangler.toml`))
       problems.push(`file not reviewed: workers/${worker}/wrangler.toml`);
-  problems.push(...compareWithMatrix(matrix, extractRoutes("workers/api/src/index.ts", files)));
+  const found = extractRoutes("workers/api/src/index.ts", files);
+  problems.push(...compareWithMatrix(matrix, found));
 
   const configs: TomlTable[] = [];
   const bindings: BindingRow[] = [];
@@ -117,6 +118,8 @@ export function report(matrix: Matrix, source: string) {
     revision: matrix.revision,
     routes: matrix.routes.length,
     problems,
+    /** Not read by the extractor. A changed file is a problem of its own. */
+    fallbacks: found.fallbacks,
     bindings,
     unreadQueues: unreadQueues(configs),
     optionalSecrets,

@@ -13,6 +13,8 @@ export interface Extraction {
   unresolved: { file: string; line: number; why: string }[];
   /** `app.use` calls of the entry file in order: line and first line of text. */
   middleware: string[];
+  /** `notFound` and `onError` in the entry file. They can answer any request, so a person reads them. */
+  fallbacks: { file: string; line: number }[];
 }
 
 const VERBS = new Set(["get", "post", "put", "patch", "delete", "options", "head"]);
@@ -29,6 +31,8 @@ interface Module {
   calls: Call[];
   /** Named relative imports: local name to exported name and module. */
   imports: Map<string, { name: string; from: string }>;
+  /** Lines where each imported name is used. */
+  uses: Map<string, number[]>;
 }
 
 /**
@@ -40,16 +44,18 @@ function readModule(
   file: string,
   text: string,
   app: string,
+  entry: boolean,
   flag: (line: number, why: string) => void,
 ): Module {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const lineOf = (node: ts.Node) =>
     source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-  const out: Module = { calls: [], imports: new Map() };
+  const out: Module = { calls: [], imports: new Map(), uses: new Map() };
   // The list of syntax errors is not in the public type.
   const { parseDiagnostics } = source as unknown as { parseDiagnostics: unknown[] };
   if (parseDiagnostics.length > 0) flag(0, "file does not parse");
   let declared = 0;
+  let exported = 0;
 
   /** `const app = new Hono()` at the top level, without options. */
   const isDeclaration = (name: ts.Node): boolean => {
@@ -81,16 +87,24 @@ function readModule(
     if (ts.isImportDeclaration(node)) {
       const from = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : "";
       const names = node.importClause?.namedBindings;
+      if (/^hono(?:$|\/tiny$|\/quick$)/.test(from) && !(names && ts.isNamedImports(names)))
+        flag(lineOf(node), "Hono is not imported by name");
       if (names && ts.isNamedImports(names))
         for (const e of names.elements) {
           if (from.startsWith("."))
             out.imports.set(e.name.text, { name: (e.propertyName ?? e.name).text, from });
           if ((e.propertyName ?? e.name).text === "Hono" && e.name.text !== "Hono")
             flag(lineOf(e), "Hono has another name");
+          if (e.name.text === "Hono" && from !== "hono")
+            flag(lineOf(e), "Hono from another module");
           if (e.name.text === app) flag(lineOf(e), "app is imported");
         }
       return;
     }
+    if (ts.isExportAssignment(node))
+      if (ts.isIdentifier(node.expression) && node.expression.text === app) exported++;
+    if (ts.isStringLiteralLike(node) && node.text === "Hono")
+      flag(lineOf(node), "another Hono app");
     if (ts.isIdentifier(node)) {
       const parent = node.parent;
       const isMember = ts.isPropertyAccessExpression(parent) && parent.name === node;
@@ -107,11 +121,14 @@ function readModule(
           ts.isIdentifier(parent.parent.name) &&
           parent.parent.name.text === app;
         if (!isApp) flag(lineOf(node), "another Hono app");
-      }
+      } else if (node.text === "Hono" && isMember) flag(lineOf(node), "another Hono app");
+      else if (out.imports.has(node.text) && !isMember && !isKey)
+        out.uses.set(node.text, [...(out.uses.get(node.text) ?? []), lineOf(node)]);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
+  if (entry && exported !== 1) flag(0, "the app is not the default export");
   if (declared !== 1) flag(0, "app is not declared here");
   return out;
 }
@@ -124,7 +141,7 @@ const literal = (node: ts.Expression | undefined): string | null =>
  * file with the mounts, and `files` maps every path to its text.
  */
 export function extractRoutes(entry: string, files: ReadonlyMap<string, string>): Extraction {
-  const out: Extraction = { routes: [], unresolved: [], middleware: [] };
+  const out: Extraction = { routes: [], unresolved: [], middleware: [], fallbacks: [] };
   const read = (file: string, app: string, prefix: string | null): void => {
     const flag = (line: number, why: string) => out.unresolved.push({ file, line, why });
     const text = files.get(file);
@@ -132,9 +149,14 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
       flag(0, "file missing");
       return;
     }
-    const { calls, imports } = readModule(file, text, app, flag);
+    const { calls, imports, uses } = readModule(file, text, app, prefix === null, flag);
+    const mounts = new Map<string, number>();
     for (const { method, args, line, text: shown } of calls) {
-      if (SETUP.has(method)) continue;
+      if (SETUP.has(method)) {
+        if (prefix === null) out.fallbacks.push({ file, line });
+        else flag(line, `${method} in a mounted module`);
+        continue;
+      }
       if (prefix === null && method === "use") {
         out.middleware.push(shown);
         continue;
@@ -145,7 +167,13 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
         const from = target && ts.isIdentifier(target) ? imports.get(target.text) : undefined;
         if (at === null || args.length !== 2) flag(line, "mount is not a literal");
         else if (!from) flag(line, "mounted module not found");
-        else read(new URL(`${from.from}.ts`, `file:///${file}`).pathname.slice(1), from.name, at);
+        else {
+          mounts.set(
+            (target as ts.Identifier).text,
+            (mounts.get((target as ts.Identifier).text) ?? 0) + 1,
+          );
+          read(new URL(`${from.from}.ts`, `file:///${file}`).pathname.slice(1), from.name, at);
+        }
         continue;
       }
       if (!VERBS.has(method)) {
@@ -166,6 +194,11 @@ export function extractRoutes(entry: string, files: ReadonlyMap<string, string>)
           out.routes.push({ route, guard, file, line });
         }
       }
+    }
+    // The entry could add a route to a mounted app, so each use has to be a mount.
+    for (const [name, count] of mounts) {
+      const lines = uses.get(name) ?? [];
+      if (lines.length !== count) flag(lines.at(-1) ?? 0, "a mounted app has another use");
     }
   };
   read(entry, "app", null);
