@@ -106,7 +106,12 @@ const PHRASES = [
   ...["page budget", "row limit", "not in the provider's list", "no zone is granted"],
   ...["the provider listed only some", "its zone is not granted"],
   ...["shared usage", "not attributed", "days without a row", "older incidents", "left out"],
-  ...["more parts are missing", "the whole answer", "some parts are missing"],
+  ...[
+    "more parts are missing",
+    "not read under the current grant",
+    "the whole answer",
+    "some parts are missing",
+  ],
 ];
 /**
  * The registry lets no sentence through, wherever it comes from. So a phrase from this list

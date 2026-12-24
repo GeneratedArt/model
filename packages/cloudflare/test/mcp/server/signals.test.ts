@@ -16,7 +16,7 @@ import {
 } from "../../../src/mcp/server/index.ts";
 import { SECURITY_ENTRIES } from "../../../src/signals/logs/index.ts";
 import { METRIC_ENTRIES } from "../../../src/signals/metrics/index.ts";
-import { answer, id } from "../../identity/grants/world.ts";
+import { answer, grant, id, keys } from "../../identity/grants/world.ts";
 import { receipt, seconds, settingsData, zoneData } from "../../signals/contracts/provider.ts";
 import { queue, setUp } from "./hosted.ts";
 
@@ -347,6 +347,48 @@ test("an incident goes from a failed build to a private draft, with what nobody 
   const again = await invoke("inspect_incident", { incidentDigest });
   assert.deepEqual(again.data, packets[0]);
   assert.equal((await invoke("inspect_incident", { incidentDigest: failed.digest })).data, null);
+  // Another caller of the project does not open it, not even with the digest. Nor does this one
+  // after its grant changed, because the report may hold what it can no longer read.
+  const inspect = (principalId?: string) =>
+    invoke("inspect_incident", { incidentDigest }, principalId ? { principalId } : {});
+  const other = { allowedToolIds: ["inspect_incident"], allowedOperationIds: metricOperations };
+  const load = (over: object) =>
+    world.identity.grants.loadGrant(
+      keys.issuer.seal("project-grant", grant({ ...other, ...over })),
+    );
+  load({ principalId: "ops-b", resourceAliases: ["jobs-dev"] });
+  const theirs = await inspect("ops-b");
+  assert.equal(theirs.data, null);
+  assert.notEqual(theirs.status, "denied", "the tool itself is granted");
+  assert.deepEqual((await inspect()).data, packets[0]);
+  load({ revision: 2, allowedToolIds: ["create_incident_report", "inspect_incident"] });
+  assert.equal((await inspect()).data, null);
   const elsewhere = await invoke("create_incident_report", { scopeAlias: "main-zone", window });
   assert.deepEqual([elsewhere.data, elsewhere.error?.code], [null, "policy_denied"]);
+});
+
+test("a cancelled call of a signal tool sends no further request", async () => {
+  const host = await setUp(
+    { allowedToolIds: ["query_security_events"], allowedOperationIds: securityOperations },
+    [],
+    { permissions: ["Analytics Read"], manifest: CHECKED },
+  );
+  const { http, connector, world } = host;
+  const controller = new AbortController();
+  // The provider answers the first request although the caller has already given up.
+  http.respond = () => {
+    controller.abort();
+    return Promise.resolve(answer({ data: settingsData(zoneData), errors: null }));
+  };
+  const input = {
+    ...{ zoneAlias: "main-zone", scopeAlias: "main-zone", window: lastHour(host) },
+    ...{ eventKinds: ["block"], limit: 5 },
+  };
+  const context = world.context({ requestId: "request-cancelled" });
+  const got = await world.clock.drive(
+    connector.invoke("query_security_events", input, context, controller.signal),
+  );
+  assert.equal(got.error?.code, "cancelled");
+  assert.equal(await world.clock.drive(connector.close()), true);
+  assert.equal(http.requests.length, 1);
 });

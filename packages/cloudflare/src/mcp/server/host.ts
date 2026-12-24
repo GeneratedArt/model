@@ -2,7 +2,7 @@ import { CursorSealer, type Clock, type HttpPort } from "../../core/contracts/in
 import { CloudflareTransport } from "../../core/transport/index.ts";
 import type { OperationManifest as Manifest } from "../../core/operations/index.ts";
 import type { Identity } from "../../identity/policy/index.ts";
-import { type IncidentPorts, IncidentStore } from "../../signals/incidents/index.ts";
+import type { IncidentPorts } from "../../signals/incidents/index.ts";
 import { QueryBudget, type UsagePorts } from "../../signals/usage/index.ts";
 import {
   CATALOGUE,
@@ -71,7 +71,8 @@ export function connectorPorts(parts: HostParts): ConnectorPorts {
   });
   const signals = signalAdapters(
     {
-      ...{ client, clock, cursors, directory: grants, incidents: new IncidentStore() },
+      ...{ client, clock, cursors, directory: grants },
+      grantRevision: (context) => grants.view(context)?.revision ?? null,
       system: parts.systemOf ?? (() => null),
       ownsAccount: parts.ownsAccount ?? (() => false),
       budget: new QueryBudget(BILLING_QUERIES, HOUR),

@@ -16,6 +16,7 @@ import {
   createIncidentReport,
   INCIDENT_QUERY_SCHEMA,
   type IncidentPorts,
+  IncidentStore,
   inspectIncident,
   PACKET_SCHEMA,
   PACKETS_SCHEMA,
@@ -62,8 +63,16 @@ export const HOST_MANIFEST = createManifest(SELECTIONS, UPSTREAM, {
   extra: [...S3_OPERATIONS, ...METRIC_ENTRIES, ...SECURITY_ENTRIES],
 });
 
-export type SignalHost = IncidentPorts & UsagePorts;
-type Run = (host: SignalHost, context: Context, input: unknown) => Promise<Outcome<unknown>>;
+export type SignalHost = Omit<IncidentPorts, "incidents"> &
+  UsagePorts & {
+    /** Changes with the caller's grant. Null without one. */
+    readonly grantRevision: (context: Context) => string | null;
+  };
+type Run = (
+  host: IncidentPorts & UsagePorts,
+  context: Context,
+  input: unknown,
+) => Promise<Outcome<unknown>>;
 interface SignalTool {
   readonly input: Schema;
   readonly output: Schema;
@@ -243,14 +252,44 @@ function named(outcome: Outcome<unknown>): Outcome<unknown> {
   return { ...outcome, provenance: { ...provenance, coverage } };
 }
 
+/**
+ * Reports and readings for each caller alone, and only while the grant they were read with is the
+ * current one. The store of #91 separates projects, but two callers of a project can have
+ * different grants. So nobody opens what somebody else was allowed to read.
+ */
+function incidentStores(revisionOf: SignalHost["grantRevision"]) {
+  const stores = new Map<string, { revision: string; store: IncidentStore }>();
+  return (context: Context): IncidentStore => {
+    const revision = revisionOf(context);
+    if (revision === null) return new IncidentStore();
+    const { projectKey, environment, principalId } = context;
+    const key = JSON.stringify([projectKey, environment, principalId]);
+    const known = stores.get(key);
+    if (known?.revision === revision) return known.store;
+    const store = new IncidentStore();
+    stores.set(key, { revision, store });
+    return store;
+  };
+}
+
 /** One adapter for each signal tool. */
 export function signalAdapters(
   host: SignalHost,
   entries: ReadonlyMap<string, ManifestEntry>,
 ): (toolId: string) => Adapter | undefined {
-  const own = { ...host, client: signalClient(host.client, entries) };
+  const client = signalClient(host.client, entries);
+  const storeOf = incidentStores(host.grantRevision);
   return (toolId) => {
     const tool = Object.hasOwn(SIGNALS, toolId) ? SIGNALS[toolId] : undefined;
-    return tool && (async ({ context, input }) => named(await tool.run(own, context, input)));
+    if (!tool) return undefined;
+    return async ({ context, input }, signal) => {
+      // The signal tools know no signal, so each request of theirs gets the one of this call.
+      const read: OperationClient["read"] = async (asker, call) => {
+        if (signal.aborted) throw new ConnectorError("cancelled", "the call has ended");
+        return client.read(asker, call, signal);
+      };
+      const ports = { ...host, client: { read }, incidents: storeOf(context) };
+      return named(await tool.run(ports, context, input));
+    };
   };
 }
