@@ -326,6 +326,19 @@ routes = [${value}]`,
       w.host.client.answers.set(`${A}/workers/scripts`, single([{ id: "demo-api" }]));
     });
     assert.deepEqual(noDate, open("compatibilityDate"));
+    // The list knows it, so settings without one take nothing away.
+    const listed = (w: World) => {
+      setSettings(w.host, "demo-api", { compatibility_date: undefined });
+    };
+    assert.deepEqual(await judged(listed), [undefined, undefined, undefined]);
+    // The repository sets no variable here, and what the provider has cannot be read.
+    const extra = [...(settings["demo-renderer"]?.bindings ?? []), { type: "plain_text", name: 7 }];
+    assert.deepEqual(
+      await judged((w) => {
+        setSettings(w.host, "demo-renderer", { bindings: extra });
+      }, "main/worker/renderer"),
+      open("compatibilityFlags", "variables"),
+    );
 
     const crons = (page: Page) => (w: World) => {
       w.host.client.answers.set(`${A}/workers/scripts/demo-indexer/schedules`, [page]);
