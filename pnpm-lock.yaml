@@ -48,6 +48,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  bench/operations:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+
   evaluation/protocol:
     dependencies:
       '@generatedart/contracts':

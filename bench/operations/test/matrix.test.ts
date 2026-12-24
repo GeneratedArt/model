@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import {
+  compareWithMatrix,
+  decide,
+  extractRoutes,
+  loadMatrix,
+  PERSONAS,
+  renderMatrix,
+  type Actor,
+  type Resource,
+  type Route,
+} from "../src/index.ts";
+
+const matrix = loadMatrix();
+const route = (name: string): Route => {
+  const found = matrix.routes.find((r) => r.route === name);
+  assert.ok(found, name);
+  return found;
+};
+const resource: Resource = { ownerId: "u-other", ownerWallet: "0xff", state: "draft" };
+
+/** Written by hand from the source, for a caller who does not own the resource. */
+const EXPECTED: Record<string, string> = {
+  // anonymous, collector, artist, gallery, curator, steward, service
+  "GET /me": "401 200 200 200 200 200 401",
+  "PATCH /artists/:slug": "401 403 403 403 200 200 401",
+  "POST /artists/:slug/approve": "401 403 403 403 200 200 401",
+  "POST /projects": "401 403 200 200 200 200 401",
+  "POST /projects/:slug/submit": "401 403 403 403 403 403 401",
+  "POST /projects/:slug/approve": "401 403 403 403 200 200 401",
+  "POST /projects/:slug/publish": "403 403 403 403 403 403 200",
+  "POST /projects/:slug/archive": "401 403 403 403 200 200 401",
+  "POST /projects/:slug/preview": "401 200 200 200 200 200 401",
+  "POST /editions/:id/request-physical": "401 403 403 403 403 403 401",
+  "POST /galleries": "401 403 403 403 403 200 401",
+  "POST /galleries/:slug/exhibitions": "401 403 403 403 200 200 401",
+};
+
+test("each guarded route gives the expected answer to every persona", () => {
+  for (const [name, expected] of Object.entries(EXPECTED)) {
+    const r = route(name);
+    const target = { ...resource, state: r.states?.[0] ?? "draft" };
+    const got = Object.values(PERSONAS).map((actor) => {
+      const v = decide(r, actor, target);
+      return v.allow ? 200 : v.status;
+    });
+    assert.equal(got.join(" "), expected, name);
+  }
+  const open = matrix.routes.filter((r) => r.guard === "anonymous").map((r) => r.route);
+  assert.equal(open.length + Object.keys(EXPECTED).length + 1, matrix.routes.length);
+});
+
+test("an owner passes only for an exact match, and a missing owner never matches", () => {
+  const submit = route("POST /projects/:slug/submit");
+  const artist = PERSONAS["artist"] as Actor;
+  assert.equal(decide(submit, artist, { ...resource, ownerId: "u-artist" }).allow, true);
+  assert.equal(decide(submit, artist, { ...resource, ownerId: null }).allow, false);
+  const noId: Actor = { ...artist, id: null };
+  assert.deepEqual(decide(submit, noId, { ...resource, ownerId: null }), {
+    allow: false,
+    status: 401,
+    at: "guard",
+  });
+  const physical = route("POST /editions/:id/request-physical");
+  assert.equal(decide(physical, artist, { ...resource, ownerWallet: "0xa0" }).allow, true);
+  const noWallet = { ...artist, wallet: null };
+  assert.equal(decide(physical, noWallet, { ...resource, ownerWallet: null }).allow, false);
+});
+
+test("an absent or invented role gives no more than a collector", () => {
+  const create = route("POST /projects");
+  for (const role of [null, "admin", "constructor"]) {
+    const actor = { ...PERSONAS["artist"], role } as Actor;
+    assert.equal(decide(create, actor, null).allow, false, String(role));
+  }
+});
+
+test("state and existence are checked after permission", () => {
+  const approve = route("POST /projects/:slug/approve");
+  const curator = PERSONAS["curator"] as Actor;
+  assert.deepEqual(decide(approve, curator, resource), { allow: false, status: 409, at: "state" });
+  assert.deepEqual(decide(approve, curator, null), { allow: false, status: 404, at: "resource" });
+  const anonymous = PERSONAS["anonymous"] as Actor;
+  assert.deepEqual(decide(approve, anonymous, null), { allow: false, status: 401, at: "guard" });
+});
+
+const ENTRY = "app/src/index.ts";
+const source = (routes: string, extra = "") =>
+  new Map([
+    [
+      ENTRY,
+      `import { a } from "./routes/a";\napp.get("/", (c) => c);\napp.route("/a", a);\n${extra}`,
+    ],
+    ["app/src/routes/a.ts", routes],
+  ]);
+
+test("the extractor reads mounts, verbs and guards", () => {
+  const found = extractRoutes(
+    ENTRY,
+    source(
+      `a.get("/", async (c) => c);\na.post("/:id", requireRole("curator"), async (c) => c);\na.put("/x", requireInternal, async (c) => c);`,
+    ),
+  );
+  assert.deepEqual(found.unresolved, []);
+  assert.deepEqual(
+    found.routes.map((r) => `${r.route} ${r.guard} ${r.line}`),
+    [
+      "GET / anonymous 2",
+      "GET /a anonymous 1",
+      "POST /a/:id role:curator 2",
+      "PUT /a/x internal 3",
+    ],
+  );
+});
+
+test("a registration that cannot be read is reported, never dropped", () => {
+  const cases: [string, string, string][] = [
+    ["a.get(PATH, async (c) => c);", "", "path is not a literal"],
+    ['a.get("/x", customGuard, async (c) => c);', "", "handler or guard not recognised"],
+    ['a.get("/x", requireOther, async (c) => c);', "", "guard not recognised"],
+    ['a.get("/x", requireAuth, requireInternal, async (c) => c);', "", "guard not recognised"],
+    ['a.all("/x", async (c) => c);', "", "all registration"],
+    ['a.on("GET", "/x", async (c) => c);', "", "on registration"],
+    ["", 'app.route("/b", b);', "mounted module not found"],
+    ["", "app.route(P, a);", "mount is not a literal"],
+  ];
+  for (const [routes, extra, why] of cases)
+    assert.deepEqual(
+      extractRoutes(ENTRY, source(routes, extra)).unresolved.map((u) => u.why),
+      [why],
+    );
+  assert.equal(extractRoutes(ENTRY, new Map()).unresolved.length, 1);
+});
+
+test("drift between the source and the table is named", () => {
+  const found = {
+    routes: matrix.routes.map((r) => ({ ...r, guard: r.guard })),
+    unresolved: [],
+  };
+  assert.deepEqual(compareWithMatrix(matrix, found), []);
+  const [first, second, ...rest] = found.routes;
+  assert.ok(first && second);
+  const changed = {
+    unresolved: [{ file: "x.ts", line: 3, why: "all registration" }],
+    routes: [
+      { ...second, guard: "session" },
+      ...rest,
+      { route: "DELETE /new", guard: "anonymous", file: "x.ts", line: 1 },
+    ],
+  };
+  assert.deepEqual(compareWithMatrix(matrix, changed), [
+    "unresolved x.ts:3 all registration",
+    `missing in source: ${first.route}`,
+    `guard changed: ${second.route}`,
+    "not reviewed: DELETE /new",
+  ]);
+});
+
+test("the README table comes from the matrix", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(renderMatrix(matrix)));
+});

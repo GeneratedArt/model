@@ -1,0 +1,13 @@
+{
+  "name": "@generatedart/bench-operations",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/security-policy": "workspace:*"
+  }
+}
