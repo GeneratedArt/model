@@ -18,8 +18,8 @@ import {
   type Paging,
   type Route,
   checkArguments,
-  matchRoute,
 } from "./routes.ts";
+import { matchRoute } from "./catalogue.ts";
 import { checkS3Arguments, matchS3, s3Error, serveS3 } from "./s3.ts";
 import {
   ACCOUNTS,
@@ -519,7 +519,7 @@ function paginate(
   if (paging.style === "none") return { result: wrap(trim(all), null), info: {} };
 
   const sizeName = paging.style === "page" ? "per_page" : paging.size;
-  const size = Number(query[sizeName] ?? paging.fallback);
+  const size = Number((sizeName === null ? undefined : query[sizeName]) ?? paging.fallback);
   if (size < paging.least || size > paging.most) {
     throw new ApiError(400, 990_001, "The page size is outside the allowed range.");
   }
@@ -533,17 +533,19 @@ function paginate(
         page,
         per_page: size,
         count: items.length,
-        total_count: all.length,
-        total_pages: Math.ceil(all.length / size),
+        ...(paging.totals === false
+          ? {}
+          : { total_count: all.length, total_pages: Math.ceil(all.length / size) }),
       },
     };
   }
 
+  const cursorName = paging.next === "next_page_token" ? "page_token" : "cursor";
   const filter = canonical(
-    Object.fromEntries(Object.entries(query).filter(([key]) => key !== "cursor")),
+    Object.fromEntries(Object.entries(query).filter(([key]) => key !== cursorName)),
   );
   const seal = sha256([...scope, filter].join("\n")).slice(7, 23);
-  const given = query["cursor"];
+  const given = query[cursorName];
   let offset = 0;
   if (given !== undefined) {
     const [mark, position] = Buffer.from(given, "base64url").toString("utf8").split(":");
@@ -556,14 +558,25 @@ function paginate(
   const items = trim(all.slice(start, start + size));
   const more = offset + size < all.length;
   const next = Buffer.from(`${seal}:${String(offset + size)}`, "utf8").toString("base64url");
-  return {
-    result: wrap(items, paging.items),
-    info: {
-      count: items.length,
-      ...(paging.size === "per_page" ? { per_page: size } : {}),
-      cursor: tamper.cycle && given !== undefined ? given : more ? next : "",
-    },
+  const token = tamper.cycle && given !== undefined ? given : more ? next : "";
+  const result = wrap(items, paging.items);
+  const info = {
+    count: items.length,
+    ...(paging.size === "per_page" ? { per_page: size } : {}),
   };
+  switch (paging.next) {
+    case "cursors.after":
+      return { result, info: { ...info, cursors: token === "" ? {} : { after: token } } };
+    case "result.cursor":
+      return {
+        result: isObject(result) ? { ...result, cursor: token, truncated: more } : result,
+        info,
+      };
+    case "next_page_token":
+      return { result, info: { ...info, next_page_token: token === "" ? null : token } };
+    default:
+      return { result, info: { ...info, cursor: token } };
+  }
 }
 
 // --- Faults ------------------------------------------------------------------------------------

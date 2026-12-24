@@ -29,6 +29,17 @@ mock.verify(); // always last
 
 A throw of `NoResponseError` means that no answer came. The caller cannot tell whether a change was made, so a mutation is then `unknown`, not `failed`. A throw of `MockViolation` means that the test or adapter broke the contract.
 
+The connector has its own ports ([#66](https://github.com/GeneratedArt/model/issues/66)). These adapters connect them to the mock:
+
+```ts
+const http = new MockHttpPort(mock); // HttpPort, streams bodies in uneven pieces
+const clock = connectorClock(mock); // Clock, starting on 2026-01-01
+const credentials = new MockBroker(mock, "alpha-dev"); // CredentialBroker, with rotate()
+const aliases = new MockDirectory(mock, "alpha", ["alpha-main"]); // AliasDirectory
+```
+
+`http.delivered` counts the bytes the caller read of each answer, to test a size limit.
+
 `asFetch(mock)` gives a `fetch` that reaches only this mock. `ScriptedTransport` replays an exact list of requests and responses, for a test that must pin bytes.
 
 ## What it checks
@@ -62,7 +73,7 @@ Use `mock.revoke(alias, generation)` to withdraw one generation.
 
 ## Limits
 
-[`fixtures/manifest.v1.json`](fixtures/manifest.v1.json) lists the documentation behind each behaviour and what is modelled without it. No response has been compared with a live one. The mock covers the routes in `routes.ts` only. It has no raw SQL, no object bytes and no KV values, and it does not check S3 signatures. A D1 restore records bookmarks but holds no rows.
+[`fixtures/manifest.v1.json`](fixtures/manifest.v1.json) lists the documentation behind each behaviour and what is modelled without it. No response has been compared with a live one. The mock covers the routes in `routes.ts` and `catalogue.ts` only, which is every operation in the connector's manifest except the deprecated `billing.usage.get`. The only SQL it answers is a query of the schema table. It has no object bytes and no KV values, and it does not check S3 signatures. A D1 restore records bookmarks but holds no rows.
 
 [`fixtures/expected.v1.json`](fixtures/expected.v1.json) was written by hand and is checked against the mock. Changing the state, the routes or that file changes a pinned digest, and the test fails until someone reviews the change and updates the manifest.
 

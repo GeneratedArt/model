@@ -22,7 +22,9 @@ export type Kind =
   | "pages_project"
   | "pages_deployment"
   | "ruleset"
-  | "audit_event";
+  | "audit_event"
+  /** Something that is only listed, read and replaced. Its parent names the collection. */
+  | "item";
 
 /**
  * Cloudflare documents these as strongly consistent, so the store refuses to delay them. A test

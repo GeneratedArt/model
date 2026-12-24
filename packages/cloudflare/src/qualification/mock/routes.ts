@@ -38,11 +38,16 @@ export type Paging =
       readonly fallback: number;
       readonly least: number;
       readonly most: number;
+      /** False when the documentation promises no totals, so only an empty page is the end. */
+      readonly totals?: boolean;
     }
   | {
       readonly style: "cursor";
       readonly items: string | null;
-      readonly size: "limit" | "per_page";
+      /** Null when the caller cannot choose a size. */
+      readonly size: "limit" | "per_page" | "max_results" | null;
+      /** Where the next cursor is. Absent means `result_info.cursor`. */
+      readonly next?: "cursors.after" | "result.cursor" | "next_page_token";
       readonly fallback: number;
       readonly least: number;
       readonly most: number;
@@ -70,33 +75,38 @@ export interface Route {
   readonly handle: (call: Call) => Handled;
 }
 
-const WORD = /^\P{Cc}{1,255}$/u;
+export const WORD = /^\P{Cc}{1,255}$/u;
 const FLAG = /^(?:true|false)$/u;
 const COUNT = /^[1-9][0-9]{0,6}$/u;
-const NONE: Paging = { style: "none" };
+export const NONE: Paging = { style: "none" };
 
-const string: Check = (value) => typeof value === "string" && value.length > 0;
-const boolean: Check = (value) => typeof value === "boolean";
+export const string: Check = (value) => typeof value === "string" && value.length > 0;
+export const boolean: Check = (value) => typeof value === "boolean";
 const number: Check = (value) => typeof value === "number" && Number.isFinite(value);
-const object: Check = (value) => isObject(value);
-const array: Check = (value) => Array.isArray(value);
+export const object: Check = (value) => isObject(value);
+export const array: Check = (value) => Array.isArray(value);
 const present: Check = (value) => value !== undefined;
 
-function pages(fallback: number, most: number, items: string | null = null, least = 1): Paging {
+export function pages(
+  fallback: number,
+  most: number,
+  items: string | null = null,
+  least = 1,
+): Paging {
   return { style: "page", items, fallback, least, most };
 }
 
-function at(call: Call, kind: Kind, parent: string, key: string): Address {
+export function at(call: Call, kind: Kind, parent: string, key: string): Address {
   return { kind, account: call.account.alias, parent, key };
 }
 
-function param(call: Call, name: string): string {
+export function param(call: Call, name: string): string {
   const value = call.params[name];
   if (value === undefined) throw new Error(`the route has no ${name}`);
   return value;
 }
 
-function need(
+export function need(
   call: Call,
   kind: Kind,
   parent: string,
@@ -109,30 +119,35 @@ function need(
   return found;
 }
 
-function documents(call: Call, kind: Kind, parent: string): JsonObject[] {
+export function documents(call: Call, kind: Kind, parent: string): JsonObject[] {
   return call.store
     .list(kind, call.account.alias, parent, call.age)
     .map((resource) => resource.document);
 }
 
 /** Writes are checked against the true state, as a real primary store would. */
-function latest(call: Call, kind: Kind, parent: string, key: string): JsonObject | undefined {
+export function latest(
+  call: Call,
+  kind: Kind,
+  parent: string,
+  key: string,
+): JsonObject | undefined {
   return call.store.latest(at(call, kind, parent, key))?.document;
 }
 
-function latestAll(call: Call, kind: Kind, parent: string): JsonObject[] {
+export function latestAll(call: Call, kind: Kind, parent: string): JsonObject[] {
   return call.store.listLatest(kind, call.account.alias, parent).map((entry) => entry.document);
 }
 
-function instant(call: Call): string {
+export function instant(call: Call): string {
   return new Date(EPOCH + call.now).toISOString();
 }
 
-const value = (json: Json): Handled => ({ type: "value", value: json });
-const list = (items: readonly Json[]): Handled => ({ type: "list", items });
-const change = (commit: () => Json): Handled => ({ type: "change", commit });
+export const value = (json: Json): Handled => ({ type: "value", value: json });
+export const list = (items: readonly Json[]): Handled => ({ type: "list", items });
+export const change = (commit: () => Json): Handled => ({ type: "change", commit });
 
-function read(
+export function read(
   operation: string,
   template: string,
   permission: string | null,
@@ -153,7 +168,7 @@ function read(
   };
 }
 
-function write(
+export function write(
   operation: string,
   method: Route["method"],
   template: string,
@@ -309,7 +324,7 @@ const workers: readonly Route[] = [
         })),
       );
     },
-    pages(10, 100, "items"),
+    { style: "page", items: "items", fallback: 10, least: 1, most: 100, totals: false },
     { deployable: FLAG },
   ),
   read("workers.versions.get", `${SCRIPT}/versions/{version}`, "workers_scripts:read", (call) =>
@@ -324,12 +339,18 @@ const workers: readonly Route[] = [
       ).document,
     ),
   ),
-  read("workers.deployments.list", `${SCRIPT}/deployments`, "workers_scripts:read", (call) => {
-    const name = param(call, "script");
-    need(call, "worker", "", name, ...NO_WORKER);
-    // The newest comes first. The first entry is the one serving traffic.
-    return value({ deployments: documents(call, "worker_deployment", name).reverse() });
-  }),
+  read(
+    "workers.deployments.list",
+    `${SCRIPT}/deployments`,
+    "workers_scripts:read",
+    (call) => {
+      const name = param(call, "script");
+      need(call, "worker", "", name, ...NO_WORKER);
+      // The newest comes first. The first entry is the one serving traffic.
+      return list(documents(call, "worker_deployment", name).reverse());
+    },
+    pages(25, 100, "deployments"),
+  ),
   read(
     "workers.deployments.get",
     `${SCRIPT}/deployments/{deployment}`,
@@ -637,9 +658,6 @@ const zones: readonly Route[] = [
         return next;
       });
     },
-  ),
-  read("rulesets.list", "/zones/{zone_id}/rulesets", "waf:read", (call) =>
-    list(documents(call, "ruleset", call.zone?.id ?? "")),
   ),
   read(
     "dns.records.list",
@@ -1164,51 +1182,14 @@ function accountDocument(owner: Account): JsonObject {
   return { id: owner.id, name: owner.name, type: "standard" };
 }
 
-export const ROUTES: readonly Route[] = [
+/** Routes that this file defines. `catalogue.ts` adds the rest. */
+export const CORE_ROUTES: readonly Route[] = [
   ...accounts,
   ...zones,
   ...workers,
   ...storage,
   ...delivery,
 ];
-
-export interface Match {
-  readonly route: Route;
-  readonly params: Readonly<Record<string, string>>;
-}
-
-/** Find the route for a request. A path that needs decoding twice, or that climbs, never matches. */
-export function matchRoute(method: string, path: string): Match | undefined {
-  const parts = path.split("/");
-  for (const route of ROUTES) {
-    if (route.method !== method) continue;
-    const wanted = route.template.split("/");
-    if (wanted.length !== parts.length) continue;
-    const params: Record<string, string> = {};
-    const matches = wanted.every((part, index) => {
-      const given = parts[index] ?? "";
-      if (!part.startsWith("{")) return part === given;
-      const decoded = decode(given);
-      if (decoded === undefined) return false;
-      params[part.slice(1, -1)] = decoded;
-      return true;
-    });
-    if (matches) return { route, params };
-  }
-  return undefined;
-}
-
-function decode(part: string): string | undefined {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(part);
-  } catch {
-    return undefined;
-  }
-  if (decoded === "" || decoded === "." || decoded === "..") return undefined;
-  if (/[\p{Cc}/\\]/u.test(decoded)) return undefined;
-  return decoded;
-}
 
 /** The first argument the route does not accept, or `undefined` when all are accepted. */
 export function checkArguments(
@@ -1219,7 +1200,10 @@ export function checkArguments(
   const allowed: Record<string, RegExp> = { ...route.query };
   const { paging } = route;
   if (paging.style === "page") Object.assign(allowed, { page: COUNT, per_page: COUNT });
-  if (paging.style === "cursor") Object.assign(allowed, { cursor: WORD, [paging.size]: COUNT });
+  if (paging.style === "cursor") {
+    allowed[paging.next === "next_page_token" ? "page_token" : "cursor"] = WORD;
+    if (paging.size !== null) allowed[paging.size] = COUNT;
+  }
   for (const [name, given] of Object.entries(query)) {
     if (!Object.hasOwn(allowed, name)) return `query.${name}`;
     if (allowed[name]?.test(given) !== true) return `query.${name}`;

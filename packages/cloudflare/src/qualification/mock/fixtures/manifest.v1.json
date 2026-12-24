@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "evidenceClass": "synthetic",
-  "digests": { "seed": "sha256:103df3cf44f5e1721a2fef0509eb2c9b16bc6d748955d4f6a6a79b5b33ed13fa", "routes": "sha256:58c83f6cf1825048561093ca12c0ad47026fc6d37061e684830c4eaecfa244ba", "expected": "sha256:63174c894b90de2cea69d09237ee609e65d8a505b6b9ff2d561bdecc9b85c879" },
+  "digests": { "seed": "sha256:c41d88cef8801f2fcab3d893ce8a0d83bf52a990fcfa64484da1961f68f89940", "routes": "sha256:3b963346bedd8ec7d0a3dbd07442f4a1d9dc0b24f88c0d209f99deba176fd55e", "expected": "sha256:63174c894b90de2cea69d09237ee609e65d8a505b6b9ff2d561bdecc9b85c879" },
   "checkedOn": "2026-12-24",
   "sources": [
     { "fact": "1,200 requests in five minutes, then 429 with Retry-After in seconds", "document": "https://developers.cloudflare.com/fundamentals/api/reference/limits/" },
@@ -13,13 +13,17 @@
     { "fact": "R2 reads and lists are strongly consistent, but a write with no answer may still commit after a 404", "document": "https://developers.cloudflare.com/r2/reference/consistency/" },
     { "fact": "KV writes can take 60 seconds or more to appear elsewhere, and a missing key is cached too", "document": "https://developers.cloudflare.com/kv/concepts/how-kv-works/" },
     { "fact": "The user endpoint cannot verify an account token, and the reverse", "document": "https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/" },
-    { "fact": "Methods, paths and page styles", "document": "npm package cloudflare 7.5.0, sha512-7r26p4k+FFZn766K/ItIV/XLZ40AUHcsgdMGfUeNvP81sVbIH69CNQE3q6Nwpt/+GBDomWANaYy0ctjnu+eKRg==" }
+    { "fact": "Methods, paths and page styles", "document": "npm package cloudflare 7.5.0, sha512-7r26p4k+FFZn766K/ItIV/XLZ40AUHcsgdMGfUeNvP81sVbIH69CNQE3q6Nwpt/+GBDomWANaYy0ctjnu+eKRg==" },
+    { "fact": "Where the ruleset, build log and container lists put the next cursor, and which lists promise no total", "document": "https://github.com/cloudflare/api-schemas at 194ec6f335455631b89ae8d33a1ceb991831076b, as pinned in core/operations/upstream.v1.json" }
   ],
   "modelled": [
     "Error codes from 990001 to 990999 are invented here. They mark cases with no documented code.",
     "The other error codes and messages follow public examples and have not been observed live.",
     "S3 signatures are not checked. Only the access key is.",
     "The audit log cursor is in result_info.cursor, as the documentation shows. The SDK also has a page type that reads result_info.cursors.after.",
+    "The default page size of the Worker deployments list is not documented. The mock uses 25.",
+    "The D1 query endpoint answers one fixed table list, and only for a query of the schema table.",
+    "Permission names here are short labels. The provider's own names are in the connector's manifest.",
     "Starting state, metrics and logs are invented and describe no real account."
   ]
 }

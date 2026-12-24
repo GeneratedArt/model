@@ -39,8 +39,8 @@ const broken: readonly (readonly [string, string, Ask, string])[] = [
   [
     "raw SQL",
     `/accounts/${alpha.id}/d1/database/x/query`,
-    { method: "POST", body: { sql: "" } },
-    "path",
+    { method: "POST", body: { sql: "SELECT * FROM artists" } },
+    "body.sql",
   ],
   ["an encoded climb", `/accounts/${alpha.id}/workers/scripts/%2e%2e/settings`, {}, "path"],
   ["an encoded slash", `/zones/${alphaMain}/settings/ssl%2Fx`, {}, "path"],

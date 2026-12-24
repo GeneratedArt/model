@@ -1,3 +1,4 @@
+export { MockBroker, MockDirectory, MockHttpPort, connectorClock } from "./connector.ts";
 export { FakeClock, seededRandom } from "./clock.ts";
 export { MockCloudflare, type MockOptions, findLeaks } from "./environment.ts";
 export type { Fault, FaultRule } from "./faults.ts";

@@ -1,4 +1,5 @@
-import { type JsonObject, canonical, sha256 } from "./json.ts";
+import { COLLECTIONS, RULES } from "./collections.ts";
+import { type JsonObject, canonical, sha256, text } from "./json.ts";
 import type { Address, Kind, Store } from "./store.ts";
 
 /**
@@ -76,6 +77,8 @@ export function accountByAlias(alias: string): Account {
 }
 
 const GROUPS = [
+  ...["access", "ai_gateway", "api_shield", "api_tokens", "billing", "builds", "containers"],
+  ...["health_checks", "vectorize", "zero_trust"],
   "account_analytics",
   "account_settings",
   "analytics",
@@ -92,7 +95,7 @@ const GROUPS = [
   "workers_scripts",
   "zone",
   "zone_settings",
-] as const;
+];
 
 const READ_ALL = GROUPS.map((group) => `${group}:read`);
 const DEVELOP = [
@@ -160,6 +163,7 @@ export function seedItems(): readonly Item[] {
     workers(owner, put);
     storage(owner, small, put);
     delivery(owner, small, put);
+    collections(owner, small, put);
     for (let index = 0; index < (small ? 3 : 45); index += 1) {
       const id = uuid(owner.alias, `audit/${String(index)}`);
       put("audit_event", "", id, {
@@ -228,6 +232,7 @@ function zones(owner: Account, small: boolean, put: Put): void {
       phase: "http_request_firewall_custom",
       version: "3",
       last_updated: instant(200),
+      rules: RULES.map((rule, index) => ({ id: `rule-${String(index)}`, version: "1", ...rule })),
     });
     const route = hex(owner.alias, `route/${zone.alias}`);
     put("worker_route", zone.id, route, {
@@ -426,6 +431,20 @@ function delivery(owner: Account, small: boolean, put: Put): void {
         metadata: { branch: index % 4 === 0 ? "main" : "draft", commit_hash: hex(owner.alias, id) },
       },
     });
+  }
+}
+
+function collections(owner: Account, small: boolean, put: Put): void {
+  for (const { name, key, count, make } of COLLECTIONS) {
+    const source = {
+      ...{ alias: owner.alias, small, time: instant, zoneName: owner.zones[0]?.name ?? "" },
+      hex: (part: string) => hex(owner.alias, part),
+      uuid: (part: string) => uuid(owner.alias, part),
+    };
+    for (let index = 0; index < count[small ? 1 : 0]; index += 1) {
+      const document = make(source, index);
+      put("item", name, text(document, key) ?? "", document);
+    }
   }
 }
 

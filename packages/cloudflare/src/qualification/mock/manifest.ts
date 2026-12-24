@@ -1,5 +1,5 @@
 import { type Json, canonical, sha256 } from "./json.ts";
-import { ROUTES } from "./routes.ts";
+import { ROUTES } from "./catalogue.ts";
 import { seedDigest } from "./seed.ts";
 
 /** What the mock knows about each endpoint, without any adapter's opinion. */
