@@ -191,8 +191,11 @@ export function tighten(schema: unknown): unknown {
       anyOf: kinds.map((one) => tighten(one === "null" ? { type: one } : { ...rest, type: one })),
     };
   }
-  if (Array.isArray(values) && values.includes(null))
-    return { anyOf: [{ enum: values.filter((value) => value !== null) }, { type: "null" }] };
+  if (Array.isArray(values) && values.includes(null)) {
+    const words = { ...node, enum: values.filter((value) => value !== null) };
+    // With a type of its own, the original refuses null in spite of the list.
+    return type === undefined ? { anyOf: [words, { type: "null" }] } : words;
+  }
   const out: Record<string, unknown> = Object.fromEntries(
     Object.entries(node).map(([key, value]) => {
       if (key === "properties")

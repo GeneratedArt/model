@@ -37,14 +37,14 @@ export type LogCategory = (typeof RULES)[number][0] | "other";
 export const LOG_CATEGORIES: readonly LogCategory[] = [...RULES.map(([name]) => name), "other"];
 
 const FAULT = "(?:fail(?:ed|ures?|s)?|errors?|timed?[ -]?outs?|exceeded|expired|reached)";
+const NUMBERED =
+  "attempt|batch|chunk|file|id|index|item|job|no|number|object|page|part|request|retry|shard|try|upload|worker";
 /** "0 failed", "never timed out", "failed: 0" and "timedOut=false" report that all is well. */
 const DENIED = [
   new RegExp(`\\b(?:no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
-  // A count and not a number like "attempt 0".
-  new RegExp(
-    `(?<=^|[,;|(]\\s*|\\b(?:with|and|summary|done|finished|completed?|results?|total|ok|passed|succeeded|successful|uploaded):?\\s+(?:- )?|\\b(?:ok|passed|succeeded|success|uploaded)=\\d+\\s+)0 ${FAULT}\\b`,
-    "gi",
-  ),
+  // A count, unless the word before says that it is a number, as in "attempt 0 failed", or a
+  // reason follows, as in "0 failed: network error".
+  new RegExp(`(?<!\\b(?:${NUMBERED})\\s*[#:=]?\\s*)\\b0 ${FAULT}\\b(?!\\s*:\\s*\\w)`, "gi"),
   new RegExp(
     `\\b${FAULT}["']?\\s*[:=]\\s*["']?(?:false\\b|(?:0|no|none|null)(?=["']?\\s*(?:$|[,;|)}\\]]|[\\w"']+\\s*[:=])))`,
     "gi",
@@ -52,7 +52,8 @@ const DENIED = [
 ];
 
 /** Then the line reports a failure, whatever it counts. */
-const BAD_STATUS = /\b(?:status|code)\W{0,4}[45]\d\d\b/i;
+const BAD_STATUS =
+  /\b(?:http|status(?:[ _-]?code)?|(?<!\bexit )code)\W{0,4}[45]\d\d\b(?! ?(?:bytes|[km]b|ms)\b)/i;
 
 /** Longer lines are cut before they are matched. */
 const MAX_TEXT = 2000;

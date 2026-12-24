@@ -283,12 +283,17 @@ export function stage(scenario: Scenario) {
         ].filter(({ count }) => count > 0),
       ),
     "signals.queue_backlog.by_minute": (call) =>
-      rows(call, (ms, now) => [
-        {
-          avg: { messages: now.backlog },
-          dimensions: { bucket: toIso(ms).replace(".000Z", "Z"), queueId: IDS.queue },
-        },
-      ]),
+      // A backlog below zero stands for a minute without a row.
+      rows(call, (ms, now) =>
+        now.backlog < 0
+          ? []
+          : [
+              {
+                avg: { messages: now.backlog },
+                dimensions: { bucket: toIso(ms).replace(".000Z", "Z"), queueId: IDS.queue },
+              },
+            ],
+      ),
     "signals.worker_invocations.by_minute": (call) =>
       rows(call, (ms, now) => [workerRow(ms, now.requests, now.errors)]),
     "telemetry.events.query": (call) => {

@@ -91,8 +91,10 @@ test("a schema becomes stricter and never looser", () => {
   const words = tighten({ type: ["string", "null"], enum: ["a"] });
   assert.deepEqual(words, { anyOf: [{ type: "string", enum: ["a"] }] });
   assert.deepEqual(tighten({ type: ["string", "null"], enum: ["a", null] }), {
-    anyOf: [{ anyOf: [{ enum: ["a"] }, { type: "null" }] }, { type: "null" }],
+    anyOf: [{ type: "string", enum: ["a"] }, { type: "null" }],
   });
+  const strict = tighten({ type: "string", enum: ["a", null] });
+  assert.deepEqual(strict, { type: "string", enum: ["a"] });
   assert.deepEqual(tighten({ enum: ["a", null] }), { anyOf: [{ enum: ["a"] }, { type: "null" }] });
   assert.deepEqual(tighten({ type: "string", maxLength: 5 }), { type: "string", maxLength: 5 });
   assert.deepEqual(tighten({ type: "array", items: { type: "string" } }), {
