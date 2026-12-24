@@ -99,7 +99,10 @@ describe("project grants", () => {
       ...maps.alpha,
       revision: 2,
       accounts: [...maps.alpha.accounts, { alias: "own", id: id("account own") }],
-      zones: [...maps.alpha.zones, { alias: "far-zone", accountAlias: "own", id: id("zone far") }],
+      zones: [
+        ...maps.alpha.zones,
+        { alias: "far-zone", accountAlias: "own", id: id("zone far"), name: null },
+      ],
     };
     grants.loadMap(keys.issuer.seal("resource-map", map));
     const resourceAliases = ["api-dev", "api"];
@@ -313,10 +316,55 @@ describe("a shared account", () => {
     assert.equal(name("alpha-api-development"), null);
   });
 
+  it("finds a granted resource by the provider's name, and lists what was granted", async () => {
+    const world = await ready();
+    const queue = (alias: string, name: string | null, environment = "development") => ({
+      ...{ kind: "queue", alias, scopeAlias: "shared", environment, name },
+      path: [{ name: "queue_id", id: id(alias) }],
+    });
+    const resources = [
+      ...maps.alpha.resources,
+      queue("jobs", "alpha-jobs"),
+      queue("jobs-live", "alpha-jobs-live", "production"),
+      queue("not-granted", "alpha-hidden"),
+      queue("nameless", null),
+      queue("twin-a", "alpha-twin"),
+      queue("twin-b", "alpha-twin"),
+    ];
+    const { grants } = world.identity;
+    grants.loadMap(keys.issuer.seal("resource-map", { ...maps.alpha, revision: 2, resources }));
+    const names = ["jobs", "jobs-live", "nameless", "twin-a", "twin-b", "api-dev"];
+    world.load(grant({ revision: 2, resourceAliases: names }));
+    const context = world.context();
+    const find = (kind: "queue" | "zone" | "worker", scope: string, name: string) =>
+      grants.aliasOfName(context, kind, scope, name)?.alias ?? null;
+    assert.equal(find("queue", "shared", "alpha-jobs"), "jobs");
+    assert.equal(
+      find("worker", "shared", "alpha-api-development"),
+      "api-dev",
+      "ID and name are one",
+    );
+    for (const scope of ["shared", "main-zone"]) {
+      assert.equal(find("zone", scope, "alpha.example"), "main-zone");
+    }
+    for (const name of ["alpha-jobs-live", "alpha-hidden", "alpha-twin", "nameless", id("jobs")]) {
+      assert.equal(find("queue", "shared", name), null, name);
+    }
+    assert.equal(find("queue", "own", "alpha-jobs"), null);
+    const list = (kind: "queue" | "zone", scope: string | null) =>
+      grants.granted(context, kind, scope).map((one) => one.alias);
+    assert.deepEqual(list("queue", null), ["jobs", "nameless", "twin-a", "twin-b"]);
+    assert.deepEqual(list("queue", "main-zone"), []);
+    assert.deepEqual(list("zone", "shared"), ["main-zone"]);
+    grants.revokeGrant(context, "left");
+    assert.deepEqual([list("zone", null), find("queue", "shared", "alpha-jobs")], [[], null]);
+  });
+
   it("does not guess between two resources with one ID", async () => {
     const world = await ready();
     const policy = (alias: string, app: string) => ({
       ...{ kind: "access_policy", alias, scopeAlias: "shared", environment: "development" },
+      name: null,
       path: [
         { name: "app_id", id: id(app) },
         { name: "policy_id", id: id("same policy") },

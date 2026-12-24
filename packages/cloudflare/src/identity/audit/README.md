@@ -16,10 +16,12 @@ A receipt has only codes, aliases, digests, numbers and times. No field takes te
 
 1. `intent` is stored before anything is sent. If that fails, nothing is sent. A target has at most one open change.
 2. The broker signs one request for one intent.
-3. `result` settles it, unless its status is `unknown`. A result that sent nothing cannot settle a change that was signed before.
-4. `reconciliation` settles what stayed open, after someone read the provider.
+3. `result` settles it, unless its status is `unknown` or `partial`. It must come from the same principal and request. A result that sent nothing cannot settle a change that was signed before.
+4. `reconciliation` says what a reading of the provider showed. It names the approval and is about the last step under it. It settles what stayed open, and it may confirm or correct an answer.
 
-**Recovery.** After a crash, `open` lists what has no known result. Read the target, then append a `reconciliation` with what you found. Never repeat the change first.
+Only a step that ended as `ok` counts as done. If a reading corrects `ok` to `failed`, the step is the next one again, and the same approval still allows it.
+
+**Recovery.** After a crash, `open` lists what has no known result. Read the target, then append a `reconciliation` with the approval of the open change and what you found. Never repeat the change first.
 
 ## The chain
 

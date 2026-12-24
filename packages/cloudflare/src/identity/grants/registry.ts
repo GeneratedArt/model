@@ -26,6 +26,8 @@ export interface Holding {
   readonly own: readonly string[];
   /** Null for something that does not exist yet. */
   readonly id: string | null;
+  /** What the provider calls it, if that is not its ID. */
+  readonly name: string | null;
 }
 
 /** Everything one caller may touch now. */
@@ -162,7 +164,7 @@ export class GrantRegistry implements AliasDirectory {
     const scope = { scopeAlias: account.alias, environment };
     if (grant.accountTarget) {
       const ref: ResourceRef = { kind: "account", alias: account.alias, ...scope };
-      items.push({ ref, pathIds: inAccount, own: [], id: account.id });
+      items.push({ ref, pathIds: inAccount, own: [], id: account.id, name: null });
     }
     const scopes = new Map<string, Record<string, string>>([[account.alias, inAccount]]);
     for (const zone of zones) {
@@ -174,10 +176,11 @@ export class GrantRegistry implements AliasDirectory {
         pathIds,
         own: [],
         id: zone.id,
+        name: zone.name,
       });
     }
     const granted = new Set(grant.resourceAliases);
-    for (const { path, ...ref } of resources) {
+    for (const { path, name, ...ref } of resources) {
       // What a zone owns also needs the zone itself to be granted.
       const within = scopes.get(ref.scopeAlias);
       if (within === undefined || ref.environment !== environment || !granted.has(ref.alias)) {
@@ -188,6 +191,7 @@ export class GrantRegistry implements AliasDirectory {
         pathIds: { ...within, ...Object.fromEntries(path.map((p) => [p.name, p.id])) },
         own: path.map((p) => p.name),
         id: path.at(-1)?.id ?? null,
+        name,
       });
     }
     return {
@@ -216,15 +220,38 @@ export class GrantRegistry implements AliasDirectory {
     scopeAlias: string,
     providerId: string,
   ): ResourceRef | null {
+    return this.#only(this.#within(context, kind, scopeAlias).filter((h) => h.id === providerId));
+  }
+
+  /** The same for places where the provider gives a name and no ID. */
+  aliasOfName(
+    context: Context,
+    kind: ResourceKind,
+    scopeAlias: string,
+    name: string,
+  ): ResourceRef | null {
+    const held = this.#within(context, kind, scopeAlias);
+    return this.#only(held.filter((h) => (h.name ?? h.id) === name));
+  }
+
+  /** Everything of a kind that the caller may see. A null scope means everywhere. */
+  granted(context: Context, kind: ResourceKind, scopeAlias: string | null): ResourceRef[] {
+    return this.#within(context, kind, scopeAlias).map((holding) => holding.ref);
+  }
+
+  #within(context: Context, kind: ResourceKind, scopeAlias: string | null): Holding[] {
     const held = this.holdings(context);
-    if ("reason" in held) return null;
+    if ("reason" in held) return [];
     // A zone is its own scope, but it is listed below its account.
-    const inScope = (ref: ResourceRef) =>
-      ref.scopeAlias === scopeAlias || (kind === "zone" && scopeAlias === held.grant.accountAlias);
-    const found = held.items.filter(
-      ({ ref, id }) => ref.kind === kind && inScope(ref) && id === providerId,
+    const isAccount = kind === "zone" && scopeAlias === held.grant.accountAlias;
+    return held.items.filter(
+      ({ ref }) =>
+        ref.kind === kind && (scopeAlias === null || isAccount || ref.scopeAlias === scopeAlias),
     );
-    // An ID that is unique only within a parent can fit two. Guessing would name the wrong one.
+  }
+
+  /** An ID or a name can fit two things in one scope. Guessing would name the wrong one. */
+  #only(found: readonly Holding[]): ResourceRef | null {
     return found.length === 1 ? (found[0]?.ref ?? null) : null;
   }
 

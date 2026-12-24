@@ -41,7 +41,7 @@ export interface Vault {
 /** The only place a token is ever sent to. */
 export const API_ROOT = "https://api.cloudflare.com/client/v4";
 
-const permissionName = text(/^[A-Za-z0-9][A-Za-z0-9 :()/&_-]{0,99}$/);
+const permissionName = text(/^[A-Za-z0-9][A-Za-z0-9 :()/&,._-]{0,99}$/);
 const credentialRecord = object({
   alias,
   projectKey,
