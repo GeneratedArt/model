@@ -50,7 +50,7 @@ export interface OperationDescriptor {
   readonly permissionCandidates: readonly string[];
   /** Plan or product the provider requires. Null when none is known. */
   readonly entitlement: string | null;
-  /** Commit of the provider schema the entry was reviewed against. Null when local. */
+  /** Commit of the provider schema or documentation it was reviewed against. Null when local. */
   readonly sourceRevision: string | null;
   /** Why it cannot run. Null when enabled. */
   readonly disabledReason: string | null;
@@ -86,7 +86,7 @@ export const DESCRIPTOR_SCHEMA = {
         maxPageSize: orNull({ type: "integer", minimum: 1 }),
       },
     },
-    permissionCandidates: { type: "array", items: text, uniqueItems: true, maxItems: 40 },
+    permissionCandidates: { type: "array", items: text, uniqueItems: true, maxItems: 100 },
     entitlement: orNull(text),
     sourceRevision: orNull({ type: "string", pattern: "^[0-9a-f]{40}$" }),
     disabledReason: orNull(text),
