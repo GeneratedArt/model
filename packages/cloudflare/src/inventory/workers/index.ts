@@ -43,6 +43,7 @@ export const WORKER_OPERATIONS = [
   ...manifestReads(
     "workers.scripts.list",
     "workers.settings.get",
+    "workers.schedules.get",
     "workers.versions.list",
     "workers.deployments.list",
     "workers.domains.list",
@@ -226,11 +227,14 @@ function readBinding(session: Session, scopeAlias: string, item: unknown): Bindi
 }
 
 const pattern = text(/^[A-Za-z0-9*._:/-]{1,256}$/, 256);
+const cron = text(/^[A-Za-z0-9*,/#? -]{1,64}$/, 64);
 const configuration = shape({
   ref: reference,
   compatibilityDate: optional(word),
   compatibilityFlags: listOf(word),
   bindings: listOf(binding),
+  /** Cron expressions. Null when they could not be read. */
+  crons: optional(listOf(cron)),
   /** Names of plain variables. Values are never returned. */
   variables: listOf(bindingName),
   /** How many secrets are bound. Neither names nor values are returned. */
@@ -243,6 +247,7 @@ export interface WorkerConfiguration {
   compatibilityDate: string | null;
   compatibilityFlags: string[];
   bindings: Binding[];
+  crons: string[] | null;
   variables: string[];
   secrets: number;
   routes: { zone: ResourceRef; pattern: string }[] | null;
@@ -252,7 +257,12 @@ export interface WorkerConfiguration {
 export const getWorkerConfiguration = defineTool<{ workerAlias: string }, WorkerConfiguration>({
   name: "get_worker_configuration",
   description: "Describes a Worker's settings, bindings, routes and domains, without any value.",
-  operations: ["workers.settings.get", "workers.routes.list", "workers.domains.list"],
+  operations: [
+    "workers.settings.get",
+    "workers.schedules.get",
+    "workers.routes.list",
+    "workers.domains.list",
+  ],
   properties: { workerAlias: ALIAS },
   required: ["workerAlias"],
   output: configuration,
@@ -278,6 +288,14 @@ export const getWorkerConfiguration = defineTool<{ workerAlias: string }, Worker
         return Promise.resolve();
       });
     }
+
+    const crons = await session.part("schedules", async () => {
+      const reply = await session.read("workers.schedules.get", ref);
+      if (!reply.complete) {
+        throw new ConnectorError("provider_unavailable", "the list could not be read to its end");
+      }
+      return rows(reply.data, "schedules").map((item) => cron.read(dig(item, "cron")));
+    });
 
     const { host, context } = session;
     let routes: WorkerConfiguration["routes"] = null;
@@ -314,6 +332,7 @@ export const getWorkerConfiguration = defineTool<{ workerAlias: string }, Worker
           optional(listOf(word)).read(dig(data, "compatibility_flags")) ?? []
         ).toSorted(),
         bindings,
+        crons: crons?.toSorted() ?? null,
         variables: variables.toSorted(),
         secrets,
         routes,
