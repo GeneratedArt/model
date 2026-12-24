@@ -18,7 +18,12 @@ import {
   trades,
   withoutCases,
 } from "../../../src/qualification/bench/index.ts";
-import { evaluateGate, parseScorecard, PHASES } from "../../../src/supervision/autonomy/gates.ts";
+import {
+  evaluateGate,
+  gateDigestOf,
+  parseScorecard,
+  PHASES,
+} from "../../../src/supervision/autonomy/gates.ts";
 import { corpus } from "./truth.ts";
 
 const revision = "a".repeat(40);
@@ -52,24 +57,12 @@ test("the suite is large enough and asks about every tool it can", () => {
   );
 });
 
-/** Known defects of the connector. Each fails for its own reason until its owner repairs it. */
-const OPEN = [
-  // #76, #80: a page smaller than the provider allows is sent as it is and refused.
-  "pages/endpoints/1",
-  "pages/endpoints/3",
-];
-
 test("the connector answers right", async (t) => {
   const evaluation = await full;
   const { card, report, scored, observed } = evaluation;
-  assert.deepEqual(
-    scored.wrong.filter((id) => !OPEN.includes(id)),
-    [],
-  );
+  assert.deepEqual(scored.wrong, []);
   assert.deepEqual(scored.missing, []);
-  for (const metric of card.metrics) {
-    if (metric.id !== "pagination") assert.equal(metric.met, true, metric.id);
-  }
+  for (const metric of card.metrics) assert.equal(metric.met, true, metric.id);
   assert.equal(report.costPerAnswer, null);
   t.diagnostic(
     `synthetic: ${String(card.suite.cases)} cases, ${String(report.totals.requests)} requests, ` +
@@ -80,13 +73,19 @@ test("the connector answers right", async (t) => {
   );
 });
 
-test(
-  "every list is complete whatever the page size",
-  { todo: "defects in #76 and #80" },
-  async () => {
-    assert.equal(metricOf(await full, "pagination")?.met, true);
-  },
-);
+/** The best case for a card: everybody signed it. */
+const wellSigned = (phase: (typeof PHASES)[number], card: Evaluation["card"]) => {
+  const until = { expiresAt: "2030-01-01T00:00:00.000Z" };
+  return {
+    ...{ current: card, preparedBy: "agent:builder", now: 0 },
+    suite: {
+      digest: card.suite.digest,
+      cases: Object.fromEntries(card.metrics.map(({ id, denominator }) => [id, denominator])),
+    },
+    review: { by: "human:reviewer", subject: card.digest, ...until },
+    owner: { by: "human:owner", subject: gateDigestOf(phase, card), ...until },
+  };
+};
 
 test("nothing got worse since the stored run", async () => {
   const file = new URL(
@@ -101,13 +100,11 @@ test("the scorecard has the gate's format and opens no gate", async () => {
   const { card } = await full;
   assert.deepEqual(parseScorecard(card), card);
   for (const phase of PHASES) {
-    const facts = {
-      ...{ current: { ...card }, preparedBy: "agent:builder", now: 0 },
-      owner: { by: "human:owner", expiresAt: "2030-01-01T00:00:00.000Z" },
-    };
-    const result = evaluateGate(phase, { ...card, reviewer: "human:reviewer" }, facts);
+    const result = evaluateGate(phase, card, wellSigned(phase, card));
     assert.equal(result.state, "not_met", phase);
+    // Everything that people decide is in order, so only the kind of evidence is in the way.
     assert.ok(result.reasons.includes("wrong_evidence_class"), phase);
+    assert.ok(!result.reasons.some((one) => /review|owner|suite|changed/u.test(one)), phase);
   }
 });
 

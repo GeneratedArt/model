@@ -131,6 +131,8 @@ interface Named {
   readonly id: string;
   /** The placeholders in the manifest's paths that take this ID. */
   readonly slots: readonly string[];
+  /** Another placeholder and the field for it. */
+  readonly also?: readonly [slot: string, field: string];
 }
 
 const inItems = (parent: string, name: string, id: string, ...slots: string[]): Named => ({
@@ -148,7 +150,10 @@ const NAMED: Partial<Record<ResourceKind, Named>> = {
   zone_setting: { store: "zone_setting", name: "id", id: "id", slots: ["setting_id"] },
   ruleset: { store: "ruleset", name: "name", id: "id", slots: ["ruleset_id"] },
   // Builds knows a Worker by its tag.
-  worker_build: { store: "worker", name: "id", id: "tag", slots: ["external_script_id"] },
+  worker_build: {
+    ...{ store: "worker", name: "id", id: "tag", slots: ["external_script_id"] },
+    also: ["script_name", "id"],
+  },
   durable_object_namespace: inItems("durable_object", "name", "id", "namespace_id"),
   access_app: inItems("access_app", "name", "id", "app_id"),
   vectorize_index: inItems("vectorize_index", "name", "name", "index_name"),
@@ -211,6 +216,10 @@ export class MockDirectory implements AliasDirectory {
     const id = text(document, named.id);
     if (id === undefined) return null;
     const pathIds = { ...scope.ids, ...Object.fromEntries(named.slots.map((slot) => [slot, id])) };
+    if (named.also !== undefined) {
+      const [slot, field] = named.also;
+      pathIds[slot] = text(document, field) ?? "";
+    }
     return { pathIds, grantRevision: this.revision };
   }
 

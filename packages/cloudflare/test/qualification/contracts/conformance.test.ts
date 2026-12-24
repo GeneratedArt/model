@@ -18,44 +18,16 @@ import {
 } from "../../../src/qualification/contracts/index.ts";
 import { peerOf } from "./peer.ts";
 
-/**
- * Defects that were reported to their owners and are still open. They are printed on every run
- * and anything that is not listed here fails. An entry goes away when its owner has fixed it.
- */
-const OPEN = {
-  "#76": [
-    "list_fails api_shield.operations.list limit 1",
-    "list_fails d1.databases.list limit 1",
-    "list_fails d1.databases.list limit 7",
-    "list_fails health_checks.list limit 1",
-    "list_fails zones.list limit 1",
-    "list_differs_by_page_size api_shield.operations.list limit 1",
-    "list_differs_by_page_size d1.databases.list limit 1",
-    "list_differs_by_page_size d1.databases.list limit 7",
-    "list_differs_by_page_size health_checks.list limit 1",
-    "list_differs_by_page_size zones.list limit 1",
-    "cursor_loop_reported_ok rulesets.zone.list",
-  ],
-} as const satisfies Record<string, readonly string[]>;
-
-function accept(
-  t: { diagnostic(message: string): void; todo(message: string): void },
-  found: readonly Finding[],
-  open: readonly string[] = [],
-): void {
-  const texts = found.map(({ rule, at }) => `${rule} ${at}`);
-  const known = texts.filter((text) => open.includes(text));
-  for (const text of known) t.diagnostic(`OPEN DEFECT: ${text}`);
+/** Nothing is left out: no known defect is open. */
+function accept(found: readonly Finding[]): void {
   assert.deepEqual(
-    texts.filter((text) => !open.includes(text)),
+    found.map(({ rule, at }) => `${rule} ${at}`),
     [],
   );
-  // Counted apart from the tests that pass. Set last, because a failure under it is ignored.
-  if (known.length > 0) t.todo(`${String(known.length)} open defects`);
 }
 
-test("the manifest agrees with a separate account of the provider's operations", (t) => {
-  accept(t, compareOperations(MANIFEST.list().map(({ descriptor }) => descriptor)));
+test("the manifest agrees with a separate account of the provider's operations", () => {
+  accept(compareOperations(MANIFEST.list().map(({ descriptor }) => descriptor)));
 });
 
 test("each tool is either served by the manifest or named as a gap", (t) => {
@@ -70,33 +42,32 @@ test("each tool is either served by the manifest or named as a gap", (t) => {
 });
 
 for (const { id, run } of TRANSPORT_SCENARIOS) {
-  test(`transport: ${id}`, async (t) => {
-    accept(t, await run((ports) => new CloudflareTransport(ports)), OPEN["#76"]);
+  test(`transport: ${id}`, async () => {
+    accept(await run((ports) => new CloudflareTransport(ports)));
   });
 }
 
 test("tools: every tool works when it may, and does nothing for each reason to refuse", async (t) => {
   const result = await toolMatrix((ports) => new Connector(ports));
-  accept(t, result.findings);
+  accept(result.findings);
   assert.equal(result.requestsWhenDenied, 0);
   assert.ok(result.denied >= 100 && result.allowed >= CATALOGUE.length);
   t.diagnostic(`${String(result.allowed)} allowed and ${String(result.denied)} denied calls`);
 });
 
-test("tools: no provider ID, secret or malformed answer gets out", async (t) => {
-  accept(t, await outputFindings((ports) => new Connector(ports)));
+test("tools: no provider ID, secret or malformed answer gets out", async () => {
+  accept(await outputFindings((ports) => new Connector(ports)));
 });
 
-test("tools: doubt, revocation, receipts and drift are reported as what they are", async (t) => {
-  accept(t, await lifecycleFindings((ports) => new Connector(ports)));
+test("tools: doubt, revocation, receipts and drift are reported as what they are", async () => {
+  accept(await lifecycleFindings((ports) => new Connector(ports)));
 });
 
-test("mcp: the server keeps to each protocol revision", async (t) => {
+test("mcp: the server keeps to each protocol revision", async () => {
   const clock = new VirtualClock();
   const session = SESSIONS["atlas"];
   assert.ok(session);
   accept(
-    t,
     await mcpFindings({
       tool: "get_account",
       input: { accountAlias: "main" },

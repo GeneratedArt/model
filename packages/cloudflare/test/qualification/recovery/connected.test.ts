@@ -13,30 +13,16 @@ const drill = (kind: string): Drill => {
   return found;
 };
 
-/** Defects that were reported and are still open. They count as `todo`. */
-const OPEN = {
-  success:
-    "#75/#83: a change that worked ends as unknown, because the log refuses the reconciliation",
-  takeover: "#74/#83: nobody can finish a plan after a crash, because its approval names a request",
-};
-
 for (const kind of ["drill.dns", "drill.setting", "drill.storage"]) {
-  test(`${kind}: works with the real access parts`, async (t) => {
+  test(`${kind}: works with the real access parts`, async () => {
     const bench = await ConnectedBench.open(drill(kind));
     const receipt = await bench.run(await bench.plan(drill(kind)));
-    // Only this one defect is known. Any other end fails.
-    if (/^audit_unavailable: .*: not recorded$/u.test(receipt.reason ?? "")) {
-      t.todo(OPEN.success);
-      return;
-    }
     assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
   });
 
-  // What is behind the first defect. The bench skips only the record that the log refuses.
-  test(`${kind}: works apart from that, and the log stays sound`, async () => {
+  test(`${kind}: each change is sent once, and the log stays sound`, async () => {
     const one = drill(kind);
     const bench = await ConnectedBench.open(one);
-    bench.isForgiving = true;
     const receipt = await bench.run(await bench.plan(one));
     assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
     assert.equal(bench.sent.length, one.steps.length);
@@ -49,7 +35,6 @@ for (const kind of ["drill.dns", "drill.setting", "drill.storage"]) {
 test("a high-risk change can be undone, with an approval of its own", async () => {
   const one = drill("drill.setting");
   const bench = await ConnectedBench.open(one);
-  bench.isForgiving = true;
   const before = truthOf(bench.mock);
   const receipt = await bench.run(await bench.plan(one));
   assert.notEqual(truthOf(bench.mock), before);
@@ -65,20 +50,32 @@ test("a high-risk change can be undone, with an approval of its own", async () =
   assert.equal(truthOf(bench.mock), before);
 });
 
-test("after a crash before sending, another process can go on", async (t) => {
-  const bench = await ConnectedBench.open(drill("drill.dns"));
-  bench.isForgiving = true;
-  const stored = await bench.plan(drill("drill.dns"));
-  await assert.rejects(bench.run(stored, { point: "before_intent", step: 0 }));
-  await bench.mock.clock.sleep(100_000);
-  const receipt = await bench.run(stored);
-  assert.equal(bench.sent.length, receipt.status === "succeeded" ? 1 : 0);
-  if (receipt.reason?.startsWith("approval_invalid: ") === true) {
-    t.todo(OPEN.takeover);
-    return;
-  }
-  assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
-});
+for (const isSame of [true, false]) {
+  const who = isSame
+    ? "the same request can go on"
+    : "another request cannot, and uses the plan up";
+  test(`after a crash before sending, ${who}`, async () => {
+    const one = drill("drill.dns");
+    const bench = await ConnectedBench.open(one);
+    const stored = await bench.plan(one);
+    const { requestId } = bench.context();
+    const approval = bench.approve(stored);
+    const go = (id: string, crash?: Parameters<typeof bench.start>[0]) =>
+      bench.start(crash).executor.execute(bench.context({ requestId: id }), approval);
+    await assert.rejects(go(requestId, { point: "before_intent", step: 0 }));
+    await bench.mock.clock.sleep(100_000);
+    const receipt = await go(isSame ? requestId : "req_somebody_else");
+    if (isSame) {
+      assert.equal(receipt.status, "succeeded", receipt.reason ?? "");
+      assert.equal(bench.sent.length, 1);
+      return;
+    }
+    assert.match(receipt.reason ?? "", /^approval_invalid: /u);
+    assert.notEqual(receipt.status, "succeeded");
+    await assert.rejects(go(requestId), { code: "conflict" });
+    assert.equal(bench.sent.length, 0);
+  });
+}
 
 for (const [point, status, count] of [
   ["after_intent", "failed", 0],
@@ -113,7 +110,6 @@ for (const [name, interfere] of Object.entries({
   test(`between two steps, ${name}: the rest does not happen`, async () => {
     const one = drill("drill.storage");
     const bench = await ConnectedBench.open(one);
-    bench.isForgiving = true;
     const stored = await bench.plan(one);
     const { approvalRef } = bench.approve(stored);
     bench.onStep = (n) => {

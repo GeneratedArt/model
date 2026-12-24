@@ -30,6 +30,8 @@ const define = (name: string, key: string, count: Collection["count"], make: Mak
   make,
 });
 
+const TASKS = ["Text Generation", "Image Classification"];
+
 export const COLLECTIONS: readonly Collection[] = [
   define("access_app", "id", [27, 2], (owner, index) => ({
     id: owner.uuid(`access/${String(index)}`),
@@ -59,6 +61,13 @@ export const COLLECTIONS: readonly Collection[] = [
     rate_limiting_limit: index === 0 ? 100 : 0,
     created_at: owner.time(940 + index),
     modified_at: owner.time(941 + index),
+  })),
+  // Invented names. The real catalogue is the same for every customer.
+  define("ai_model", "id", [30, 30], (owner, index) => ({
+    id: owner.uuid(`model/${String(index)}`),
+    name: `@cf/example/fixture-model-${two(index)}`,
+    task: { id: owner.uuid(`task/${String(index % 2)}`), name: TASKS[index % 2] ?? "" },
+    source: 1,
   })),
   define("api_operation", "operation_id", [23, 5], (owner, index) => ({
     operation_id: owner.uuid(`operation/${String(index)}`),

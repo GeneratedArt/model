@@ -348,6 +348,13 @@ const compute: readonly Route[] = [
     items(call, "vectorize_index"),
   ),
   read(
+    "ai.models.search",
+    `${A}/ai/models/search`,
+    "workers_ai:read",
+    (call) => items(call, "ai_model"),
+    pages(20, 100),
+  ),
+  read(
     "ai_gateway.gateways.list",
     `${A}/ai-gateway/gateways`,
     "ai_gateway:read",

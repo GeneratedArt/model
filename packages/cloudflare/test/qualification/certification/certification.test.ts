@@ -11,7 +11,6 @@ import {
   TRIAL_STEPS,
 } from "../../../src/qualification/certification/index.ts";
 import { publicSuite, PUBLIC_SUITE } from "../../../src/qualification/bench/index.ts";
-import { evaluateGate, PHASES } from "../../../src/supervision/autonomy/gates.ts";
 import { accountByAlias } from "../../../src/qualification/mock/index.ts";
 import { BUILDER, REVISION, World } from "./world.ts";
 
@@ -26,12 +25,7 @@ test("without a mode it is a synthetic run, and that opens no gate", async () =>
   const { card } = result.evaluation;
   assert.equal(card.evidenceClass, "mock");
   assert.equal(card.suite.cases, publicSuite().cases.length);
-  for (const phase of PHASES) {
-    const signed = { ...card, reviewer: "human:reviewer" };
-    const owner = { by: "human:owner", expiresAt: "2030-01-01T00:00:00.000Z" };
-    const gate = evaluateGate(phase, signed, { current: card, preparedBy: BUILDER, owner, now: 0 });
-    assert.equal(gate.state, "not_met");
-  }
+  assert.equal(result.qualifiesLive, false);
 });
 
 test("a real mode that is not possible is refused, never replaced by a synthetic run", async () => {

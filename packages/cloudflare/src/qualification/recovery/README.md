@@ -29,7 +29,7 @@ A run that stopped halfway is `recovery_required`. If nothing that matters was c
 
 ## With the real access parts
 
-`connected.test.ts` runs three drills with the real grants, broker, policy and activity log. Known defects there count as `todo`, each only for its exact symptom. Two drills are left out: an ID that exists only after an earlier step can be neither approved nor granted in advance.
+`connected.test.ts` runs three drills with the real grants, broker, policy and activity log. Whoever continues a change after a crash has to use the same principal and request ID, because the approval belongs to that request. Two drills are left out: an ID that exists only after an earlier step can be neither approved nor granted in advance.
 
 ## Limits
 

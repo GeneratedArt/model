@@ -25,7 +25,7 @@ Each takes a function that builds the thing under test from its ports, and retur
 
 ## Open defects
 
-The test lists defects that were reported and are not fixed. They are printed on every run and counted as `todo`, not as passes. Anything that is not on the list fails. When a defect is fixed, remove its entry.
+None is known. All 11 that this suite found in the transport and the three that it found between transport, grants and log were fixed by their owners. A new one fails the test. Do not add a list of exceptions without a report to the owner.
 
 ## Limits
 

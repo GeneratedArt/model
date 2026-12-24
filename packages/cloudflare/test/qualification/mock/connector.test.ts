@@ -194,7 +194,7 @@ void test("every collection keeps the two accounts apart", async () => {
   )
     .filter((route) => route.permission !== null && route.operation !== "audit.list")
     .map((route) => route.template);
-  assert.equal(paths.length, 17);
+  assert.equal(paths.length, 18);
   for (const template of paths) {
     const url = (id: string) => template.replace("{account_id}", id);
     const signal = mock.clock.deadline(60_000);

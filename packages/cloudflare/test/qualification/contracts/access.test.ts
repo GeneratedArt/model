@@ -15,7 +15,7 @@ import {
   MockCloudflare,
   MockHttpPort,
 } from "../../../src/qualification/mock/index.ts";
-import { digestOf, IdentityWorld, isTaken, KEYS } from "../identity.ts";
+import { ANY_TOKEN, digestOf, IdentityWorld, KEYS } from "../identity.ts";
 
 // Real grants, broker, policy, log and transport together, on a provider with two accounts.
 // What counts is what reached the provider. Nothing here asks the policy for the right answer.
@@ -161,8 +161,8 @@ async function prepare(principalId = "agent:o", role: "operator" | "session" = "
   assert.ok(typeof id === "string" && typeof other === "string");
   const at = (found: string) => [{ name: "dns_record_id", id: found }];
   world.map([
-    { ...record, path: at(id) },
-    { ...record, alias: "other", path: at(other) },
+    { ...record, name: null, path: at(id) },
+    { ...record, alias: "other", name: null, path: at(other) },
   ]);
   const resourceAliases = ["home", "other"];
   world.grant({ principalId, role, resourceAliases });
@@ -324,22 +324,16 @@ test("changes: nobody approves for themselves, and a session cannot take a high 
   }
 });
 
-test("each operation can get a token that the broker accepts", (t) => {
-  const without = MANIFEST.list()
-    .map(({ descriptor }) => descriptor)
-    .filter(
-      ({ transport, disabledReason, id }) =>
-        transport === "rest" && disabledReason === null && !id.startsWith("tokens."),
-    )
-    .filter(({ permissionCandidates }) => !permissionCandidates.some(isTaken))
-    .map(({ id }) => id);
-  // Reported to #72 and #73. Anything else fails.
-  const known = ["r2.buckets.get", "r2.public_access.get", "r2.public_access.update"];
+test("the broker accepts every permission that the manifest names", async (t) => {
+  const { world } = await Site.open();
+  // One token for each kind of use, with all permissions of its operations.
+  const names = new Set(MANIFEST.list().flatMap((one) => one.descriptor.permissionCandidates));
+  names.delete(ANY_TOKEN);
+  await world.credential("dev-write");
+  await world.credential("high");
   assert.deepEqual(
-    without.filter((id) => !known.includes(id)),
+    [...names].filter((name) => !world.registered.has(name)),
     [],
   );
-  if (without.length > 0) {
-    t.todo(`#72/#73: the broker takes no permission of ${without.join(", ")}`);
-  }
+  t.diagnostic(`${String(names.size)} permission names accepted`);
 });

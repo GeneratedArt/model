@@ -78,7 +78,7 @@ export function accountByAlias(alias: string): Account {
 
 const GROUPS = [
   ...["access", "ai_gateway", "api_shield", "api_tokens", "billing", "builds", "containers"],
-  ...["health_checks", "vectorize", "zero_trust"],
+  ...["health_checks", "vectorize", "workers_ai", "zero_trust"],
   "account_analytics",
   "account_settings",
   "analytics",

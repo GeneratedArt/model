@@ -39,6 +39,10 @@
       "risk": "READ",
       "sdkPaging": "page"
     },
+    "GET /accounts/{}": {
+      "risk": "READ",
+      "sdkPaging": "none"
+    },
     "GET /accounts/{}/access/apps": {
       "risk": "READ",
       "sdkPaging": "page"
@@ -52,6 +56,10 @@
       "sdkPaging": "none"
     },
     "GET /accounts/{}/ai-gateway/gateways": {
+      "risk": "READ",
+      "sdkPaging": "page"
+    },
+    "GET /accounts/{}/ai/models/search": {
       "risk": "READ",
       "sdkPaging": "page"
     },

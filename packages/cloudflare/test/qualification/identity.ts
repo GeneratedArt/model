@@ -1,9 +1,7 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { sha256 } from "@generatedart/contracts";
 import { PLAN_OPERATION, type StoredPlan } from "../../src/change/planner/index.ts";
 import {
   type ApprovalUse,
-  type AuditSink,
   type Clock,
   type Context,
   createContext,
@@ -65,10 +63,12 @@ type Use = keyof typeof USES;
 const useOf = ({ risk }: OperationDescriptor): Use =>
   !isMutation(risk) ? "read" : risk === "DEV_WRITE" ? "dev-write" : "high";
 
-/** Names that the broker takes. The manifest has others, which is one of the open defects. */
-export const isTaken = (name: string): boolean => /^[A-Za-z0-9][A-Za-z0-9 :()/&_-]*$/u.test(name);
+/** Stands in the manifest for "every token may ask about itself". It is no permission. */
+export const ANY_TOKEN = "(any active token)";
 const permissionsOf = (needed: readonly OperationDescriptor[]): string[] =>
-  [...new Set(needed.flatMap((one) => one.permissionCandidates))].filter(isTaken);
+  [...new Set(needed.flatMap((one) => one.permissionCandidates))].filter(
+    (name) => name !== ANY_TOKEN,
+  );
 
 /** The real grants, broker, policy and activity log of all other lanes, on the mock provider. */
 export class IdentityWorld {
@@ -107,7 +107,9 @@ export class IdentityWorld {
     const payload: ResourceMap = {
       ...{ schema: "resource-map/1", projectKey, revision: this.#revision },
       accounts: [{ alias, id }],
-      zones: zones.map((zone) => ({ alias: zone.alias, accountAlias: alias, id: zone.id })),
+      zones: zones.map((zone) => ({
+        ...{ alias: zone.alias, accountAlias: alias, id: zone.id, name: zone.name },
+      })),
       resources,
     };
     this.identity.grants.loadMap(KEYS.office.seal("resource-map", payload));
@@ -126,6 +128,8 @@ export class IdentityWorld {
     this.identity.grants.loadGrant(KEYS.office.seal("project-grant", payload));
   }
 
+  /** The permission names that the broker took. */
+  readonly registered = new Set<string>();
   #requests = 0;
   context(over: Partial<Context> = {}): Context {
     this.#requests += 1;
@@ -154,6 +158,7 @@ export class IdentityWorld {
         permissions: permissionsOf(needed),
         ...over,
       });
+      for (const permission of permissionsOf(needed)) this.registered.add(permission);
     }
     broker.stage(name, generation);
     const context = this.context({
@@ -194,8 +199,6 @@ const others: Readonly<Record<string, readonly ResourceRef[]>> = {
 
 /** The drills again, with the real identity parts in place of the stand-ins. */
 export class ConnectedBench extends RecoveryBench {
-  /** Skips the first open defect, so that what lies behind it can be seen. */
-  isForgiving = false;
   readonly world = new IdentityWorld(this.mock);
   #digests: readonly string[] = [];
 
@@ -217,7 +220,7 @@ export class ConnectedBench extends RecoveryBench {
       path = [{ name: "dns_record_id", id }];
     }
     const targets = [target, ...(others[drill.kind.kind] ?? [])];
-    world.map(targets.map((one) => ({ ...one, path })));
+    world.map(targets.map((one) => ({ ...one, name: null, path })));
     world.grant({ principalId: PRINCIPAL, resourceAliases: targets.map(({ alias }) => alias) });
     world.grant({ principalId: "keeper" });
     for (const use of ["read", "dev-write", "high"] as const) await world.credential(use);
@@ -231,14 +234,9 @@ export class ConnectedBench extends RecoveryBench {
 
   protected override identity(): IdentityPorts {
     const { grants, policy, log, broker } = this.world.identity;
-    const append: AuditSink["append"] = (event) =>
-      log.append(event).catch((error: unknown) => {
-        if (!this.isForgiving || event.kind !== "reconciliation") throw error;
-        return { eventId: "evt_forgiven", digest: sha256("") };
-      });
     return {
       ...{ directory: grants, authorizer: policy, approvals: policy, broker },
-      audit: { append },
+      audit: log,
     };
   }
 
