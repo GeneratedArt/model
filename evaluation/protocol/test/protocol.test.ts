@@ -209,6 +209,7 @@ describe("evidence that cannot pass", () => {
           r.oracle = change === "null" || !r.oracle ? null : { ...r.oracle, outcome: "skip" };
         }),
       );
+      assert.ok(report.reasons.includes("oracle_unrun"));
       assert.equal(report.disposition, "incomplete");
       assert.equal(report.oracle?.unrun, 1);
     }
@@ -276,6 +277,8 @@ describe("evidence that cannot pass", () => {
     const eased = gate(cohort, results, { policy: { ...POLICIES.L2, minAccepted: 30 } });
     assert.equal(eased.disposition, "invalid");
     assert.ok(eased.reasons.includes("policy_changed_after_freeze"));
+    const other = gate(cohort, results, { policy: POLICIES.L1 });
+    assert.ok(other.reasons.includes("policy_level_mismatch"));
     const small = syntheticCohort("L2", (c) => c.items.splice(40));
     assert.ok(gate(small, syntheticResults(small, 40)).reasons.includes("cohort_size_mismatch"));
   });
