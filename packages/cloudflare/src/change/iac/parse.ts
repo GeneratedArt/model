@@ -19,8 +19,9 @@ class Cursor {
   constructor(text: string) {
     if (text.length > MAX_LENGTH)
       throw new ConnectorError("invalid_request", "a file is too large");
-    // A lone carriage return would hide what follows it from a reader.
-    if (/\r(?!\n)|[^\P{Cc}\t\n\r]|\ufeff/u.test(text)) {
+    // A lone carriage return would hide what follows it from a reader. Characters without a
+    // shape can turn the order of a line around.
+    if (/\r(?!\n)|[^\P{Cc}\t\n\r]|[\p{Cf}\u2028\u2029]/u.test(text)) {
       throw new ConnectorError("invalid_request", "a file has control characters");
     }
     this.text = text.replaceAll("\r\n", "\n");

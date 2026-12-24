@@ -100,6 +100,8 @@ function wafKind(policy: NetworkPolicy): ChangeKind {
           ruleset["kind"] === "zone" && ruleset["phase"] === "http_request_firewall_custom",
         version: Number(ruleset["version"]),
         count: present.length,
+        // A rule that was edited after the approval is another rule, so the plan is stale.
+        policy: policy.wafRules.map((entry) => pinned(policy, { use: "rule", entry })),
         rules: Object.fromEntries(found),
       },
     };
