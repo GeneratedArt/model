@@ -21,7 +21,7 @@ export interface HttpRequest {
   readonly method: NonNullable<OperationDescriptor["method"]>;
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
-  readonly body: string | null;
+  readonly body: string | Uint8Array | null;
 }
 
 export interface HttpResponse {
@@ -179,9 +179,39 @@ export interface OperationCall {
   readonly cursor?: string;
 }
 
+export interface UploadFile {
+  /** Module name, as the metadata refers to it. */
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
+}
+
+/** One step of an approved plan. */
+export interface MutationCall {
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly body?: Readonly<Record<string, unknown>>;
+  readonly files?: readonly UploadFile[];
+  readonly approval: ApprovalUse;
+  /** Digest of the state that was read before the change. Null if nothing existed. */
+  readonly beforeDigest: Sha256 | null;
+}
+
+/**
+ * Sends one approved change, once. Only the plan executor (#83) uses it. An outcome of
+ * `unknown` means that the change may have happened.
+ */
+export interface MutationClient {
+  /** False while the provider is a fixture. Nothing in this phase accepts `true`. */
+  readonly live: boolean;
+  mutate(context: Context, call: MutationCall, signal?: AbortSignal): Promise<Outcome<unknown>>;
+}
+
 /**
  * The only way to read from the provider. It checks policy, resolves aliases, signs, sends
- * within the deadline and records. The data is the provider's own and may hold IDs, so an
+ * within the deadline and records. For a list the data is an array of at most `limit` items.
+ * The data is the provider's own and may hold IDs, so an
  * adapter must reduce it to aliases before it returns anything.
  */
 export interface OperationClient {

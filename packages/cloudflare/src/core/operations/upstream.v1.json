@@ -1,0 +1,3696 @@
+{
+  "formatVersion": 1,
+  "repository": "cloudflare/api-schemas",
+  "revision": "194ec6f335455631b89ae8d33a1ceb991831076b",
+  "documentDigest": "sha256:d19ec3eff668fee73a1168042426d10bb878131d977c14200f3b51ea51b4cdf0",
+  "operations": {
+    "DELETE /accounts/{account_id}/d1/database/{database_id}": {
+      "operationId": "d1-delete-database",
+      "deprecated": false,
+      "permissions": ["D1 Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:cd9f9f6bcb6a809cafea4bb43e61bdef6fd2b4fdf43ea6dabd38af6887bd6840",
+      "responseDigest": "sha256:6be121cea3e1fe7116f0660b773fe042a9608afd1ed8990e6fed0f8cba85d233"
+    },
+    "DELETE /accounts/{account_id}/queues/{queue_id}": {
+      "operationId": "queues-delete",
+      "deprecated": false,
+      "permissions": ["Workers Admin", "Queues Write", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:f5e899bb5ca5817e92809d358c5da17a7d4540deb07acbff7433b63950c4f774",
+      "responseDigest": "sha256:5a05094a90ef2c21743267d30a27e5a7466bd6095c89647d148110ca95499c2d"
+    },
+    "DELETE /accounts/{account_id}/r2/buckets/{bucket_name}": {
+      "operationId": "r2-delete-bucket",
+      "deprecated": false,
+      "permissions": ["Auto Rag Write Run Engine", "Workers R2 Storage Write"],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:fa34cf4a42b00856c16e2dba0c88145ca8cf24a44eddb48187cbba25035a9391",
+      "responseDigest": "sha256:58660f5857f382d3dd6baf4b16a31a38761b92a991362d2bbc574cf76c0e2260"
+    },
+    "DELETE /accounts/{account_id}/storage/kv/namespaces/{namespace_id}": {
+      "operationId": "workers-kv-namespace-remove-a-namespace",
+      "deprecated": false,
+      "permissions": ["Workers KV Storage Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a0257df3e988ab73d24fadf8bb5bd2b9c412b6479c00825475d4bdf49f04f1c5",
+      "responseDigest": "sha256:9f7e6add7e81971e0708703ffe41bc5450ef673e1eb71bdb7b7f3fa874a48ae5"
+    },
+    "DELETE /accounts/{account_id}/workers/domains/{domain_id}": {
+      "operationId": "workers.domains.delete",
+      "deprecated": false,
+      "permissions": ["Workers Admin", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:d4d34b82baa9ab05d5f1483456e1400bec49f3773c47f6855b095dfa965feddb",
+      "responseDigest": "sha256:ff71248c7acb813f044daec725b3fc491a4536de9681dc53475a6f23dd960862"
+    },
+    "DELETE /accounts/{account_id}/workers/scripts/{script_name}": {
+      "operationId": "worker-script-delete-worker",
+      "deprecated": false,
+      "permissions": ["Workers Scripts Write", "Workers Admin", "Individual Workers Admin"],
+      "plans": null,
+      "parameters": {
+        "force": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:71e5940c92b705102f014b174f912a54435007c6db026ad7b3f623973855b319",
+      "responseDigest": "sha256:6c33d5106b7504d5e68fea7444aa57c2568379052f359405a7260c3209ed6b96"
+    },
+    "DELETE /zones/{zone_id}/dns_records/{dns_record_id}": {
+      "operationId": "dns-records-for-a-zone-delete-dns-record",
+      "deprecated": false,
+      "permissions": ["DNS Write"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:26f149b0f3b0d0d08ae4d22a5d3792a9af6f8423a40bc1f5069f5de7dcd09f45",
+      "responseDigest": "sha256:3d263fce00c8520c9ffdd3e6f5939d52749a73278c418e799213ecec3543069f"
+    },
+    "DELETE /zones/{zone_id}/workers/routes/{route_id}": {
+      "operationId": "worker-routes-delete-route",
+      "deprecated": false,
+      "permissions": ["Workers Routes Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:e39a0e3c26b60ea3df1f7921757ebae9187d1739b53262469aff49564f494c66",
+      "responseDigest": "sha256:c1faf9f5134f64104b4733f13d43e597a1092411766d0e2618feaa4d79251391"
+    },
+    "GET /accounts": {
+      "operationId": "accounts-list-accounts",
+      "deprecated": false,
+      "permissions": [],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 50
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:25d8eff441e09f1373f7f18ceb4e6ee3284c9e32026964aa64fce360806b12c7",
+      "responseDigest": "sha256:c66b157404f64b2780cb5f51f4fa58067eb6e0bb0718ba3254dd067094877b7c"
+    },
+    "GET /accounts/{account_id}": {
+      "operationId": "accounts-account-details",
+      "deprecated": false,
+      "permissions": [
+        "Observability Write",
+        "Observability Read",
+        "Account Security Insights Partner Integrations Write",
+        "Account Security Insights Partner Integrations Read",
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Account Abuse Protection PII Read",
+        "Workers R2 Storage Metadata Read",
+        "AI Search Index Engine",
+        "Account Security Center Insights Write",
+        "Account Security Center Insights Read",
+        "Auto Rag Write Run Engine",
+        "Trust and Safety Write",
+        "Trust and Safety Read",
+        "DNS View Write",
+        "DNS View Read",
+        "SCIM Provisioning",
+        "Load Balancers Account Write",
+        "Load Balancers Account Read",
+        "Zero Trust: PII Read",
+        "DDoS Botnet Feed Write",
+        "DDoS Botnet Feed Read",
+        "Workers R2 Storage Write",
+        "Workers R2 Storage Read",
+        "DDoS Protection Write",
+        "DDoS Protection Read",
+        "Workers Tail Read",
+        "Workers KV Storage Write",
+        "Workers KV Storage Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Load Balancing: Monitors and Pools Write",
+        "Load Balancing: Monitors and Pools Read",
+        "Account Firewall Access Rules Write",
+        "Account Firewall Access Rules Read",
+        "DNS Firewall Write",
+        "DNS Firewall Read",
+        "Billing Write",
+        "Billing Read",
+        "Account Settings Write",
+        "Account Settings Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:b2255c1c61e98dd912ea93a3bcaa99dcd808a1f0185152e916498d3e2893d0a0",
+      "responseDigest": "sha256:06f3a28217eb0c7d9e68dabbcb56b7a122b27d3972f2d33190bb6d122df45215"
+    },
+    "GET /accounts/{account_id}/access/apps": {
+      "operationId": "access-applications-list-access-applications",
+      "deprecated": false,
+      "permissions": [
+        "Access: Apps Write",
+        "Access: Apps Revoke",
+        "Access: Apps Read",
+        "Access: Apps and Policies Revoke",
+        "Zero Trust Read",
+        "Zero Trust Write",
+        "Access: Apps and Policies Write",
+        "Access: Apps and Policies Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "domain": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "aud": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "target_attributes": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "exact": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/access/apps"],
+      "requestDigest": "sha256:bd5e9897e740e87ad72ebb56f3e390614567cc651480741efb4b8df068ad0d90",
+      "responseDigest": "sha256:be0e3a38d0606b2b045ebc16d0abda942f053283813c81d0dd105f6b8314f0b4"
+    },
+    "GET /accounts/{account_id}/access/apps/{app_id}/policies": {
+      "operationId": "access-policies-list-access-app-policies",
+      "deprecated": false,
+      "permissions": [
+        "Access: Policies Write",
+        "Access: Policies Read",
+        "Zero Trust Read",
+        "Zero Trust Write",
+        "Access: Apps and Policies Write",
+        "Access: Apps and Policies Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies"],
+      "requestDigest": "sha256:c0d1b1d03e8361e7e2e58d6f045ecb9f2875e00800f4fe5675b78abfa1820233",
+      "responseDigest": "sha256:3ec84acff5067bd27842314d544aab30bff3c5db4370680f971deb6738ea5f0a"
+    },
+    "GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}": {
+      "operationId": "access-policies-get-an-access-policy",
+      "deprecated": false,
+      "permissions": [
+        "Access: Policies Write",
+        "Access: Policies Read",
+        "Zero Trust Read",
+        "Zero Trust Write",
+        "Access: Apps and Policies Write",
+        "Access: Apps and Policies Read"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [
+        "/{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies/{policy_id}"
+      ],
+      "requestDigest": "sha256:26eeb761d28a491799229d4e8b830a3eb0a68dfa2544a697bea6cae61bedaa23",
+      "responseDigest": "sha256:8d9ef3545190e8b5ccdfaa00743ecc27a95761ead3d7d1e3941e17bfcf14b9ba"
+    },
+    "GET /accounts/{account_id}/ai-gateway/gateways": {
+      "operationId": "aig-config-list-gateway",
+      "deprecated": false,
+      "permissions": [
+        "AI Gateway Metadata Read",
+        "AI Search Index Engine",
+        "Auto Rag Write Run Engine",
+        "AI Gateway Write",
+        "AI Gateway Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:f004b790c22f3b3679f103080ab345993f826b849f98f7737de1511ac2e9d01b",
+      "responseDigest": "sha256:596b6906c04099111f31d3c38e6b544c9972e5fc849ac37767b7cfa4b7dd87a5"
+    },
+    "GET /accounts/{account_id}/ai/models/search": {
+      "operationId": "workers-ai-search-model",
+      "deprecated": false,
+      "permissions": [
+        "Workers AI Metadata Read",
+        "AI Search Index Engine",
+        "Auto Rag Write Run Engine",
+        "Workers AI Write",
+        "Workers AI Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "task": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "author": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number"
+          }
+        },
+        "hide_experimental": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "include_deprecated": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "format": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["openrouter"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:fd13126156fe8b8ef7f67ad8bd51a37a7cc6e0872e6cdb0d5c726a3c233d9659",
+      "responseDigest": "sha256:5e724ac8bd3541a5685a9e5cba70e5de814cd193e43ba7a73069361b6ef20614"
+    },
+    "GET /accounts/{account_id}/billing/usage": {
+      "operationId": "usage-analytics-get-account-billing-usage",
+      "deprecated": true,
+      "permissions": ["Billing Read"],
+      "plans": null,
+      "parameters": {
+        "metrics": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "since": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "until": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "time_delta": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["hour", "day", "week", "month", "quarter", "year"]
+          }
+        },
+        "limit": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        },
+        "filters": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:4e3347e824647669f23a5f598c2dd57dc4b00349caed72709cace091721cff16",
+      "responseDigest": "sha256:0125205e256b5c9d1fa25ae51f36db3f891a0485c163b7318e58f8fef70b97d3"
+    },
+    "GET /accounts/{account_id}/builds/builds/{build_uuid}/logs": {
+      "operationId": "getBuildLogs",
+      "deprecated": false,
+      "permissions": ["Workers Metadata Read-Only", "Workers CI Write", "Workers CI Read"],
+      "plans": null,
+      "parameters": {
+        "cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "lines",
+      "pageInfo": [
+        "result.cursor",
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:9fd21271d8deac51a3aa878c33a509e0514581d958014f816442f051f4547143",
+      "responseDigest": "sha256:3bf6c9164781f8d87e62437e0736eb95c023861eb8592c0931cdaef4e304a634"
+    },
+    "GET /accounts/{account_id}/builds/workers/{external_script_id}/builds": {
+      "operationId": "listBuildsByScript",
+      "deprecated": false,
+      "permissions": ["Workers Metadata Read-Only", "Workers CI Write", "Workers CI Read"],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:3f65678be66054ba576162fecaef7eb43452049a1749e3957175c50ded01e615",
+      "responseDigest": "sha256:1bb1459d28a63059fe060736f052c859c411b1eafe63fffd9ec347c70d033d3e"
+    },
+    "GET /accounts/{account_id}/containers/applications": {
+      "operationId": "listApplications",
+      "deprecated": false,
+      "permissions": [],
+      "plans": null,
+      "parameters": {
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "page_token": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "image": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": ["result_info.next_page_token", "result_info.page_token", "result_info.per_page"],
+      "overlaps": [],
+      "requestDigest": "sha256:b47443adbd088c42e56b8fbeb14f2813c27ab14b0ef9d59d8a964399d183a32d",
+      "responseDigest": "sha256:8aeb891f3059b92049729c767a36e85a55f123f3656f1613e022bbfbe5e290e4"
+    },
+    "GET /accounts/{account_id}/d1/database": {
+      "operationId": "d1-list-databases",
+      "deprecated": false,
+      "permissions": ["D1 Metadata Read", "AI Search Index Engine", "D1 Read", "D1 Write"],
+      "plans": null,
+      "parameters": {
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 10000
+          }
+        },
+        "fields": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:adb46184d9458cf9f58eda3559bd3e7fb8e87921df2663d49f0ed4fa05925a3f",
+      "responseDigest": "sha256:ae57d167f2228115f9ed8b34a79c67c26d97454599694baac371c28a08dd6d72"
+    },
+    "GET /accounts/{account_id}/d1/database/{database_id}": {
+      "operationId": "d1-get-database",
+      "deprecated": false,
+      "permissions": ["D1 Metadata Read", "AI Search Index Engine", "D1 Read", "D1 Write"],
+      "plans": null,
+      "parameters": {
+        "fields": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a6e8cbb7fd27735d019d936a43140298e2817a3cd16bc6c851e7b58779d1c300",
+      "responseDigest": "sha256:4989bcf01030912201fbbaac010d5d1ea200676dd239ae1eb3c5ae87b9890c03"
+    },
+    "GET /accounts/{account_id}/d1/database/{database_id}/time_travel/bookmark": {
+      "operationId": "d1-time-travel-get-bookmark",
+      "deprecated": false,
+      "permissions": ["AI Search Index Engine", "D1 Read", "D1 Write"],
+      "plans": null,
+      "parameters": {
+        "timestamp": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:315df45e36d59dbff24a1b0c68b2a2dc944d338a2f839d8f1db2772c967ed1d3",
+      "responseDigest": "sha256:ed91f9f98f4e240c1d0fc01c526ce541d65d83f45dd288cf9a7756fcd7c350f1"
+    },
+    "GET /accounts/{account_id}/gateway/rules": {
+      "operationId": "zero-trust-gateway-rules-list-zero-trust-gateway-rules",
+      "deprecated": false,
+      "permissions": ["Zero Trust Read", "Zero Trust Write"],
+      "plans": null,
+      "parameters": {
+        "filter": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "order_by": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["name", "created_at", "updated_at", "precedence"]
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:22ffc1ca4118ec97ad92e6df8f27b2bf911887a6351a24c42aa2c7ad3c27239a",
+      "responseDigest": "sha256:8ed7df6a619e22ffefc01a2c5d03636c85e85bc132633927d6e7a2b36b061ed3"
+    },
+    "GET /accounts/{account_id}/logs/audit": {
+      "operationId": "audit-logs-v2-get-account-audit-logs",
+      "deprecated": false,
+      "permissions": ["Audit Logs Read", "Account Settings Write", "Account Settings Read"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "account_name": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "action_result": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "action_type": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_context": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_email": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_ip_address": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_token_id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_token_name": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_type": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "audit_log_id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_cf_ray_id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_method": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_status_code": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_uri": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_product": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_type": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_scope": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "product_category": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "zone_id": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "zone_name": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "account_name.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "action_result.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "action_type.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_context.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_email.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_ip_address.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_token_id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_token_name.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "actor_type.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "audit_log_id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_cf_ray_id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_method.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_status_code.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "raw_uri.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_product.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_type.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "resource_scope.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "zone_id.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "zone_name.not": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "since": {
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "before": {
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["desc", "asc"]
+          }
+        },
+        "limit": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": ["result_info.count", "result_info.cursor"],
+      "overlaps": [],
+      "requestDigest": "sha256:c17c259e5e72cb3667f0ab60a802791627c7ce984d5b90f5a43aaded73e70b6f",
+      "responseDigest": "sha256:cd0f923f9de627aad164a70774ce9285bc095095715e344eb1c4f56a03c335ec"
+    },
+    "GET /accounts/{account_id}/pages/projects": {
+      "operationId": "pages-project-get-projects",
+      "deprecated": false,
+      "permissions": ["Pages Metadata Read", "Pages Read", "Pages Write"],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:61c2cc79a38f6896cc57b243706c6c095e7816a67eb8d4f90b708142ccfe3f0a",
+      "responseDigest": "sha256:23127b8a08240cedaf5b10799d1794a6523f8ebf7b54869515ab885e2c92840e"
+    },
+    "GET /accounts/{account_id}/pages/projects/{project_name}/deployments": {
+      "operationId": "pages-deployment-get-deployments",
+      "deprecated": false,
+      "permissions": ["Pages Metadata Read", "Pages Read", "Pages Write"],
+      "plans": null,
+      "parameters": {
+        "env": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["production", "preview"]
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:a17b1a2d642b1852389a0791e07e11cfd7dfba2920e46aad8b7596549697e9b6",
+      "responseDigest": "sha256:abff85e6c60853ed9331231fb377a0037e5d459fef5f7992d59a8670cce898f2"
+    },
+    "GET /accounts/{account_id}/queues": {
+      "operationId": "queues-list",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Queues Metadata Read",
+        "Queues Write",
+        "Queues Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:22abcd21d7db27cd52f0f9b1455e4b8584a5f45bf1d7ce92537d29149b5f54ac",
+      "responseDigest": "sha256:5b1db06d5d1a0611f3c865523d0a97c39798474d619fd025d3a8bd36b71c94b3"
+    },
+    "GET /accounts/{account_id}/queues/{queue_id}": {
+      "operationId": "queues-get",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Queues Metadata Read",
+        "Queues Write",
+        "Queues Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:f5e899bb5ca5817e92809d358c5da17a7d4540deb07acbff7433b63950c4f774",
+      "responseDigest": "sha256:0140b898894d6b799711de6d975f87874cf4b50e79ee6ea22aa82220ed9c1b30"
+    },
+    "GET /accounts/{account_id}/queues/{queue_id}/consumers": {
+      "operationId": "queues-list-consumers",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Queues Metadata Read",
+        "Queues Write",
+        "Queues Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:f5e899bb5ca5817e92809d358c5da17a7d4540deb07acbff7433b63950c4f774",
+      "responseDigest": "sha256:efa1396dc083fbc39c12dde5554f8568679b8d46a292f04db084e8079ee090b3"
+    },
+    "GET /accounts/{account_id}/queues/{queue_id}/metrics": {
+      "operationId": "queues-get-metrics",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Queues Metadata Read",
+        "Queues Write",
+        "Queues Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:f5e899bb5ca5817e92809d358c5da17a7d4540deb07acbff7433b63950c4f774",
+      "responseDigest": "sha256:d2b7b26f30578e53e93b44aa994dd51598b295b12787d8fbea54100d9e2771d3"
+    },
+    "GET /accounts/{account_id}/r2/buckets": {
+      "operationId": "r2-list-buckets",
+      "deprecated": false,
+      "permissions": [
+        "Workers R2 Storage Metadata Read",
+        "AI Search Index Engine",
+        "Auto Rag Write Run Engine",
+        "Workers R2 Storage Write",
+        "Workers R2 Storage Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "name_contains": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "start_after": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "order": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["name"]
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        },
+        "cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "buckets",
+      "pageInfo": ["result_info.cursor", "result_info.per_page", "result_info.total_count"],
+      "overlaps": [],
+      "requestDigest": "sha256:f226b7464200fe9b1732048c7e594ca4ef73de28019f99e510e53582dd65cc05",
+      "responseDigest": "sha256:2ca766f50ccd98e70740d25c432194cda82f98d40949279e01ad9904f027cb66"
+    },
+    "GET /accounts/{account_id}/r2/buckets/{bucket_name}": {
+      "operationId": "r2-get-bucket",
+      "deprecated": false,
+      "permissions": ["com.cloudflare.edge.r2.bucket.read"],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:b757e167f3fd6353a66e62ac1f751491341ecb0babfa84288b8c638d8bd4f7fc",
+      "responseDigest": "sha256:16a3321a42d25ccf2fa5fb727707ced0a8da9253630ed69102988f8c91e23712"
+    },
+    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed": {
+      "operationId": "r2-get-bucket-public-policy",
+      "deprecated": false,
+      "permissions": ["com.cloudflare.edge.r2.bucket.read"],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:b757e167f3fd6353a66e62ac1f751491341ecb0babfa84288b8c638d8bd4f7fc",
+      "responseDigest": "sha256:ca8ed8ffc17f13fcb9ab434c6a7e41124cb9c79f74e879fb138049459eca98c9"
+    },
+    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle": {
+      "operationId": "r2-get-bucket-lifecycle-configuration",
+      "deprecated": false,
+      "permissions": [],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "rules",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:fa34cf4a42b00856c16e2dba0c88145ca8cf24a44eddb48187cbba25035a9391",
+      "responseDigest": "sha256:569bee396ed3ed07035377a6c570421246438c0effabb1e0afeccac0286950ed"
+    },
+    "GET /accounts/{account_id}/rulesets": {
+      "operationId": "listAccountRulesets",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Account Custom Error Rules Read",
+        "Account Custom Pages Write",
+        "Account Custom Pages Read",
+        "Mass URL Redirects Write",
+        "Mass URL Redirects Read",
+        "Magic Firewall Write",
+        "Magic Firewall Read",
+        "L4 DDoS Managed Ruleset Write",
+        "L4 DDoS Managed Ruleset Read",
+        "Transform Rules Write",
+        "Transform Rules Read",
+        "Select Configuration Write",
+        "Select Configuration Read",
+        "Account WAF Write",
+        "Account WAF Read",
+        "Account Rulesets Read",
+        "Account Rulesets Write",
+        "Logs Write",
+        "Logs Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": ["result_info.cursors.after"],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets"],
+      "requestDigest": "sha256:7459dd5173ef870d4d241a513067c060beeac651cab23f035b453651ca510604",
+      "responseDigest": "sha256:4900fa306efeaa8bc153a1e3571c9274a1b2ea1f7b3e71869cb1e354b8e72ec6"
+    },
+    "GET /accounts/{account_id}/rulesets/{ruleset_id}": {
+      "operationId": "getAccountRuleset",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Account Custom Error Rules Read",
+        "Account Custom Pages Write",
+        "Account Custom Pages Read",
+        "Mass URL Redirects Write",
+        "Mass URL Redirects Read",
+        "Magic Firewall Write",
+        "Magic Firewall Read",
+        "L4 DDoS Managed Ruleset Write",
+        "L4 DDoS Managed Ruleset Read",
+        "Transform Rules Write",
+        "Transform Rules Read",
+        "Select Configuration Write",
+        "Select Configuration Read",
+        "Account WAF Write",
+        "Account WAF Read",
+        "Account Rulesets Read",
+        "Account Rulesets Write",
+        "Logs Write",
+        "Logs Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}"],
+      "requestDigest": "sha256:f9742e2d1af1245d46ad2ae5a6c7703c25b674f70b5995515bc707c3f1ffdda7",
+      "responseDigest": "sha256:358667906628765aa0cb69a5b354f357a59785de325a4427044e7096156648f4"
+    },
+    "GET /accounts/{account_id}/storage/kv/namespaces": {
+      "operationId": "workers-kv-namespace-list-namespaces",
+      "deprecated": false,
+      "permissions": [
+        "Workers KV Storage Metadata Read",
+        "Workers KV Storage Write",
+        "Workers KV Storage Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "order": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["id", "title"]
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:d84434bc05a240b31665e3f732bf57c26618345674d61be1f95c62881fa06df6",
+      "responseDigest": "sha256:9b97e65d42f6f6a1ca917d7749c624b5437684aa947d1313f50a882706c8db90"
+    },
+    "GET /accounts/{account_id}/storage/kv/namespaces/{namespace_id}": {
+      "operationId": "workers-kv-namespace-get-a-namespace",
+      "deprecated": false,
+      "permissions": [
+        "Workers KV Storage Metadata Read",
+        "Workers KV Storage Write",
+        "Workers KV Storage Read"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a0257df3e988ab73d24fadf8bb5bd2b9c412b6479c00825475d4bdf49f04f1c5",
+      "responseDigest": "sha256:c1a8a17d3e3c60719d519ba1e5a6b6c7ea965ad5edaf5fdcc08e593153e15685"
+    },
+    "GET /accounts/{account_id}/subscriptions": {
+      "operationId": "account-subscriptions-list-subscriptions",
+      "deprecated": false,
+      "permissions": ["Billing Write", "Billing Read"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/subscriptions"],
+      "requestDigest": "sha256:3c5585c8162050891c90b1acf0d3efd649f7be76e7dccfeb244e837c51343a22",
+      "responseDigest": "sha256:c3625b3f6eb3089700e597eec302955730aca43e0474efdb0fa9fead5665e803"
+    },
+    "GET /accounts/{account_id}/tokens/permission_groups": {
+      "operationId": "account-api-tokens-list-permission-groups",
+      "deprecated": false,
+      "permissions": ["Account API Tokens Write", "Account API Tokens Read"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": ["/accounts/{account_id}/tokens/{token_id}"],
+      "requestDigest": "sha256:eb5fbac6bc1b66c7bd1ae11a4b925c5586f8aad82194578210303fa6833b5d36",
+      "responseDigest": "sha256:9341dec0559bab52b2efe405396bb20f09c24cff891ec169ce1efc97e3fae1e4"
+    },
+    "GET /accounts/{account_id}/tokens/verify": {
+      "operationId": "account-api-tokens-verify-token",
+      "deprecated": false,
+      "permissions": [],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/accounts/{account_id}/tokens/{token_id}"],
+      "requestDigest": "sha256:b2255c1c61e98dd912ea93a3bcaa99dcd808a1f0185152e916498d3e2893d0a0",
+      "responseDigest": "sha256:8d69c25d5dd3a2f90378ae8a142f5d4cb616ef399fc8466fd9d71aef33458dfc"
+    },
+    "GET /accounts/{account_id}/tokens/{token_id}": {
+      "operationId": "account-api-tokens-token-details",
+      "deprecated": false,
+      "permissions": ["Account API Tokens Write", "Account API Tokens Read"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "policies",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:e1e00c7298f3b0b9154f7ebd78e6176fe953b836c18f3b28652bf67266d54d17",
+      "responseDigest": "sha256:c2166a7fb683341dbd7c0174b555ea4822dda8e798f6e7ffdb3a8cce7349641d"
+    },
+    "GET /accounts/{account_id}/vectorize/v2/indexes": {
+      "operationId": "vectorize-list-vectorize-indexes",
+      "deprecated": false,
+      "permissions": ["Auto Rag Write Run Engine", "Vectorize Write", "Vectorize Read"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:e6794e144fee564068ac3725749fda6748c713e77c5532a15e50469de4ef82ba",
+      "responseDigest": "sha256:47ce746f8e64276386909ea8de73647619a56201ba086680a7963660df16e6a1"
+    },
+    "GET /accounts/{account_id}/workers/domains": {
+      "operationId": "workers.domains.list",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Workers Scripts Write",
+        "Workers Scripts Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "zone_id": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "zone_name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "service": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "hostname": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "previews_enabled": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "enabled": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:e4b972ef9eb3d0ed7da360be1a5c94c2a851339205a5005e74dc9d80c5ecc887",
+      "responseDigest": "sha256:51238d3fe7daa5bc266d851d78316134dca363eefbb67029ef080efa7bbed381"
+    },
+    "GET /accounts/{account_id}/workers/durable_objects/namespaces": {
+      "operationId": "durable-objects-namespace-list-namespaces",
+      "deprecated": false,
+      "permissions": [
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:08206389d4bbd43cf7a4dca1298555e7e59a2820f05f8c7abbf944b338603f0d",
+      "responseDigest": "sha256:ba07e72738bc36665bc2a2699432617d58e41810f7c4d92b575fe3be8f01ac59"
+    },
+    "GET /accounts/{account_id}/workers/scripts": {
+      "operationId": "worker-script-list-workers",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {
+        "tags": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:4b0dd8fa82f6108fb5638993572fbebdbaa2534556c9f245b7b3fcde9ff00924",
+      "responseDigest": "sha256:3127345601e1a850de4d914e4b0a0cebb20a8bb205aeb2e8a0137ccb4efaf07d"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/deployments": {
+      "operationId": "worker-deployments-list-deployments",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {
+        "since": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "until": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "deployments",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:37c9a084ccf6ce26916cad1e4ad2ae8773a5ebba1dc195efcc69a9f8190eb971",
+      "responseDigest": "sha256:4549d6de31b109e68adba6fab35e6e22aeaafe06c4322bf33fe340ee96d1b5ea"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/schedules": {
+      "operationId": "worker-cron-trigger-get-cron-triggers",
+      "deprecated": false,
+      "permissions": [
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "schedules",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:799747dbf9a385f7756aa15e53f89b1569f08f50d9b34f843d797930d67500fd",
+      "responseDigest": "sha256:93163abd1ce24e80778161ff013bf6e65ca0aa555ed7fc16a34c3787c423db70"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/script-settings": {
+      "operationId": "worker-script-settings-get-settings",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "tail_consumers",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:799747dbf9a385f7756aa15e53f89b1569f08f50d9b34f843d797930d67500fd",
+      "responseDigest": "sha256:69a68bb2b90eae5283346cc92b6f8431bd3b752adc4516c42c44affdfbcd1d97"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/secrets": {
+      "operationId": "worker-list-script-secrets",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:799747dbf9a385f7756aa15e53f89b1569f08f50d9b34f843d797930d67500fd",
+      "responseDigest": "sha256:24ea7a8032c31946f05170c83d72135d80b73199b002954d5fd4d47f6c94a2f6"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/settings": {
+      "operationId": "worker-script-get-settings",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:799747dbf9a385f7756aa15e53f89b1569f08f50d9b34f843d797930d67500fd",
+      "responseDigest": "sha256:297c2a971f2f8acba0bab52eeb3dda005c51ac57f84eea007ee4d42eaf7e7828"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/versions": {
+      "operationId": "worker-versions-list-versions",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Metadata Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Metadata Read-Only"
+      ],
+      "plans": null,
+      "parameters": {
+        "deployable": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "items",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:269b30417cb9808b0cd6c5dde8bddae079c232525403823867892978f0daf464",
+      "responseDigest": "sha256:7d1e079b1c9b1957524a05bdc8855640cc730218cf50615df7504c4878a558da"
+    },
+    "GET /accounts/{account_id}/workers/scripts/{script_name}/versions/{version_id}": {
+      "operationId": "worker-versions-get-version-detail",
+      "deprecated": false,
+      "permissions": [
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Workers Admin",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Individual Workers Admin",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:d70f1776660d035c83316b73a5108878e2c1c17cf42d51457965c65c8e42b070",
+      "responseDigest": "sha256:f92033e9b867148a8e6a12faff37334c8d2afdad3b317f978c7c7d6a0ab82a5b"
+    },
+    "GET /accounts/{account_id}/workflows": {
+      "operationId": "wor-list-workflows",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Individual Workers Metadata Read-Only",
+        "Individual Workers Editor",
+        "Individual Workers Content Read-Only",
+        "Individual Workers Admin",
+        "Workers Tail Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.cursor",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:9b35e3149eec91d0a29a7215e44cdfbd2d944f6443866d91cc45db90157ef4d9",
+      "responseDigest": "sha256:3b53476171b7ccdfe24ccb504dbff53da39d7a9b1d18a5deb4ae3323fba0cc56"
+    },
+    "GET /user/tokens/verify": {
+      "operationId": "user-api-tokens-verify-token",
+      "deprecated": false,
+      "permissions": [],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/user/tokens/{token_id}"],
+      "requestDigest": "sha256:76cef022c4c95245cc6a9ebfe3cae8c8817c065511578a1022756394ab9447a4",
+      "responseDigest": "sha256:8d69c25d5dd3a2f90378ae8a142f5d4cb616ef399fc8466fd9d71aef33458dfc"
+    },
+    "GET /zones": {
+      "operationId": "zones-get",
+      "deprecated": false,
+      "permissions": ["Zone Zone Read"],
+      "plans": null,
+      "parameters": {
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 253
+          }
+        },
+        "status": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["initializing", "pending", "active", "moved"]
+          }
+        },
+        "type": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "account.id": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "account.name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 253
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 50
+          }
+        },
+        "order": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["name", "status", "account.id", "account.name", "plan.id"]
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        },
+        "match": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["any", "all"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:05ccdab5cb7de05924f26831eb1a7e7669ed24b6b1f82a7ac1c58bb1b4fb0974",
+      "responseDigest": "sha256:2b057d78de2a9008dd87099354a6dd0237b30800910ef04f700203c299b4ff6e"
+    },
+    "GET /zones/{zone_id}": {
+      "operationId": "zones-0-get",
+      "deprecated": false,
+      "permissions": [
+        "Hostname Bindings Write",
+        "Hostname Bindings Read",
+        "Observability Write",
+        "Observability Read",
+        "Zone Security Insights Partner Assets Read",
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Registrar Sandbox Domains Read",
+        "Registrar Sandbox Domains Admin",
+        "Precursor Write",
+        "Precursor Read",
+        "Account Abuse Protection PII Read",
+        "Registrar Domains Admin",
+        "Zone Security Center Insights Write",
+        "Zone Security Center Insights Read",
+        "Access: Policies Write",
+        "Access: Policies Read",
+        "Access: Apps Write",
+        "Access: Apps Revoke",
+        "Access: Apps Read",
+        "Registrar Domains Read",
+        "Trust and Safety Write",
+        "Trust and Safety Read",
+        "Zero Trust: PII Read",
+        "Zaraz Edit",
+        "Zaraz Read",
+        "Zaraz Admin",
+        "Access: Apps and Policies Revoke",
+        "Access: Apps and Policies Write",
+        "Access: Apps and Policies Read",
+        "Access: Mutual TLS Certificates Write",
+        "Access: Organizations, Identity Providers, and Groups Write",
+        "Zone Settings Write",
+        "Zone Settings Read",
+        "Zone Read",
+        "DNS Read",
+        "Workers Scripts Write",
+        "Workers Scripts Read",
+        "Zone Write",
+        "Workers Routes Write",
+        "Workers Routes Read",
+        "Stream Write",
+        "Stream Read",
+        "SSL and Certificates Write",
+        "SSL and Certificates Read",
+        "Logs Write",
+        "Logs Read",
+        "Cache Purge",
+        "Page Rules Write",
+        "Page Rules Read",
+        "Load Balancers Write",
+        "Load Balancers Read",
+        "Firewall Services Write",
+        "Firewall Services Read",
+        "DNS Write",
+        "Apps Write",
+        "Analytics Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:5452625fd8173c98da620bf71e2da87286936dbf5d06c870042fc688ab0b8bc5",
+      "responseDigest": "sha256:8ced0ecce8df413b5dfd1136a56d30e4c48a5e78af6b81658adb11eef9eb3ae2"
+    },
+    "GET /zones/{zone_id}/api_gateway/configuration": {
+      "operationId": "api-shield-settings-retrieve-information-about-specific-configuration-properties",
+      "deprecated": false,
+      "permissions": [
+        "Account API Gateway",
+        "Account API Gateway Read",
+        "Domain API Gateway",
+        "Domain API Gateway Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "normalize": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "auth_id_characteristics",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:4f2cda561132a2cd83a41ec3d9e4452b18e011c4e1e8b07f62c57b439634fe8b",
+      "responseDigest": "sha256:ef1a35c462aafa747d1c8037288e6e07f333ab17824fccb3cbba5849726ad123"
+    },
+    "GET /zones/{zone_id}/api_gateway/operations": {
+      "operationId": "api-shield-endpoint-management-retrieve-information-about-all-operations-on-a-zone",
+      "deprecated": false,
+      "permissions": [
+        "Account API Gateway",
+        "Account API Gateway Read",
+        "Domain API Gateway",
+        "Domain API Gateway Read"
+      ],
+      "plans": null,
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 50
+          }
+        },
+        "order": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["method", "host", "endpoint", "thresholds.$key"]
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        },
+        "host": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "method": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        },
+        "endpoint": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "feature": {
+          "in": "query",
+          "required": false,
+          "schema": null
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:95635bb98721da373d27c5a3f3ef183f6fc9f995c0accfa7ccf79dd410198b2d",
+      "responseDigest": "sha256:3695b01828bbf5d44d64ac65188ce0fc82727dc873663f1bf88f391c3b56d9de"
+    },
+    "GET /zones/{zone_id}/dns_records": {
+      "operationId": "dns-records-for-a-zone-list-dns-records",
+      "deprecated": false,
+      "permissions": ["DNS Read", "DNS Write"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "name.exact": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "name.contains": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "name.startswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "name.endswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "A",
+              "AAAA",
+              "CAA",
+              "CERT",
+              "CNAME",
+              "DNSKEY",
+              "DS",
+              "HTTPS",
+              "LOC",
+              "MX",
+              "NAPTR",
+              "NS",
+              "OPENPGPKEY",
+              "PTR",
+              "SMIMEA",
+              "SRV",
+              "SSHFP",
+              "SVCB",
+              "TLSA",
+              "TXT",
+              "URI"
+            ]
+          }
+        },
+        "content": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "content.exact": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "content.contains": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "content.startswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "content.endswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "proxied": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "match": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["any", "all"]
+          }
+        },
+        "comment": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "comment.present": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "comment.absent": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "comment.exact": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "comment.contains": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "comment.startswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "comment.endswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag.present": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag.absent": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag.exact": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag.contains": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag.startswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag.endswith": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "search": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "tag_match": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["any", "all"]
+          }
+        },
+        "cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "maxLength": 6144
+          }
+        },
+        "prev_cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 6144
+          }
+        },
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 5000000
+          }
+        },
+        "order": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["type", "name", "content", "ttl", "proxied", "created_on", "modified_on"]
+          }
+        },
+        "direction": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          }
+        },
+        "include_shadow_metadata": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        "shadowed_by_name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "shadowing_name": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.cursor",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.prev_cursor",
+        "result_info.total_count",
+        "result_info.total_pages"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:fbd82342fb56f564378c2ae613c1a4f5bddc0a4808b761a0b0166023f6029002",
+      "responseDigest": "sha256:fb58c3219960f08d20708a7f5e0e75042076bc2e60fa514be3041a4e87ea06ff"
+    },
+    "GET /zones/{zone_id}/dns_records/{dns_record_id}": {
+      "operationId": "dns-records-for-a-zone-dns-record-details",
+      "deprecated": false,
+      "permissions": ["DNS Read", "DNS Write"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "include_shadow_metadata": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:af4b0c7967d61eb0c4e6b0db710fdaabc6aed757cbd11e3d3db5730992879a3e",
+      "responseDigest": "sha256:153739415ff4c012d25c43b45d2093bf1545395b7f7784a380952bffd1ab22dd"
+    },
+    "GET /zones/{zone_id}/healthchecks": {
+      "operationId": "health-checks-list-health-checks",
+      "deprecated": false,
+      "permissions": ["Health Checks Write", "Health Checks Read"],
+      "plans": ["business", "enterprise", "pro"],
+      "parameters": {
+        "page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 1000
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [
+        "result_info.count",
+        "result_info.page",
+        "result_info.per_page",
+        "result_info.total_count"
+      ],
+      "overlaps": [],
+      "requestDigest": "sha256:7d5b90e3aaadc92ded5826d4fd1c2597aa3f194ff95bdc83495f7465b66d13a2",
+      "responseDigest": "sha256:c2daaa47c197d46411e5924cd74bb488aca4a37dd30ab3ab5f7996be1972baba"
+    },
+    "GET /zones/{zone_id}/rulesets": {
+      "operationId": "listZoneRulesets",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Account Custom Error Rules Read",
+        "Response Compression Write",
+        "Response Compression Read",
+        "Account Custom Pages Write",
+        "Account Custom Pages Read",
+        "Custom Pages Write",
+        "Custom Pages Read",
+        "Config Settings Write",
+        "Config Settings Read",
+        "Dynamic URL Redirects Write",
+        "Dynamic URL Redirects Read",
+        "Cache Settings Write",
+        "Cache Settings Read",
+        "Custom Errors Write",
+        "Custom Errors Read",
+        "Origin Write",
+        "Origin Read",
+        "Managed headers Write",
+        "Managed headers Read",
+        "Zone Transform Rules Write",
+        "Zone Transform Rules Read",
+        "Mass URL Redirects Write",
+        "Mass URL Redirects Read",
+        "Magic Firewall Write",
+        "Magic Firewall Read",
+        "L4 DDoS Managed Ruleset Write",
+        "L4 DDoS Managed Ruleset Read",
+        "HTTP DDoS Managed Ruleset Write",
+        "HTTP DDoS Managed Ruleset Read",
+        "Sanitize Write",
+        "Sanitize Read",
+        "Transform Rules Write",
+        "Transform Rules Read",
+        "Select Configuration Write",
+        "Select Configuration Read",
+        "Bot Management Write",
+        "Bot Management Read",
+        "Zone WAF Write",
+        "Zone WAF Read",
+        "Account WAF Write",
+        "Account WAF Read",
+        "Account Rulesets Read",
+        "Account Rulesets Write",
+        "Logs Write",
+        "Logs Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "cursor": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "per_page": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": ["result_info.cursors.after"],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets"],
+      "requestDigest": "sha256:84ece2fb739c2ce29ea53b538acec9108aa79cdad050c1c172edcde6ad9bb76d",
+      "responseDigest": "sha256:4900fa306efeaa8bc153a1e3571c9274a1b2ea1f7b3e71869cb1e354b8e72ec6"
+    },
+    "GET /zones/{zone_id}/rulesets/{ruleset_id}": {
+      "operationId": "getZoneRuleset",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Account Custom Error Rules Read",
+        "Response Compression Write",
+        "Response Compression Read",
+        "Account Custom Pages Write",
+        "Account Custom Pages Read",
+        "Custom Pages Write",
+        "Custom Pages Read",
+        "Config Settings Write",
+        "Config Settings Read",
+        "Dynamic URL Redirects Write",
+        "Dynamic URL Redirects Read",
+        "Cache Settings Write",
+        "Cache Settings Read",
+        "Custom Errors Write",
+        "Custom Errors Read",
+        "Origin Write",
+        "Origin Read",
+        "Managed headers Write",
+        "Managed headers Read",
+        "Zone Transform Rules Write",
+        "Zone Transform Rules Read",
+        "Mass URL Redirects Write",
+        "Mass URL Redirects Read",
+        "Magic Firewall Write",
+        "Magic Firewall Read",
+        "L4 DDoS Managed Ruleset Write",
+        "L4 DDoS Managed Ruleset Read",
+        "HTTP DDoS Managed Ruleset Write",
+        "HTTP DDoS Managed Ruleset Read",
+        "Sanitize Write",
+        "Sanitize Read",
+        "Transform Rules Write",
+        "Transform Rules Read",
+        "Select Configuration Write",
+        "Select Configuration Read",
+        "Bot Management Write",
+        "Bot Management Read",
+        "Zone WAF Write",
+        "Zone WAF Read",
+        "Account WAF Write",
+        "Account WAF Read",
+        "Account Rulesets Read",
+        "Account Rulesets Write",
+        "Logs Write",
+        "Logs Read"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}"],
+      "requestDigest": "sha256:f7e7109c26770d0b59f4c1b307ad890b470136526d210c067638dffb07fa2f6e",
+      "responseDigest": "sha256:358667906628765aa0cb69a5b354f357a59785de325a4427044e7096156648f4"
+    },
+    "GET /zones/{zone_id}/settings/{setting_id}": {
+      "operationId": "zone-settings-get-single-setting",
+      "deprecated": false,
+      "permissions": [
+        "Workers Metadata Read-Only",
+        "Workers Editor",
+        "Workers Content Read-Only",
+        "Workers Admin",
+        "Zone Settings Write",
+        "Zone Settings Read",
+        "Workers Routes Write",
+        "Workers Routes Read"
+      ],
+      "plans": ["business", "enterprise"],
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:38dd8c05ae9d47ed470a0e3947b0f310ad1c897905284350751984fc87478f27",
+      "responseDigest": "sha256:1e77b3803d72c7e3071006c3b5cc271bab456382577f88be9326cd34aec3b922"
+    },
+    "GET /zones/{zone_id}/workers/routes": {
+      "operationId": "worker-routes-list-routes",
+      "deprecated": false,
+      "permissions": ["Workers Metadata Read-Only", "Workers Routes Write", "Workers Routes Read"],
+      "plans": null,
+      "parameters": {},
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a8a4dc0139f83d2aa6210d99918f7ffe1872131ce73c7239560aebdacd50bc85",
+      "responseDigest": "sha256:dd73d28ca11d38119c8f8881466b4b1faa6cacfd729f49a41fcef5b2ba58f881"
+    },
+    "PATCH /accounts/{account_id}/d1/database/{database_id}": {
+      "operationId": "d1-update-partial-database",
+      "deprecated": false,
+      "permissions": ["D1 Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["read_replication"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:cf56ef704aa53e5aad4e2d9cd4ed225b81d4d339349210a8f135bcfc6e2c3e0f",
+      "responseDigest": "sha256:4989bcf01030912201fbbaac010d5d1ea200676dd239ae1eb3c5ae87b9890c03"
+    },
+    "PATCH /accounts/{account_id}/queues/{queue_id}": {
+      "operationId": "queues-update-partial",
+      "deprecated": false,
+      "permissions": ["Workers Editor", "Workers Admin", "Queues Write", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": [
+        "consumers",
+        "consumers_total_count",
+        "created_on",
+        "jurisdiction",
+        "modified_on",
+        "producers",
+        "producers_total_count",
+        "queue_id",
+        "queue_name",
+        "settings"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a0a724cdcabc202e69e691624b5eaeff312d0060ef663241d2c3182513092499",
+      "responseDigest": "sha256:cb113b4d8fb668d207715d63f0ee4cd4a2bee59ccbe2cfd6bd44fc459d938d50"
+    },
+    "PATCH /accounts/{account_id}/workers/scripts/{script_name}/settings": {
+      "operationId": "worker-script-patch-settings",
+      "deprecated": false,
+      "permissions": [
+        "Workers Scripts Write",
+        "Workers Admin",
+        "Workers Editor",
+        "Individual Workers Admin",
+        "Individual Workers Editor"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": "multipart/form-data",
+      "bodyFields": ["settings"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:c52b2d579d5fd34386c43c1b1fdf2d291e2b5ac6f1f50208e4d2a69eca448d3a",
+      "responseDigest": "sha256:3b681ed4dda79b41b919baa2050c53a6d21e09d3bf58c0d2f41056a6ed7b97dd"
+    },
+    "PATCH /zones/{zone_id}/dns_records/{dns_record_id}": {
+      "operationId": "dns-records-for-a-zone-patch-dns-record",
+      "deprecated": false,
+      "permissions": ["DNS Write"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "include_shadow_metadata": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": [
+        "comment",
+        "content",
+        "data",
+        "name",
+        "priority",
+        "private_routing",
+        "proxied",
+        "settings",
+        "tags",
+        "ttl",
+        "type"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:000b49e1a6dc3038a78f2e132bc28dc4ba09733e65f7b3cb61fb55101bf9660b",
+      "responseDigest": "sha256:153739415ff4c012d25c43b45d2093bf1545395b7f7784a380952bffd1ab22dd"
+    },
+    "PATCH /zones/{zone_id}/settings/{setting_id}": {
+      "operationId": "zone-settings-edit-single-setting",
+      "deprecated": false,
+      "permissions": ["Zone Settings Write", "Workers Routes Write"],
+      "plans": ["business", "enterprise"],
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["enabled", "value"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:11bd846331ba12e568daa8c1fadd7a5d54031ae8ab5ceae785ba0795da9de439",
+      "responseDigest": "sha256:1e77b3803d72c7e3071006c3b5cc271bab456382577f88be9326cd34aec3b922"
+    },
+    "POST /accounts/{account_id}/d1/database": {
+      "operationId": "d1-create-database",
+      "deprecated": false,
+      "permissions": ["D1 Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["jurisdiction", "name", "primary_location_hint", "read_replication"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a5dfec39ec163248869e72214e840a2a87b3ea423e8611268ef4c307fe4b4f4d",
+      "responseDigest": "sha256:4989bcf01030912201fbbaac010d5d1ea200676dd239ae1eb3c5ae87b9890c03"
+    },
+    "POST /accounts/{account_id}/d1/database/{database_id}/query": {
+      "operationId": "d1-query-database",
+      "deprecated": false,
+      "permissions": ["AI Search Index Engine", "D1 Read", "D1 Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["batch", "params", "sql"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:7548264dd33e5da12a1311cd7e1c485a468cbae1d14ceb54144b6a31b6a4705d",
+      "responseDigest": "sha256:83270a711696fae6c318fa42d3cf6ccd6325f0acc0787c5cd19ddf0f4f2db678"
+    },
+    "POST /accounts/{account_id}/d1/database/{database_id}/time_travel/restore": {
+      "operationId": "d1-time-travel-restore",
+      "deprecated": false,
+      "permissions": ["D1 Write"],
+      "plans": null,
+      "parameters": {
+        "bookmark": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "timestamp": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:b1036009716aaf2547702e67df72fde134d956b51633f80ddf1e54e8d1956055",
+      "responseDigest": "sha256:edb6af95c1b29ac505db6b9a2ca8c9aab8ba20ea5fd57fbefdfb429309feda4e"
+    },
+    "POST /accounts/{account_id}/queues": {
+      "operationId": "queues-create",
+      "deprecated": false,
+      "permissions": ["Workers Admin", "Queues Write", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["jurisdiction", "queue_name", "settings"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:a1cad5798582ad2731215313b63895cfd65338c2b13076cbd1814ce688f6879e",
+      "responseDigest": "sha256:0140b898894d6b799711de6d975f87874cf4b50e79ee6ea22aa82220ed9c1b30"
+    },
+    "POST /accounts/{account_id}/queues/{queue_id}/consumers": {
+      "operationId": "queues-create-consumer",
+      "deprecated": false,
+      "permissions": ["Workers Admin", "Queues Write", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["dead_letter_queue", "script_name", "settings", "type"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:9f2fa3810b3ca6e9511c17e8003694a49fb3cf2959465899667b43fc00fa1fec",
+      "responseDigest": "sha256:811048e02b0490c34fe1c5ba54630efcdfb67df19bf0a0e3eb15abb32cf36bb5"
+    },
+    "POST /accounts/{account_id}/r2/buckets": {
+      "operationId": "r2-create-bucket",
+      "deprecated": false,
+      "permissions": ["Auto Rag Write Run Engine", "Workers R2 Storage Write"],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": ["locationHint", "name", "storageClass"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:ebed9a88c86cdd4686ca16ab158a77f5a82e783db0e2ee860ea7c5e666d1cb0b",
+      "responseDigest": "sha256:16a3321a42d25ccf2fa5fb727707ced0a8da9253630ed69102988f8c91e23712"
+    },
+    "POST /accounts/{account_id}/storage/kv/namespaces": {
+      "operationId": "workers-kv-namespace-create-a-namespace",
+      "deprecated": false,
+      "permissions": ["Workers KV Storage Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["jurisdiction", "mode", "title"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:3ed6cd0cf3c2f4fd6754fec6c0ab7f3dbefdbdbf01938441427c86a19ff162a0",
+      "responseDigest": "sha256:c1a8a17d3e3c60719d519ba1e5a6b6c7ea965ad5edaf5fdcc08e593153e15685"
+    },
+    "POST /accounts/{account_id}/workers/observability/telemetry/query": {
+      "operationId": "telemetry.query",
+      "deprecated": false,
+      "permissions": [
+        "Observability Write",
+        "Observability Read",
+        "Workers Metadata Read-Only",
+        "Workers Observability Write",
+        "Workers Observability Read"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": [
+        "chart",
+        "chartType",
+        "compare",
+        "distributionScale",
+        "dry",
+        "granularity",
+        "ignoreSeries",
+        "limit",
+        "offset",
+        "offsetBy",
+        "offsetDirection",
+        "parameters",
+        "queryId",
+        "timeframe",
+        "view"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:f442b870d0c9c0b0f53a4facebe277fe739c1a033241a9781e8a0a12f97f3221",
+      "responseDigest": "sha256:f98dab4c233f222734499deb62921436cb2cf7273d9088f034a5da1b288b9439"
+    },
+    "POST /accounts/{account_id}/workers/scripts/{script_name}/deployments": {
+      "operationId": "worker-deployments-create-deployment",
+      "deprecated": false,
+      "permissions": [
+        "Workers Scripts Write",
+        "Workers Admin",
+        "Workers Editor",
+        "Individual Workers Admin",
+        "Individual Workers Editor"
+      ],
+      "plans": null,
+      "parameters": {
+        "force": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": [
+        "annotations",
+        "author_email",
+        "code_update_strategy",
+        "created_on",
+        "id",
+        "source",
+        "strategy",
+        "versions"
+      ],
+      "itemsAt": "versions",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:e72b468b5ec9f3a55e3d308687cd7a30b2532bd47cf51542f262fe3922be004b",
+      "responseDigest": "sha256:6e3277fceb27085084142e76c5f4eecc6f6d0121bb8980d9688bec3fc446abf3"
+    },
+    "POST /accounts/{account_id}/workers/scripts/{script_name}/versions": {
+      "operationId": "worker-versions-upload-version",
+      "deprecated": false,
+      "permissions": [
+        "Workers Scripts Write",
+        "Workers Admin",
+        "Workers Editor",
+        "Individual Workers Admin",
+        "Individual Workers Editor"
+      ],
+      "plans": null,
+      "parameters": {
+        "bindings_inherit": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["strict"]
+          }
+        }
+      },
+      "contentType": "multipart/form-data",
+      "bodyFields": ["files", "metadata"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:bb73bdda54b902880014f5b1b56c609c22677f871bdc703abd01d9e8c3c70b49",
+      "responseDigest": "sha256:7edba93fc68749231dd2b63c52799805aed0e02418a6c1e303fe1302c04fa958"
+    },
+    "POST /zones/{zone_id}/dns_records": {
+      "operationId": "dns-records-for-a-zone-create-dns-record",
+      "deprecated": false,
+      "permissions": ["DNS Write"],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "include_shadow_metadata": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": [
+        "comment",
+        "content",
+        "data",
+        "name",
+        "priority",
+        "private_routing",
+        "proxied",
+        "settings",
+        "tags",
+        "ttl",
+        "type"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:40edc8e8b2f123e3262026f4e3d94f47a6d609fc1c96c9fb08d348b61a0ce4a1",
+      "responseDigest": "sha256:153739415ff4c012d25c43b45d2093bf1545395b7f7784a380952bffd1ab22dd"
+    },
+    "POST /zones/{zone_id}/workers/routes": {
+      "operationId": "worker-routes-create-route",
+      "deprecated": false,
+      "permissions": ["Workers Routes Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["id", "pattern", "script"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:8555ed907545c159d9813c3d873134aa6b7ecc2a09c8cdbc664f2af13c4fa865",
+      "responseDigest": "sha256:76405121026afea9b41aad4c908fe03ef34b52e133719528d29026ebcb3e3d64"
+    },
+    "PUT /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}": {
+      "operationId": "access-policies-update-an-access-policy",
+      "deprecated": false,
+      "permissions": [
+        "Access: Policies Write",
+        "Zero Trust Write",
+        "Access: Apps and Policies Write"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": [
+        "approval_groups",
+        "approval_required",
+        "connection_rules",
+        "decision",
+        "exclude",
+        "include",
+        "isolation_required",
+        "mfa_config",
+        "name",
+        "policy_resolution_account_id",
+        "precedence",
+        "purpose_justification_prompt",
+        "purpose_justification_required",
+        "require",
+        "session_duration"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [
+        "/{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies/{policy_id}"
+      ],
+      "requestDigest": "sha256:856f8c12e0eee0244dedad1fa7e4915de9433677ff2971d30577093d62c5fcc2",
+      "responseDigest": "sha256:8d9ef3545190e8b5ccdfaa00743ecc27a95761ead3d7d1e3941e17bfcf14b9ba"
+    },
+    "PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id}": {
+      "operationId": "queues-update-consumer",
+      "deprecated": false,
+      "permissions": ["Workers Admin", "Queues Write", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["dead_letter_queue", "script_name", "settings", "type"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:6d1b60e74a92ac8558fa78938185023ae02732d30c2d9ad57c59786dd032c1fe",
+      "responseDigest": "sha256:811048e02b0490c34fe1c5ba54630efcdfb67df19bf0a0e3eb15abb32cf36bb5"
+    },
+    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed": {
+      "operationId": "r2-put-bucket-public-policy",
+      "deprecated": false,
+      "permissions": ["com.cloudflare.edge.r2.bucket.write"],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": ["enabled"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:09567ca0fc6e867545e9e454cc5cc684a051d142bc5fefa66d1bfdbdc49e58e8",
+      "responseDigest": "sha256:ca8ed8ffc17f13fcb9ab434c6a7e41124cb9c79f74e879fb138049459eca98c9"
+    },
+    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle": {
+      "operationId": "r2-put-bucket-lifecycle-configuration",
+      "deprecated": false,
+      "permissions": [],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": ["rules"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:7ecf0cbc7a429169550fad14b1d8da9a64a5cb91dcf6487f5bf0ec6b4123647e",
+      "responseDigest": "sha256:b9dd1bdf05c65438fc79bcdc978891df99eeb806de01105f81552a1ecff2f2a9"
+    },
+    "PUT /accounts/{account_id}/storage/kv/namespaces/{namespace_id}": {
+      "operationId": "workers-kv-namespace-rename-a-namespace",
+      "deprecated": false,
+      "permissions": ["Workers KV Storage Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["title"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:695f276ab4491aa918363702de89e200b8b066bf449cd53419a01f7bb0bf0a5c",
+      "responseDigest": "sha256:80a1bb7abd5f73d5d932cc60af3a44c100ae5e84b657d0555f046cc0c04982af"
+    },
+    "PUT /accounts/{account_id}/workers/domains": {
+      "operationId": "workers.domains.update",
+      "deprecated": false,
+      "permissions": ["Workers Editor", "Workers Admin", "Workers Scripts Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": [
+        "cert_id",
+        "enabled",
+        "environment",
+        "hostname",
+        "id",
+        "previews_enabled",
+        "service",
+        "zone_id",
+        "zone_name"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:1c0fbec536c03855028d7eb904682881b117df9f7d83010a7c12745114b2549d",
+      "responseDigest": "sha256:bf448ef26f42698f410ecac3f48965764dd271f9a80b02d5535c0038f4ec6f70"
+    },
+    "PUT /accounts/{account_id}/workers/scripts/{script_name}/secrets": {
+      "operationId": "worker-put-script-secret",
+      "deprecated": false,
+      "permissions": [
+        "Workers Scripts Write",
+        "Workers Admin",
+        "Workers Editor",
+        "Individual Workers Admin",
+        "Individual Workers Editor"
+      ],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": [
+        "algorithm",
+        "format",
+        "key_base64",
+        "key_jwk",
+        "name",
+        "text",
+        "type",
+        "usages"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:495f2ced69d99818ee8239cbab69ca713fca65db5d90d029a762fdc2a0193cf7",
+      "responseDigest": "sha256:714a705293b1e95918a77ae9e74013ee309819a93051d3cd6127ce605faca25d"
+    },
+    "PUT /zones/{zone_id}/api_gateway/configuration": {
+      "operationId": "api-shield-settings-set-configuration-properties",
+      "deprecated": false,
+      "permissions": ["Account API Gateway", "Domain API Gateway"],
+      "plans": null,
+      "parameters": {
+        "normalize": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": ["auth_id_characteristics"],
+      "itemsAt": "auth_id_characteristics",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:e2b20e4c065beeb77d6ae5d634fc3d8e09849f1af710d363fa5145c04ff05609",
+      "responseDigest": "sha256:b6713db6974222f2f8b9b93dca01fb5155d8f4535e5981d5322dbd9a096f1092"
+    },
+    "PUT /zones/{zone_id}/rulesets/{ruleset_id}": {
+      "operationId": "updateZoneRuleset",
+      "deprecated": false,
+      "permissions": [
+        "Account Custom Error Rules Write",
+        "Response Compression Write",
+        "Account Custom Pages Write",
+        "Custom Pages Write",
+        "Config Settings Write",
+        "Dynamic URL Redirects Write",
+        "Cache Settings Write",
+        "Custom Errors Write",
+        "Origin Write",
+        "Managed headers Write",
+        "Zone Transform Rules Write",
+        "Mass URL Redirects Write",
+        "Magic Firewall Write",
+        "L4 DDoS Managed Ruleset Write",
+        "HTTP DDoS Managed Ruleset Write",
+        "Sanitize Write",
+        "Transform Rules Write",
+        "Select Configuration Write",
+        "Bot Management Write",
+        "Zone WAF Write",
+        "Account WAF Write",
+        "Account Rulesets Write",
+        "Logs Write"
+      ],
+      "plans": ["business", "enterprise", "free", "pro"],
+      "parameters": {
+        "dry_run": {
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      "contentType": "application/json",
+      "bodyFields": [
+        "description",
+        "id",
+        "kind",
+        "last_updated",
+        "name",
+        "phase",
+        "rules",
+        "version"
+      ],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": ["/{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}"],
+      "requestDigest": "sha256:1e7d3cbef3536d07f6091b73b4d328e768e2aed9dd670de987407947bc69905e",
+      "responseDigest": "sha256:7bbfc758c8ab9561f6b1221b019037efdbddc7e5c1932bd19ef049685db1ec19"
+    },
+    "PUT /zones/{zone_id}/workers/routes/{route_id}": {
+      "operationId": "worker-routes-update-route",
+      "deprecated": false,
+      "permissions": ["Workers Routes Write"],
+      "plans": null,
+      "parameters": {},
+      "contentType": "application/json",
+      "bodyFields": ["id", "pattern", "script"],
+      "itemsAt": "",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:793a9002a7b5d5eb8b2e7288bcf44d743604bbb0c8b5023a01423db44f711937",
+      "responseDigest": "sha256:76405121026afea9b41aad4c908fe03ef34b52e133719528d29026ebcb3e3d64"
+    }
+  }
+}

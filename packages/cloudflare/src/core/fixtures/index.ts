@@ -173,6 +173,8 @@ export class FixtureDirectory implements AliasDirectory {
 export class FixtureAuthorizer implements Authorizer {
   readonly asked: AuthorizationRequest[] = [];
   rule: (request: AuthorizationRequest) => boolean = () => false;
+  policyRevision = "policy-1";
+  grantRevision = "grant-1";
 
   authorize(request: AuthorizationRequest): Promise<AuthorizationDecision> {
     this.asked.push(request);
@@ -180,8 +182,8 @@ export class FixtureAuthorizer implements Authorizer {
     return Promise.resolve({
       allowed,
       reason: allowed ? "fixture_allows" : "fixture_denies",
-      policyRevision: "policy-1",
-      grantRevision: "grant-1",
+      policyRevision: this.policyRevision,
+      grantRevision: this.grantRevision,
     });
   }
 }
