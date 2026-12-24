@@ -21,7 +21,7 @@ Source and provider are kept as separate nodes with the same key. Neither fills 
 
 `buildGraph` lowers a claim and never raises one. Two statements that contradict each other, an observation older than `maxAgeMs`, and an edge with an unsettled end all become `unknown`. The digest leaves out times and request IDs, so equal facts have equal digests.
 
-`readSource` reads `wrangler.jsonc`, `workers/*/wrangler.toml`, the app configuration and the D1 sync script. A file it cannot read is an issue in the graph. A placeholder ID is never an identity. A Worker that is only called, and has no file here, is `unknown` with the reason `not_declared`. A queue that no file consumes gets an `unconfirmed-consumer` node, because its consumer may live elsewhere.
+`readSource` reads `wrangler.jsonc`, `workers/*/wrangler.toml`, the app configuration and the D1 sync script. A file it cannot read is an issue in the graph. A placeholder ID is never an identity. If the directory cannot tell which resource a name means, the graph has the issue `name_unresolved` and counts as incomplete. A Worker that is only called, and has no file here, is `unknown` with the reason `not_declared`. A queue that no file consumes gets an `unconfirmed-consumer` node, because its consumer may live elsewhere.
 
 ## Adapters
 
@@ -33,7 +33,7 @@ Source and provider are kept as separate nodes with the same key. Neither fills 
 - A failed part is named in `coverage.missing` and makes the answer `partial`. If every part fails, the answer is the first error.
 - At most 100 items a call, 25 by default, and 10 reads of the transport. The rest needs the cursor, which works for the same caller, query and grant.
 
-`InventoryHost` needs a directory with two methods beyond `AliasDirectory`: `granted`, which lists the caller's references, and `aliasOfName`, for places where the provider gives a name and no ID.
+`InventoryHost` needs a directory with two methods beyond `AliasDirectory`: `granted`, which lists the caller's references, and `aliasOfName`, for places where the provider gives a name and no ID. That one throws `operation_disabled` when it cannot tell, because null means that the resource is not granted.
 
 ## Limits
 

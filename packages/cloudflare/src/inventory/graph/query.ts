@@ -116,8 +116,10 @@ export async function queryGraph(
   const last = nodes.at(-1);
   const shown = new Set(nodes.map((n) => n.key));
   // A file we could not read may have held anything. The answer says so without naming the file.
-  if (graph.issues.some((i) => i.subjects.length === 0)) {
-    session.miss("source files", "unreadable_source");
+  for (const { code, subjects } of graph.issues) {
+    if (subjects.length === 0 && !session.isMissing("source files", code)) {
+      session.miss("source files", code);
+    }
   }
   return {
     data: {
