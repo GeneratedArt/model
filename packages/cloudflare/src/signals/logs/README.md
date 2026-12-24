@@ -38,6 +38,8 @@ Same sources and date as in [metrics](../metrics/README.md). All disabled.
 
 `inspectBuild` covers Workers Builds. Pages builds that run in CI come from CI receipts instead, see [incidents](../incidents/README.md).
 
+`SECURITY_ENTRIES` goes into the `extra` list of `createManifest`. The telemetry and build reads are not in the shared selection yet, so the transport refuses them.
+
 ## Recovery
 
 `cursor_invalid`: start again without a cursor. `response_too_large`: ask for a shorter window. `forbidden`: stop, and report the gap.

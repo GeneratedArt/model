@@ -1,4 +1,4 @@
-import { signalOperation, type SignalOperation } from "../contracts/index.ts";
+import { graphqlEntries, signalOperation, type SignalOperation } from "../contracts/index.ts";
 
 /**
  * One row per event, newest first. Address, path, query, user agent, country and rule are not
@@ -69,3 +69,6 @@ export const LOG_OPERATIONS: readonly SignalOperation[] = [
     "the schema lists Workers CI Read; the guide asks for a user token with Edit",
   ),
 ];
+
+/** For the `extra` list of the shared manifest. */
+export const SECURITY_ENTRIES = graphqlEntries(LOG_OPERATIONS, SECURITY_QUERIES);

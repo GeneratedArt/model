@@ -43,7 +43,7 @@ Read on 2026-12-24 against `cloudflare/api-schemas` commit `194ec6f335455631b89a
 - HTTP status is not a dimension of the Worker dataset, so `worker.http_5xx` is `unsupported`.
 - `granularity` and `scopeAlias` are additions to the signature in the issue.
 
-- The operations are not registered in the shared manifest yet. That needs [#110](https://github.com/GeneratedArt/model/pull/110).
+- `METRIC_ENTRIES` goes into the `extra` list of `createManifest`. The two REST reads are not in the shared selection yet, so the transport refuses them.
 
 ## Recovery
 

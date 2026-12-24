@@ -34,7 +34,7 @@ import {
 import { categorize, FAILURE_CATEGORIES, LOG_CATEGORIES, type LogCategory } from "./catalog.ts";
 
 export { categorize, LOG_CATEGORIES, type LogCategory } from "./catalog.ts";
-export { LOG_OPERATIONS, SECURITY_QUERIES } from "./operations.ts";
+export { LOG_OPERATIONS, SECURITY_ENTRIES, SECURITY_QUERIES } from "./operations.ts";
 
 export interface LogPorts extends SignalPorts {
   readonly cursors: CursorSealer;

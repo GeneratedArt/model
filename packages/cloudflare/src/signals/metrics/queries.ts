@@ -1,4 +1,10 @@
-import { signalOperation, type SignalOperation, HOUR, MINUTE } from "../contracts/index.ts";
+import {
+  graphqlEntries,
+  signalOperation,
+  type SignalOperation,
+  HOUR,
+  MINUTE,
+} from "../contracts/index.ts";
 import type { MetricKind } from "../contracts/index.ts";
 
 // GraphQL is sent only as one of the texts below. Callers choose a metric, a bucket and a
@@ -215,3 +221,6 @@ export const METRIC_OPERATIONS: readonly SignalOperation[] = [
     "a configured check that answers is not proof that the service works",
   ),
 ];
+
+/** For the `extra` list of the shared manifest. */
+export const METRIC_ENTRIES = graphqlEntries(METRIC_OPERATIONS, GRAPHQL_QUERIES);

@@ -40,7 +40,7 @@ import {
 } from "./queries.ts";
 
 export { SETTLING_MS } from "./dataset.ts";
-export { GRAPHQL_QUERIES, METRIC_OPERATIONS, type Granularity } from "./queries.ts";
+export { GRAPHQL_QUERIES, METRIC_ENTRIES, METRIC_OPERATIONS, type Granularity } from "./queries.ts";
 
 const MAX_CALLS = 12;
 /** Points in one answer. More would not fit the size limit of an outcome. */
