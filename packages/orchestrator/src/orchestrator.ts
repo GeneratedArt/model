@@ -18,6 +18,7 @@ import {
 import { DigestStore, openPrivateDatabase } from "@generatedart/evidence-store";
 import { OrchestratorError } from "./errors.ts";
 import { topologicalOrder } from "./graph.ts";
+import { type ActionQuery, type Authorize, denyAll, refusalFor } from "./policy.ts";
 import { inScope, isAllowedPath, scopesOverlap } from "./scope.ts";
 import { type Change, Workspace } from "./workspace.ts";
 
@@ -38,8 +39,13 @@ export interface OrchestratorOptions {
   readonly gitDir: string;
   /** Local branch that accepted work is added to. Never pushed. */
   readonly branch: string;
+  /** The only project whose tasks and decisions are accepted. */
+  readonly project: string;
   /** The repository this clone holds, as tasks name it. */
   readonly repository: string;
+  readonly repositoryId: number;
+  /** Asked before every action below. Denies everything when omitted. */
+  readonly authorize?: Authorize;
   /** Whether writer tasks are accepted. Product repositories stay false. */
   readonly writable: boolean;
   readonly principals: readonly Principal[];
@@ -156,6 +162,10 @@ function isWorkResult(value: unknown): value is WorkResult {
 export const gateDigest = (project: string, gate: string): Sha256 =>
   structuredDigest("gate/v1", { project, gate });
 
+/** The digest a decision must target to accept commits that this orchestrator did not make. */
+export const branchDigest = (project: string, branch: string, revision: string): Sha256 =>
+  structuredDigest("branch/v1", { project, branch, revision });
+
 /**
  * Schedules and fences local work. All state is in one SQLite file and every step is a
  * transaction, so an interrupted session continues with `recover`. It has no network or
@@ -261,11 +271,17 @@ export class Orchestrator {
 
   /** Registers tasks together. Nothing is stored unless the whole graph is valid. */
   async addTasks(tasks: readonly Task[]): Promise<void> {
-    const head = await this.#workspace.resolve(this.#options.branch);
+    const head = this.#head();
     for (const task of tasks) {
       validateRecord(task);
       const { id, subject } = task;
-      if (subject.repository !== this.#options.repository) {
+      if (task.project !== this.#options.project) {
+        throw new OrchestratorError("invalid_task", `${id} is for another project`);
+      }
+      if (
+        subject.repository !== this.#options.repository ||
+        subject.repositoryId !== this.#options.repositoryId
+      ) {
         throw new OrchestratorError("invalid_task", `${id} is for another repository`);
       }
       if (!(await this.#workspace.contains(head, subject.revision))) {
@@ -310,20 +326,96 @@ export class Orchestrator {
     });
   }
 
-  /** Records an owner's decision to open a gate. */
-  openGate(project: string, gate: string, decision: Decision): void {
-    this.#requireDecision(decision, "policy", gateDigest(project, gate));
-    if (decision.decidedBy.role !== "owner" || decision.verdict !== "approve") {
-      throw new OrchestratorError("not_approved", "an owner must approve a gate");
-    }
+  /**
+   * Opens a gate on an owner's approval, and closes it again on a revocation or rejection. The
+   * latest decision counts. Work that already landed is not undone.
+   */
+  decideGate(gate: string, decision: Decision): void {
+    const { project } = this.#options;
+    const name = gateDigest(project, gate);
+    const kind = decision.verdict === "revoke" ? "revocation" : "policy";
     this.#transaction(() => {
-      this.#store(decision);
-      this.#run(
-        "INSERT OR REPLACE INTO gates VALUES (?, ?)",
-        gateDigest(project, gate),
-        serializeRecord(decision),
+      this.#requireDecision(decision, kind, name);
+      this.#requireOwner(decision);
+      const [stored] = this.#all<{ decision: string }>(
+        "SELECT decision FROM gates WHERE name = ?",
+        name,
       );
+      if (stored !== undefined) {
+        const latest = parseRecord(stored.decision) as Decision;
+        // Closing wins over opening at the same instant.
+        const newer =
+          decision.createdAt > latest.createdAt ||
+          (decision.createdAt === latest.createdAt && decision.verdict !== "approve");
+        if (!newer) throw new OrchestratorError("wrong_target", "a later decision is in force");
+      }
+      if (decision.verdict === "abstain") return;
+      this.#requireAllowed(this.#decisionQuery("gate.decide", `gate:${gate}`, decision, null));
+      this.#store(decision);
+      this.#run("INSERT OR REPLACE INTO gates VALUES (?, ?)", name, serializeRecord(decision));
     });
+  }
+
+  #requireOwner({ decidedBy }: Decision): void {
+    if (decidedBy.role !== "owner") {
+      throw new OrchestratorError("not_approved", "only an owner may decide this");
+    }
+  }
+
+  // Policy
+
+  #requireAllowed(query: ActionQuery): void {
+    const refusal = refusalFor(this.#options.authorize ?? denyAll, query);
+    if (refusal !== null) throw new OrchestratorError("policy_denied", refusal);
+  }
+
+  #decisionQuery(
+    action: ActionQuery["action"],
+    resource: string,
+    { decidedBy, project, classification, policyVersion, target }: Decision,
+    task: Task | null,
+  ): ActionQuery {
+    return {
+      action,
+      resource,
+      principal: { id: decidedBy.id, role: decidedBy.role },
+      project,
+      classification,
+      policyVersion,
+      task: task === null ? null : { id: task.id, purpose: task.purpose },
+      leaseEpoch: null,
+      target: target.digest,
+    };
+  }
+
+  /** Asks about the task and then about each path, so a rule on either can refuse. */
+  #requireDecisionAllowed(
+    action: "repo.review" | "repo.promote",
+    row: SubmissionRow,
+    decision: Decision,
+  ): void {
+    const { task } = this.#task(row.task);
+    const paths = (JSON.parse(row.files) as string[]).map((file) => `path:${file}`);
+    for (const resource of [`task:${task.id}`, ...paths]) {
+      this.#requireAllowed(this.#decisionQuery(action, resource, decision, task));
+    }
+  }
+
+  #requireWorkAllowed(
+    action: "task.lease" | "repo.write",
+    resources: readonly string[],
+    principal: ActionQuery["principal"],
+    task: Task,
+    leaseEpoch: number | null,
+  ): void {
+    const { project, classification, policyVersion, id, purpose } = task;
+    for (const resource of resources) {
+      this.#requireAllowed({
+        ...{ action, resource, principal: { id: principal.id, role: principal.role } },
+        ...{ project, classification, policyVersion, task: { id, purpose } },
+        ...{ leaseEpoch, target: null },
+      });
+    }
   }
 
   #requireDecision(decision: Decision, kind: Decision["kind"], target: Sha256): void {
@@ -331,6 +423,9 @@ export class Orchestrator {
     const { decidedBy } = decision;
     if (this.#principals.get(decidedBy.id)?.role !== decidedBy.role) {
       throw new OrchestratorError("unknown_principal", "decider is not registered in that role");
+    }
+    if (decision.project !== this.#options.project) {
+      throw new OrchestratorError("wrong_target", "decision is for another project");
     }
     if (decision.kind !== kind || decision.target.digest !== target) {
       throw new OrchestratorError("wrong_target", `expected a ${kind} decision on this digest`);
@@ -361,17 +456,25 @@ export class Orchestrator {
   }
 
   #waitingFor(task: Task): string[] {
-    const reasons = task.dependsOn
-      .filter((id) => this.#task(id).row.state !== "done")
-      .map((id) => `dependency:${id}`);
+    return [
+      ...task.dependsOn
+        .filter((id) => this.#task(id).row.state !== "done")
+        .map((id) => `dependency:${id}`),
+      ...this.#closedGates(task),
+    ];
+  }
+
+  #closedGates(task: Task): string[] {
+    const reasons: string[] = [];
     for (const gate of task.gates) {
       const [row] = this.#all<{ decision: string }>(
         "SELECT decision FROM gates WHERE name = ?",
         gateDigest(task.project, gate),
       );
       try {
-        if (row === undefined) reasons.push(`gate:${gate}`);
-        else this.#requireCurrent(parseRecord(row.decision) as Decision);
+        const decision = row === undefined ? null : (parseRecord(row.decision) as Decision);
+        if (decision?.verdict !== "approve") reasons.push(`gate:${gate}`);
+        else this.#requireCurrent(decision);
       } catch {
         reasons.push(`gate:${gate}`);
       }
@@ -416,7 +519,7 @@ export class Orchestrator {
   /** Grants a fenced lease and a clean worktree at the current head. */
   async acquire(taskId: string, principalId: string): Promise<Lease> {
     await this.expire();
-    await this.refresh();
+    await this.#requireOwnHead();
     const row = this.#transaction(() => {
       const principal = this.#principals.get(principalId);
       if (principal === undefined)
@@ -429,6 +532,11 @@ export class Orchestrator {
         throw new OrchestratorError("not_ready", taskId);
       }
       if (this.isContended(task)) throw new OrchestratorError("scope_conflict", taskId);
+      this.#requireWorkAllowed("task.lease", [`task:${taskId}`], principal, task, null);
+      if (task.role === "writer") {
+        const scopes = task.fileScopes.map((scope) => `path:${scope}`);
+        this.#requireWorkAllowed("repo.write", scopes, principal, task, null);
+      }
       const now = this.#now();
       const attempt = current.acquired + 1;
       this.#run("UPDATE tasks SET state = 'leased', acquired = ? WHERE id = ?", attempt, taskId);
@@ -490,11 +598,14 @@ export class Orchestrator {
     return row;
   }
 
-  /** Extends a live lease, but never past the task's own timeout. */
+  /** Extends a live lease, but not past the task's own timeout or while a gate is closed. */
   renew(lease: Lease): Lease {
     return this.#transaction(() => {
       const row = this.#requireLive(lease);
       const { task } = this.#task(row.task);
+      if (this.#closedGates(task).length > 0) {
+        throw new OrchestratorError("not_ready", "a gate has closed");
+      }
       const expires = Math.min(
         this.#now() + this.#options.leaseMs,
         row.started + task.limits.timeoutMs,
@@ -697,20 +808,25 @@ export class Orchestrator {
         refusal = new OrchestratorError("out_of_scope", outside);
       } else if (task.role === "writer" && result.outcome === "pass" && change.files.length === 0) {
         refusal = new OrchestratorError("empty_change", "nothing was changed");
+      } else {
+        const paths = change.files.map((file) => `path:${file}`);
+        const author = { id: live.principal, role: task.role };
+        this.#requireWorkAllowed("repo.write", paths, author, task, live.epoch);
       }
     } catch (error) {
       if (!(error instanceof OrchestratorError)) throw error;
       refusal = error;
     }
     // Work that landed in this scope since the lease began makes the draft stale already.
-    let head: string;
+    // That includes commits nobody has accepted yet, which can only make it more so.
+    let accepted: string;
     let stale: boolean;
     do {
-      await this.refresh();
-      head = this.#head();
+      accepted = this.#head();
+      const head = await this.#workspace.resolve(this.#options.branch);
       const landed = await this.#workspace.changedBetween(live.base, head);
       stale = task.role === "writer" && scopesOverlap(task.fileScopes, landed);
-    } while (head !== this.#head());
+    } while (accepted !== this.#head());
     const settle = (result: WorkResult) => () => {
       // The lease may have ended while Git was running.
       const row = this.#requireLive(lease);
@@ -719,8 +835,10 @@ export class Orchestrator {
         this.#retry(row.task);
         return { receipt, submission: null };
       }
-      if (refusal === null && result.outcome === "pass" && stale) {
-        const receipt = this.#end(row, "incomplete", "stale_base", result.checks);
+      const closed = this.#closedGates(task).length > 0;
+      if (refusal === null && result.outcome === "pass" && (stale || closed)) {
+        const reason = closed ? "gate_closed" : "stale_base";
+        const receipt = this.#end(row, "incomplete", reason, result.checks);
         this.#setState(row.task, "pending");
         return { receipt, submission: null };
       }
@@ -743,8 +861,10 @@ export class Orchestrator {
         return { receipt, submission: this.submission(row.task) };
       }
       const receipt = this.#end(row, "pass", null, result.checks);
-      if (task.requiresReview) this.#insertSubmission(row, receipt.digest, sha256(""), []);
-      else this.#setState(row.task, "done");
+      const none = Buffer.alloc(0);
+      if (task.requiresReview) {
+        this.#insertSubmission(row, receipt.digest, this.#drafts.put(none), []);
+      } else this.#setState(row.task, "done");
       return { receipt, submission: task.requiresReview ? this.submission(row.task) : null };
     };
     let outcome;
@@ -800,7 +920,7 @@ export class Orchestrator {
     };
   }
 
-  /** The exact bytes under review. */
+  /** The exact bytes under review. Empty when the task was not a writer's. */
   readDraft(taskId: string): Uint8Array {
     const row = this.#latest(taskId);
     if (row === undefined) throw new OrchestratorError("wrong_target", "nothing was submitted");
@@ -826,6 +946,10 @@ export class Orchestrator {
       }
       if (!["verifier", "owner"].includes(decision.decidedBy.role)) {
         throw new OrchestratorError("role_mismatch", "only a verifier or owner reviews");
+      }
+      this.#requireDecisionAllowed("repo.review", row, decision);
+      if (decision.verdict === "approve" && this.#closedGates(this.#task(taskId).task).length > 0) {
+        throw new OrchestratorError("not_ready", "a gate has closed");
       }
       this.#store(decision);
       switch (decision.verdict) {
@@ -874,27 +998,57 @@ export class Orchestrator {
   // Integration
 
   /**
-   * Notices commits made on the branch by anyone. Submissions whose scope they touched lose
-   * their approval and go back to the queue without being charged a failure.
+   * Refuses to go on from a commit this orchestrator did not make. Anyone who can write to the
+   * clone can move the branch, and that commit had no review.
    */
-  async refresh(): Promise<void> {
+  async #requireOwnHead(): Promise<void> {
     for (;;) {
-      const seen = this.#head();
+      const accepted = this.#head();
       const head = await this.#workspace.resolve(this.#options.branch);
-      if (head === seen) return;
-      const changed = await this.#workspace.changedBetween(seen, head);
+      // An integration may have finished meanwhile. Then what was read is out of date.
+      if (accepted !== this.#head()) continue;
+      // One may also have moved the branch and not been settled yet.
+      const own = this.#all("SELECT 1 FROM integrations WHERE commit_id = ?", head).length > 0;
+      if (head === accepted || own) return;
+      throw new OrchestratorError("branch_moved", "an owner must adopt the branch's new head");
+    }
+  }
+
+  /**
+   * Accepts the branch as it is now, on an owner's approval of `branchDigest` for that exact
+   * revision. Submissions whose scope it touched lose their approval and go back to the queue
+   * without being charged a failure.
+   */
+  adopt(decision: Decision): Promise<void> {
+    return this.#inTurn(async () => {
+      await this.#settleIntegrations();
+      const { project, branch } = this.#options;
+      const head = await this.#workspace.resolve(branch);
+      const changed = await this.#workspace.changedBetween(this.#head(), head);
       this.#transaction(() => {
-        // Someone else may have refreshed meanwhile. Then compare again from there.
-        if (this.#head() !== seen) return;
+        this.#requireDecision(decision, "policy", branchDigest(project, branch, head));
+        this.#requireOwner(decision);
+        if (decision.verdict !== "approve") {
+          throw new OrchestratorError("not_approved", "an owner must approve this revision");
+        }
+        this.#requireAllowed(this.#decisionQuery("branch.adopt", `branch:${head}`, decision, null));
+        this.#store(decision);
         this.#invalidate(changed);
         this.#run("UPDATE head SET revision = ?", head);
       });
-    }
+    });
+  }
+
+  /** Steps that move the accepted head run one at a time. */
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#integrating.then(work);
+    this.#integrating = next.catch(() => undefined);
+    return next;
   }
 
   #invalidate(changed: readonly string[]): void {
     const rows = this.#all<SubmissionRow>(
-      "SELECT * FROM submissions WHERE status IN ('submitted', 'approved') AND task NOT IN (SELECT task FROM integrations)",
+      "SELECT * FROM submissions WHERE status IN ('submitted', 'approved')",
     );
     for (const row of rows) {
       const { task } = this.#task(row.task);
@@ -908,17 +1062,15 @@ export class Orchestrator {
   /**
    * Adds an approved patch to the branch. It needs an owner's promotion of the same digest,
    * and `verify` must pass on the combined tree, because other work may have landed since the
-   * review. Integrations run one at a time.
+   * review. Whoever reviewed the patch cannot also promote it.
    */
   integrate(taskId: string, promotion: Decision, verify: Verifier): Promise<string> {
-    const next = this.#integrating.then(() => this.#integrate(taskId, promotion, verify));
-    this.#integrating = next.catch(() => undefined);
-    return next;
+    return this.#inTurn(() => this.#integrate(taskId, promotion, verify));
   }
 
   async #integrate(taskId: string, promotion: Decision, verify: Verifier): Promise<string> {
     await this.#settleIntegrations();
-    await this.refresh();
+    await this.#requireOwnHead();
     this.#transaction(() => {
       this.#lapse();
     });
@@ -931,11 +1083,19 @@ export class Orchestrator {
       if (row?.status !== "approved" || row.approval === null) {
         throw new OrchestratorError("not_approved", taskId);
       }
-      this.#requireCurrent(parseRecord(row.approval) as Decision);
+      const approval = parseRecord(row.approval) as Decision;
+      this.#requireCurrent(approval);
+      if (this.#closedGates(this.#task(taskId).task).length > 0) {
+        throw new OrchestratorError("not_ready", "a gate has closed");
+      }
       this.#requireDecisionOn(row, promotion, "promotion");
       if (promotion.decidedBy.role !== "owner" || promotion.verdict !== "approve") {
         throw new OrchestratorError("not_approved", "an owner must promote this patch");
       }
+      if (promotion.decidedBy.id === approval.decidedBy.id) {
+        throw new OrchestratorError("reviewer_conflict", "the reviewer cannot also promote");
+      }
+      this.#requireDecisionAllowed("repo.promote", row, promotion);
       return row;
     };
     const row = approved();
@@ -946,7 +1106,8 @@ export class Orchestrator {
     const path = await this.#workspace.create(name, head);
     try {
       const diff = Buffer.from(this.#drafts.get(row.diff));
-      const message = `${task.title}\n\nTask: ${taskId}\nPatch: ${row.digest}\n`;
+      // A title may be restricted, and could imitate these trailers. History keeps only the ID.
+      const message = `Apply ${taskId}\n\nTask: ${taskId}\nPatch: ${row.digest}\n`;
       let commit: string;
       try {
         commit = await this.#workspace.commitPatch(name, head, diff, message);
@@ -992,8 +1153,9 @@ export class Orchestrator {
       }
       await this.#settleIntegrations();
       if (this.#latest(taskId)?.status !== "integrated") {
-        await this.refresh();
-        throw new OrchestratorError("stale_patch", "branch moved during integration", {
+        // Neither the approval nor the promotion was used up.
+        await this.#requireOwnHead();
+        throw new OrchestratorError("git_failed", "the branch could not be moved", {
           cause: moved,
         });
       }
@@ -1082,26 +1244,20 @@ export class Orchestrator {
       const { epoch, task, commit_id: commit, promotion } = row;
       const head = await this.#workspace.resolve(this.#options.branch);
       const landed = await this.#workspace.contains(head, commit);
-      // Refreshes skipped this task while it was recorded, so catch up on what they saw.
-      const others = landed
-        ? []
-        : await this.#workspace.changedBetween(`${commit}^`, head).catch(() => null);
       this.#transaction(() => {
         this.#run("DELETE FROM integrations WHERE epoch = ?", epoch);
         // The promotion is used up only now, so the owner need not repeat one that did nothing.
-        if (landed) this.#store(parseRecord(promotion));
+        if (!landed) return;
+        this.#store(parseRecord(promotion));
         const [{ files } = { files: "[]" }] = this.#all<SubmissionRow>(
           "SELECT * FROM submissions WHERE epoch = ?",
           epoch,
         );
-        const own = JSON.parse(files) as string[];
-        if (!landed) {
-          this.#invalidate(others ?? own);
-          return;
-        }
         this.#run("UPDATE submissions SET status = 'integrated' WHERE epoch = ?", epoch);
         this.#setState(task, "done");
-        this.#invalidate(own);
+        this.#invalidate(JSON.parse(files) as string[]);
+        // Anything committed on top of it since is still for an owner to adopt.
+        this.#run("UPDATE head SET revision = ?", commit);
       });
     }
   }
@@ -1113,7 +1269,6 @@ export class Orchestrator {
    */
   async recover(): Promise<void> {
     await this.#settleIntegrations();
-    await this.refresh();
     await this.expire();
     for (const name of this.#workspace.list()) {
       const epoch = Number(/^lease-(\d+)$/.exec(name)?.[1] ?? NaN);

@@ -17,6 +17,8 @@ export type OrchestratorErrorCode =
   | "not_approved"
   | "stale_patch"
   | "integrating"
+  | "policy_denied"
+  | "branch_moved"
   | "already_open"
   | "verification_failed"
   | "git_failed";

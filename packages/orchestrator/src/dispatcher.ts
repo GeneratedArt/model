@@ -28,6 +28,8 @@ export interface DispatchOptions {
 export interface DispatchReport {
   /** Lease outcomes in the order they ended. */
   readonly ended: readonly { readonly taskId: string; readonly outcome: string }[];
+  /** Ready tasks that policy kept from starting. They stay pending. */
+  readonly denied: readonly string[];
 }
 
 /** Runs ready work until none can start. Tasks with overlapping scopes take turns. */
@@ -39,6 +41,7 @@ export async function dispatch(
   const running = new Set<Promise<void>>();
   const ended: { taskId: string; outcome: string }[] = [];
   const failures: unknown[] = [];
+  const denied = new Set<string>();
 
   const start = async (): Promise<boolean> => {
     if (options.signal?.aborted === true || failures.length > 0) return false;
@@ -56,7 +59,12 @@ export async function dispatch(
       const principal = options.principals.find(
         (p) => !busy.has(p.id) && p.role === task.role && p.profiles.includes(task.profile),
       );
-      if (worker === undefined || principal === undefined || orchestrator.isContended(task)) {
+      if (
+        worker === undefined ||
+        principal === undefined ||
+        denied.has(task.id) ||
+        orchestrator.isContended(task)
+      ) {
         continue;
       }
       busy.add(principal.id);
@@ -65,6 +73,10 @@ export async function dispatch(
         lease = await orchestrator.acquire(task.id, principal.id);
       } catch (error) {
         busy.delete(principal.id);
+        if (error instanceof OrchestratorError && error.code === "policy_denied") {
+          denied.add(task.id);
+          continue;
+        }
         // Another coordinator call may have taken the task or its paths first.
         if (
           error instanceof OrchestratorError &&
@@ -99,7 +111,7 @@ export async function dispatch(
     await Promise.race(running);
   }
   if (failures.length > 0) throw failures[0];
-  return { ended };
+  return { ended, denied: [...denied].sort() };
 }
 
 function every(ms: number, callback: () => void): () => void {

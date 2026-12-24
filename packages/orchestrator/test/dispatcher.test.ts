@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { dispatch, type Job, type Orchestrator, type WorkResult } from "../src/index.ts";
-import { Bench, LEASE_MS, PASS, PRINCIPALS, stateOf, write } from "./support.ts";
+import { Bench, isCode, LEASE_MS, PASS, PRINCIPALS, stateOf, write } from "./support.ts";
 
 let b: Bench;
 let o: Orchestrator;
@@ -96,6 +96,36 @@ describe("dispatch", () => {
     });
     assert.deepEqual(seen, ["tsk_one", "a\n"]);
     assert.equal(stateOf(o, "tsk_two"), "pending");
+  });
+
+  it("leaves what policy refuses pending, names it and runs the rest", async () => {
+    o.close();
+    o = await b.open({
+      authorize: ({ task }) => ({ allow: task?.id !== "tsk_one", reason: "denied" }),
+    });
+    await o.addTasks([b.reader("one"), b.reader("two")]);
+    const analyst = () => Promise.resolve(PASS);
+    const report = await dispatch(o, {
+      principals: PRINCIPALS,
+      workers: { analyst },
+      heartbeatMs: 1000,
+      every: manualHeartbeat().every,
+    });
+    assert.deepEqual(report, {
+      ended: [{ taskId: "tsk_two", outcome: "pass" }],
+      denied: ["tsk_one"],
+    });
+    assert.equal(stateOf(o, "tsk_one"), "pending");
+  });
+
+  it("starts nothing on a branch that somebody else moved", async () => {
+    await o.addTasks([b.reader("one")]);
+    b.land({ "src/planted.txt": "x\n" });
+    const analyst = () => Promise.resolve(PASS);
+    await assert.rejects(
+      dispatch(o, { principals: PRINCIPALS, workers: { analyst }, heartbeatMs: 1000 }),
+      isCode("branch_moved"),
+    );
   });
 
   it("keeps a slow worker's lease alive with heartbeats", async () => {

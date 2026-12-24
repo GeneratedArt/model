@@ -11,6 +11,8 @@ import {
   type Task,
 } from "@generatedart/contracts";
 import {
+  type Authorize,
+  branchDigest,
   type Lease,
   Orchestrator,
   OrchestratorError,
@@ -33,6 +35,8 @@ export const verified = () =>
   });
 export const LEASE_MS = 10_000;
 export const START = Date.parse("2026-06-01T00:00:00.000Z");
+
+export const allowAll: Authorize = () => ({ allow: true, reason: "synthetic_policy" });
 
 export const isCode = (code: string) => (error: unknown) =>
   error instanceof OrchestratorError && error.code === code;
@@ -89,12 +93,17 @@ export class Bench {
     return this.git("show", `refs/heads/main:${path}`);
   }
 
-  open(overrides: { writable?: boolean; gitDir?: string } = {}): Promise<Orchestrator> {
+  open(
+    overrides: { writable?: boolean; gitDir?: string; authorize?: Authorize } = {},
+  ): Promise<Orchestrator> {
     return Orchestrator.open({
       dir: join(this.root, "state"),
       gitDir: join(this.repo, ".git"),
       branch: "main",
+      project: "synthetic",
       repository: "synthetic/example",
+      repositoryId: 1,
+      authorize: allowAll,
       writable: true,
       principals: PRINCIPALS,
       profiles: { coder: "writer", analyst: "reader", checker: "verifier" },
@@ -139,6 +148,15 @@ export class Bench {
   promotion(digest: Sha256, overrides: Partial<Draft<Decision>> = {}): Decision {
     return this.decision(digest, {
       kind: "promotion",
+      decidedBy: { id: "owner-1", role: "owner" },
+      ...overrides,
+    });
+  }
+
+  /** An owner accepts whatever is on the branch now. */
+  adoption(overrides: Partial<Draft<Decision>> = {}): Decision {
+    return this.decision(branchDigest("synthetic", "main", this.head()), {
+      kind: "policy",
       decidedBy: { id: "owner-1", role: "owner" },
       ...overrides,
     });

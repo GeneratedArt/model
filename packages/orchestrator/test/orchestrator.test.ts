@@ -13,7 +13,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { serializeRecord, validateRecord } from "@generatedart/contracts";
-import { gateDigest, type Orchestrator, scopesOverlap, topologicalOrder } from "../src/index.ts";
+import {
+  type ActionQuery,
+  denyAll,
+  gateDigest,
+  type Orchestrator,
+  scopesOverlap,
+  topologicalOrder,
+} from "../src/index.ts";
 import { Bench, isCode, LEASE_MS, PASS, propose, stateOf, verified, write } from "./support.ts";
 
 /** Waits until a condition set by concurrent work holds. */
@@ -80,15 +87,63 @@ describe("task graph", () => {
       expiresAt: new Date(b.now + 1000).toISOString(),
     } as const;
     assert.throws(() => {
-      o.openGate("synthetic", "rights_cleared", b.decision(digest, { kind: "policy" }));
+      o.decideGate("rights_cleared", b.decision(digest, { kind: "policy" }));
     }, isCode("not_approved"));
     assert.throws(() => {
-      o.openGate("synthetic", "other_gate", b.decision(digest, open));
+      o.decideGate("other_gate", b.decision(digest, open));
     }, isCode("wrong_target"));
-    o.openGate("synthetic", "rights_cleared", b.decision(digest, open));
+    o.decideGate("rights_cleared", b.decision(digest, open));
     assert.equal(o.ready().length, 1);
     b.now += 1000;
     assert.equal(o.ready().length, 0);
+  });
+
+  it("lets an owner close a gate, which also stops work already under way", async () => {
+    const digest = gateDigest("synthetic", "rights_cleared");
+    const owner = { decidedBy: { id: "owner-1", role: "owner" } } as const;
+    const decide = (verdict: "approve" | "reject" | "revoke") => {
+      const kind = verdict === "revoke" ? "revocation" : "policy";
+      const decision = b.decision(digest, { ...owner, kind, verdict });
+      o.decideGate("rights_cleared", decision);
+      return decision;
+    };
+    const gated = { gates: ["rights_cleared"] };
+    await o.addTasks([b.task("one", gated), b.task("two", { ...gated, fileScopes: ["docs/"] })]);
+    await o.addTasks([b.reader("three", { ...gated, requiresReview: true })]);
+    const opened = decide("approve");
+    const patch = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    o.review("tsk_one", b.decision(patch));
+    const read = await o.submit(await o.acquire("tsk_three", "reader-1"), PASS);
+    const lease = await o.acquire("tsk_two", "writer-2");
+    write(lease.worktree, { "docs/c.txt": "x\n" });
+
+    decide("revoke");
+    assert.throws(() => {
+      o.decideGate("rights_cleared", opened);
+    }, isCode("wrong_target"));
+    assert.throws(() => o.renew(lease), isCode("not_ready"));
+    const { receipt } = await o.submit(lease, PASS);
+    assert.deepEqual([receipt.outcome, receipt.reasonCode], ["incomplete", "gate_closed"]);
+    assert.deepEqual(o.status().find((t) => t.id === "tsk_two")?.failures, 0);
+    await assert.rejects(o.acquire("tsk_two", "writer-2"), isCode("not_ready"));
+    await assert.rejects(o.integrate("tsk_one", b.promotion(patch), verified), isCode("not_ready"));
+    const target = { digest: read.submission!.digest, authoredBy: "reader-1" };
+    assert.throws(() => {
+      o.review("tsk_three", b.decision(target.digest, { target }));
+    }, isCode("not_ready"));
+
+    b.now += 1;
+    decide("approve");
+    decide("reject");
+    assert.equal(o.ready().length, 0, "closing wins at the same instant");
+    b.now += 1;
+    decide("approve");
+    const closing = o.integrate("tsk_one", b.promotion(patch), () => {
+      decide("revoke");
+      return verified();
+    });
+    await assert.rejects(closing, isCode("not_ready"));
+    assert.equal(b.show("src/a.txt"), "a");
   });
 
   it("refuses to change a registered task's scope", async () => {
@@ -105,6 +160,8 @@ describe("task graph", () => {
     const { subject } = task;
     for (const [change, code] of [
       [{ subject: { ...subject, repository: "synthetic/other" } }, "invalid_task"],
+      [{ subject: { ...subject, repositoryId: 2 } }, "invalid_task"],
+      [{ project: "platform" }, "invalid_task"],
       [{ subject: { ...subject, revision: "b".repeat(40) } }, "invalid_task"],
       [{ profile: "nobody" }, "profile_mismatch"],
       [{ profile: "analyst" }, "profile_mismatch"],
@@ -424,6 +481,7 @@ describe("scope", () => {
 
   it("does not let .gitignore hide a file from the scope check", async () => {
     b.land({ ".gitignore": "docs/hidden\n" });
+    await o.adopt(b.adoption());
     await o.addTasks([b.task("one")]);
     const lease = await o.acquire("tsk_one", "writer-1");
     write(lease.worktree, { "src/a.txt": "x\n", "docs/hidden": "x\n" });
@@ -480,6 +538,7 @@ describe("scope", () => {
   it("refuses files that Git would skip", async () => {
     b.git("update-index", "--add", "--cacheinfo", `160000,${b.head()},docs/sub`);
     b.git("commit", "-q", "-m", "submodule");
+    await o.adopt(b.adoption());
     const attempts = [
       { "docs/sub/x": "hidden" },
       { "docs/.git/x": "hidden" },
@@ -503,6 +562,7 @@ describe("scope", () => {
   it("reads files byte for byte, whatever .gitattributes says", async () => {
     b.land({ "docs/crlf.txt": "a\r\nb\r\n" });
     b.land({ ".gitattributes": "*.txt text\n" });
+    await o.adopt(b.adoption());
     await o.addTasks([b.reader("one"), b.task("two")]);
     await o.submit(await o.acquire("tsk_one", "reader-1"), PASS);
     const lease = await o.acquire("tsk_two", "writer-1");
@@ -667,6 +727,41 @@ describe("review and integration", () => {
     assert.equal(stateOf(o, "tsk_one"), "approved");
   });
 
+  it("needs someone else to promote what an owner reviewed", async () => {
+    await o.addTasks([b.task("one")]);
+    const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    o.review("tsk_one", b.decision(digest, { decidedBy: { id: "owner-1", role: "owner" } }));
+    await assert.rejects(
+      o.integrate("tsk_one", b.promotion(digest), verified),
+      isCode("reviewer_conflict"),
+    );
+  });
+
+  it("refuses decisions about another project, and revocations by a writer", async () => {
+    await o.addTasks([b.task("one")]);
+    const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    assert.throws(() => {
+      o.review("tsk_one", b.decision(digest, { project: "platform" }));
+    }, isCode("wrong_target"));
+    o.review("tsk_one", b.decision(digest));
+    const revoke = { kind: "revocation", verdict: "revoke" } as const;
+    assert.throws(() => {
+      const decidedBy = { id: "writer-2", role: "writer" } as const;
+      o.revoke("tsk_one", b.decision(digest, { ...revoke, decidedBy }));
+    }, isCode("role_mismatch"));
+    assert.equal(stateOf(o, "tsk_one"), "approved");
+  });
+
+  it("gives the same edit on another base another digest", async () => {
+    await o.addTasks([b.task("one"), b.task("two", { fileScopes: ["docs/"] })]);
+    const first = await propose(o, "tsk_one", { "src/a.txt": "new\n" });
+    o.review("tsk_one", b.decision(first, { verdict: "reject" }));
+    const other = await propose(o, "tsk_two", { "docs/c.txt": "new\n" });
+    o.review("tsk_two", b.decision(other));
+    await o.integrate("tsk_two", b.promotion(other), verified);
+    assert.notEqual(await propose(o, "tsk_one", { "src/a.txt": "new\n" }), first);
+  });
+
   it("does not integrate on an expired approval", async () => {
     await o.addTasks([b.task("one")]);
     const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
@@ -703,6 +798,7 @@ describe("review and integration", () => {
     const one = await approve();
     const two = await propose(o, "tsk_two", { "docs/c.txt": "x\n" });
     b.land({ "src/b.txt": "outside\n" });
+    await o.adopt(b.adoption());
     await assert.rejects(o.integrate("tsk_one", b.promotion(one), verified), isCode("stale_patch"));
     assert.equal(stateOf(o, "tsk_one"), "pending");
     assert.equal(o.status()[0]?.failures, 0);
@@ -718,6 +814,8 @@ describe("review and integration", () => {
     assert.equal(submission, null);
     assert.equal(receipt.reasonCode, "stale_base");
     assert.equal(stateOf(o, "tsk_one"), "pending");
+    await assert.rejects(o.acquire("tsk_one", "writer-1"), isCode("branch_moved"));
+    await o.adopt(b.adoption());
     const again = await o.acquire("tsk_one", "writer-1");
     assert.equal(readFileSync(join(again.worktree, "src/a.txt"), "utf8"), "theirs\n");
   });
@@ -751,10 +849,10 @@ describe("review and integration", () => {
         theirs = b.land({ "src/a.txt": "theirs\n" });
         return verified();
       }),
-      isCode("stale_patch"),
+      isCode("branch_moved"),
     );
     assert.equal(b.head(), theirs);
-    await o.refresh();
+    await o.adopt(b.adoption());
     assert.equal(stateOf(o, "tsk_one"), "pending");
   });
 
@@ -766,15 +864,16 @@ describe("review and integration", () => {
         b.land({ "docs/c.txt": "outside\n" });
         return verified();
       }),
-      isCode("stale_patch"),
+      isCode("branch_moved"),
     );
+    await o.adopt(b.adoption());
     // Nobody touched this scope, so the review still stands. Verification runs again.
     await o.integrate("tsk_one", promotion, verified);
     assert.equal(b.show("src/a.txt") + b.show("docs/c.txt"), "newoutside");
   });
 
   it("does not report a withdrawal once the branch may have moved", async () => {
-    await o.addTasks([b.task("one")]);
+    await o.addTasks([b.task("one"), b.task("two", { fileScopes: ["docs/"] })]);
     const digest = await approve();
     const before = b.head();
     await b.withGit(
@@ -787,11 +886,104 @@ describe("review and integration", () => {
           o.revoke("tsk_one", b.decision(digest, { kind: "revocation", verdict: "revoke" }));
         }, isCode("integrating"));
         await assert.rejects(o.acquire("tsk_one", "writer-2"), isCode("not_ready"));
+        // Its own commit is on the branch but not settled. That must not look like a stranger's.
+        await o.acquire("tsk_two", "writer-2");
         await integrating;
       },
     );
     assert.equal(stateOf(o, "tsk_one"), "done");
-    assert.equal(o.liveLeases().length, 0);
+    assert.deepEqual(
+      o.liveLeases().map((lease) => lease.taskId),
+      ["tsk_two"],
+    );
+  });
+
+  it("reports a branch that could not be moved, and lets the promotion be used again", async () => {
+    await o.addTasks([b.task("one")]);
+    const promotion = b.promotion(await approve());
+    await b.withGit('[[ "$*" == *update-ref* ]] && exit 1; git "$@"', () =>
+      assert.rejects(o.integrate("tsk_one", promotion, verified), isCode("git_failed")),
+    );
+    await o.integrate("tsk_one", promotion, verified);
+  });
+
+  it("does not build on a commit nobody reviewed until an owner adopts it", async () => {
+    await o.addTasks([b.task("one"), b.task("two", { fileScopes: ["docs/"] })]);
+    const digest = await approve();
+    const lease = await o.acquire("tsk_two", "writer-2");
+    write(lease.worktree, { "docs/c.txt": "mine\n" });
+    b.land({ "src/planted.txt": "x\n" });
+    await reopen();
+    const promotion = b.promotion(digest);
+    await assert.rejects(o.integrate("tsk_one", promotion, verified), isCode("branch_moved"));
+    // Work that was already leased can still be handed in.
+    assert.ok((await o.submit(lease, PASS)).submission);
+    await assert.rejects(o.addTasks([b.task("six")]), isCode("invalid_task"));
+
+    const { target } = b.adoption();
+    b.land({ "src/more.txt": "x\n" });
+    for (const [decision, code] of [
+      [b.adoption({ target }), "wrong_target"],
+      [b.adoption({ decidedBy: { id: "verifier-1", role: "verifier" } }), "not_approved"],
+      [b.adoption({ verdict: "reject" }), "not_approved"],
+      [b.adoption({ project: "platform" }), "wrong_target"],
+    ] as const) {
+      await assert.rejects(o.adopt(decision), isCode(code));
+    }
+    await o.adopt(b.adoption());
+    assert.equal(stateOf(o, "tsk_one"), "pending", "its scope changed");
+    assert.equal(stateOf(o, "tsk_two"), "in_review");
+    await o.addTasks([b.task("six")]);
+  });
+
+  /** Script lines that say a command was reached and then wait for the test. */
+  const hold = (name: string) =>
+    `{ touch ${b.root}/${name}; until [[ -e ${b.root}/${name}-over ]]; do sleep 0.02; done; }`;
+  const reached = (name: string) => until(() => existsSync(join(b.root, name)));
+  const letGo = (name: string) => {
+    writeFileSync(join(b.root, `${name}-over`), "");
+  };
+
+  it("sees work that lands while a submission is being compared", async () => {
+    await o.addTasks([b.task("one"), b.task("two")]);
+    const one = await approve();
+    const lease = await o.acquire("tsk_two", "writer-2");
+    write(lease.worktree, { "src/b.txt": "mine\n" });
+    const script = `git "$@"; r=$?; [[ "$*" == *diff-tree* && ! -e ${b.root}/diff ]] && ${hold("diff")}; exit $r`;
+    await b.withGit(script, async () => {
+      const submitting = o.submit(lease, PASS);
+      await reached("diff");
+      await o.integrate("tsk_one", b.promotion(one), verified);
+      letGo("diff");
+      assert.equal((await submitting).receipt.reasonCode, "stale_base");
+    });
+  });
+
+  it("does not take its own new commit for a stranger's, however the steps overlap", async () => {
+    await o.addTasks([b.task("one"), b.reader("two")]);
+    const one = await approve();
+    const script = `git "$@"; r=$?
+      [[ "$*" == *update-ref* ]] && ${hold("moved")}
+      [[ "$*" == *rev-parse* && -e ${b.root}/moved && ! -e ${b.root}/read ]] && ${hold("read")}
+      exit $r`;
+    await b.withGit(script, async () => {
+      const integrating = o.integrate("tsk_one", b.promotion(one), verified);
+      await reached("moved");
+      // Reads the new commit before it is settled, and compares it only afterwards.
+      const acquiring = o.acquire("tsk_two", "reader-1");
+      await reached("read");
+      letGo("moved");
+      await integrating;
+      letGo("read");
+      await acquiring;
+    });
+  });
+
+  it("keeps the task's title out of the commit", async () => {
+    const title = "Secret plan\n\nReviewed-by: owner-1";
+    await o.addTasks([b.task("one", { title, classification: "restricted" })]);
+    await o.integrate("tsk_one", b.promotion(await approve()), verified);
+    assert.doesNotMatch(b.git("log", "-1", "--format=%B"), /Secret|Reviewed-by/);
   });
 
   it("believes the branch, not the exit code, about whether a patch landed", async () => {
@@ -807,15 +999,14 @@ describe("review and integration", () => {
   it("drops an approval if its scope changed while its integration failed", async () => {
     await o.addTasks([b.task("one")]);
     const digest = await approve();
-    // The branch moves and is refreshed after the intent is stored, just before the update.
+    // The branch moves after the intent is stored, just before the update.
     const land = `cd ${b.repo} && echo theirs > src/b.txt && git -c user.name=t -c user.email=t@l commit -qam x`;
     const script = `[[ "$*" == *update-ref* ]] && { (${land}); touch ${b.root}/landed; sleep 0.3; }; git "$@"`;
     await b.withGit(script, async () => {
       const integrating = o.integrate("tsk_one", b.promotion(digest), verified);
-      const failed = assert.rejects(integrating, isCode("stale_patch"));
+      const failed = assert.rejects(integrating, isCode("branch_moved"));
       await until(() => existsSync(join(b.root, "landed")));
-      await o.refresh();
-      await failed;
+      await Promise.all([failed, o.adopt(b.adoption())]);
     });
     assert.equal(stateOf(o, "tsk_one"), "pending");
   });
@@ -835,6 +1026,7 @@ describe("review and integration", () => {
   it("does not reopen a finished task", async () => {
     await o.addTasks([b.reader("one", { requiresReview: true })]);
     const { submission } = await o.submit(await o.acquire("tsk_one", "reader-1"), PASS);
+    assert.equal(o.readDraft("tsk_one").length, 0);
     const target = { digest: submission!.digest, authoredBy: "reader-1" };
     o.review("tsk_one", b.decision(target.digest, { target }));
     const revocation = { target, kind: "revocation", verdict: "revoke" } as const;
@@ -893,6 +1085,123 @@ describe("review and integration", () => {
     );
     assert.equal(b.head(), before);
     assert.equal(stateOf(o, "tsk_one"), "cancelled");
+  });
+});
+
+describe("policy", () => {
+  /** Runs one task from lease to integration and returns what policy was asked. */
+  const throughout = async (refuse: (query: ActionQuery) => boolean = () => false) => {
+    const asked: ActionQuery[] = [];
+    o.close();
+    o = await b.open({
+      authorize: (query) => {
+        asked.push(query);
+        return { allow: !refuse(query), reason: "protected_path" };
+      },
+    });
+    await o.addTasks([b.task("one")]);
+    const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    o.review("tsk_one", b.decision(digest));
+    await o.integrate("tsk_one", b.promotion(digest), verified);
+    return asked;
+  };
+
+  it("denies everything when there is none", async () => {
+    o.close();
+    // As an untyped caller would, by leaving the option out.
+    o = await b.open({ authorize: undefined as never });
+    await o.addTasks([b.reader("one")]);
+    await assert.rejects(o.acquire("tsk_one", "reader-1"), /policy_denied: no_policy_configured/);
+    await assert.rejects(o.adopt(b.adoption()), isCode("policy_denied"));
+    assert.throws(decide, isCode("policy_denied"));
+    assert.equal(o.liveLeases().length, 0);
+    assert.equal(stateOf(o, "tsk_one"), "pending");
+  });
+  const decide = () => {
+    const decidedBy = { id: "owner-1", role: "owner" } as const;
+    o.decideGate("g", b.decision(gateDigest("synthetic", "g"), { kind: "policy", decidedBy }));
+  };
+
+  it("is asked about every step and path, with the facts it needs", async () => {
+    const asked = await throughout();
+    assert.deepEqual(
+      [...new Set(asked.map((q) => `${q.principal.id} ${q.action} ${q.resource}`))],
+      [
+        "writer-1 task.lease task:tsk_one",
+        "writer-1 repo.write path:src/",
+        "writer-1 repo.write path:src/a.txt",
+        "verifier-1 repo.review task:tsk_one",
+        "verifier-1 repo.review path:src/a.txt",
+        "owner-1 repo.promote task:tsk_one",
+        "owner-1 repo.promote path:src/a.txt",
+      ],
+    );
+    const write = asked.find((q) => q.resource === "path:src/a.txt");
+    assert.deepEqual(write, {
+      action: "repo.write",
+      resource: "path:src/a.txt",
+      principal: { id: "writer-1", role: "writer" },
+      project: "synthetic",
+      classification: "public",
+      policyVersion: "policy-0",
+      task: { id: "tsk_one", purpose: "synthetic_fixture" },
+      leaseEpoch: 1,
+      target: null,
+    });
+  });
+
+  it("can refuse at each step, and nothing lands", async () => {
+    for (const [action, resource, state] of [
+      ["task.lease", "task:tsk_one", "pending"],
+      ["repo.write", "path:src/", "pending"],
+      ["repo.write", "path:src/a.txt", "failed"],
+      ["repo.review", "path:src/a.txt", "in_review"],
+      ["repo.promote", "path:src/a.txt", "approved"],
+    ] as const) {
+      const refused = throughout((q) => q.action === action && q.resource === resource);
+      await assert.rejects(refused, /^OrchestratorError: policy_denied: protected_path$/);
+      assert.equal(stateOf(o, "tsk_one"), state);
+      assert.equal(b.show("src/a.txt"), "a");
+      o.close();
+      rmSync(join(b.root, "state"), { recursive: true });
+      o = await b.open();
+    }
+  });
+
+  it("is asked again after verification, so a halt in between counts", async () => {
+    let halted = false;
+    o.close();
+    o = await b.open({ authorize: () => ({ allow: !halted, reason: "halted" }) });
+    await o.addTasks([b.task("one")]);
+    const digest = await propose(o, "tsk_one", { "src/a.txt": "x\n" });
+    o.review("tsk_one", b.decision(digest));
+    const integrating = o.integrate("tsk_one", b.promotion(digest), () => {
+      halted = true;
+      return verified();
+    });
+    await assert.rejects(integrating, isCode("policy_denied"));
+    assert.equal(b.show("src/a.txt"), "a");
+  });
+
+  it("takes an error or an unclear answer as a refusal", async () => {
+    for (const authorize of [
+      () => {
+        throw new Error("SENTINEL");
+      },
+      () => Promise.resolve({ allow: true, reason: "x" }),
+      () => undefined,
+      () => ({ allow: "yes", reason: "SENTINEL text" }),
+    ]) {
+      o.close();
+      o = await b.open({ authorize: authorize as never });
+      await o.addTasks([b.reader("one")]);
+      await assert.rejects(
+        o.acquire("tsk_one", "reader-1"),
+        (error: Error) =>
+          isCode("policy_denied")(error) && !String(error.stack).includes("SENTINEL"),
+      );
+    }
+    assert.equal(denyAll({} as ActionQuery).allow, false);
   });
 });
 
