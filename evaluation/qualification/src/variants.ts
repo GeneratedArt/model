@@ -1,4 +1,4 @@
-import type { GateReport } from "@generatedart/evaluation-protocol";
+import { type GateReport, signTest } from "@generatedart/evaluation-protocol";
 import type { VARIANTS } from "./run.ts";
 
 type Variant = (typeof VARIANTS)[number];
@@ -11,18 +11,6 @@ export interface VariantComparison {
   pairs: { a: Variant; b: Variant; onlyA: number; onlyB: number; pValue: number }[];
   /** Choosing a variant on a cohort uses it up. Qualify the choice on a fresh one. */
   cohortSpent: true;
-}
-
-/** Exact two-sided sign test on the items where the two disagree. */
-export function signTest(a: number, b: number): number {
-  const n = a + b;
-  let term = 0.5 ** n;
-  let tail = 0;
-  for (let k = 0; k <= Math.min(a, b); k++) {
-    tail += term;
-    term = (term * (n - k)) / (k + 1);
-  }
-  return Math.min(1, 2 * tail);
 }
 
 export function compareVariants(reports: Partial<Record<Variant, GateReport>>): VariantComparison {

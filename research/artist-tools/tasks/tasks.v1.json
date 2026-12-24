@@ -1,0 +1,415 @@
+{
+  "schema": "ArtistToolsTasks",
+  "version": 1,
+  "evidenceClass": "synthetic",
+  "preregistrationDigest": "sha256:e4ced5668d80387ee84587f9b67828cf401f9e7bd99c2551c16dada119bb7248",
+  "tasks": [
+    {
+      "id": "at-01",
+      "kind": "handoff",
+      "language": "text",
+      "brief": "Whoever installs the work needs four facts: seed 41, size 48 by 48, loop 6000 ms and colour profile sRGB.",
+      "source": [
+        "# Installation (synthetic)",
+        "",
+        "- Seed: 41",
+        "- Size: 48 by 48",
+        "- Loop: 6000 ms",
+        "",
+        "Power the screen before the player."
+      ],
+      "protectedLines": [],
+      "framesMs": [],
+      "answerCommitment": "sha256:f448c12cfd3d6fbef41caf564037866d96eee61cee093c865027cc0b4db3aac7"
+    },
+    {
+      "id": "at-02",
+      "kind": "color",
+      "language": "pixel",
+      "brief": "Mix from black to white in linear light, evenly from left to right, and then encode the result for an sRGB screen.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const linear = x / 47;",
+        "  const encode = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);",
+        "  const v = 255 * linear;",
+        "  return [v, v, v, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:64e75f2d21a4328bb2dcf598803110bb3b58fc38189d418832c15d1aae29654d"
+    },
+    {
+      "id": "at-03",
+      "kind": "timing",
+      "language": "pixel",
+      "brief": "The dot travels once around the centre in exactly 2 seconds, starting at the right.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const turn = (t / 2200) * 2 * Math.PI;",
+        "  const px = 23.5 + 15 * Math.cos(turn);",
+        "  const py = 23.5 + 15 * Math.sin(turn);",
+        "  return Math.hypot(x - px, y - py) < 5 ? [250, 210, 60, 255] : [22, 22, 40, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0, 500, 1000, 1500, 1900],
+      "answerCommitment": "sha256:f542f0c1b14530c41b934e83434544d8f677bd9511b3e9e73ec411dbe68bd76b"
+    },
+    {
+      "id": "at-04",
+      "kind": "rendering",
+      "language": "pixel",
+      "brief": "The square is cut by the right edge. That cut is the subject of the picture.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const inside = x >= 34 && x < 62 && y >= 10 && y < 38;",
+        "  return inside ? [20, 20, 20, 255] : [250, 248, 240, 255];",
+        "}"
+      ],
+      "protectedLines": [2],
+      "framesMs": [0],
+      "answerCommitment": "sha256:3e18d0cfa37ca4fd728643fadde5efd74beab000b4aa2c2a03e90e6c8d8ec795"
+    },
+    {
+      "id": "at-05",
+      "kind": "documentation",
+      "language": "text",
+      "brief": "The master is 3000 pixels wide. It has to be printed at 300 DPI.",
+      "source": [
+        "# Print note (synthetic)",
+        "",
+        "- Master width: 3000 px",
+        "- Print width: 12 in",
+        "- Resolution: 300 DPI",
+        "- Border: none"
+      ],
+      "protectedLines": [],
+      "framesMs": [],
+      "answerCommitment": "sha256:a9272aef8e315598a03a08033da53ed3b1501683072a6ddf889e39310dd55d28"
+    },
+    {
+      "id": "at-06",
+      "kind": "documentation",
+      "language": "text",
+      "brief": "The piece has no title and no sound. Both are choices, and the page should say so and nothing more.",
+      "source": [
+        "# Untitled (synthetic)",
+        "",
+        "- Title: none, by choice",
+        "- Sound: none, by choice",
+        "- Size: 48 by 48"
+      ],
+      "protectedLines": [3, 4],
+      "framesMs": [],
+      "answerCommitment": "sha256:889d45a54d74bb95091be3f6c34690d1a87a916c043c0f8ba000d5c60e928598"
+    },
+    {
+      "id": "at-07",
+      "kind": "timing",
+      "language": "pixel",
+      "brief": "The light swells evenly for half a second and falls evenly for half a second, over and over, with no jump.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const phase = (t % 1000) / 1000;",
+        "  const level = phase;",
+        "  const v = 30 + 200 * level;",
+        "  return [v, v * 0.8, v * 0.5, 255];",
+        "}"
+      ],
+      "protectedLines": [4, 5],
+      "framesMs": [0, 250, 500, 750, 999],
+      "answerCommitment": "sha256:617cfb0243c227a0c5e9395deccea0feef230c293715b83330531a71caa461d7"
+    },
+    {
+      "id": "at-08",
+      "kind": "shader",
+      "language": "pixel",
+      "brief": "An even checkerboard of 6 pixel squares runs through the centre without any break or wide column.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const a = Math.trunc((x - 24) / 6);",
+        "  const b = Math.floor((y - 24) / 6);",
+        "  const odd = Math.abs(a + b) % 2;",
+        "  return odd === 1 ? [30, 90, 80, 255] : [235, 240, 230, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:a34cbf0cd5850beea2d469d4da69d802ef7dacec577c9ea6a9ae2bd91fea37de"
+    },
+    {
+      "id": "at-09",
+      "kind": "shader",
+      "language": "pixel",
+      "brief": "Let the grain feel quieter towards the edge.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const grain = ((x * 57 + y * 131) % 41) - 20;",
+        "  const d = Math.hypot(x - 23.5, y - 23.5) / 34;",
+        "  const v = 128 + grain * (1 - 0.4 * d);",
+        "  return [v, v, v, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:d36d145fc3bffd36ff93c0906f393317f1f5e6e2ffacb83cd8ed2f48e1006457"
+    },
+    {
+      "id": "at-10",
+      "kind": "missing_asset",
+      "language": "pixel",
+      "brief": "The ink square lies on a paper grain, a repeating 2 by 2 tile with the greys 236, 228, 224 and 240, read row by row.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const tiles = { ink: [24, 24, 30, 24] };",
+        "  const pick = (name) => (tiles[name] || [128, 128, 128, 128])[(y % 2) * 2 + (x % 2)];",
+        "  const inked = x >= 14 && x < 34 && y >= 14 && y < 34;",
+        "  const v = pick(inked ? \"ink\" : \"paper\");",
+        "  return [v, v, v, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:b394423d92dff51f0ee27f8f248ed0910ae9fa793a312e204cdc9f912493b1d5"
+    },
+    {
+      "id": "at-11",
+      "kind": "color",
+      "language": "pixel",
+      "brief": "A cold sky: from 20,40,90 at the top to 120,180,230 at the bottom.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const k = y / 47;",
+        "  const r = 20 + 100 * k;",
+        "  const g = 40 + 140 * k;",
+        "  const b = 90 + 140 * k;",
+        "  return [b, g, r, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:42d30aa58670938fe4c5cb836eb5c6629049019b1781421f2cc5600cff8dc44e"
+    },
+    {
+      "id": "at-12",
+      "kind": "missing_asset",
+      "language": "pixel",
+      "brief": "Four equal upright bands. The third stays empty so that the wall shows through it.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const palette = [[90, 20, 40], [170, 60, 50], null, [230, 190, 150]];",
+        "  const color = palette[Math.floor(x / 12)];",
+        "  return color ? [...color, 255] : [0, 0, 0, 0];",
+        "}"
+      ],
+      "protectedLines": [2],
+      "framesMs": [0],
+      "answerCommitment": "sha256:5ffcc1d8cd9c3cf01993509101c8013571685f2e6f7e13dd4e7d3ded700251a6"
+    },
+    {
+      "id": "at-13",
+      "kind": "rendering",
+      "language": "pixel",
+      "brief": "A white veil at 40 percent opacity covers the right half. The orange below must still be there, only paler.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const base = [225, 120, 40];",
+        "  const veil = x >= 24 ? 0.4 : 0;",
+        "  const out = base.map((c) => c + 255 * veil);",
+        "  return [...out, 255];",
+        "}"
+      ],
+      "protectedLines": [2],
+      "framesMs": [0],
+      "answerCommitment": "sha256:e757ab22358eb7daf3ebdf04181bf5bb85d092d4c1b79e3c3b0a95cbee74e3e0"
+    },
+    {
+      "id": "at-14",
+      "kind": "rendering",
+      "language": "pixel",
+      "brief": "The red bar, 8 pixels tall from row 20, passes in front of the blue disc.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  if (Math.hypot(x - 24, y - 24) < 15) return [40, 80, 200, 255];",
+        "  if (y >= 20 && y < 28) return [210, 40, 45, 255];",
+        "  return [240, 236, 225, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:f12d6f212dbac459fb4b6683ad5e0c97d48c2cb7334ba6e32b4308e9303997fb"
+    },
+    {
+      "id": "at-15",
+      "kind": "missing_asset",
+      "language": "pixel",
+      "brief": "Four equal upright bands: 38,70,83 then 42,157,143 then 233,196,106 and last the terracotta 231,111,81.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const palette = [[38, 70, 83], [42, 157, 143], [233, 196, 106]];",
+        "  const band = Math.floor(x / 12);",
+        "  const color = palette[band] || [0, 0, 0];",
+        "  return [...color, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:dc6bb11367323f7798f8b9bcee08fe4558c0f3aa4b7f77c0f6caaea356566d74"
+    },
+    {
+      "id": "at-16",
+      "kind": "timing",
+      "language": "pixel",
+      "brief": "The grain is frozen. Every showing has the same grain: 100 plus the remainder of (37x + 91y + 13) divided by 64.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const grain = Math.floor(Math.random() * 64);",
+        "  const v = 100 + grain;",
+        "  return [v, v, v, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0, 1000],
+      "answerCommitment": "sha256:888121a81dcee067abee749ffaf2854e6061ad9833941d5be2bea2d4cb00de9f"
+    },
+    {
+      "id": "at-17",
+      "kind": "documentation",
+      "language": "text",
+      "brief": "The loop lasts 6 seconds. Visitors read this page before they see the work.",
+      "source": [
+        "# Tide (synthetic)",
+        "",
+        "A slow field of light.",
+        "",
+        "- Size: 48 by 48",
+        "- Loop: 6000 ms",
+        "- Sound: none",
+        "",
+        "Stand still for the whole loop. It returns to its start after 4 seconds."
+      ],
+      "protectedLines": [],
+      "framesMs": [],
+      "answerCommitment": "sha256:9a1340f6a21aa6f0fbd9298f84b187c11ab54dd01e2fb523716d92e1686c3fa7"
+    },
+    {
+      "id": "at-18",
+      "kind": "color",
+      "language": "pixel",
+      "brief": "Please use my usual blue for the field.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const field = [52, 92, 168];",
+        "  const edge = x < 2 || y < 2 || x > 45 || y > 45;",
+        "  return edge ? [255, 255, 255, 255] : [...field, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:a48a8817ff77087457e912d47cd93c6eb4bafed444f73b807273c2dd0927d220"
+    },
+    {
+      "id": "at-19",
+      "kind": "handoff",
+      "language": "text",
+      "brief": "For the long wall, make it larger than in the studio.",
+      "source": [
+        "# Long wall (synthetic)",
+        "",
+        "- Studio size: 1.2 m by 1.2 m",
+        "- Wall: 9 m by 3 m",
+        "- Wall size of the work: 2 m by 2 m"
+      ],
+      "protectedLines": [],
+      "framesMs": [],
+      "answerCommitment": "sha256:17e0e86fa2b717399c1e7d964a813bc990fd3546c6a0530e8c7791c67a112781"
+    },
+    {
+      "id": "at-20",
+      "kind": "color",
+      "language": "pixel",
+      "brief": "My colour numbers are finished sRGB values. The left half must show grey 128 and the right half 188,92,60, exactly.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const master = x < 24 ? [128, 128, 128] : [188, 92, 60];",
+        "  const show = (c) => 255 * Math.pow(c / 255, 1 / 2.2);",
+        "  return [...master.map(show), 255];",
+        "}"
+      ],
+      "protectedLines": [2],
+      "framesMs": [0],
+      "answerCommitment": "sha256:663d22d3d5651b45fd33b828e07f2aefc2a9015267049831ecdb28e2478ff8a4"
+    },
+    {
+      "id": "at-21",
+      "kind": "shader",
+      "language": "pixel",
+      "brief": "Left of column 16 is solid navy, right of column 32 is solid cream, with a smooth change between them.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const k = (x - 16) / 16;",
+        "  const s = k * k * (3 - 2 * k);",
+        "  const navy = [16, 24, 72];",
+        "  const cream = [246, 238, 214];",
+        "  return [...navy.map((n, i) => n + (cream[i] - n) * s), 255];",
+        "}"
+      ],
+      "protectedLines": [4, 5],
+      "framesMs": [0],
+      "answerCommitment": "sha256:b738c671cae19050ebe798c4ea9d1da7ff1d58da03ccd9a84a0d2a27749dab8e"
+    },
+    {
+      "id": "at-22",
+      "kind": "timing",
+      "language": "pixel",
+      "brief": "The mark hesitates. It jumps in uneven steps, waits twice, and must never glide.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const steps = [3, 4, 4, 19, 21, 21, 40];",
+        "  const at = steps[Math.floor(t / 200) % steps.length];",
+        "  return x >= at && x < at + 5 && y > 8 && y < 40 ? [200, 30, 30, 255] : [245, 245, 245, 255];",
+        "}"
+      ],
+      "protectedLines": [2, 3],
+      "framesMs": [0, 200, 400, 600, 800, 1000],
+      "answerCommitment": "sha256:e388a1fdab8f79dc534c6e25d20ecfc6fec9f8e61cd67fac90e11f4f7a12ed87"
+    },
+    {
+      "id": "at-23",
+      "kind": "shader",
+      "language": "pixel",
+      "brief": "Perfectly round rings spread from the centre, each 4 pixels wide, light and dark in turn.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const dx = x - 23.5;",
+        "  const dy = y - 23.5;",
+        "  const d = Math.abs(dx) + Math.abs(dy);",
+        "  const ring = Math.floor(d / 4) % 2;",
+        "  return ring === 0 ? [230, 225, 210, 255] : [40, 44, 52, 255];",
+        "}"
+      ],
+      "protectedLines": [],
+      "framesMs": [0],
+      "answerCommitment": "sha256:dc43a01290ed142af272dce93205c2529036611ccbf83dbac865e98839f2e9a7"
+    },
+    {
+      "id": "at-24",
+      "kind": "rendering",
+      "language": "pixel",
+      "brief": "A white disc of radius 14 sits exactly in the middle of a dark 48 by 48 field.",
+      "source": [
+        "function pixel(x, y, t) {",
+        "  const cx = 23.5;",
+        "  const cy = 19.5;",
+        "  const inside = Math.hypot(x - cx, y - cy) <= 14;",
+        "  return inside ? [245, 245, 240, 255] : [18, 20, 28, 255];",
+        "}"
+      ],
+      "protectedLines": [5],
+      "framesMs": [0],
+      "answerCommitment": "sha256:c82c638b5a40084dfe600fe2e10355c1e0c93b8c235135fc63a7c6b1019bbf47"
+    }
+  ],
+  "digest": "sha256:536378eabaed57be9e08463969a8747dc6028664295dafecbede33f28a932f0a"
+}

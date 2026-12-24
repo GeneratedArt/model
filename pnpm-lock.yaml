@@ -165,6 +165,18 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  research/artist-tools:
+    dependencies:
+      '@generatedart/bench-visual':
+        specifier: workspace:*
+        version: link:../../bench/visual
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/evaluation-protocol':
+        specifier: workspace:*
+        version: link:../../evaluation/protocol
+
   research/inventory:
     dependencies:
       '@generatedart/contracts':

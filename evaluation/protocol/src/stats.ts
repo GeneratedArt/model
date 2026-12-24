@@ -20,3 +20,15 @@ export function wilson95(successes: number, total: number): { low: number; high:
     high: successes === total ? 1 : (centre + margin) / scale,
   };
 }
+
+/** Exact two-sided sign test on the items where the two disagree. */
+export function signTest(a: number, b: number): number {
+  const n = a + b;
+  let term = 0.5 ** n;
+  let tail = 0;
+  for (let k = 0; k <= Math.min(a, b); k++) {
+    tail += term;
+    term = (term * (n - k)) / (k + 1);
+  }
+  return Math.min(1, 2 * tail);
+}

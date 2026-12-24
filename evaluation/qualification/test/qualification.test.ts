@@ -11,6 +11,7 @@ import {
   type GateLevel,
   POLICIES,
   type ResultDraft,
+  signTest,
   syntheticCohort,
   syntheticResults,
   wilson95,
@@ -27,7 +28,6 @@ import {
   type Round,
   runCohort,
   type RunContext,
-  signTest,
   verifyRun,
 } from "../src/index.ts";
 
