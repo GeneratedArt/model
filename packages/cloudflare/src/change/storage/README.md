@@ -39,6 +39,7 @@ The provider's schema names no permission for reading or changing lifecycle rule
 - Files are named by the digest of the reviewed bytes. A changed or reordered applied migration is a conflict.
 - Only `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` and `DROP` run. Statements that change rows are counted. Everything else, such as `ATTACH`, `PRAGMA`, triggers and `CREATE TABLE ... AS`, makes the migration ineligible.
 - Removing or rewriting something, which includes `INSERT ... DO UPDATE` and every `ALTER TABLE` but `ADD`, needs a test restore of the same database in the last 7 days. The proof is the caller's statement and is not checked here.
+- The report says when the schema was read and when the backup was restored, because both grow old.
 - `isEligible` means that an owner can be asked. It is not an approval.
 
 The provider reports columns, types and primary keys only. Defaults, constraints, foreign keys and the columns of present indexes are unknown, so a statement can still fail there.
