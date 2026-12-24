@@ -1,30 +1,41 @@
 import {
   closeSync,
   constants,
-  fstatSync,
+  existsSync,
   fsyncSync,
   ftruncateSync,
   openSync,
   readFileSync,
-  writeSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from "node:fs";
+import { dirname } from "node:path";
 import {
   type EvidenceRecord,
   parseJsonl,
   serializeJsonl,
   type Sha256,
 } from "@generatedart/contracts";
-import { isNotFound, StoreError } from "./digest-store.ts";
+import { openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
+import { isNotFound, StoreError, syncDirectory } from "./digest-store.ts";
 
 /**
  * Append-only canonical JSONL. This is the durable form of evidence. Indexes are derived.
- * One process writes at a time: the caller holds whatever lock enforces that.
+ *
+ * Records appended together may depend on each other, such as an approval and its revocation.
+ * So the old length is written to a `.pending` file first. While that file exists the log
+ * cannot be read or appended to, and `recover` returns to the old length. It also stops a
+ * second writer, but it is not a lock: the caller still ensures there is only one.
  */
 export class RecordLog {
   readonly path: string;
+  readonly #pending: string;
 
   constructor(path: string) {
+    requireOutsideWorkTree(path);
     this.path = path;
+    this.#pending = `${path}.pending`;
   }
 
   #bytes(): Buffer {
@@ -37,56 +48,90 @@ export class RecordLog {
   }
 
   read(): EvidenceRecord[] {
+    if (existsSync(this.#pending)) {
+      throw new StoreError("torn_log", "an append is unfinished; run recover if none is running");
+    }
     const bytes = this.#bytes();
     if (bytes.length > 0 && bytes.at(-1) !== 0x0a) {
-      throw new StoreError("torn_log", "last append was interrupted; run recover");
+      throw new StoreError("torn_log", "the last line is incomplete; run recover");
     }
     return parseJsonl(bytes);
   }
 
-  /** Appends records not already present, in one durable write. Returns the digests added. */
+  /**
+   * Appends the records not already present, all or none. Returns the digests added. The last
+   * version of an ID is its current one, so a version older than that is refused: it could
+   * bring back a claim that was revoked since.
+   */
   append(records: readonly EvidenceRecord[]): Sha256[] {
-    const known = new Set(this.read().map((record) => record.digest));
+    const known = new Set<Sha256>();
+    const newest = new Map<string, string>();
+    const note = (record: EvidenceRecord) => {
+      known.add(record.digest);
+      newest.set(`${record.project}/${record.id}`, record.createdAt);
+    };
+    this.read().forEach(note);
     const added = records.filter((record) => {
       if (known.has(record.digest)) return false;
-      known.add(record.digest);
+      if (record.createdAt < (newest.get(`${record.project}/${record.id}`) ?? "")) {
+        throw new StoreError("older_version", "a newer version of this ID is already stored");
+      }
+      note(record);
       return true;
     });
     if (added.length === 0) return [];
-    const bytes = Buffer.from(serializeJsonl(added));
-    const fd = openSync(this.path, "a", 0o600);
+    const bytes = serializeJsonl(added);
+    const before = statSync(this.path, { throwIfNoEntry: false })?.size ?? 0;
+    const pending = openPrivateFile(this.#pending, "wx");
     try {
-      const before = fstatSync(fd).size;
-      try {
-        for (let sent = 0; sent < bytes.length;) sent += writeSync(fd, bytes, sent);
-        fsyncSync(fd);
-      } catch (error) {
-        ftruncateSync(fd, before);
-        throw error;
-      }
+      writeFileSync(pending, `${before}\n`);
+      fsyncSync(pending);
     } finally {
-      closeSync(fd);
+      closeSync(pending);
     }
+    syncDirectory(dirname(this.path));
+    try {
+      const fd = openPrivateFile(this.path, "a");
+      try {
+        writeFileSync(fd, bytes);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    } catch (error) {
+      this.recover();
+      throw error;
+    }
+    this.#settle();
     return added.map((record) => record.digest);
   }
 
+  #settle(): void {
+    rmSync(this.#pending, { force: true });
+    syncDirectory(dirname(this.path));
+  }
+
   /**
-   * Drops an unterminated final line left by an interrupted append and returns its size.
+   * Undoes an interrupted append and returns how many bytes were dropped. Without a `.pending`
+   * file it drops only an unterminated last line, for a log that was cut short some other way.
    * Damage anywhere else is not repaired and still fails to read.
    */
   recover(): number {
     const bytes = this.#bytes();
-    const end = bytes.lastIndexOf(0x0a) + 1;
-    const torn = bytes.length - end;
-    if (torn > 0) {
+    const noted = existsSync(this.#pending) ? readFileSync(this.#pending, "utf8") : "";
+    // A note that is itself incomplete was never followed by an append.
+    const before = /^\d+\n$/.test(noted) ? Number(noted) : bytes.lastIndexOf(0x0a) + 1;
+    const dropped = Math.max(0, bytes.length - before);
+    if (dropped > 0) {
       const fd = openSync(this.path, constants.O_WRONLY);
       try {
-        ftruncateSync(fd, end);
+        ftruncateSync(fd, before);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
     }
-    return torn;
+    this.#settle();
+    return dropped;
   }
 }
