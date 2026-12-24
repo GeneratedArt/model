@@ -413,13 +413,16 @@ export class PlanExecutor {
     step: PlanStep,
     digest: Sha256 | null,
   ): Promise<void> {
-    const { state } = await this.#look(context, step);
+    const { planner } = this.#ports;
+    const kind = planner.kind(step.changeKind);
+    const reader = planner.reader(context, kind);
+    const state = await reader.observe(step.observer, step.target);
     if (stateDigest(state) !== digest) {
       throw new ConnectorError("stale_state", `step ${step.id}: the state changed since the plan`);
     }
     if (intent === null) return;
     const { target, desiredSpec: spec } = intent;
-    await this.#ports.planner.kind(step.changeKind).recheck?.({ target, spec, state });
+    await kind.recheck?.({ target, spec, state, reader });
   }
 
   async #step(

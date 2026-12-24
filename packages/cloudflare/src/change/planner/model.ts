@@ -134,8 +134,9 @@ export interface ChangeKind<Spec extends JsonObject = JsonObject> {
   recheck?(input: {
     readonly target: ResourceRef;
     readonly spec: Spec;
-    /** The state that the step starts from. */
+    /** The state that the step starts from, as its own observer sees it. */
     readonly state: State;
+    readonly reader: Reader;
   }): Promise<void>;
 }
 

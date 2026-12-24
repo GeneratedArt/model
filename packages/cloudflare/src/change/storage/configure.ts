@@ -21,6 +21,9 @@ import {
 } from "../planner/index.ts";
 import { queueSettings, RETENTION } from "./create.ts";
 
+/** Whether everything in it is something that a plan can put back. */
+const hasOnly = (one: Row, known: readonly string[]) =>
+  Object.keys(one).every((key) => known.includes(key));
 const isSame = (a: JsonObject, b: JsonObject) => Object.keys(b).every((key) => a[key] === b[key]);
 
 // Queues
@@ -148,6 +151,10 @@ const consumerItself: Observer = async (reader, target) => {
   return { state: consumerState(reader, target, consumer, await queues(reader, target)) };
 };
 
+const CONSUMER_SETTINGS = [
+  ...["batch_size", "max_wait_time_ms", "max_retries", "retry_delay", "max_concurrency"],
+];
+
 const queueConsumer: ChangeKind<Consumer> = {
   ...{ kind: "queue.consumer", targetKind: "queue", baseline: "consumer" },
   observers: { consumer: consumerOf, consumer_itself: consumerItself },
@@ -194,6 +201,9 @@ const queueConsumer: ChangeKind<Consumer> = {
     }
     // The step targets the queue's consumer, but the queue shows its effect.
     const [current] = rows(await reader.read("queues.consumers.list", target));
+    if (!hasOnly(row(current?.["settings"] ?? {}), CONSUMER_SETTINGS)) {
+      throw conflict("the consumer has settings that could not be restored");
+    }
     const id = String(current?.["consumer_id"]);
     const alias = reader.aliasOf("queue_consumer", target.scopeAlias, id);
     if (alias === null) throw new ConnectorError("policy_denied", "the consumer is not granted");
@@ -310,35 +320,42 @@ type Rule = {
 const RULE_ID = "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$";
 const PREFIX = "^[A-Za-z0-9/._-]{0,200}$";
 
+const unclear = () =>
+  conflict("a present lifecycle rule cannot be described, so it could not be restored");
+
 /** Refuses a rule that says something a plan could not put back. */
 function readRule(rule: Row): Rule {
-  const { id, enabled, conditions, ...actions } = rule;
+  const { id, enabled, conditions = {}, ...actions } = rule;
   const { deleteObjectsTransition, abortMultipartUploadsTransition, ...rest } = actions;
   const { storageClassTransitions = [], ...unknown } = rest;
   const transitions = rows(storageClassTransitions);
-  const { prefix = "" } = row(conditions ?? {});
+  const [{ storageClass, ...transition } = {}] = transitions;
+  const { prefix = "", ...others } = row(conditions);
   const days = (value: unknown): number | null => {
     if (value === undefined || value === null) return null;
-    const { type, maxAge } = row(row(value)["condition"] ?? {});
-    if (type === "Age" && typeof maxAge === "number" && maxAge % DAY === 0) return maxAge / DAY;
-    throw conflict("a present lifecycle rule cannot be described, so it could not be restored");
+    const { condition = {}, ...more } = row(value);
+    const { type, maxAge, ...rest } = row(condition);
+    const isPlain = Object.keys(more).length + Object.keys(rest).length === 0;
+    if (isPlain && type === "Age" && typeof maxAge === "number" && maxAge % DAY === 0) {
+      return maxAge / DAY;
+    }
+    throw unclear();
   };
   const isKnown =
-    Object.keys(unknown).length === 0 &&
+    Object.keys(unknown).length + Object.keys(others).length === 0 &&
+    typeof enabled === "boolean" &&
     transitions.length <= 1 &&
-    transitions.every(({ storageClass }) => storageClass === "InfrequentAccess") &&
+    (transitions.length === 0 || storageClass === "InfrequentAccess") &&
     typeof id === "string" &&
     new RegExp(RULE_ID).test(id) &&
     typeof prefix === "string" &&
     new RegExp(PREFIX).test(prefix);
-  if (!isKnown) {
-    throw conflict("a present lifecycle rule cannot be described, so it could not be restored");
-  }
+  if (!isKnown) throw unclear();
   return {
-    ...{ id, enabled: enabled === true, prefix },
+    ...{ id, enabled, prefix },
     deleteAfterDays: days(deleteObjectsTransition),
     abortUploadsAfterDays: days(abortMultipartUploadsTransition),
-    infrequentAccessAfterDays: days(transitions[0]),
+    infrequentAccessAfterDays: transitions.length === 0 ? null : days(transition),
   };
 }
 
@@ -379,7 +396,7 @@ function ruleEffect(from: readonly Rule[], to: readonly Rule[]): Effect {
 const byId = (rules: readonly Rule[]) => rules.toSorted((a, b) => (a.id < b.id ? -1 : 1));
 
 const lifecycle: Observer = async (reader, target) => {
-  const { rules = [] } = row(await reader.read("r2.lifecycle.get", target));
+  const { rules } = row(await reader.read("r2.lifecycle.get", target));
   return { state: { rules: byId(rows(rules).map(readRule)) } };
 };
 
