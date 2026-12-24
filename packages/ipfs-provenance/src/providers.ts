@@ -64,6 +64,7 @@ function nameKey(name: string): string {
   const key = name
     .normalize("NFC")
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
   // An operator without a name cannot be told apart from another.

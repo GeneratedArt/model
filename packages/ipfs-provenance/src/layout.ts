@@ -1,4 +1,4 @@
-import { readPage } from "./html.ts";
+import { ENTRY, isScanned, scanFile } from "./scan.ts";
 import { decodeUtf8, parseStrictJson } from "./text.ts";
 import { IpfsError } from "./errors.ts";
 import type { VerifiedReader } from "./resolve.ts";
@@ -11,6 +11,7 @@ export type LayoutCode =
   | "dependency_unresolved"
   | "dependency_external"
   | "dependency_not_portable"
+  | "scan_incomplete"
   | "metadata_absent"
   | "metadata_unresolved"
   | "metadata_malformed"
@@ -47,99 +48,6 @@ const cause = (error: unknown): string => {
   throw error;
 };
 
-/** Elements that load what these attributes name. Links that a visitor follows are not among them. */
-const LOADING = new Set(
-  "script link img image audio video source track iframe embed object use input".split(" "),
-);
-const REFERENCE_ATTRIBUTES = ["src", "href", "xlink:href", "poster", "data"];
-/**
- * `import "x"`, `import … from "x"`, `export … from "x"` and `import("x")`. Every repetition here and
- * below has a bound, so that hostile input costs linear time. Anything longer is not seen.
- */
-const JS_REFERENCE =
-  /\bimport\s{0,99}(?:\(\s{0,99})?["']([^"']{1,2000})["']|\b(?:import|export)\b[^"'();=/]{0,2000}?(?:(?:\/\*[^*]{0,500}\*\/|\/\/.{0,500}\n)[^"'();=/]{0,500}?){0,4}\bfrom\s{0,99}["']([^"']{1,2000})["']/g;
-const JS_RELATIVE_URL =
-  /\bnew\s{1,99}URL\s{0,99}\(\s{0,99}["']([^"']{1,2000})["']\s{0,99},\s{0,99}import\.meta\.url/g;
-const JS_WORKER = /\bnew\s{1,99}(?:Shared)?Worker\s{0,99}\(\s{0,99}["']([^"']{1,2000})["']/g;
-const JS_IMPORT_SCRIPTS = /\bimportScripts\s{0,99}\(\s{0,99}["']([^"']{1,2000})["']/g;
-const CSS_REFERENCE =
-  /url\(\s{0,99}(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^"')\s]{1,2000}))\s{0,99}\)|@import\s{1,99}(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi;
-
-const captures = (text: string, pattern: RegExp): string[] =>
-  [...text.matchAll(pattern)].flatMap((m) => m.slice(1).filter((g) => typeof g === "string"));
-
-/**
- * Drops comments that begin a line, up to the first place where telling a comment from a string or a
- * template needs a full parser. After that nothing is dropped, because a wrong guess would hide an
- * import that a browser loads.
- */
-function withoutComments(code: string): string {
-  const next = /^[ \t]{0,200}\/\/.*$|^[ \t]{0,200}\/\*|`|\\\r?\n|\/\*/gm;
-  let out = "";
-  let at = 0;
-  for (let match = next.exec(code); match !== null; match = next.exec(code)) {
-    const [text] = match;
-    const lineComment = text.trimStart().startsWith("//");
-    const atLineStart =
-      match.index === 0 || /[\n\r\u2028\u2029]/.test(code.charAt(match.index - 1));
-    if (!lineComment && !(atLineStart && text.endsWith("/*"))) break;
-    const end = lineComment ? match.index + text.length : code.indexOf("*/", next.lastIndex) + 2;
-    if (end < match.index + text.length) break;
-    out += code.slice(at, match.index);
-    at = next.lastIndex = end;
-  }
-  return out + code.slice(at);
-}
-
-/** A reference and the file it is resolved against. */
-interface Reference {
-  from: string;
-  to: string;
-}
-
-const ENTRY = "index.html";
-
-function scriptReferences(from: string, code: string): Reference[] {
-  const text = withoutComments(code);
-  const own = [
-    // A bare module name such as "three" needs an import map, so it never names a bundle file.
-    ...captures(text, JS_REFERENCE).map((r) =>
-      /^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(r) ? r : `/${r}`,
-    ),
-    // A relative one that ends in a slash is a base for other paths, not a file.
-    ...captures(text, JS_RELATIVE_URL).filter(
-      (to) =>
-        /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(to) ||
-        !/(?:^|\/)\.{0,2}$/.test(to.replace(/[?#].*$/s, "")),
-    ),
-    ...captures(text, JS_IMPORT_SCRIPTS),
-  ].map((to) => ({ from, to }));
-  // A worker's URL is resolved against the page, not against the script that starts it.
-  return [...own, ...captures(text, JS_WORKER).map((to) => ({ from: ENTRY, to }))];
-}
-
-function references(from: string, text: string): Reference[] {
-  if (/\.m?js$/i.test(from)) return scriptReferences(from, text);
-  const styles = (css: string): Reference[] =>
-    captures(css, CSS_REFERENCE).map((to) => ({ from, to }));
-  if (/\.css$/i.test(from)) return styles(text);
-  const page = readPage(text);
-  return [
-    ...page.tags.flatMap(({ name, attributes }) =>
-      LOADING.has(name)
-        ? REFERENCE_ATTRIBUTES.flatMap((key) => {
-            const to = attributes.get(key);
-            return to === undefined ? [] : [{ from, to: to.trim() }];
-          })
-        : [],
-    ),
-    ...page.scripts.flatMap((body) => scriptReferences(from, body)),
-    ...page.styles.flatMap(styles),
-    // `style="…"` and SVG attributes such as `fill` can also hold `url(…)`.
-    ...page.tags.flatMap(({ attributes }) => [...attributes.values()].flatMap(styles)),
-  ];
-}
-
 /** Classifies one reference relative to the file that makes it. */
 function target(from: string, reference: string): { path: string } | { code: LayoutCode } | null {
   if (reference === "" || /^(?:data:|blob:|#)/i.test(reference)) return null;
@@ -147,7 +55,7 @@ function target(from: string, reference: string): { path: string } | { code: Lay
   // A leading slash resolves against the gateway host, not the bundle.
   if (reference.startsWith("/")) return { code: "dependency_not_portable" };
   const out = from.split("/").slice(0, -1);
-  for (const segment of reference.replace(/[?#].*$/, "").split("/")) {
+  for (const segment of reference.replace(/[?#].*$/s, "").split("/")) {
     if (segment === "..") {
       if (out.pop() === undefined) return { code: "dependency_not_portable" };
     } else if (segment !== "." && segment !== "") out.push(segment);
@@ -163,27 +71,36 @@ function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
   const findings: LayoutFinding[] = [];
   const seen = new Set([ENTRY]);
   const queue = [ENTRY];
+  const missing = new Set<string>();
+  /** Files that run or display something, under a name that the scan does not read. */
+  const unread = new Set<string>();
   for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
     let text: string;
     try {
       const bytes = reader.readFile(root, path);
-      if (!/\.(?:html?|m?js|css)$/i.test(path)) continue;
+      if (!isScanned(path)) continue;
       text = Buffer.from(bytes).toString("utf8");
     } catch (error) {
       const code = path === ENTRY ? "entry_unresolved" : "dependency_unresolved";
       findings.push({ code, path, cause: cause(error) });
+      unread.delete(path);
+      missing.add(path);
       continue;
     }
-    for (const { from, to } of references(path, text)) {
+    const scan = scanFile(path, text);
+    if (!scan.complete) findings.push({ code: "scan_incomplete", path, cause: null });
+    for (const { from, to, code } of scan.references) {
       const found = target(from, to);
       if (found === null) continue;
       if ("code" in found) findings.push({ code: found.code, path, cause: null });
-      else if (!seen.has(found.path)) {
+      else if (code && !isScanned(found.path) && !missing.has(found.path)) unread.add(found.path);
+      if ("path" in found && !seen.has(found.path)) {
         seen.add(found.path);
         queue.push(found.path);
       }
     }
   }
+  for (const path of unread) findings.push({ code: "scan_incomplete", path, cause: null });
   return findings;
 }
 
@@ -247,7 +164,8 @@ function checkToken(
 /**
  * Checks that a release resolves the way the pinned renderer (`<cid>/index.html`) and contract
  * (`<cid>/<tokenId>.json`) read it. Dependencies are found by static scan, so an empty result says
- * nothing about paths a script builds at run time.
+ * nothing about paths a script builds at run time. `scan_incomplete` is not a fault: it says that a
+ * file holds something the scan cannot read, so that a missing file may have gone unseen.
  */
 export function checkLayout(reader: VerifiedReader, roots: ReleaseRoots): LayoutFinding[] {
   const findings: LayoutFinding[] = [];

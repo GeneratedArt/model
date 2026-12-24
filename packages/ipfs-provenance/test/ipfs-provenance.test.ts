@@ -106,6 +106,16 @@ test("binary CIDs and nodes outside the supported subset are refused", () => {
   throwsCode(() => decodeNode(node([0x08, 1], 0x18, 1)), "block_malformed"); // an unknown field
   throwsCode(() => decodeNode(node([0x08, 1], 0x12, 0)), "block_malformed"); // an empty link
   throwsCode(() => decodeNode(node([0x08, 1]).subarray(0, -1)), "block_malformed");
+  // A number that never ends, and a field of the wrong type beside a link that cannot be read.
+  throwsCode(
+    () => decodeNode(Uint8Array.from([...Array<number>(7).fill(0x80), 0])),
+    "block_malformed",
+  );
+  const foreign = [0x0a, 0x24, 1, 0x55 + 1, 0x12, 0x20, ...Array<number>(32).fill(0), 0x18, 0];
+  throwsCode(
+    () => decodeNode(Uint8Array.from([0x12, foreign.length, ...foreign, 0x0a, 4, 8, 1, 0x10, 5])),
+    "block_malformed",
+  );
   // A length past the end, and a wire type that DAG-PB does not use.
   throwsCode(() => decodeNode(Uint8Array.from([0x0a, 0x7f, 0x08, 5])), "block_malformed");
   throwsCode(() => decodeNode(Uint8Array.from([0x0d, 0])), "block_malformed");
@@ -473,6 +483,8 @@ test("availability counts operators that returned verifiable bytes", () => {
   throwsCode(() => status(one, { ...shouted, operator: "else" }), "parameters_invalid");
   const hidden = { ...one, provider: "two", operator: "operator-\u200bof-one" };
   assert.equal(status(one, hidden).status, "single_source");
+  const wide = (gap: string) => ({ ...one, provider: gap, operator: `the${gap}one` });
+  assert.equal(status(wide(" x "), wide("  x  ")).status, "single_source");
   throwsCode(() => status(one, { ...one, provider: "two", operator: " " }), "parameters_invalid");
   assert.equal(status(one, provider("two", null)).status, "single_source");
   const wrong = status(
@@ -610,7 +622,8 @@ test("the scan sees every script that a browser loads", () => {
     `<img alt="<!--">${load}<!-- end -->`,
     `<img alt=">" alt='<!--'>${load}`,
     `<!doctype html>${load}`,
-    `</ <!-->${load}<!-- end -->`,
+    `</ x>${load}`,
+    `<title\u00a0><!-- </title\u00a0> -->${load}<title></title>`,
     `</p title="<!--">${load}<!-- end -->`,
     `<svg><title>${load}</title></svg>`,
     `<svg><script href="gone"/></svg>`,
@@ -641,6 +654,106 @@ test("the scan sees every script that a browser loads", () => {
   }
 });
 
+test("what the scan cannot read is never called clean", () => {
+  const status = (files: Record<string, string>): string => {
+    const all = Object.entries(files).map(([name, text]) => [name, utf8(text)] as const);
+    const made = importDirectory(new Map(all), PARAMETERS);
+    const published = { bundleCid: made.root, metadataCid: metadata.root };
+    const providers = [provider("one", from(made.blocks, metadata.blocks))];
+    const { layout } = reportRelease(release({ published, providers }));
+    const own = layout.findings.filter((f) => !f.code.startsWith("metadata_"));
+    if (own.length === 0) return "clean";
+    return own.every((f) => f.code === "scan_incomplete") ? "unknown" : "broken";
+  };
+  const load = '<script src="gone"></script>';
+  const script = (code: string): string => `<script type=module>${code}</script>`;
+  // Chromium requested `gone` for 19 of these 31. The others are ambiguous, or need an element or a
+  // worker that the page lacks.
+  for (const html of [
+    `<noscript><title></noscript>${load}`,
+    `<noscript><!--</noscript>${load}`,
+    `<noscript><p title="</noscript>${load}">`,
+    `<noscript><p title="</noscript>${load}`,
+    '<svg><style><img src="gone"></style></svg>',
+    `<svg><script><p>${load}</p></script></svg>`,
+    `<svg><title></svg><title></title><style></title></svg>${load}</style>`,
+    `<svg><![CDATA[><!--]]></svg>${load}`,
+    `<![CDATA[<img src="gone">`,
+    `<frameset><title>${load}</title>`,
+    `<select><title></select>${load}`,
+    `<script><!-- <script></script><title></script>${load}</title>`,
+    '<base href="sub/"><img src="x.png">',
+    `<p>\0${load.replaceAll("gone", "x.png")}`,
+    "<meta http-equiv=refresh content='0;url=gone'>",
+    `<img src="x.png" onload="import('./go'+'ne')">`,
+    '<img srcset="gone 2x">',
+    `<iframe srcdoc='${load}'></iframe>`,
+    '<img src="go&#110;e">',
+    '<p style="background:&#117;rl(gone)">',
+    "<style>p{background:\\75 rl(gone)}</style>",
+    '<style>@import/**/"gone";</style>',
+    '<style>p{background:image-set("gone" 1x)}</style>',
+    '<style>p{background:url("go\\6e e")}</style>',
+    script("import './\\x67one'"),
+    script("import(`./gone`)"),
+    script("const u = './gone'; import(u)"),
+    script("import { 'a b' as a } from './gone'"),
+    script("new URL(`gone`, import.meta.url)"),
+    script("new Worker(`gone`)"),
+    "<script>importScripts('a', 'gone')</script>",
+  ]) {
+    assert.notEqual(status({ "index.html": html, "x.png": "x" }), "clean", html);
+  }
+  for (const code of [
+    "import { /** The A. */ a } from './gone'",
+    "import {\n a, // it's\n b, // \"b\"\n c, // c;\n d, // d()\n e, // e=1\n f, // f\n} from './gone'",
+    "import /* x */ './gone'",
+    "import(/* webpackChunkName: \"x\" */ './gone')",
+    "export * from './gone'",
+    "import déjà from './gone'",
+    "import a from './it\"s'",
+  ]) {
+    assert.equal(status({ "index.html": script(code) }), "broken", code);
+  }
+  for (const css of ['@import"gone.css"', "@import url(gone.css)", "p{background:url( gone )}"]) {
+    assert.equal(status({ "index.html": `<style>${css}</style>` }), "broken", css);
+  }
+  assert.equal(status({ "index.html": '<frame src="gone">' }), "broken");
+  // Code under another name is loaded all the same.
+  const named = { "a.txt": "import './gone'", "a.svg": "<svg/>", "a.png": "x" };
+  for (const html of [
+    '<script src="a.txt"></script>',
+    '<iframe src="a.svg"></iframe>',
+    '<link rel=stylesheet href="a.txt">',
+    "<style>@import url(a.txt)</style>",
+    script("import './a.txt'"),
+  ]) {
+    assert.equal(status({ ...named, "index.html": html }), "unknown", html);
+  }
+  for (const html of [
+    '<img src="a.svg">',
+    '<link rel=icon href="a.png">',
+    "<style>p{background:url(a.png)}</style>",
+  ]) {
+    assert.equal(status({ ...named, "index.html": html }), "clean", html);
+  }
+  assert.equal(status({ "index.html": '<body background="gone">' }), "broken");
+  assert.equal(status({ "index.html": '<svg><feImage href="gone"/></svg>' }), "broken");
+  // Ordinary pages stay readable.
+  for (const html of [
+    "<!doctype html><title>a</title><!-- <script src=gone></script> --><p>1 < 2</p>",
+    "<svg><title>a</title><defs><style>p{fill:url(#a)}</style></defs></svg><script>a<b</script>",
+    '<noscript>Please enable scripts</noscript><script>if (a<b) { c("</p>") }</script>',
+    "<select><option>a</select><!-- <p> --><svg/><!-- <p> -->",
+    script("export const a = 1; export { a }; export default a; import.meta.env; a.import(1)"),
+    script("new URL('./', import.meta.url); const importance = $import"),
+    '<style>p{content:"\\201C"}</style>',
+  ]) {
+    const expected = html.includes("import.meta.env") ? "unknown" : "clean";
+    assert.equal(status({ "index.html": html }), expected, html);
+  }
+});
+
 test("checking many tokens reads their directory once", () => {
   const tokens = Array.from({ length: 300 }, (_, i) => ({ tokenId: String(i), tokenHash: HASH }));
   const animation = `${RENDERER}?cid=${bundle.root}&hash=${HASH}`;
@@ -666,12 +779,14 @@ test("scanning repeated unclosed markup takes bounded time", { timeout: 30_000 }
     ["index.html", '<img "'],
     ["index.html", "<script>"],
     ["index.html", "<img "],
+    ["index.html", "<noscript>"],
     ["index.html", "<!---->"],
     ["index.html", "</script"],
     ["index.html", "<img a='"],
     ["index.html", "<title></title>"],
     ["a.js", "import "],
     ["a.js", "/*\n"],
+    ["a.js", `import "a${"#".repeat(1900)}";`],
     ["a.js", "import /*"],
     ["a.js", "import /**/"],
     ["a.css", "url("],

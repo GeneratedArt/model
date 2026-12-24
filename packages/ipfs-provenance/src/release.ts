@@ -128,6 +128,7 @@ export function reportRelease(input: ReleaseInput): ReleaseReport {
           renderer: input.renderer,
           tokens: input.tokens,
         });
+  const broken = findings.some((f) => f.code !== "scan_incomplete");
   const unchecked = published.metadataCid !== null && input.tokens.length === 0;
   return {
     subject: {
@@ -141,8 +142,11 @@ export function reportRelease(input: ReleaseInput): ReleaseReport {
       findings: source === null ? [...differences, "bytes_not_retrieved"] : differences,
     },
     layout: {
-      status:
-        findings.length > 0 ? "broken" : source === null || unchecked ? "unknown" : "resolves",
+      status: broken
+        ? "broken"
+        : source === null || unchecked || findings.length > 0
+          ? "unknown"
+          : "resolves",
       findings,
     },
     availability,
