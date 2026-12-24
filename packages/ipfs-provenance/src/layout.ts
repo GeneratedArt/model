@@ -14,6 +14,7 @@ export type LayoutCode =
   | "metadata_unresolved"
   | "metadata_malformed"
   | "metadata_reference_unresolved"
+  | "metadata_ambiguous"
   | "metadata_wrong_release"
   | "metadata_wrong_token"
   | "metadata_unbound";
@@ -42,28 +43,60 @@ const cause = (error: unknown): string => {
   throw error;
 };
 
-const HTML_REFERENCE =
-  /<(?:script|link|img|audio|video|source|iframe)\b[^>]*?\s(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+const HTML_TAG =
+  /<(?:script|link|img|image|audio|video|source|track|iframe|embed|object|use|input)\b((?:"[^"]*"|'[^']*'|[^"'>])*)>/gi;
+const HTML_ATTRIBUTE = /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+const REFERENCE_ATTRIBUTES = ["src", "href", "xlink:href", "poster", "data"];
 const JS_REFERENCE =
   /\b(?:import|export)\b[^"'();]*?["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']/g;
-const CSS_REFERENCE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)/gi;
+const JS_RELATIVE_URL = /\bnew\s+URL\s*\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url/g;
+const JS_WORKER = /\bnew\s+(?:Shared)?Worker\s*\(\s*["']([^"']+)["']/g;
+const JS_IMPORT_SCRIPTS = /\bimportScripts\s*\(\s*["']([^"']+)["']/g;
+const CSS_REFERENCE =
+  /url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 const SCRIPT_BODY = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
 
 const captures = (text: string, pattern: RegExp): string[] =>
   [...text.matchAll(pattern)].flatMap((m) => m.slice(1).filter((g) => typeof g === "string"));
 
-/** A bare module name such as "three" needs an import map, so it never names a bundle file. */
-const moduleReferences = (text: string): string[] =>
-  captures(text, JS_REFERENCE).map((r) => (/^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(r) ? r : `/${r}`));
+/** A reference and the file it is resolved against. */
+interface Reference {
+  from: string;
+  to: string;
+}
 
-function references(path: string, text: string): string[] {
-  if (/\.m?js$/i.test(path)) return moduleReferences(text);
-  if (/\.css$/i.test(path)) return captures(text, CSS_REFERENCE);
+const ENTRY = "index.html";
+
+function scriptReferences(from: string, text: string): Reference[] {
+  const own = [
+    // A bare module name such as "three" needs an import map, so it never names a bundle file.
+    ...captures(text, JS_REFERENCE).map((r) =>
+      /^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(r) ? r : `/${r}`,
+    ),
+    ...captures(text, JS_RELATIVE_URL),
+    ...captures(text, JS_IMPORT_SCRIPTS),
+  ].map((to) => ({ from, to }));
+  // A worker's URL is resolved against the page, not against the script that starts it.
+  return [...own, ...captures(text, JS_WORKER).map((to) => ({ from: ENTRY, to }))];
+}
+
+function references(from: string, text: string): Reference[] {
+  if (/\.m?js$/i.test(from)) return scriptReferences(from, text);
+  const styles = (css: string): Reference[] =>
+    captures(css, CSS_REFERENCE).map((to) => ({ from, to }));
+  if (/\.css$/i.test(from)) return styles(text);
   const html = text.replace(/<!--[\s\S]*?-->/g, "");
+  const attributes = [...html.matchAll(HTML_TAG)].flatMap((tag) =>
+    [...(tag[1] ?? "").matchAll(HTML_ATTRIBUTE)].flatMap(([, name = "", a, b, c]) => {
+      const to = a ?? b ?? c;
+      const used = REFERENCE_ATTRIBUTES.includes(name.toLowerCase());
+      return used && to !== undefined ? [{ from, to }] : [];
+    }),
+  );
   return [
-    ...captures(html, HTML_REFERENCE),
-    ...captures(html, SCRIPT_BODY).flatMap(moduleReferences),
-    ...captures(html, CSS_REFERENCE),
+    ...attributes,
+    ...captures(html, SCRIPT_BODY).flatMap((body) => scriptReferences(from, body)),
+    ...styles(html),
   ];
 }
 
@@ -88,8 +121,8 @@ function target(from: string, reference: string): { path: string } | { code: Lay
 
 function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
   const findings: LayoutFinding[] = [];
-  const seen = new Set(["index.html"]);
-  const queue = ["index.html"];
+  const seen = new Set([ENTRY]);
+  const queue = [ENTRY];
   for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
     let text: string;
     try {
@@ -97,12 +130,12 @@ function checkArtwork(reader: VerifiedReader, root: string): LayoutFinding[] {
       if (!/\.(?:html?|m?js|css)$/i.test(path)) continue;
       text = Buffer.from(bytes).toString("utf8");
     } catch (error) {
-      const code = path === "index.html" ? "entry_unresolved" : "dependency_unresolved";
+      const code = path === ENTRY ? "entry_unresolved" : "dependency_unresolved";
       findings.push({ code, path, cause: cause(error) });
       continue;
     }
-    for (const reference of references(path, text)) {
-      const found = target(path, reference);
+    for (const { from, to } of references(path, text)) {
+      const found = target(from, to);
       if (found === null) continue;
       if ("code" in found) findings.push({ code: found.code, path, cause: null });
       else if (!seen.has(found.path)) {
@@ -150,16 +183,13 @@ function checkToken(
   }
 
   // The contract documents animation_url as its renderURL: ?cid=<bundleCID>&hash=<tokenHash>.
+  // Parsed the way the renderer does, which takes the first of a repeated parameter.
   const animation = json["animation_url"];
-  const query = typeof animation === "string" ? /\?([^#]*)/.exec(animation)?.[1] : undefined;
-  const parameters = new Map(
-    (query ?? "").split("&").map((pair): [string, string] => {
-      const at = pair.indexOf("=");
-      return at < 0 ? [pair, ""] : [pair.slice(0, at), pair.slice(at + 1)];
-    }),
-  );
-  const cid = parameters.get("cid");
-  const hash = parameters.get("hash");
+  const parameters = typeof animation === "string" ? URL.parse(animation)?.searchParams : null;
+  const all = (name: string): string[] => parameters?.getAll(name) ?? [];
+  if (all("cid").length > 1 || all("hash").length > 1) findings.push(finding("metadata_ambiguous"));
+  const [cid] = all("cid");
+  const [hash] = all("hash");
   if (cid !== undefined && cid !== roots.bundleCid)
     findings.push(finding("metadata_wrong_release"));
   if (hash !== undefined && token.tokenHash !== null && hash !== token.tokenHash) {

@@ -10,6 +10,8 @@ export interface ZipEntry {
   crc?: number;
   size?: number;
   flags?: number;
+  /** Writes `[offset, value]` as uint32 into the local header only. */
+  local?: [number, number][];
 }
 
 /** A small ZIP writer for fixtures. It writes whatever it is told, including broken archives. */
@@ -31,6 +33,7 @@ export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
     shared.writeUInt16LE(name.length, 22);
     const local = Buffer.concat([Buffer.from("PK\u0003\u0004"), shared, localName, body]);
     local.writeUInt16LE(localName.length, 26);
+    for (const [at, value] of e.local ?? []) local.writeUInt32LE(value, at);
     const tail = Buffer.alloc(14);
     tail.writeUInt32LE(((e.mode ?? 0o100644) << 16) >>> 0, 6);
     tail.writeUInt32LE(offset, 10);

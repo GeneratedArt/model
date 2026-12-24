@@ -65,6 +65,14 @@ export function assessAvailability(
   observations: readonly ProviderObservation[],
 ): Availability {
   if (roots.length === 0) throw new IpfsError("parameters_invalid", "no roots");
+  // One provider with two operators would count twice, so contradictory input is refused.
+  const operators = new Map<string, string>();
+  for (const { provider, operator } of observations) {
+    if ((operators.get(provider) ?? operator) !== operator) {
+      throw new IpfsError("parameters_invalid", "provider has two operators");
+    }
+    operators.set(provider, operator);
+  }
   const results = observations.map((o): ProviderResult => ({
     provider: o.provider,
     operator: o.operator,

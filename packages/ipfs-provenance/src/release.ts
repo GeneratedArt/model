@@ -75,7 +75,10 @@ export type IntegrityCode =
 
 /** Five independent answers. None is derived from another, and there is no overall verdict. */
 export interface ReleaseReport {
+  /** What was checked. The answers below say nothing about any other CID or token. */
+  subject: PublishedRelease & { tokens: ExpectedToken[] };
   integrity: { status: "verified" | "mismatch" | "unknown"; findings: IntegrityCode[] };
+  /** Metadata for which no token was given was not checked, so the layout is then `unknown`. */
   layout: { status: "resolves" | "broken" | "unknown"; findings: LayoutFinding[] };
   availability: Availability;
   safety: "not_assessed";
@@ -114,13 +117,20 @@ export function reportRelease(input: ReleaseInput): ReleaseReport {
     source === null
       ? []
       : checkLayout(new VerifiedReader(source), { ...published, tokens: input.tokens });
+  const unchecked = published.metadataCid !== null && input.tokens.length === 0;
   return {
+    subject: {
+      bundleCid: published.bundleCid,
+      metadataCid: published.metadataCid,
+      tokens: input.tokens.map(({ tokenId, tokenHash }) => ({ tokenId, tokenHash })),
+    },
     integrity: {
       status: differences.length > 0 ? "mismatch" : source === null ? "unknown" : "verified",
       findings: source === null ? [...differences, "bytes_not_retrieved"] : differences,
     },
     layout: {
-      status: source === null ? "unknown" : findings.length > 0 ? "broken" : "resolves",
+      status:
+        findings.length > 0 ? "broken" : source === null || unchecked ? "unknown" : "resolves",
       findings,
     },
     availability,

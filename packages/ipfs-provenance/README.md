@@ -16,7 +16,7 @@ import { approve, reportRelease, restore } from "@generatedart/ipfs-provenance";
 
 An approval records all three with the import parameters. There are no default parameters, because a CID without them cannot be recomputed.
 
-`reportRelease` answers five questions separately and gives no overall verdict:
+`reportRelease` answers five questions separately and gives no overall verdict. Its `subject` names the CIDs and tokens it covers, and it says nothing about others:
 
 - **Integrity**: do the published CIDs equal the approved ones, and were the bytes retrieved and hashed?
 - **Layout**: do `<bundle>/index.html`, its static dependencies and `<metadata>/<tokenId>.json` resolve? Does the metadata name this bundle and this token's hash?
@@ -43,7 +43,7 @@ node --test packages/ipfs-provenance/test/*.test.ts
 ## Limits and rollback
 
 - SHA-256, `raw` and `dag-pb` only. Sharded directories, symlinks and UnixFS metadata are refused, not approximated.
-- Dependencies come from a static scan of HTML, modules and CSS. Paths built at run time are not seen, and neither are `srcset` or `<base>`.
+- Dependencies come from a static scan of HTML, scripts and CSS. Paths built at run time are not seen, and neither are `fetch`, `srcset` or `<base>`.
 - Metadata is bound to a token through the `cid` and `hash` in `animation_url`, following the comment in `GenArtProject.sol`. ArtworkManifest v1 (#21) should replace that when it lands.
 - All content is synthetic. No gateway, provider or token was contacted.
 

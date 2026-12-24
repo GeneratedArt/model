@@ -1,5 +1,6 @@
 import { type Cid, formatCid, parseCid, sha256Hex } from "./cid.ts";
 import { IpfsError } from "./errors.ts";
+import { assertSafePaths } from "./manifest.ts";
 import { decodeNode, type Node } from "./unixfs.ts";
 
 /** An untrusted block source, such as a provider, a gateway mirror or a disk. */
@@ -89,6 +90,8 @@ export class VerifiedReader {
         if (link.name === "" || link.name.includes("/") || files.has(path)) {
           throw new IpfsError("block_malformed", path);
         }
+        // A link may be called `..`. Refused here, before anyone writes these paths to a disk.
+        assertSafePaths([link.name]);
         const child = this.node(link.cid);
         if (child.kind === "directory") visit(child, `${path}/`, depth + 1);
         else files.set(path, this.content(child, depth + 1));

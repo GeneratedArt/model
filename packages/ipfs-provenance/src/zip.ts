@@ -86,9 +86,15 @@ export function readZip(input: Uint8Array, limits = DEFAULT_ZIP_LIMITS): Map<str
     const dataAt = offset + 30 + localName + zip.readUInt16LE(offset + 28);
     inBounds(zip, offset + 30, localName);
     inBounds(zip, dataAt, packed);
+    const own = [14, 18, 22].map((field) => zip.readUInt32LE(offset + field));
+    // With flag 3 the writer learnt these values late. The local copy is then zero.
+    const deferred = (flags & 8) !== 0 && own.every((v) => v === 0);
+    const sameSizes = deferred || (own[0] === crc && own[1] === packed && own[2] === size);
     const sameHeader =
       zip.readUInt32LE(offset) === LOCAL &&
+      zip.readUInt16LE(offset + 6) === flags &&
       zip.readUInt16LE(offset + 8) === method &&
+      sameSizes &&
       zip.subarray(offset + 30, offset + 30 + localName).equals(nameBytes);
     if (!sameHeader || dataAt + packed > start) throw new IpfsError("zip_malformed", name);
     ranges.push([offset, dataAt + packed]);

@@ -4,10 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   approve,
+  assessAvailability,
   type ApprovedRelease,
   type Blocks,
   buildManifest,
+  checkLayout,
   cidFor,
+  cidFromBytes,
+  decodeNode,
   encodeNode,
   formatCid,
   type GetBlock,
@@ -38,6 +42,8 @@ const from =
   (...sources: Blocks[]): GetBlock =>
   (cid) =>
     sources.find((s) => s.has(cid))?.get(cid);
+
+const PARAMETERS = PROFILES["legacy-v1"];
 
 interface KnownAnswer {
   name: string;
@@ -79,6 +85,68 @@ test("CID text round-trips and rejects anything not canonical or not supported",
   // dag-cbor (0x71)
   const cbor = "bafyreigbtj4x7ip5legnfznufuopl4sg4knzc2cof6duas4b3q2fy6swua";
   throwsCode(() => parseCid(cbor), "cid_unsupported");
+});
+
+test("binary CIDs and nodes outside the supported subset are refused", () => {
+  const binary = (...head: number[]) => Uint8Array.from([...head, ...bytes(32)]);
+  assert.equal(cidFromBytes(binary(1, 0x55, 0x12, 0x20)).codec, "raw");
+  throwsCode(() => cidFromBytes(binary(3, 0x55, 0x12, 0x20)), "cid_invalid");
+  throwsCode(() => cidFromBytes(binary(1, 0x55, 0x12, 0x20).subarray(0, -1)), "cid_invalid");
+  throwsCode(() => cidFor(0, "raw", bytes(1)), "parameters_invalid");
+
+  const node = (payload: number[], ...outer: number[]) =>
+    Uint8Array.from([...outer, 0x0a, payload.length, ...payload]);
+  assert.equal(decodeNode(node([0x08, 1])).kind, "directory");
+  throwsCode(() => decodeNode(new Uint8Array()), "node_unsupported");
+  throwsCode(() => decodeNode(node([0x08, 4])), "node_unsupported"); // a symlink
+  throwsCode(() => decodeNode(node([0x08, 1, 0x10, 5])), "block_malformed"); // data as a number
+  throwsCode(() => decodeNode(node([0x08, 1], 0x18, 1)), "block_malformed"); // an unknown field
+  throwsCode(() => decodeNode(node([0x08, 1], 0x12, 0)), "block_malformed"); // an empty link
+  throwsCode(() => decodeNode(node([0x08, 1]).subarray(0, -1)), "block_malformed");
+});
+
+test("reading stops at wrong node kinds, ambiguous names and the depth limit", () => {
+  const leaf = importFile(bytes(10), PARAMETERS);
+  const make = (kind: "file" | "directory", names: string[], child = leaf) => {
+    const links = names.map((name) => ({ cid: parseCid(child.root), name, size: 10 }));
+    const blockSizes = kind === "file" ? names.map(() => 10) : [];
+    const block = encodeNode({ kind, data: new Uint8Array(), blockSizes, links });
+    const root = formatCid(cidFor(1, "dag-pb", block));
+    return { root, blocks: new Map([...child.blocks, [root, block]]) };
+  };
+  const reader = (made: { blocks: Blocks }, maxDepth = 5) =>
+    new VerifiedReader(from(made.blocks), { maxBytes: 1e6, maxBlocks: 100, maxDepth });
+  const directory = make("directory", ["a"]);
+  throwsCode(() => reader(directory).readFile(directory.root), "path_is_directory");
+  throwsCode(() => reader(leaf).readDirectory(leaf.root), "path_is_file");
+  const wrapped = make("file", [""], directory);
+  throwsCode(() => reader(wrapped).readFile(wrapped.root), "block_malformed");
+  // An empty directory where a chunk of no bytes belongs: the sizes agree, the kind does not.
+  const nothing = make("directory", []);
+  const chunk = { cid: parseCid(nothing.root), name: "", size: 0 };
+  const hollow = encodeNode({
+    kind: "file",
+    data: new Uint8Array(),
+    blockSizes: [0],
+    links: [chunk],
+  });
+  const root = formatCid(cidFor(1, "dag-pb", hollow));
+  const blocks = new Map([...nothing.blocks, [root, hollow]]);
+  throwsCode(() => reader({ blocks }).readFile(root), "block_malformed");
+  const twice = make("directory", ["a", "a"]);
+  throwsCode(() => reader(twice).readFile(twice.root, "a"), "block_malformed");
+  throwsCode(() => reader(twice).readDirectory(twice.root), "block_malformed");
+  const slash = make("directory", ["a/b"]);
+  throwsCode(() => reader(slash).readDirectory(slash.root), "block_malformed");
+
+  const parent = make("file", [""]);
+  assert.equal(reader(parent, 1).readFile(parent.root).length, 10);
+  throwsCode(() => reader(parent, 0).readFile(parent.root), "limit_exceeded");
+  const empty = { root: "", blocks: new Map<string, Uint8Array>() };
+  const bottom = make("directory", [], { ...empty, root: leaf.root });
+  const deep = make("directory", ["a"], make("directory", ["b"], bottom));
+  assert.equal(reader(deep, 2).readDirectory(deep.root).size, 0);
+  throwsCode(() => reader(deep, 1).readDirectory(deep.root), "limit_exceeded");
 });
 
 test("changed import parameters change the CID of identical bytes", () => {
@@ -130,6 +198,23 @@ test("a node whose declared sizes do not match its children is malformed", () =>
   throwsCode(() => read(9), "block_malformed");
 });
 
+test("a directory link that would leave the directory is refused", () => {
+  const leaf = importFile(bytes(10), PROFILES["legacy-v1"]);
+  const directory = (name: string, child: { root: string; blocks: Blocks }) => {
+    const links = [{ cid: parseCid(child.root), name, size: 10 }];
+    const node = encodeNode({ kind: "directory", data: new Uint8Array(), blockSizes: [], links });
+    const root = formatCid(cidFor(1, "dag-pb", node));
+    return { root, blocks: new Map([...child.blocks, [root, node]]) };
+  };
+  const read = (made: { root: string; blocks: Blocks }) =>
+    new VerifiedReader(from(made.blocks)).readDirectory(made.root);
+  assert.deepEqual([...read(directory("a", directory("b", leaf))).keys()], ["a/b"]);
+  for (const name of ["..", ".", "a\\b", "a\u0000"]) {
+    throwsCode(() => read(directory(name, leaf)), "path_unsafe");
+    throwsCode(() => read(directory(name, directory("passwd", leaf))), "path_unsafe");
+  }
+});
+
 test("a ZIP entry hidden inside another entry is refused", () => {
   const inner: ZipEntry = { name: "inner", bytes: utf8("x") };
   const local = writeZip([inner]).subarray(0, 30 + inner.name.length + 1);
@@ -161,13 +246,42 @@ test("ZIP reading returns exact files and refuses hostile archives", () => {
   refuse([{ ...a, size: 3 }], "zip_malformed");
   refuse([{ ...a, localName: "x/y.txt" }], "zip_malformed");
   refuse([{ ...a, flags: 1 }], "zip_unsupported");
+  // The local header disagrees with the central one on CRC, packed size, size or flags.
+  for (const at of [14, 18, 22]) refuse([{ ...a, local: [[at, 7]] }], "zip_malformed");
+  refuse([{ ...a, local: [[6, 0x0008_0800]] }], "zip_malformed");
+  const deferred: [number, number][] = [14, 18, 22].map((at) => [at, 0]);
+  assert.equal(readZip(writeZip([{ ...a, flags: 8, local: deferred }])).size, 1);
+  refuse([{ ...a, local: deferred }], "zip_malformed");
+  refuse([{ ...a, flags: 8, local: [[14, 7]] }], "zip_malformed");
+  refuse([{ name: "d/", bytes: utf8("x") }], "zip_malformed");
+  // One entry of one byte, damaged at a fixed place. The end record is the last 22 bytes.
+  const damaged = (edit: (zip: Buffer, end: number, central: number) => void): void => {
+    const plain = Buffer.from(writeZip([{ name: "n", bytes: utf8("x") }]));
+    edit(plain, plain.length - 22, plain.indexOf("PK\u0001\u0002"));
+    readZip(plain);
+  };
+  damaged(() => undefined);
+  const cases: [(zip: Buffer, end: number, central: number) => void, IpfsErrorCode][] = [
+    [(z, end) => z.writeUInt32LE(z.length, end + 16), "zip_malformed"], // directory out of bounds
+    [(z, end) => z.writeUInt32LE(0, end + 16), "zip_malformed"], // no directory there
+    [(z, _, central) => z.writeUInt32LE(0, central), "zip_malformed"], // wrong signature
+    [(z, end) => z.writeUInt32LE(0xffffffff, end + 8), "zip_unsupported"], // ZIP64
+    [(z, end) => z.writeUInt16LE(1, end + 4), "zip_unsupported"], // a second disk
+    [(z, end) => z.writeUInt16LE(0, end + 8) && z.writeUInt16LE(0, end + 10), "zip_malformed"],
+    [(z, _, central) => (z[30] = z[central + 46] = 0xff), "zip_unsafe"], // not UTF-8
+    [(z, _, central) => (z[8] = z[central + 10] = 1), "zip_unsupported"], // unknown compression
+  ];
+  for (const [edit, code] of cases)
+    throwsCode(() => {
+      damaged(edit);
+    }, code);
   const zip = writeZip([a]);
+  throwsCode(() => readZip(zip, { maxEntries: 0, maxTotalBytes: 100 }), "limit_exceeded");
   throwsCode(() => readZip(zip.subarray(0, -1)), "zip_malformed");
   throwsCode(() => readZip(zip, { maxEntries: 1, maxTotalBytes: 5 }), "limit_exceeded");
 });
 
 // A synthetic release. `HASH` stands in for the value the Minted event would carry.
-const PARAMETERS = PROFILES["legacy-v1"];
 const HASH = `0x${"ab".repeat(32)}`;
 const artwork: ZipEntry[] = [
   { name: "index.html", bytes: utf8('<script type="module" src="./js/main.js"></script>') },
@@ -277,6 +391,7 @@ test("availability counts operators that returned verifiable bytes", () => {
     status(one, provider("mirror", everything, { operator: "operator-of-one" })).status,
     "single_source",
   );
+  throwsCode(() => status(one, { ...one, operator: "someone-else" }), "parameters_invalid");
   assert.equal(status(one, provider("two", null)).status, "single_source");
   const wrong = status(
     one,
@@ -318,6 +433,9 @@ test("repacking changes the archive digest but not the manifest or the CID", () 
   assert.notEqual(repacked.archiveSha256, approved.bundle.archiveSha256);
   assert.equal(repacked.manifestDigest, approved.bundle.manifestDigest);
   assert.equal(repacked.cid, approved.bundle.cid);
+  // The same files in another archive are still not the archive that was reviewed.
+  const other = writeZip([...artwork].reverse());
+  throwsCode(() => restore(approved.bundle, other, "clear"), "recovery_refused");
 });
 
 test("a wrong root is reported even when every block verifies", () => {
@@ -351,6 +469,21 @@ test("metadata must resolve and match the token and the release", () => {
   ]);
   assert.deepEqual(withMetadata(metadataEntry(url(bundle.root, "0x00"))), ["metadata_wrong_token"]);
   assert.deepEqual(withMetadata(metadataEntry({ animation_url: null })), ["metadata_unbound"]);
+  // The renderer reads the first of a repeated parameter, so a later good one must not rescue it.
+  const good = `cid=${bundle.root}&hash=${HASH}`;
+  const animation = (rest: string): LayoutCode[] =>
+    withMetadata(metadataEntry({ animation_url: `https://render.invalid/${rest}` }));
+  assert.deepEqual(animation(`?cid=${metadata.root}&hash=0x00&${good}`), [
+    "metadata_ambiguous",
+    "metadata_wrong_release",
+    "metadata_wrong_token",
+  ]);
+  assert.deepEqual(animation(`?${good}&hash=0x00`), ["metadata_ambiguous"]);
+  assert.deepEqual(animation(`?${good}&%63id=x`), ["metadata_ambiguous"]);
+  assert.deepEqual(animation(`#?${good}`), ["metadata_unbound"]);
+  assert.deepEqual(withMetadata(metadataEntry({ image: "https://x.invalid/a.png" })), [
+    "metadata_reference_unresolved",
+  ]);
   const gone = metadataEntry({ image: `ipfs://${bundle.root}/gone.png` });
   assert.deepEqual(withMetadata(gone), ["metadata_reference_unresolved"]);
   assert.deepEqual(codes(release({ tokens: [{ tokenId: "0", tokenHash: null }] })), [
@@ -359,6 +492,26 @@ test("metadata must resolve and match the token and the release", () => {
   assert.deepEqual(codes(release({ published: { bundleCid: bundle.root, metadataCid: null } })), [
     "metadata_absent",
   ]);
+});
+
+test("a report names what it covers, and metadata without a token is not called resolved", () => {
+  const report = reportRelease(release());
+  const published = { bundleCid: bundle.root, metadataCid: metadata.root };
+  assert.deepEqual(report.subject, { ...published, tokens: [{ tokenId: "0", tokenHash: HASH }] });
+  const none = reportRelease(release({ tokens: [] }));
+  assert.equal(none.layout.status, "unknown");
+  assert.deepEqual(none.subject.tokens, []);
+  const unapproved = reportRelease(release({ approved: { ...approved, metadata: null } }));
+  assert.deepEqual(unapproved.integrity.findings, ["metadata_not_approved"]);
+  throwsCode(() => assessAvailability([], []), "parameters_invalid");
+  const roots = { ...published, metadataCid: null, tokens: [] };
+  assert.deepEqual(
+    checkLayout(new VerifiedReader(() => undefined), roots).map((f) => [f.code, f.path]),
+    [
+      ["entry_unresolved", ""],
+      ["metadata_absent", ""],
+    ],
+  );
 });
 
 test("dependencies must resolve inside the bundle", () => {
@@ -391,4 +544,20 @@ test("dependencies must resolve inside the bundle", () => {
   assert.deepEqual(check('<link href="s/a.css">', { "s/a.css": "x{background:url(b.png)}" }), [
     "dependency_unresolved s/b.png",
   ]);
+  for (const html of [
+    "<video src='ok.js' poster='gone'></video>",
+    '<embed type="x" src="gone">',
+    "<object data=gone></object>",
+    "<video><track src='gone'></video>",
+    "<style>@import 'gone';</style>",
+    "<script>new Worker('gone')</script>",
+    "<script>importScripts('gone')</script>",
+    "<script type=module>new URL('./gone', import.meta.url)</script>",
+  ]) {
+    assert.deepEqual(check(html, { "ok.js": "" }), ["dependency_unresolved gone"], html);
+  }
+  // A worker started by a nested script is still resolved against the page.
+  const nested = { "js/a.js": 'new Worker("w.js")', "w.js": "" };
+  assert.deepEqual(check("<script src='js/a.js'></script>", nested), []);
+  assert.deepEqual(check("<img alt='src=gone' data-src=gone src=ok>", { ok: "" }), []);
 });
