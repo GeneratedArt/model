@@ -1,0 +1,82 @@
+{
+  "healthy": {
+    "requests": 12,
+    "incidents": 0,
+    "digest": "sha256:817d1f4a043e4d7a60ac71c46b35b177b056f826d25b83e19463516b759a70c7"
+  },
+  "previewTimeout": {
+    "requests": 12,
+    "incidents": 3,
+    "digest": "sha256:8777541df23d4a3a97d8e53f871d46736a989a077118183070ec36fb666c1601"
+  },
+  "afterDeployment": {
+    "requests": 12,
+    "incidents": 3,
+    "digest": "sha256:d7c8536ed43af6da418e04d4edf22f2eabf320b900c2551110587ccc5cddc92e"
+  },
+  "pagesBuild": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:103c7065458501a9eeff792944d950307a9b0b311fd02d837c7e99d0e65b0d4f"
+  },
+  "sameCommitFails": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:b5067b086766b9253ba5624d5e4853286d472351f691af74e17d36546e396b2e"
+  },
+  "buildRepaired": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:239ea780de21e611821c0838acc5051cc902dd9d30a9e4d3f055bca7d249a69f"
+  },
+  "both": {
+    "requests": 12,
+    "incidents": 4,
+    "digest": "sha256:9f3062abb19a5130d924281d75972a79a9af51964bc6a1eb9422363caf98ffc5"
+  },
+  "storage": {
+    "requests": 12,
+    "incidents": 2,
+    "digest": "sha256:973bd6357d1bbf9ddf7b5663e90897342c7a6de242d0cef15eb33c6d08cea83a"
+  },
+  "burst": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:87772281d3183d3cb689f4ec8949d7060d7167dfde8929540dc62ed52367cb22"
+  },
+  "flapping": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:8da66999eea9d3782c3756250a9e67f18f957bb94532b89f22ada1cdca74ff41"
+  },
+  "blip": {
+    "requests": 12,
+    "incidents": 0,
+    "digest": "sha256:817d1f4a043e4d7a60ac71c46b35b177b056f826d25b83e19463516b759a70c7"
+  },
+  "revived": {
+    "requests": 12,
+    "incidents": 2,
+    "digest": "sha256:93f8cd5a3d676f21475afd9325597ffa1b8d07b4d3c7dc5713f457a23217e06d"
+  },
+  "goesDark": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:877ed22735be1fa86cdd1336eb47d93cbeb51be93b882d7e99984cc445277e0d"
+  },
+  "ongoing": {
+    "requests": 12,
+    "incidents": 1,
+    "digest": "sha256:11390ac47aa2a87ca72c24c9072c9468ffaca04f0e2ae20045e82b7fb7cf95eb"
+  },
+  "logsDenied": {
+    "requests": 12,
+    "incidents": 3,
+    "digest": "sha256:5faebcc4853bb9e66993920223793cfc61ae95ed500abfb9e2bd417c13fe8be7"
+  },
+  "queueDenied": {
+    "requests": 8,
+    "incidents": 1,
+    "digest": "sha256:89e28de50c93fa0f415037f8ddefd606a23159628f4e3ebffea2e32f64f5302a"
+  }
+}
