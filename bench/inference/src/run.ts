@@ -92,6 +92,8 @@ export interface MemorySummary {
 
 export type StopReason =
   | "memory_floor"
+  /** Memory was short before anything was loaded, so the cell says nothing about the model. */
+  | "low_memory_at_start"
   /** Available memory could not be read, so nothing would have enforced the floor. */
   | "memory_unreadable"
   | "runtime_not_started"
@@ -410,7 +412,10 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   };
   await sample();
   // Loading a model could be what takes the machine down, so check before that.
-  if (halt.signal.aborted) return notStarted(true);
+  if (halt.signal.aborted) {
+    if (state.stopped === "memory_floor") state.stopped = "low_memory_at_start";
+    return notStarted(true);
+  }
   watch();
 
   const opening = clock.now();

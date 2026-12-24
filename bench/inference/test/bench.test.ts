@@ -259,6 +259,17 @@ describe("early stops", () => {
     assert.equal(await reason({}, undefined, { open }), "runtime_not_started");
     assert.equal(await reason({}, () => [{ type: "crash" }]), "warmup_failed");
     assert.equal(await reason({}, undefined, { signal: AbortSignal.abort() }), "cancelled");
+    const controller = new AbortController();
+    const cancelled = await run(
+      {},
+      (n, answer) => {
+        if (n === 8) controller.abort();
+        return [call(answer), done];
+      },
+      { signal: controller.signal },
+    );
+    assert.ok(cancelled.status === "stopped" && cancelled.reason === "cancelled");
+    assert.ok(cancelled.rows.length < 8, "it ended early");
   });
 
   it("does not believe a synthetic runtime that claims to be real", async () => {
@@ -504,7 +515,7 @@ describe("memory", () => {
     let opened = 0;
     for (const [readable, value, reason] of [
       [0, null, "memory_unreadable"],
-      [0, reading({ availableBytes: 1 }), "memory_floor"],
+      [0, reading({ availableBytes: 1 }), "low_memory_at_start"],
       [4, null, "memory_unreadable"],
     ] as const) {
       let n = 0;
@@ -951,6 +962,7 @@ describe("comparison and capacity", () => {
       ["warmup_failed", "no_qualifying_cell"],
       ["runtime_not_started", "no_qualifying_cell"],
       ["cancelled", "decided"],
+      ["low_memory_at_start", "decided"],
       ["misconfigured", "decided"],
     ] as const) {
       const earlier = {

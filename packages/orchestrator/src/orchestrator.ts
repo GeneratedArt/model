@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   ContractError,
@@ -21,6 +22,9 @@ import { topologicalOrder } from "./graph.ts";
 import { type ActionQuery, type Authorize, denyAll, refusalFor } from "./policy.ts";
 import { inScope, isAllowedPath, scopesOverlap } from "./scope.ts";
 import { type Change, Workspace } from "./workspace.ts";
+
+/** How long a verifier may take unless the caller says otherwise. */
+const VERIFY_MS = 1_800_000;
 
 export type TaskState =
   "pending" | "leased" | "in_review" | "approved" | "done" | "failed" | "blocked" | "cancelled";
@@ -227,6 +231,11 @@ export class Orchestrator {
   #integrating: Promise<unknown> = Promise.resolve();
 
   private constructor(options: OrchestratorOptions) {
+    const { verifyMs = VERIFY_MS } = options;
+    // A timer given more than this fires at once.
+    if (!Number.isSafeInteger(verifyMs) || verifyMs < 1 || verifyMs >= 2 ** 31) {
+      throw new RangeError("verifyMs is not a usable time limit");
+    }
     this.#options = options;
     this.#principals = new Map(options.principals.map((p) => [p.id, p]));
     if (this.#principals.size !== options.principals.length) {
@@ -508,11 +517,14 @@ export class Orchestrator {
     if (used !== undefined || Date.parse(decision.createdAt) < row.submitted) {
       throw new OrchestratorError("wrong_target", "decision is on an earlier submission");
     }
-    // Two tasks can propose the same edit, for other purposes and behind other gates.
+    // Two tasks can propose the same edit, for other purposes and behind other gates. A decision
+    // older than the other submission cannot be about it. Taking work back stays easy.
+    if (decision.verdict !== "approve") return;
     const twins = this.#all(
-      "SELECT 1 FROM submissions WHERE digest = ? AND task != ?",
+      "SELECT 1 FROM submissions WHERE digest = ? AND task != ? AND submitted <= ?",
       row.digest,
       row.task,
+      Date.parse(decision.createdAt),
     );
     if (twins.length > 0 && !decision.evidence.some((e) => this.#isReceiptOf(row, e.digest))) {
       throw new OrchestratorError(
@@ -1211,8 +1223,8 @@ export class Orchestrator {
     const row = approved();
     const { task } = this.#task(taskId);
     const head = this.#head();
-    const name = `integrate-${row.epoch}`;
-    this.#workspace.remove(name);
+    // Never used before: a verifier that ignored its time limit may still write to the old one.
+    const name = `integrate-${row.epoch}-${randomUUID()}`;
     const path = await this.#workspace.create(name, head);
     try {
       const diff = Buffer.from(this.#drafts.get(row.diff));
@@ -1280,7 +1292,7 @@ export class Orchestrator {
    * neither kept nor passed on.
    */
   #verify(run: (signal: AbortSignal) => ReturnType<Verifier>): Promise<VerifierResult> {
-    const { verifyMs = 1_800_000, after = afterDelay } = this.#options;
+    const { verifyMs = VERIFY_MS, after = afterDelay } = this.#options;
     const controller = new AbortController();
     return new Promise((resolve) => {
       const cancel = after(verifyMs, () => {
@@ -1293,7 +1305,9 @@ export class Orchestrator {
       };
       (async () => run(controller.signal))().then(
         (result) => {
-          settle((plain(result) ?? {}) as Exclude<VerifierResult, string>);
+          // A string is reserved for the reasons below, so it is a malformed result here.
+          const usable = typeof result === "object" ? plain(result) : null;
+          settle((usable ?? {}) as Exclude<VerifierResult, string>);
         },
         () => {
           settle("verifier_crashed");

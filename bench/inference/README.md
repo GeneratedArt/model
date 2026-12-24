@@ -26,7 +26,7 @@ node bench/inference/src/cli.ts synthetic
 - The matrix is candidate × runtime × quantization × context (4k, 16k, 32k) × concurrency (1, 2, 4) × cold or warm.
 - A warm cell runs 3 warm-ups and then 20 measured requests. A cold cell needs a fresh runtime start and has no warm-ups.
 - Each request has one attempt. Failures stay in the rows and count against acceptance and tool-call validity.
-- A cell stops at the memory floor, when the runtime disappears, or when a warm-up fails. It also stops when a request is refused before a model runs, or when the answer does not come from the planned runtime with the pinned revision and weights. A stopped cell keeps its raw rows and gets no summary or passing receipt.
+- A cell does not start if memory is already below the floor, and that says nothing about the model. It stops at the floor, when the runtime disappears, or when a warm-up fails. It also stops when a request is refused before a model runs, or when the answer does not come from the planned runtime with the pinned revision and weights. A stopped cell keeps its raw rows and gets no summary or passing receipt.
 - Memory is read from before the runtime starts until after the last request. One failed reading stops the cell, because nothing would enforce the floor. With the floor set to zero the cell goes on with its memory unknown.
 - The runtime name, revision and weights digest are what the operator configured. A runtime confirms only the model's name, so results call them `declaredModel`. Check the weights files against the digest before a run.
 - An answer that breaks the tool schema or cannot be parsed counts as a failure of the model. It is not taken for a lost runtime.

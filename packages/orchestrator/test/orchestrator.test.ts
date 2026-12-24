@@ -1183,11 +1183,13 @@ describe("review and integration", () => {
     await o.addTasks([b.task("one")]);
     const promotion = b.promotion(await approve());
     const seen: AbortSignal[] = [];
+    const paths = new Set<string>();
     const verifiers: Record<string, Verifier> = {
       verifier_crashed: () => {
         throw new Error("SENTINEL");
       },
-      verifier_timed_out: (_path, _task, _revision, signal) => {
+      verifier_timed_out: (path, _task, _revision, signal) => {
+        paths.add(path);
         seen.push(signal);
         timers.at(-1)?.();
         return new Promise(() => undefined);
@@ -1207,7 +1209,27 @@ describe("review and integration", () => {
     }
     assert.equal(seen[0]?.aborted, true);
     await o.recover();
-    await o.integrate("tsk_one", promotion, verified);
+    await o.integrate("tsk_one", promotion, (path) => {
+      assert.ok(paths.size === 1 && !paths.has(path), "the late verifier may still write there");
+      return verified();
+    });
+  });
+
+  it("takes a string from a verifier for a malformed result", async () => {
+    await o.addTasks([b.task("one")]);
+    const promotion = b.promotion(await approve());
+    const verify = (() => Promise.resolve("all_good")) as unknown as Verifier;
+    await assert.rejects(o.integrate("tsk_one", promotion, verify), isCode("verification_failed"));
+    const receipt = o.exportRecords().at(-1);
+    assert.ok(receipt?.schema === "Receipt" && receipt.outcome === "fail");
+  });
+
+  it("refuses a time limit that a timer cannot keep", async () => {
+    o.close();
+    for (const verifyMs of [0, -1, 1.5, NaN, Infinity, 2 ** 31]) {
+      await assert.rejects(b.open({ verifyMs }), RangeError);
+    }
+    o = await b.open({ verifyMs: 2 ** 31 - 1 });
   });
 
   it("does not take a failure of Git for a patch that no longer fits", async () => {
@@ -1266,6 +1288,24 @@ describe("review and integration", () => {
       isCode("wrong_target"),
     );
     await o.integrate("tsk_two", b.promotion(digest, linked("two")), verified);
+  });
+
+  it("needs no link to take back work, or from a decision older than the other patch", async () => {
+    await o.addTasks([b.task("one"), b.task("two")]);
+    const files = { "src/a.txt": "same\n" };
+    const digest = await propose(o, "tsk_one", files);
+    o.review("tsk_one", b.decision(digest));
+    const promotion = b.promotion(digest);
+    b.now += 1;
+    await propose(o, "tsk_two", files);
+    const refused = () => Promise.reject(new Error("stop"));
+    await assert.rejects(
+      o.integrate("tsk_one", promotion, refused),
+      isCode("verification_failed"),
+      "the promotion was accepted",
+    );
+    o.revoke("tsk_one", b.decision(digest, { kind: "revocation", verdict: "revoke" }));
+    assert.notEqual(stateOf(o, "tsk_one"), "approved");
   });
 
   it("checks after verification that the approval is still in force", async () => {
