@@ -1,0 +1,269 @@
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, it } from "node:test";
+import { Gateway, GatewayError, LoopbackAdapter, type Runtime } from "../src/index.ts";
+import { allowAll, model, proposeInput, readFile, request } from "./helpers.ts";
+
+// A scripted server on 127.0.0.1 stands in for each runtime. No runtime or model is involved.
+type Handler = (body: Record<string, unknown>, response: ServerResponse, path: string) => void;
+let server: Server | undefined;
+afterEach(async () => {
+  server?.closeAllConnections();
+  await new Promise((resolve) => (server ? server.close(resolve) : resolve(null)));
+  server = undefined;
+});
+
+async function gatewayFor(runtime: Runtime, handler: Handler, runtimeName = "synthetic") {
+  server = createServer((incoming: IncomingMessage, response) => {
+    let text = "";
+    incoming.setEncoding("utf8").on("data", (part: string) => (text += part));
+    incoming.on("end", () => {
+      handler(JSON.parse(text) as Record<string, unknown>, response, incoming.url ?? "");
+    });
+  });
+  await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return new Gateway({
+    models: [
+      model({
+        adapterId: "local",
+        runtimeName,
+        operations: ["generate", "propose_tool", "embed", "rerank", "inspect_image"],
+        imageTokens: 100,
+      }),
+    ],
+    adapters: [
+      new LoopbackAdapter({
+        id: "local",
+        runtime,
+        origin: `http://127.0.0.1:${port}`,
+        attestedLocal: true,
+      }),
+    ],
+    routes: [{ route: "code", models: ["synthetic-coder"], fallback: false }],
+    tools: [readFile],
+    policy: allowAll,
+  });
+}
+
+const sse = (response: ServerResponse, ...chunks: unknown[]) => {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  for (const chunk of chunks) {
+    response.write(`data: ${chunk === "[DONE]" ? chunk : JSON.stringify(chunk)}\n\n`);
+  }
+};
+const delta = (content: Record<string, unknown>, finish_reason: string | null = null) => ({
+  choices: [{ index: 0, delta: content, finish_reason }],
+});
+const usage = { choices: [], usage: { prompt_tokens: 7, completion_tokens: 2 } };
+const code = (expected: string) => (error: unknown) =>
+  error instanceof GatewayError &&
+  error.code === expected &&
+  !`${error.message}${error.stack ?? ""}`.includes("SENTINEL");
+
+describe("loopback adapter", () => {
+  it("accepts only attested literal loopback origins", () => {
+    const make = (origin: string, extra: object = {}) =>
+      new LoopbackAdapter({
+        id: "x",
+        runtime: "vllm",
+        origin,
+        attestedLocal: true,
+        ...extra,
+      });
+    make("http://127.0.0.1:8080");
+    make("http://[::1]:8080");
+    for (const origin of [
+      "http://localhost:8080",
+      "https://127.0.0.1:8080",
+      "http://127.0.0.1",
+      "http://127.0.0.1:8080/v1",
+      "http://user@127.0.0.1:8080",
+      "http://192.168.1.2:8080",
+      "http://example.com:8080",
+    ]) {
+      assert.throws(() => make(origin), /literal loopback/, origin);
+    }
+    assert.throws(() => make("http://127.0.0.1:8080", { attestedLocal: false }), /attestation/);
+  });
+
+  it("counts, streams and reports usage", async () => {
+    const paths: string[] = [];
+    const gateway = await gatewayFor("llama.cpp", (body, response, path) => {
+      paths.push(path);
+      if (path.endsWith("/input_tokens")) {
+        response.end(JSON.stringify({ input_tokens: 7 }));
+        return;
+      }
+      assert.deepEqual(body["stream_options"], { include_usage: true });
+      assert.equal(body["max_tokens"], 50);
+      const [first, second] = [Buffer.from("ż").subarray(0, 1), Buffer.from("ż").subarray(1)];
+      response.writeHead(200);
+      // One character split across two writes, with CRLF line endings.
+      response.write(
+        Buffer.concat([Buffer.from('data: {"choices":[{"delta":{"content":"a'), first]),
+      );
+      setImmediate(() => {
+        response.write(Buffer.concat([second, Buffer.from('"}}]}\r\n\r\n')]));
+        sseTail(response);
+      });
+    });
+    const sseTail = (response: ServerResponse) => {
+      for (const c of [delta({ reasoning_content: "hidden" }), delta({}, "stop"), usage]) {
+        response.write(`data: ${JSON.stringify(c)}\n\n`);
+      }
+      response.end("data: [DONE]\n\n");
+    };
+    const result = await gateway.run(request());
+    assert.ok(result.output.kind === "text");
+    assert.equal(result.output.text, "aż");
+    assert.equal(result.evidenceClass, "observed");
+    assert.deepEqual(result.usage, { inputTokens: 7, outputTokens: 2 });
+    assert.deepEqual(result.promptTokens, { count: 7, method: "exact" });
+    assert.deepEqual(paths, ["/v1/chat/completions/input_tokens", "/v1/chat/completions"]);
+  });
+
+  it("assembles a tool call from fragments and validates it", async () => {
+    const part = (args: string, name?: string) =>
+      delta({ tool_calls: [{ index: 0, function: { name, arguments: args } }] });
+    const send = (...parts: unknown[]) =>
+      gatewayFor("vllm", (_, response, path) => {
+        if (path === "/tokenize") response.end('{"count":9,"tokens":[]}');
+        else {
+          sse(response, ...parts, delta({}, "tool_calls"), usage, "[DONE]");
+          response.end();
+        }
+      }).then((gateway) => gateway.run(request({ input: proposeInput })));
+    const { output } = await send(part('{"pa', "read_file"), part('th":"a.ts"}'));
+    assert.ok(output.kind === "text");
+    assert.deepEqual(output.proposedCalls, [{ name: "read_file", arguments: { path: "a.ts" } }]);
+  });
+
+  it("detects a stream that is cut off", async () => {
+    const gateway = await gatewayFor("mlx-lm", (_, response) => {
+      sse(response, delta({ content: "par" }));
+      setImmediate(() => response.destroy());
+    });
+    await assert.rejects(gateway.run(request()), code("stream_interrupted"));
+  });
+
+  it("maps failures without quoting the server", async () => {
+    for (const [status, expected] of [
+      [404, "model_unavailable"],
+      [503, "adapter_failure"],
+      [400, "adapter_failure"],
+      [302, "adapter_failure"],
+    ] as const) {
+      let calls = 0;
+      const gateway = await gatewayFor("mlx-lm", (_, response) => {
+        calls++;
+        response.writeHead(status, { location: "http://192.0.2.1/" });
+        response.end("SENTINEL");
+      });
+      await assert.rejects(gateway.run(request()), code(expected));
+      assert.equal(calls, 1);
+      server?.closeAllConnections();
+      await new Promise((resolve) => server?.close(resolve));
+    }
+    const gateway = await gatewayFor("mlx-lm", (_, response) => {
+      sse(response, "SENTINEL");
+      response.end();
+    });
+    await assert.rejects(gateway.run(request()), code("malformed_response"));
+  });
+
+  it("reports a runtime that is not running", async () => {
+    const gateway = await gatewayFor("mlx-lm", () => undefined);
+    await new Promise((resolve) => server!.close(resolve));
+    await assert.rejects(gateway.run(request()), code("model_unavailable"));
+  });
+
+  it("closes the connection when cancelled", async () => {
+    const controller = new AbortController();
+    let closed!: () => void;
+    const wasClosed = new Promise<void>((resolve) => (closed = resolve));
+    const gateway = await gatewayFor("mlx-lm", (_, response) => {
+      response.on("close", closed);
+      sse(response, delta({ content: "a" }));
+    });
+    await assert.rejects(
+      gateway.stream(
+        request(),
+        () => {
+          controller.abort();
+        },
+        controller.signal,
+      ),
+      code("cancelled"),
+    );
+    await wasClosed;
+  });
+
+  it("refuses Ollama cloud models before connecting", async () => {
+    let calls = 0;
+    const gateway = await gatewayFor("ollama", () => calls++, "some-model:120b-cloud");
+    await assert.rejects(gateway.run(request()), code("adapter_failure"));
+    assert.equal(calls, 0);
+  });
+
+  it("sends images inline on the last message", async () => {
+    let content: unknown;
+    const gateway = await gatewayFor("ollama", (body, response) => {
+      content = (body["messages"] as { content: unknown }[]).at(-1)?.content;
+      sse(response, delta({ content: "ok" }, "stop"), "[DONE]");
+      response.end();
+    });
+    const bytes = Buffer.from("89504e47", "hex");
+    await gateway.run(
+      request({
+        input: {
+          operation: "inspect_image",
+          messages: [{ role: "user", content: "look" }],
+          images: [{ mediaType: "image/png", bytes }],
+        },
+      }),
+    );
+    assert.deepEqual(content, [
+      { type: "text", text: "look" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } },
+    ]);
+  });
+
+  it("restores input order for embeddings and scores and rejects bad indexes", async () => {
+    const reply =
+      (value: unknown): Handler =>
+      (_, response) => {
+        response.end(JSON.stringify(value));
+      };
+    const embed = { operation: "embed", inputs: ["a", "b"] } as const;
+    const data = [
+      { index: 1, embedding: [2, 2] },
+      { index: 0, embedding: [1, 1] },
+    ];
+    let gateway = await gatewayFor("ollama", reply({ data }));
+    const embedded = await gateway.run(request({ input: embed }));
+    assert.deepEqual(embedded.output, {
+      kind: "embeddings",
+      vectors: [
+        [1, 1],
+        [2, 2],
+      ],
+    });
+    await new Promise((resolve) => server!.close(resolve));
+
+    const rerank = { operation: "rerank", query: "q", documents: ["a", "b"] } as const;
+    const score = (index: number) => ({ index, relevance_score: index });
+    gateway = await gatewayFor("vllm", reply({ results: [score(1), score(0)] }));
+    const ranked = await gateway.run(request({ input: rerank }));
+    assert.deepEqual(ranked.output, { kind: "scores", scores: [0, 1] });
+    await new Promise((resolve) => server!.close(resolve));
+
+    gateway = await gatewayFor("vllm", reply({ results: [score(1), score(1)] }));
+    await assert.rejects(gateway.run(request({ input: rerank })), code("malformed_response"));
+    await new Promise((resolve) => server!.close(resolve));
+
+    gateway = await gatewayFor("mlx-lm", reply({}));
+    await assert.rejects(gateway.run(request({ input: embed })), code("adapter_failure"));
+  });
+});

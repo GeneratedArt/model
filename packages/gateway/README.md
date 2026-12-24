@@ -1,5 +1,43 @@
-# Provider-neutral local model gateway and policy router
+# Model gateway
 
-Owned by [#11](https://github.com/GeneratedArt/model/issues/11).
+Runs a request on one explicitly routed local model and returns a typed result or a typed error. Owned by [#11](https://github.com/GeneratedArt/model/issues/11).
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```ts
+import { FakeAdapter, Gateway } from "@generatedart/gateway";
+
+const gateway = new Gateway({ models, adapters: [new FakeAdapter()], routes, tools, policy });
+const result = await gateway.run(request, signal);
+```
+
+## Guarantees
+
+- **Denied by default.** Without a policy function every request fails. Policy is asked once per candidate model and once per offered tool.
+- **No implicit model.** A route lists its candidates in order. Unlisted models are never used, and moving on after a runtime failure needs `fallback: true`.
+- **Rights and capabilities gate first.** A model runs only when it is enabled, its rights are verified, unexpired and cover the purpose, and it supports the route, operation, classification and output budget. Each refusal names its reason.
+- **Hosted inference is off.** It needs `hosted: "enabled"`, public data, an explicit route entry and policy approval. No hosted adapter ships here.
+- **Tool calls are proposals.** Requests name registered tools. A call is returned only if that tool was offered and its arguments fit the closed schema. The gateway never executes one.
+- **Context is checked before dispatch.** Prompt plus reserved output must fit both the request's limit and the runtime's configured context, because runtimes may truncate silently.
+- **Failures stay visible.** Every attempt is listed. Only interrupted streams, unavailable runtimes and transient faults are retried, within `maxAttempts`, and never after text was streamed to the caller.
+- **One deadline** covers queueing, counting and all attempts, even if the runtime ignores cancellation.
+- **No content in errors or events.** `onEvent` receives counts, timings, identifiers and codes for telemetry (#15).
+
+`evidenceClass` is `synthetic` for every fake adapter result. Such results never support a claim about a real model.
+
+## Error codes
+
+| Code                                                                       | Meaning                                       | Retried       |
+| -------------------------------------------------------------------------- | --------------------------------------------- | ------------- |
+| `invalid_request`, `unknown_tool`                                          | The caller's request is wrong                 | no            |
+| `policy_denied`, `no_route`                                                | Nothing eligible. See `rejections`            | no            |
+| `context_overflow`                                                         | Too long. The next listed model is considered | no            |
+| `overloaded`                                                               | The adapter's queue is full                   | no            |
+| `model_unavailable`, `stream_interrupted`, `adapter_failure` (`transient`) | Runtime trouble                               | within budget |
+| `malformed_response`, `output_limit`, `invalid_tool_call`                  | Untrusted output was rejected                 | no            |
+| `deadline_exceeded`, `cancelled`                                           | Stopped                                       | no            |
+
+## Integration points
+
+- **Policy (#4)** — pass a `PolicyPort`. Operations are `model.invoke`, `model.invoke_hosted` and `tool.propose`. Resources are `model:<id>` and `tool:<name>`.
+- **Rights (#7)** — `ModelRights` holds the outcome of a rights decision and `basis` its digest. The gateway does not judge licences.
+- **Runtimes** — see [docs/runtimes.md](docs/runtimes.md).
+- **Time** — pass a `VirtualClock` to test timing exactly. Never use it to produce measurements.

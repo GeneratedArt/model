@@ -1,0 +1,487 @@
+import assert from "node:assert/strict";
+import dns from "node:dns";
+import net from "node:net";
+import { after, before, describe, it } from "node:test";
+import {
+  FakeAdapter,
+  type FakeStep,
+  Gateway,
+  GatewayError,
+  type GatewayErrorCode,
+  type GatewayOptions,
+  type GatewayRequest,
+  type ModelDescriptor,
+  planContext,
+  VirtualClock,
+} from "../src/index.ts";
+import { allowAll, model, proposeInput, readFile, request, setup } from "./helpers.ts";
+
+const fails = async (promise: Promise<unknown>, code: GatewayErrorCode, reason?: string) => {
+  let caught: GatewayError | undefined;
+  await assert.rejects(promise, (error) => {
+    assert.ok(error instanceof GatewayError, String(error));
+    assert.equal(error.code, code);
+    if (reason !== undefined) assert.equal(error.reason, reason);
+    assert.ok(!JSON.stringify([error.message, error.reason]).includes("SENTINEL"));
+    caught = error;
+    return true;
+  });
+  return caught!;
+};
+const done: FakeStep = { type: "done", finish: "stop" };
+const say = (text: string): FakeStep => ({ type: "text", text });
+const scripted = (...scripts: FakeStep[][]) =>
+  new FakeAdapter({ script: (_, n) => scripts[Math.min(n, scripts.length) - 1]! });
+
+// Network spy: nothing in this file may open a socket or resolve a name.
+const network: string[] = [];
+const real = { connect: net.Socket.prototype.connect, lookup: dns.lookup };
+before(() => {
+  net.Socket.prototype.connect = function () {
+    network.push("connect");
+    throw new Error("network use in a test");
+  };
+  Object.assign(dns, { lookup: () => network.push("lookup") });
+});
+after(() => {
+  net.Socket.prototype.connect = real.connect;
+  Object.assign(dns, { lookup: real.lookup });
+  assert.deepEqual(network, []);
+});
+
+describe("results", () => {
+  it("returns text with model identity, usage and a synthetic label", async () => {
+    const { gateway, events } = setup();
+    const result = await gateway.run(request());
+    assert.equal(result.output.kind, "text");
+    assert.equal(result.evidenceClass, "synthetic");
+    assert.equal(result.model.revision, "r1");
+    assert.deepEqual(result.promptTokens, { count: 3, method: "exact" });
+    assert.deepEqual(result.usage, { inputTokens: 3, outputTokens: 2 });
+    assert.equal(result.policyVersion, "policy-test");
+    const again = await setup().gateway.run(request());
+    assert.deepEqual(again.output, result.output);
+    assert.equal(events.length, 1);
+    assert.ok(!JSON.stringify(events).includes("SENTINEL"));
+  });
+
+  it("embeds and reranks in input order", async () => {
+    const { gateway } = setup();
+    const embedded = await gateway.run(
+      request({ route: "embedding", input: { operation: "embed", inputs: ["a", "b"] } }),
+    );
+    assert.ok(embedded.output.kind === "embeddings" && embedded.output.vectors.length === 2);
+    const ranked = await gateway.run(
+      request({
+        route: "reranking",
+        input: { operation: "rerank", query: "seed size", documents: ["size", "seed size", "x"] },
+      }),
+    );
+    assert.deepEqual(ranked.output, { kind: "scores", scores: [0.5, 1, 0] });
+  });
+
+  it("rejects malformed vectors", async () => {
+    const adapter = new FakeAdapter();
+    for (const vectors of [[], [[1], [1, 2]], [[NaN], [1]], [[], []]]) {
+      adapter.embed = async () => ({ vectors, usage: { inputTokens: 1, outputTokens: 0 } });
+      const input = { operation: "embed", inputs: ["a", "b"] } as const;
+      await fails(
+        setup({ adapter }).gateway.run(request({ route: "embedding", input })),
+        "malformed_response",
+      );
+    }
+  });
+
+  it("reports a refusal as a result", async () => {
+    const adapter = scripted([{ type: "done", finish: "refusal" }]);
+    const { gateway, events } = setup({ adapter });
+    const { output } = await gateway.run(request());
+    assert.ok(output.kind === "text" && output.finish === "refusal");
+    assert.equal(events[0]?.refused, true);
+  });
+
+  it("keeps unreported usage unknown", async () => {
+    const { gateway } = setup({ adapter: scripted([say("x"), done]) });
+    const { usage } = await gateway.run(request());
+    assert.deepEqual(usage, { inputTokens: null, outputTokens: null });
+  });
+});
+
+describe("policy and routing", () => {
+  const rejection = async (
+    options: Partial<GatewayOptions>,
+    overrides: Partial<GatewayRequest> = {},
+    code: GatewayErrorCode = "no_route",
+  ) => {
+    const { gateway, adapter } = setup(options);
+    const error = await fails(gateway.run(request(overrides)), code);
+    assert.equal(adapter.calls.length, 0, "nothing was dispatched");
+    return error.rejections.map((r) => r.reason);
+  };
+  const withModel = (overrides: Partial<ModelDescriptor>) => ({ models: [model(overrides)] });
+  const rights = (overrides: Partial<ModelDescriptor["rights"]>) =>
+    withModel({ rights: { ...model().rights, ...overrides } });
+
+  it("denies everything without a policy", async () => {
+    const adapter = new FakeAdapter();
+    const gateway = new Gateway({
+      models: [model()],
+      adapters: [adapter],
+      routes: [{ route: "code", models: ["synthetic-coder"], fallback: true }],
+    });
+    const error = await fails(gateway.run(request()), "policy_denied");
+    assert.deepEqual(error.rejections, [
+      { modelId: "synthetic-coder", reason: "no_policy_configured" },
+    ]);
+    assert.equal(adapter.calls.length, 0);
+  });
+
+  it("declines models whose facts or rights do not fit", async () => {
+    assert.deepEqual(await rejection(withModel({ enabled: false })), ["model_disabled"]);
+    assert.deepEqual(await rejection(withModel({ routes: ["research"] })), ["route_not_supported"]);
+    assert.deepEqual(await rejection(rights({ status: "unverified" })), ["rights_not_verified"]);
+    assert.deepEqual(await rejection(rights({ expiresAt: "2025-12-31T00:00:00.000Z" })), [
+      "rights_expired",
+    ]);
+    assert.deepEqual(await rejection({}, { purpose: "training" }), ["purpose_not_permitted"]);
+    assert.deepEqual(await rejection({}, { classification: "restricted" }), [
+      "classification_too_high",
+    ]);
+    assert.deepEqual(await rejection({}, { route: "research" }), []);
+  });
+
+  it("declines images on a text-only route, including private media", async () => {
+    const input = {
+      operation: "inspect_image",
+      messages: [{ role: "user", content: "what is this" }],
+      images: [{ mediaType: "image/png", bytes: Buffer.from("89504e470d0a1a0a", "hex") }],
+    } as const;
+    assert.deepEqual(await rejection({}, { input }), ["operation_not_supported"]);
+    const vision = model({
+      operations: ["inspect_image"],
+      routes: ["vision"],
+      maxClassification: "public",
+      imageTokens: 100,
+    });
+    const options = {
+      models: [vision],
+      routes: [{ route: "vision", models: [vision.id], fallback: false }],
+    } as const;
+    const { gateway } = setup(options);
+    assert.equal((await gateway.run(request({ route: "vision", input }))).output.kind, "text");
+    assert.deepEqual(
+      await rejection(options, { route: "vision", input, classification: "private" }),
+      ["classification_too_high"],
+    );
+    const mislabelled = [{ mediaType: "image/jpeg", bytes: input.images[0].bytes }] as const;
+    await rejection(
+      options,
+      { route: "vision", input: { ...input, images: mislabelled } },
+      "invalid_request",
+    );
+  });
+
+  it("never falls back to a hosted model", async () => {
+    const hosted = new FakeAdapter({ id: "hosted", hosting: "hosted" });
+    const local = scripted([{ type: "fail", kind: "unavailable" }]);
+    const options = {
+      models: [model(), model({ id: "hosted-model", adapterId: "hosted" })],
+      adapters: [local, hosted],
+      routes: [{ route: "code", models: ["synthetic-coder", "hosted-model"], fallback: true }],
+    } as const;
+    const { gateway } = setup(options);
+    const budget = { maxOutputTokens: 50, maxAttempts: 5 };
+    await fails(gateway.run(request({ budget })), "model_unavailable");
+    assert.equal(hosted.calls.length, 0);
+
+    // Even when enabled, private data stays local and policy still decides.
+    const enabled = setup({ ...options, hosted: "enabled" });
+    await fails(
+      enabled.gateway.run(request({ budget, classification: "internal" })),
+      "model_unavailable",
+    );
+    const denied = setup({
+      ...options,
+      hosted: "enabled",
+      policy: (query) => ({
+        allow: query.operation !== "model.invoke_hosted",
+        reason: "hosted_denied",
+        policyVersion: "p",
+      }),
+    });
+    await fails(denied.gateway.run(request({ budget })), "model_unavailable");
+    assert.equal(hosted.calls.length, 0);
+  });
+
+  it("moves to the next local model only when the route allows it", async () => {
+    const second = new FakeAdapter({ id: "second" });
+    const run = (fallback: boolean) =>
+      setup({
+        models: [model(), model({ id: "backup", adapterId: "second" })],
+        adapters: [scripted([{ type: "fail", kind: "unavailable" }]), second],
+        routes: [{ route: "code", models: ["synthetic-coder", "backup"], fallback }],
+      }).gateway.run(request({ budget: { maxOutputTokens: 50, maxAttempts: 2 } }));
+    await fails(run(false), "model_unavailable");
+    const result = await run(true);
+    assert.equal(result.model.id, "backup");
+    assert.deepEqual(result.attempts, [
+      { modelId: "synthetic-coder", outcome: "model_unavailable" },
+      { modelId: "backup", outcome: "ok" },
+    ]);
+  });
+});
+
+describe("tool proposals", () => {
+  const call = (name: string, argumentsJson: string): FakeStep => ({
+    type: "tool_call",
+    name,
+    argumentsJson,
+  });
+  const run = (adapter: FakeAdapter, options: Partial<GatewayOptions> = {}) =>
+    setup({ adapter, ...options }).gateway.run(request({ input: proposeInput }));
+
+  it("returns a valid call as a proposal", async () => {
+    const { output } = await run(scripted([call("read_file", '{"path":"a.ts"}'), done]));
+    assert.ok(output.kind === "text");
+    assert.deepEqual(output.proposedCalls, [{ name: "read_file", arguments: { path: "a.ts" } }]);
+  });
+
+  it("rejects bogus arguments and tools that were not offered", async () => {
+    for (const [name, args, reason] of [
+      ["read_file", '{"path":1}', "arguments_do_not_match_schema"],
+      ["read_file", '{"path":"a","mode":"w"}', "arguments_do_not_match_schema"],
+      ["read_file", '{"path":', "arguments_not_json"],
+      ["read_file", '["a"]', "arguments_do_not_match_schema"],
+      ["run_shell", '{"path":"a"}', "tool_not_offered"],
+    ] as const) {
+      await fails(run(scripted([call(name, args), done])), "invalid_tool_call", reason);
+    }
+  });
+
+  it("does not retry an invalid call, so the failure is visible", async () => {
+    const adapter = scripted([call("run_shell", "{}"), done], [done]);
+    const { gateway } = setup({ adapter });
+    const budget = { maxOutputTokens: 50, maxAttempts: 3 };
+    await fails(gateway.run(request({ input: proposeInput, budget })), "invalid_tool_call");
+    assert.equal(adapter.calls.length, 1);
+  });
+
+  it("refuses unknown and denied tools before dispatch", async () => {
+    const { gateway, adapter } = setup();
+    const input = { ...proposeInput, tools: ["read_file", "run_shell"] };
+    await fails(gateway.run(request({ input })), "unknown_tool");
+    assert.equal(adapter.calls.length, 0);
+    const denied = scripted([done]);
+    await fails(
+      run(denied, {
+        policy: (query) => ({ ...allowAll(query), allow: query.operation !== "tool.propose" }),
+      }),
+      "policy_denied",
+    );
+    assert.equal(denied.calls.length, 0);
+  });
+
+  it("requires closed schemas", () => {
+    const open = { ...readFile, parameters: { type: "object", properties: {} } };
+    assert.throws(() => setup({ tools: [open] }), /closed object/);
+  });
+});
+
+describe("streaming, retries and limits", () => {
+  const budget = { maxOutputTokens: 50, maxAttempts: 3 };
+
+  it("treats a stream without an end marker as interrupted, then retries", async () => {
+    const adapter = scripted([say("par")], [say("whole"), done]);
+    const { gateway, events } = setup({ adapter });
+    const result = await gateway.run(request({ budget }));
+    assert.ok(result.output.kind === "text" && result.output.text === "whole");
+    assert.deepEqual(
+      result.attempts.map((a) => a.outcome),
+      ["stream_interrupted", "ok"],
+    );
+    assert.equal(events[0]?.attempts, 2);
+  });
+
+  it("does not retry after text was shown", async () => {
+    const adapter = scripted([say("par")], [say("whole"), done]);
+    const shown: string[] = [];
+    const { gateway } = setup({ adapter });
+    await fails(
+      gateway.stream(request({ budget }), (text) => shown.push(text)),
+      "stream_interrupted",
+    );
+    assert.deepEqual(shown, ["par"]);
+    assert.equal(adapter.calls.length, 1);
+  });
+
+  it("stops at the attempt budget and records every attempt", async () => {
+    const adapter = scripted([{ type: "fail", kind: "transient" }]);
+    const error = await fails(
+      setup({ adapter }).gateway.run(request({ budget })),
+      "adapter_failure",
+    );
+    assert.equal(error.attempts.length, 3);
+    assert.equal(adapter.calls.length, 3);
+  });
+
+  it("does not retry crashes or echo their messages", async () => {
+    const adapter = scripted([{ type: "crash" }]);
+    await fails(setup({ adapter }).gateway.run(request({ budget })), "adapter_failure");
+    assert.equal(adapter.calls.length, 1);
+  });
+
+  it("rejects output beyond the budget or after the end", async () => {
+    const over = scripted([{ type: "usage", inputTokens: 1, outputTokens: 51 }, done]);
+    await fails(setup({ adapter: over }).gateway.run(request()), "output_limit");
+    const late = scripted([done, say("more")]);
+    await fails(setup({ adapter: late }).gateway.run(request()), "malformed_response");
+  });
+
+  it("refuses an overlong prompt before dispatch", async () => {
+    const content = "word ".repeat(960);
+    const input = { operation: "generate", messages: [{ role: "user", content }] } as const;
+    const { gateway, adapter } = setup();
+    await fails(gateway.run(request({ input })), "context_overflow");
+    await fails(gateway.run(request({ contextLimit: 52 })), "context_overflow");
+    assert.equal(adapter.calls.length, 0);
+    assert.ok(await gateway.run(request({ contextLimit: 53 })));
+    // A larger listed model is a valid choice, and skipping ahead costs no attempt.
+    const larger = setup({
+      models: [model(), model({ id: "large", contextTokens: 2000 })],
+      routes: [{ route: "code", models: ["synthetic-coder", "large"], fallback: false }],
+    });
+    const result = await larger.gateway.run(request({ input, contextLimit: 2000 }));
+    assert.equal(result.model.id, "large");
+  });
+
+  it("uses a byte bound when the runtime cannot count", async () => {
+    const { gateway } = setup({ adapter: new FakeAdapter({ countsTokens: false }) });
+    const { promptTokens } = await gateway.run(request());
+    assert.deepEqual(promptTokens, { count: 32, method: "upper_bound" });
+  });
+
+  it("validates requests", async () => {
+    for (const overrides of [
+      { deadlineMs: 0 },
+      { deadlineMs: 2 ** 31 },
+      { deadlineMs: NaN },
+      { contextLimit: 1.5 },
+      { budget: { maxOutputTokens: 1, maxAttempts: 11 } },
+      { classification: "secret" as "public" },
+      { sampling: { temperature: NaN } },
+      { input: { operation: "generate", messages: [] } },
+      { input: { operation: "shell" } as unknown as GatewayRequest["input"] },
+    ] satisfies Partial<GatewayRequest>[]) {
+      await fails(setup().gateway.run(request(overrides)), "invalid_request");
+    }
+  });
+
+  it("survives a failing observer", async () => {
+    const { gateway } = setup({
+      onEvent: () => {
+        throw new Error("collector down");
+      },
+    });
+    assert.ok(await gateway.run(request()));
+  });
+});
+
+describe("time, cancellation and concurrency", () => {
+  const slow = (clock: VirtualClock, concurrency = 1) =>
+    new FakeAdapter({
+      clock,
+      concurrency,
+      script: () => [{ type: "wait", ms: 100 }, say("x"), { type: "wait", ms: 50 }, done],
+    });
+
+  it("measures queue, first token and run time exactly", async () => {
+    const clock = new VirtualClock();
+    const { gateway } = setup({ adapter: slow(clock), clock });
+    const [first, second] = await clock.drive(
+      Promise.all([gateway.run(request()), gateway.run(request())]),
+    );
+    assert.deepEqual(first.timing, { queueMs: 0, firstTokenMs: 100, runMs: 150, totalMs: 150 });
+    assert.deepEqual(second.timing, {
+      queueMs: 150,
+      firstTokenMs: 100,
+      runMs: 150,
+      totalMs: 300,
+    });
+  });
+
+  it("honours the concurrency limit and bounds the queue", async () => {
+    const clock = new VirtualClock();
+    const adapter = slow(clock, 2);
+    const { gateway } = setup({ adapter, clock, maxQueue: 1 });
+    const outcomes = await clock.drive(
+      Promise.allSettled(Array.from({ length: 5 }, () => gateway.run(request()))),
+    );
+    assert.equal(adapter.peak, 2);
+    assert.equal(outcomes.filter((o) => o.status === "fulfilled").length, 3);
+    for (const o of outcomes) {
+      if (o.status === "rejected") assert.equal((o.reason as GatewayError).code, "overloaded");
+    }
+  });
+
+  it("applies the deadline to a wedged runtime and frees the slot", async () => {
+    const clock = new VirtualClock();
+    const adapter = new FakeAdapter({
+      clock,
+      script: (_, n) => (n === 1 ? [{ type: "hang" }] : [done]),
+    });
+    const { gateway, events } = setup({ adapter, clock });
+    await fails(clock.drive(gateway.run(request({ deadlineMs: 500 }))), "deadline_exceeded");
+    assert.equal(events[0]?.totalMs, 500);
+    assert.ok(await clock.drive(gateway.run(request())));
+  });
+
+  it("applies the deadline while queued", async () => {
+    const clock = new VirtualClock();
+    const { gateway, adapter } = setup({ adapter: slow(clock), clock });
+    const first = gateway.run(request());
+    const second = gateway.run(request({ deadlineMs: 20 }));
+    await fails(clock.drive(second), "deadline_exceeded");
+    await clock.drive(first);
+    assert.equal(adapter.calls.length, 1);
+    assert.ok(await clock.drive(gateway.run(request())));
+  });
+
+  it("cancels before, during and never retries after cancellation", async () => {
+    const { gateway, adapter } = setup();
+    await fails(gateway.run(request(), AbortSignal.abort()), "cancelled");
+    assert.equal(adapter.calls.length, 0);
+
+    const controller = new AbortController();
+    const talking = scripted([say("a"), { type: "hang" }]);
+    const streaming = setup({ adapter: talking }).gateway.stream(
+      request({ budget }),
+      () => {
+        controller.abort();
+      },
+      controller.signal,
+    );
+    const error = await fails(streaming, "cancelled");
+    assert.equal(error.attempts.length, 1);
+    assert.equal(talking.calls.length, 1);
+  });
+  const budget = { maxOutputTokens: 50, maxAttempts: 3 };
+});
+
+describe("context planning", () => {
+  const item = (id: string, tokens: number, priority = 0, required = false) => ({
+    id,
+    tokens,
+    priority,
+    required,
+  });
+
+  it("keeps required items, fills by priority and lists what was left out", () => {
+    const items = [item("low", 30, 2), item("high", 50, 1), item("rules", 40, 9, true)];
+    assert.deepEqual(planContext(items, 100), {
+      included: ["high", "rules"],
+      omitted: ["low"],
+      tokens: 90,
+    });
+    assert.equal(planContext(items, 39), null);
+  });
+});
