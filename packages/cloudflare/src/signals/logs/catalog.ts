@@ -1,0 +1,51 @@
+/**
+ * What a log line may become. The text itself is never returned or stored: it can hold
+ * secrets, personal data, artist material or instructions aimed at a model. A line that fits
+ * no category is `other`.
+ *
+ * A category is what the line says and not what happened. Anyone who can make the service log
+ * a string can make a line fit.
+ */
+const RULES = [
+  // "timeout" alone is also a setting or part of an address, so it has to have happened.
+  [
+    "render_timeout",
+    /\b(?:navigation|render(?:ing)?|preview|page)\b.{0,60}(?<!\b(?:not|never|without) )\b(?:timed[ -]out\b|time-?out\b.{0,30}\b(?:exceeded|expired|reached)\b)/i,
+  ],
+  [
+    "storage_write_failed",
+    /\b(?:r2|bucket|object|storage)\b.{0,60}\b(?:put|write|upload)\b.{0,40}(?<!\b(?:0|no|not|never) )\bfail(?:ed|ure|s)?\b(?!-)/i,
+  ],
+  ["queue_retry", /\b(?:retry|retrying|redeliver(?:y|ed)?)\b/i],
+  ["memory_limit", /\bmemory limit\b|\bout of memory\b|\bheap\b/i],
+  ["cpu_limit", /\bcpu (?:time )?limit\b/i],
+  [
+    "dependency_missing",
+    /\b(?:cannot find module|could not resolve|module not found|gem not found|could not find gem)\b/i,
+  ],
+  ["config_invalid", /\binvalid (?:config|configuration|yaml|front matter)\b|\byaml syntax\b/i],
+  ["type_or_syntax", /\b(?:syntaxerror|typeerror|syntax error|type error|error ts\d+)\b/i],
+  ["permission_refused", /\b(?:permission denied|unauthorized|forbidden)\b/i],
+  [
+    "network_failure",
+    /\b(?:econnreset|econnrefused|enotfound|connection (?:reset|refused|lost))\b/i,
+  ],
+  ["build_timeout", /\bbuild\b.{0,40}\b(?:exceeded|timed out|time limit)\b/i],
+] as const satisfies readonly (readonly [string, RegExp])[];
+
+export type LogCategory = (typeof RULES)[number][0] | "other";
+export const LOG_CATEGORIES: readonly LogCategory[] = [...RULES.map(([name]) => name), "other"];
+
+/** Longer lines are cut before they are matched. */
+const MAX_TEXT = 2000;
+
+export function categorize(text: unknown): LogCategory {
+  if (typeof text !== "string") return "other";
+  const head = text.slice(0, MAX_TEXT);
+  return RULES.find(([, pattern]) => pattern.test(head))?.[0] ?? "other";
+}
+
+/** Lines about a failure, for a build log that has no levels. */
+export const FAILURE_CATEGORIES = new Set<LogCategory>(
+  LOG_CATEGORIES.filter((category) => category !== "other" && category !== "queue_retry"),
+);
