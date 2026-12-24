@@ -30,8 +30,10 @@ The tools send nothing. Only `refresh` does, through the adapters. `kind` is nee
 | `orphaned` | only the current side has it, and the baseline would have to name it     |
 | `unknown`  | anything else, with a reason                                             |
 
+- A route is `missing` only if its Wrangler entry names a granted zone whose routes were read. Routes are compared by their whole pattern, custom domains by hostname.
+- A binding whose target the caller may not see is `unknown`, never `orphaned`. So is a service binding to a Worker that has no file in the repository.
 - An adapter that fails costs its own part, which is then listed in `coverage.missing`.
-- Snapshots belong to one caller, project and grant revision. They end when the grant changes, and a refresh during which it changes is thrown away. An observation older than 15 minutes is `unknown`.
+- Snapshots belong to one caller, project and grant revision. They end when the grant changes, and a refresh during which it changes is thrown away. An observation older than 15 minutes is `unknown`, and so is everything it did not find. When two refreshes overlap, the one that began last counts as the newest.
 - Snapshots are held in memory, 20 for each caller. After a restart, refresh again.
 - `release_unknown` marks every running Worker: nothing the provider returns says which commit it runs.
 

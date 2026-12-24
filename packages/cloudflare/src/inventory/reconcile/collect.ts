@@ -14,6 +14,7 @@ import {
 } from "../advanced/index.ts";
 import {
   type Attribute,
+  CUSTOM_DOMAIN,
   type Edge,
   type EdgeType,
   type Evidence,
@@ -25,8 +26,10 @@ import {
   localKey,
   MAX_LIMIT,
   type Node,
+  NOT_LISTED,
   type Parts,
   platformPart,
+  routeOf,
   short,
   type Tool,
 } from "../graph/index.ts";
@@ -53,7 +56,10 @@ export interface Observation {
   readonly grantRevision: string;
   readonly takenAt: number;
   readonly parts: Parts;
-  /** Relations that were read to their end, as `<key>#bindings`. Only there is absence a fact. */
+  /**
+   * Relations that were read to their end, as `<key>#bindings`. Only there is absence a fact. Routes
+   * are read zone by zone: `<Worker>#routes <zone>`.
+   */
   readonly complete: ReadonlySet<string>;
   /** Parts that no adapter could read. */
   readonly missing: readonly string[];
@@ -197,7 +203,7 @@ class Collector {
       for (const ref of left.values()) {
         const about = `${ref.kind}/${ref.alias}: `;
         const said = coverage.missing.find((m) => m.startsWith(about))?.slice(about.length);
-        const reason = said === "not in the provider's list" ? "not_listed" : said;
+        const reason = said === NOT_LISTED ? "not_listed" : said;
         this.#unread(ref, reason ?? codeOf(outcome), evidence);
       }
       return;
@@ -210,27 +216,41 @@ class Collector {
     const { data, provenance } = settings.outcome;
     if (data !== null) {
       const { evidence } = settings;
-      this.#observe(ref, attributesOf(data), evidence, provenance.observedAt);
-      for (const binding of data.bindings)
-        this.#binding(key, binding, evidence, provenance.observedAt);
-      const cut = /^(binding|workers\.settings\.get): /;
-      if (!provenance.coverage.missing.some((m) => cut.test(m))) {
+      const { observedAt, coverage } = provenance;
+      const lost = (...parts: string[]) =>
+        coverage.missing.some((m) => parts.some((part) => m.startsWith(`${part}: `)));
+      const attributes = attributesOf(data);
+      if (lost("binding", "workers.settings.get")) {
+        // Half a list would look like a different one.
+        delete attributes["variables"];
+        delete attributes["compatibilityFlags"];
+      } else {
         this.complete.add(`${key}#bindings`);
       }
-      for (const { zone, pattern } of data.routes ?? []) {
-        const hostname = pattern.split("/")[0] ?? "";
+      this.#observe(ref, attributes, evidence, observedAt);
+      for (const binding of data.bindings) this.#binding(key, binding, evidence, observedAt);
+      const places = [
+        ...(data.routes ?? []).map(({ zone, pattern }) => ({ zone, ...routeOf(pattern) })),
+        ...(data.domains ?? []).map(({ zone, hostname }) => ({
+          ...{ zone, hostname: hostname.toLowerCase(), pattern: CUSTOM_DOMAIN },
+        })),
+      ];
+      for (const { zone, hostname, pattern } of places) {
         const route = routeKey(hostname);
         this.#nodes.set(route, {
           ...{ key: route, kind: "worker_route", ref: null, parent: key, origin: "provider" },
           ...{ state: "observed", reason: null, attributes: { hostname }, evidence: [evidence] },
-          observedAt: provenance.observedAt,
+          observedAt,
         });
-        this.#edge(route, "routes_to", key, evidence);
+        this.#edge(route, "routes_to", key, evidence, { via: pattern });
         this.#edge(keyOf(zone), "has_route", route, evidence);
       }
-      if (!provenance.coverage.missing.some((m) => m.startsWith("routes"))) {
-        this.complete.add(`${key}#routes`);
+      const { directory } = this.#host;
+      for (const zone of directory.granted(this.#context, "zone", ref.scopeAlias)) {
+        const part = `routes of zone/${zone.alias}`;
+        if (!lost(part)) this.complete.add(`${key}#routes ${keyOf(zone)}`);
       }
+      if (!lost("domains", "domain")) this.complete.add(`${key}#domains`);
     }
     const input = { workerAlias: ref.alias, limit: 1 };
     const served = await this.#ask(inspectWorkerDeployment, input, ref.alias);
@@ -291,7 +311,10 @@ class Collector {
     };
     this.#observe(ref, attributes, evidence, provenance.observedAt);
     if (data.consumers === null) return;
-    this.complete.add(`${key}#consumers`);
+    const cut = /^(consumers|queues\.consumers\.list|queues\.get): /;
+    if (!provenance.coverage.missing.some((m) => cut.test(m))) {
+      this.complete.add(`${key}#consumers`);
+    }
     for (const { worker, deadLetterQueue, batchSize, maxRetries } of data.consumers) {
       if (worker !== null) {
         const limits = { maxBatchSize: batchSize, maxRetries };
@@ -306,8 +329,11 @@ class Collector {
   async detail<I, O extends Summary>(ref: ResourceRef, tool: Tool<I, O>, input: I): Promise<void> {
     const { outcome, evidence } = await this.#ask(tool, input, ref.alias);
     if (outcome.data === null) {
-      const code = codeOf(outcome);
-      this.#unread(ref, code === "not_found" ? "not_listed" : code, evidence);
+      // Only a list that was read says that something is gone. A 404 may be about the list itself.
+      const gone = outcome.provenance.coverage.missing.includes(
+        `${ref.kind}/${ref.alias}: ${NOT_LISTED}`,
+      );
+      this.#unread(ref, gone ? "not_listed" : codeOf(outcome), evidence);
     } else {
       this.#observe(ref, attributesOf(outcome.data), evidence, outcome.provenance.observedAt);
     }

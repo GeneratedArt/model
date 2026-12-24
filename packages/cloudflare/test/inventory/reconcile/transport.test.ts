@@ -6,8 +6,9 @@ import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
 import { listZones } from "@generatedart/cloudflare/inventory/accounts";
 import type { InventoryHost } from "@generatedart/cloudflare/inventory/graph";
+import { inspectApiSecurity } from "@generatedart/cloudflare/inventory/network";
 import { inspectR2Bucket } from "@generatedart/cloudflare/inventory/storage";
-import { ACCOUNT, baseRows, context, type Page, row, source } from "../graph/support.ts";
+import { ACCOUNT, baseRows, context, type Page, row, source, ZONE } from "../graph/support.ts";
 import { A, world } from "./world.ts";
 
 function live(rows = baseRows()) {
@@ -118,6 +119,32 @@ describe("through the transport", () => {
       "zone/site-zone: not in the provider's list",
     ]);
     assert.equal(o.provenance.requests, w.sent.length);
+  });
+
+  it("pages through saved endpoints in smaller steps than the provider allows", async () => {
+    const w = live();
+    const zone = `/zones/${ZONE}/api_gateway`;
+    const endpoints = Array.from({ length: 7 }, (_, i) => ({
+      ...{ method: "GET", host: "api.example.test", endpoint: `/v${i}` },
+    }));
+    w.fixture.client.answers.set(`${zone}/operations`, [{ result: endpoints }]);
+    w.fixture.client.answers.set(`${zone}/configuration`, [
+      { result: { auth_id_characteristics: [] } },
+    ]);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let calls = 0; calls < 5; calls++) {
+      const asked = { zoneAlias: "site-zone", limit: 3, ...(cursor === null ? {} : { cursor }) };
+      const o = await inspectApiSecurity.run(w.host, context(), asked);
+      assert.equal(o.status, "ok", JSON.stringify(o.error ?? o.provenance.coverage));
+      seen.push(...(o.data.endpoints ?? []).map((e) => e.path));
+      cursor = o.nextCursor;
+      if (cursor === null) break;
+    }
+    assert.deepEqual(
+      seen,
+      endpoints.map((e) => e.endpoint),
+    );
   });
 
   it("counts objects of a granted folder through the S3 listing", async () => {

@@ -29,7 +29,14 @@ import {
   optional,
 } from "../graph/index.ts";
 import { collect, type Observation } from "./collect.ts";
-import { compareSides, type Difference, type Side, sideOf, type Verdict } from "./compare.ts";
+import {
+  compareSides,
+  type Difference,
+  identity,
+  type Side,
+  sideOf,
+  type Verdict,
+} from "./compare.ts";
 
 export * from "./collect.ts";
 export * from "./compare.ts";
@@ -57,6 +64,9 @@ const MAX_BASELINES = 20;
 /** Differences one answer lists. The counts always cover all of them. */
 export const MAX_DIFFERENCES = 200;
 
+/** `order` counts refreshes by when they began. */
+type Ordered = Observation & { readonly order: number };
+
 /**
  * What a repository intends and what the provider reported, side by side. Observations belong to
  * the caller and grant revision they were made for, and nobody else ever sees them.
@@ -64,7 +74,8 @@ export const MAX_DIFFERENCES = 200;
 export class Inventory {
   readonly #options: Required<InventoryOptions>;
   /** By caller and grant revision, oldest first. */
-  readonly #observations = new Map<string, Map<string, Observation>>();
+  readonly #observations = new Map<string, Map<string, Ordered>>();
+  #refreshes = 0;
 
   constructor(options: InventoryOptions) {
     this.#options = { maxAgeMs: 900_000, ...options };
@@ -77,14 +88,20 @@ export class Inventory {
   /** Asks all adapters and returns the digest that names this snapshot as a baseline. */
   async refresh(host: InventoryHost, context: Context): Promise<string> {
     this.#check(context);
-    const observation = await collect(host, context);
+    // Two refreshes can overlap. The one that began last has the newest answers.
+    const order = ++this.#refreshes;
+    const observation = { ...(await collect(host, context)), order };
     const digest = this.#digest(observation);
     const owner = Inventory.#owner(context);
-    const kept = [...(this.#observations.get(owner) ?? [])]
+    const known = this.#observations.get(owner) ?? new Map<string, Ordered>();
+    const same = known.get(digest);
+    const newest = same !== undefined && same.order > order ? same : observation;
+    const kept = [...known]
       // An older grant may have covered more. What was seen under it is gone.
-      .filter(([key, old]) => old.grantRevision === observation.grantRevision && key !== digest)
-      .slice(1 - MAX_BASELINES);
-    this.#observations.set(owner, new Map([...kept, [digest, observation]]));
+      .filter(([key, old]) => old.grantRevision === observation.grantRevision && key !== digest);
+    const all: [string, Ordered][] = [...kept, [digest, newest]];
+    all.sort(([, a], [, b]) => a.order - b.order);
+    this.#observations.set(owner, new Map(all.slice(-MAX_BASELINES)));
     return digest;
   }
 
@@ -137,7 +154,19 @@ export class Inventory {
       sideOf(g, "provider", {
         complete: (key, facet) => o?.complete.has(`${key}#${facet}`) ?? false,
         exhaustive: () => o !== null && o.missing.length === 0,
+        hidden: new Set(),
       });
+    /** What was absent a while ago says no more about now than what was present. */
+    const now = (): Side => {
+      const side = observed(shown, current);
+      const age = session.host.clock.now() - (current?.takenAt ?? 0);
+      if (age >= 0 && age <= this.#options.maxAgeMs) return side;
+      const old = [...side.nodes].map(([key, n]): [string, Node] => [
+        key,
+        n.reason === "not_listed" ? { ...n, reason: "stale" } : n,
+      ]);
+      return { ...side, nodes: new Map(old), complete: () => false, exhaustive: () => false };
+    };
     if (baselineRef === "source") {
       const whole = this.#options.configured.issues.every((i) => i.subjects.length > 0);
       const settled = new Set(
@@ -145,18 +174,21 @@ export class Inventory {
           .filter((n) => n.origin === "source" && n.state === "configured")
           .map((n) => n.key),
       );
+      const sourceLinks = (g: Graph) => g.edges.filter((e) => e.origin === "source").map(identity);
+      const seen = new Set(sourceLinks(shown));
       const baseline = sideOf(shown, "source", {
         complete: (key) => whole && settled.has(key),
         exhaustive: (kind) => whole && DECLARED.includes(kind),
+        hidden: new Set(sourceLinks(graph).filter((id) => !seen.has(id))),
       });
-      return { graph, baseline, current: observed(shown, current) };
+      return { graph, baseline, current: now() };
     }
     const earlier = this.#mine(session).get(baselineRef);
     // The same answer for a snapshot that never was and one that belongs to somebody else.
     if (earlier === undefined) throw new ConnectorError("stale_state", "no such baseline");
     const before = this.#graph([earlier.parts], earlier.takenAt);
     const past = visible(before, session.host.directory, session.context);
-    return { graph, baseline: observed(past, earlier), current: observed(shown, current) };
+    return { graph, baseline: observed(past, earlier), current: now() };
   }
 }
 

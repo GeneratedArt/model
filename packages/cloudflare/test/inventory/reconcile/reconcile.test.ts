@@ -8,6 +8,8 @@ import {
   baseRows,
   context,
   D1,
+  type Page,
+  QUEUES,
   row,
   SESSIONS,
   single,
@@ -42,6 +44,7 @@ const verdictOf = (
   subject: string,
 ): [Verdict, string | null] | undefined => {
   const found = o.data?.differences.find((d) => d.subject === subject);
+  // A match is counted and not listed.
   return found && [found.verdict, found.reason];
 };
 const refreshed = async (w = world()): Promise<World> => {
@@ -166,6 +169,141 @@ describe("intended and observed", () => {
     );
   });
 
+  const route = "~/worker_route/api.example.test routes_to main/worker/api by";
+  const zoneRoutes = `/zones/${ZONE}/workers/routes`;
+  const routed = (value: string) =>
+    source({
+      edit: (path, t) => (path.includes("workers/api/") ? withRoutes(t, value) : t),
+    });
+  const withRoutes = (toml: string, value: string) =>
+    toml.replace(
+      /^name = .*$/m,
+      (name) => `${name}
+routes = [${value}]`,
+    );
+
+  it("looks for a route in its own zone, and by its whole pattern", async () => {
+    const from = routed('{ pattern = "API.example.test/v1/*", zone_name = "example.test" }');
+    const subject = `${route} api.example.test/v1/*`;
+    const verdict = async (change: (w: World) => void) => {
+      const w = world(from);
+      change(w);
+      return verdictOf(await compare(await refreshed(w)), subject);
+    };
+    const answer = (pattern: string) => (w: World) => {
+      const found = [{ id: "r1", pattern, script: "demo-api" }];
+      w.host.client.answers.set(zoneRoutes, single(found));
+    };
+    assert.deepEqual(await verdict(answer("api.example.test/v1/*")), undefined);
+    assert.deepEqual(await verdict(answer("api.example.test/v2/*")), ["missing", null]);
+    assert.deepEqual(
+      await verdict((w) => w.host.client.answers.set(zoneRoutes, [{ error: "forbidden" }])),
+      ["unknown", "not_read"],
+    );
+    assert.deepEqual(
+      await verdict((w) => {
+        w.host.directory.rows = w.host.directory.rows.filter((r) => r.ref.kind !== "zone");
+      }),
+      ["unknown", "not_read"],
+    );
+    const unnamed = world(routed('"api.example.test/v1/*"'));
+    assert.deepEqual(verdictOf(await compare(await refreshed(unnamed)), subject), [
+      "unknown",
+      "not_read",
+    ]);
+  });
+
+  it("looks for a custom domain among the domains", async () => {
+    const from = routed('{ pattern = "api.example.test", custom_domain = true }');
+    const domains = `${A}/workers/domains`;
+    const verdict = async (page: Page) => {
+      const w = world(from);
+      w.host.client.answers.set(domains, [page]);
+      return verdictOf(await compare(await refreshed(w)), `${route} custom_domain`);
+    };
+    const domain = { hostname: "api.example.test", service: "demo-api", zone_id: ZONE };
+    assert.deepEqual(await verdict({ result: [domain] }), undefined);
+    assert.deepEqual(await verdict({ result: [] }), ["missing", null]);
+    assert.deepEqual(await verdict({ result: [], cut: true }), ["unknown", "not_read"]);
+    const elsewhere = { ...domain, zone_id: "someone-elses-zone" };
+    assert.deepEqual(await verdict({ result: [elsewhere] }), ["unknown", "not_read"]);
+  });
+
+  const bound = (name: string, type: string, more: object) => (w: World) => {
+    setSettings(w.host, "demo-bot", {
+      bindings: [...(settings["demo-bot"]?.bindings ?? []), { type, name, ...more }],
+    });
+  };
+
+  it("does not call a binding orphaned that the repository names", async () => {
+    const link = (text: string) =>
+      source({ edit: (path, t) => (path.includes("bot") ? `${t}\n${text}\n` : t) });
+    const service = '[[services]]\nbinding = "MAIL"\nservice = "demo-mail"';
+    const mail = world(link(service), [...baseRows(), row("worker", "mail", "demo-mail")]);
+    bound("MAIL", "service", { service: "demo-mail" })(mail);
+    assert.deepEqual(
+      verdictOf(await compare(await refreshed(mail)), "main/worker/bot binding MAIL"),
+      ["unknown", "unsettled_end"],
+    );
+    // The repository names a bucket that is not granted, and the provider has another one there.
+    const files = '[[r2_buckets]]\nbinding = "FILES"\nbucket_name = "not-ours"';
+    const other = world(link(files));
+    bound("FILES", "r2_bucket", { bucket_name: "demo-assets" })(other);
+    assert.deepEqual(
+      verdictOf(await compare(await refreshed(other)), "main/worker/bot binding FILES"),
+      ["unknown", "not_granted"],
+    );
+    const plain = world();
+    bound("FILES", "r2_bucket", { bucket_name: "demo-assets" })(plain);
+    assert.deepEqual(
+      verdictOf(await compare(await refreshed(plain)), "main/worker/bot binding FILES"),
+      ["orphaned", null],
+    );
+  });
+
+  it("does not call a consumer or a namespace missing that could not be read", async () => {
+    const w = world();
+    const consumers = `${A}/queues/${QUEUES[0] ?? ""}/consumers`;
+    const subject = "main/queue/render-jobs consumed_by main/worker/capture";
+    const other = { ...consumer, script_name: "demo-api" };
+    w.host.client.answers.set(consumers, [{ result: [other], cut: true }]);
+    assert.deepEqual(verdictOf(await compare(await refreshed(w)), subject), [
+      "unknown",
+      "not_read",
+    ]);
+    w.host.client.answers.set(consumers, single([other]));
+    assert.deepEqual(verdictOf(await compare(await refreshed(w)), subject), ["missing", null]);
+
+    const id = "dddd0000000000000000000000000001";
+    const locks = '[durable_objects]\nbindings = [{ name = "LOCKS", class_name = "Locks" }]';
+    const name = { name: "demo-bot.Locks" };
+    const rows = [...baseRows(), row("durable_object_namespace", "locks", id, name)];
+    const verdict = async (page: Page) => {
+      const from = source({ edit: (p, t) => (p.includes("bot") ? `${t}\n${locks}\n` : t) });
+      const d = world(from, rows);
+      d.host.client.answers.set(`${A}/workers/durable_objects/namespaces`, [page]);
+      return verdictOf(await compare(await refreshed(d)), "main/durable_object_namespace/locks");
+    };
+    const mine = { id, class: "Locks", script: "demo-bot" };
+    assert.deepEqual(await verdict({ result: [mine] }), undefined);
+    assert.deepEqual(await verdict({ result: [] }), ["missing", null]);
+    assert.deepEqual(await verdict({ error: "not_found" }), ["unknown", "not_found"]);
+    assert.deepEqual(await verdict({ result: [{ ...mine, use_sqlite: "yes" }] }), [
+      "unknown",
+      "malformed_response",
+    ]);
+  });
+
+  it("does not compare a list of variables that was not read whole", async () => {
+    const w = world();
+    // The provider has the declared variable, and its entry cannot be read.
+    const [pins] = settings["demo-bot"]?.bindings ?? [];
+    setSettings(w.host, "demo-bot", { bindings: [pins, { type: "plain_text", name: 7 }] });
+    const o = await compare(await refreshed(w));
+    assert.equal(verdictOf(o, "main/worker/bot"), undefined);
+    assert.equal(o.data?.counts.mismatch, 0);
+  });
+
   it("does not call a binding missing when the settings were cut off", async () => {
     const w = world();
     const path = `${A}/workers/scripts/demo-indexer/settings`;
@@ -216,6 +354,22 @@ describe("intended and observed", () => {
     assert.equal(o.data?.counts.match, 0);
     assert.deepEqual(verdictOf(o, "main/worker/api"), ["unknown", "stale"]);
   });
+
+  it("does not trust an absence that is too old", async () => {
+    const w = world();
+    w.host.client.answers.set(`${A}/r2/buckets`, single({ buckets: [] }));
+    setSettings(w.host, "demo-renderer", { bindings: [] });
+    await refreshed(w);
+    assert.equal((await compare(w)).data?.counts.missing, 2);
+    w.host.clock.advance(21_600_000);
+    const late = context({ deadline: "2026-01-01T07:00:00.000Z" });
+    const o = await ask(w, w.tools.compareInventory, { baselineRef: "source" }, late);
+    assert.deepEqual(
+      [o.data?.counts.missing, o.data?.counts.orphaned, o.data?.counts.mismatch],
+      [0, 0, 0],
+    );
+    assert.deepEqual(verdictOf(o, "main/r2_bucket/assets"), ["unknown", "stale"]);
+  });
 });
 
 describe("snapshots", () => {
@@ -234,6 +388,30 @@ describe("snapshots", () => {
     );
     const same = await compare(w, second);
     assert.deepEqual([same.data?.counts.missing, same.data?.counts.mismatch], [0, 0]);
+  });
+
+  it("keeps the refresh that began last, whichever ends last", async () => {
+    const w = world();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { authorizer } = w.host;
+    const authorize = authorizer.authorize.bind(authorizer);
+    let first = true;
+    authorizer.authorize = async (request) => {
+      const wait = first;
+      first = false;
+      const answer = await authorize(request);
+      if (wait) await held;
+      return answer;
+    };
+    const slow = w.inventory.refresh(w.host, context());
+    const newer = await w.inventory.refresh(w.host, context());
+    setSettings(w.host, "demo-renderer", { bindings: [] });
+    release();
+    const older = await slow;
+    assert.notEqual(older, newer);
+    assert.equal((await compare(w)).data?.counts.missing, 0);
+    assert.equal((await compare(w, older)).data?.counts.missing, 0);
   });
 
   it("forgets everything when the grant changes", async () => {

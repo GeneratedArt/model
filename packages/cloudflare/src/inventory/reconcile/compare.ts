@@ -1,6 +1,7 @@
 import { canonicalize } from "@generatedart/contracts";
 import {
   type Attribute,
+  CUSTOM_DOMAIN,
   type Edge,
   type EdgeType,
   type Evidence,
@@ -30,12 +31,14 @@ export interface Difference {
 export interface Side {
   nodes: ReadonlyMap<string, Node>;
   edges: readonly Edge[];
-  /** Whether a relation of a node was read to its end. */
-  complete: (key: string, facet: Facet) => boolean;
+  /** Whether a relation of a node was read to its end. Routes are read zone by zone. */
+  complete: (key: string, facet: Facet | `routes ${string}`) => boolean;
+  /** Links this side has to something the caller may not see. */
+  hidden: ReadonlySet<string>;
   /** Whether this side would list everything of a kind. */
   exhaustive: (kind: Node["kind"]) => boolean;
 }
-export type Facet = "bindings" | "consumers" | "routes";
+export type Facet = "bindings" | "consumers" | "domains";
 
 const FACETS: Partial<Record<EdgeType, Facet>> = {
   uses: "bindings",
@@ -43,8 +46,6 @@ const FACETS: Partial<Record<EdgeType, Facet>> = {
   calls_service: "bindings",
   consumed_by: "consumers",
   dead_letters_to: "consumers",
-  routes_to: "routes",
-  has_route: "routes",
 };
 /** The provider has no answer about these, so their absence means nothing. */
 const UNOBSERVABLE = ["static_assets", "application", "job", "worker_route"];
@@ -52,7 +53,7 @@ const UNOBSERVABLE = ["static_assets", "application", "job", "worker_route"];
 export const sideOf = (
   graph: Graph,
   origin: Origin,
-  rest: Pick<Side, "complete" | "exhaustive">,
+  rest: Pick<Side, "complete" | "exhaustive" | "hidden">,
 ): Side => ({
   nodes: new Map(graph.nodes.filter((n) => n.origin === origin).map((n) => [n.key, n])),
   edges: graph.edges.filter((e) => e.origin === origin),
@@ -104,17 +105,25 @@ function nodeVerdict(
   return fields.length > 0 ? say("mismatch", null, fields) : say("match", null);
 }
 
-/** Which relation of which node an edge belongs to, for asking whether that was read. */
-const facetOf = (edge: Edge): [string, Facet] | null => {
+/**
+ * Whether `other` read the place where it would have this edge. Null when it has no such place. A
+ * route is looked for in its zone, so nobody can say that it is missing while its zone is unknown.
+ */
+function wasRead(edge: Edge, holder: Side, other: Side): boolean | null {
+  if (edge.type === "routes_to") {
+    if (edge.via === CUSTOM_DOMAIN) return other.complete(edge.to, "domains");
+    const zones = holder.edges.filter((e) => e.type === "has_route" && e.to === edge.from);
+    return zones.length > 0 && zones.every((z) => other.complete(edge.to, `routes ${z.from}`));
+  }
   const facet = FACETS[edge.type];
-  if (facet === undefined || edge.type === "has_route") return null;
-  return [edge.type === "routes_to" ? edge.to : edge.from, facet];
-};
+  return facet === undefined ? null : other.complete(edge.from, facet);
+}
 /** Bindings are compared by name, whatever they point at. Other edges by both ends. */
-const identity = (edge: Edge): string =>
-  FACETS[edge.type] === "bindings"
-    ? `${edge.from} binding ${edge.via ?? "?"}`
-    : `${edge.from} ${edge.type} ${edge.to}`;
+export function identity(edge: Edge): string {
+  if (FACETS[edge.type] === "bindings") return `${edge.from} binding ${edge.via ?? "?"}`;
+  const link = `${edge.from} ${edge.type} ${edge.to}`;
+  return edge.type === "routes_to" ? `${link} by ${edge.via ?? "?"}` : link;
+}
 
 function edgeVerdict(
   subject: string,
@@ -126,8 +135,6 @@ function edgeVerdict(
   const say = (verdict: Verdict, reason: string | null, fields: Difference["fields"] = []) => ({
     ...{ subject, verdict, reason, fields, evidence },
   });
-  const edge = baseline ?? current;
-  const place = edge === undefined ? null : facetOf(edge);
   if (baseline !== undefined && !settled(baseline)) return say("unknown", baseline.reason);
   if (baseline !== undefined && current !== undefined) {
     if (baseline.to !== current.to || baseline.type !== current.type) {
@@ -140,18 +147,19 @@ function edgeVerdict(
     const fields = changes(baseline.attributes, current.attributes);
     return fields.length > 0 ? say("mismatch", null, fields) : say("match", null);
   }
-  if (place === null) return say("unknown", "not_observable");
   if (baseline !== undefined) {
-    if (!sides.current.complete(...place)) return say("unknown", "not_read");
+    const read = wasRead(baseline, sides.baseline, sides.current);
+    if (read !== true) return say("unknown", read === null ? "not_observable" : "not_read");
     const hidden = sides.baseline.nodes.get(baseline.to)?.ref == null;
     // A consumer or dead letter queue that is not granted would have been left out by the adapter.
     const named = FACETS[baseline.type] === "bindings" || baseline.type === "routes_to";
     return hidden && !named ? say("unknown", "not_granted") : say("missing", null);
   }
   if (current !== undefined && !settled(current)) return say("unknown", current.reason);
-  return sides.baseline.complete(...place)
-    ? say("orphaned", null)
-    : say("unknown", "baseline_incomplete");
+  if (sides.baseline.hidden.has(subject)) return say("unknown", "not_granted");
+  const read = current === undefined ? null : wasRead(current, sides.current, sides.baseline);
+  if (read === null) return say("unknown", "not_observable");
+  return read ? say("orphaned", null) : say("unknown", "baseline_incomplete");
 }
 
 /** Compares two sides and never fills one from the other. */
