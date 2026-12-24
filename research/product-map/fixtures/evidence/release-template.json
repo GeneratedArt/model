@@ -15,10 +15,6 @@
       "sha256": "b18f0091ac329520a10d4859c61696ce817cd6a7afdb7a08e5bf765bef4acb78"
     },
     {
-      "path": "templates/art-template/.github/scripts/pin.mjs",
-      "sha256": "751df53d63a9b175881349526527eeea0e688d1844de3459ddb7b2ad4bdbbce3"
-    },
-    {
       "path": "templates/art-template/.github/scripts/validate-static.mjs",
       "sha256": "5c310cf1fdffff0c31be65beea3ec52a0e37666d97c5272bf00d190dd106c568"
     },
@@ -71,20 +67,6 @@
       "check": "actionlint validate-bundle.yml",
       "exitCode": 0,
       "errors": []
-    },
-    {
-      "check": "pin.mjs with stubbed fetch",
-      "exitCode": 0,
-      "requestUrls": [
-        "https://api.pinata.cloud/pinning/pinFileToIPFS"
-      ],
-      "fileParts": [
-        "bundle-v1.0.0.zip"
-      ],
-      "githubOutput": [
-        "bundle_cid=SYNTHETICCID",
-        "metadata_cid=SYNTHETICCID"
-      ]
     }
   ]
 }

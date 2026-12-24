@@ -68,8 +68,8 @@ export function isMapped(path: string): boolean {
   }
   return (
     /^(workers|contracts|app|templates|docs|scripts|\.github)\//.test(path) ||
-    /^site\/(_config\.yml|CNAME|Gemfile|_data\/.*\.json|_projects\/.*\.md)$/.test(path) ||
-    /^[^/]+\.(md|json|jsonc|yaml)$/.test(path) ||
+    /^site\/(_config[\w.-]*\.yml|CNAME|Gemfile|_data\/.*\.json|_projects\/.*\.md)$/.test(path) ||
+    /^[^/]+\.(md|json|jsonc|yaml|yml|toml)$/.test(path) ||
     ["Gemfile", "Gemfile.lock", "CNAME", ".replit"].includes(path)
   );
 }

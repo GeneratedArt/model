@@ -247,11 +247,15 @@ export const STATEMENTS: Statement[] = [
     basis: "exercised",
     synthetic: true,
     statement:
-      "A signed release event is published without checking review, validation result, tag target or repository owner, including after a recorded validation failure.",
+      "For a signed release event the bot calls publish without checking the validation result, tag target or repository owner, including after a recorded validation failure. The API then refuses any project whose status is not approved or live. That approval names no revision, so an approved project can publish content that nobody reviewed.",
     quotes: [
       {
         path: "workers/github-bot/src/index.ts",
         text: 'if (!repoName?.startsWith("art-")) return { skipped: "not_art_repo" };\n  const slug = repoName.slice(4);\n  const tag',
+      },
+      {
+        path: `${API}/routes/projects.ts`,
+        text: 'if (project.status !== "approved" && project.status !== "live") {',
       },
     ],
     receipts: ["github-bot"],
@@ -331,7 +335,7 @@ export const STATEMENTS: Statement[] = [
       { path: `${TEMPLATE}/.github/scripts/pin.mjs`, text: "const metadataCid = bundleCid;" },
       { path: "docs/architecture.md", text: "| IPFS pin | Pinata + web3.storage (failover) |" },
     ],
-    receipts: ["release-template"],
+    receipts: ["release-pin"],
   },
   // ---------------------------------------------------------------- renderer and capture
   {
@@ -551,6 +555,22 @@ export const STATEMENTS: Statement[] = [
     quotes: [
       { path: "docs/architecture.md", text: "→ Steward relayer signs factory.createProject(...)" },
       { path: `${API}/lib/env.ts`, text: "STEWARD_RELAYER_PRIVATE_KEY?: string;" },
+    ],
+  },
+  {
+    id: "default-config-names-live-looking-resources",
+    service: "deployment",
+    basis: "configured",
+    statement:
+      "The API's default configuration names a Worker, a D1 database and two KV namespaces with concrete IDs, so a deploy without --env would target them. The same names and IDs in GeneratedArt/platform are listed in website-vs-platform.json, because evidence does not cross projects.",
+    quotes: [
+      { path: "workers/api/wrangler.toml", text: 'name = "generatedart-api"' },
+      {
+        path: "workers/api/wrangler.toml",
+        text: 'database_id = "6c83d3f6-b3be-4e8d-9be2-a3274ad24e2a"',
+      },
+      { path: "workers/api/wrangler.toml", text: 'id = "4c07b557b1b64e9dbe4b76427328c54a"' },
+      { path: "workers/api/wrangler.toml", text: 'id = "071e1e836716455d9e30fd37389c03fa"' },
     ],
   },
   {

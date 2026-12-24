@@ -18,6 +18,7 @@ import vm from "node:vm";
 import { d1, kv, queue, withFetch } from "./shims.mjs";
 
 const REVISION = "363e142fb9f636478761e80d94e6dfe752e98159";
+const TREE = "05915181a021d54df186521711f0f3b9e168225a";
 const arg = (n) => {
   const i = process.argv.indexOf(`--${n}`);
   if (i < 0) throw new Error(`missing --${n}`);
@@ -29,6 +30,27 @@ const product = arg("product"),
   out = arg("out");
 if (fs.existsSync(path.join(product, ".git")))
   throw new Error("refusing to run inside a git checkout; use git archive");
+/** Git tree SHA of a directory, to prove that the export is the pinned revision and nothing else. */
+function treeSha(dir) {
+  const object = (type, body) =>
+    createHash("sha1").update(`${type} ${body.length}\0`).update(body).digest();
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).map((e) => {
+    const file = path.join(dir, e.name);
+    if (e.isDirectory())
+      return { sort: `${e.name}/`, mode: "40000", name: e.name, sha: treeSha(file) };
+    if (!e.isFile()) throw new Error(`unexpected file type: ${e.name}`);
+    const mode = fs.statSync(file).mode & 0o100 ? "100755" : "100644";
+    return { sort: e.name, mode, name: e.name, sha: object("blob", fs.readFileSync(file)) };
+  });
+  entries.sort((a, b) => Buffer.compare(Buffer.from(a.sort), Buffer.from(b.sort)));
+  return object(
+    "tree",
+    Buffer.concat(entries.flatMap((e) => [Buffer.from(`${e.mode} ${e.name}\0`), e.sha])),
+  );
+}
+if (treeSha(product).toString("hex") !== TREE)
+  throw new Error("--product is not an exact export of the pinned revision");
+if (hasRoute()) throw new Error("a network interface is up; run under `unshare -rn`");
 const only = process.argv.includes("--only")
   ? process.argv[process.argv.indexOf("--only") + 1]
   : null;
@@ -226,7 +248,23 @@ if (wants("release-template")) {
         .map((l) => l.replace(/^.*release\.yml:/, "release.yml:")),
     });
   }
-  // pin.mjs with a stubbed fetch and a fake token.
+  receipt(
+    "release-template",
+    [
+      "templates/art-template/.github/workflows/release.yml",
+      "templates/art-template/.github/workflows/validate-bundle.yml",
+      "templates/art-template/.github/scripts/validate-static.mjs",
+      "templates/art-template/validate.config.json",
+      "templates/art-template/src/ga-sdk.js",
+    ],
+    { observations: obs },
+  );
+}
+
+// ------------------------------------------------------------------ pin script
+// The fetch, token and archive are made up, so this receipt is synthetic.
+if (wants("release-pin")) {
+  const obs = [];
   const preload = path.join(work, "stub.mjs"),
     log = path.join(work, "pin.json"),
     ghOut = path.join(work, "gh_out");
@@ -272,18 +310,7 @@ if (wants("release-template")) {
       .map((p) => p.file),
     githubOutput: fs.readFileSync(ghOut, "utf8").trim().split("\n"),
   });
-  receipt(
-    "release-template",
-    [
-      "templates/art-template/.github/workflows/release.yml",
-      "templates/art-template/.github/workflows/validate-bundle.yml",
-      "templates/art-template/.github/scripts/pin.mjs",
-      "templates/art-template/.github/scripts/validate-static.mjs",
-      "templates/art-template/validate.config.json",
-      "templates/art-template/src/ga-sdk.js",
-    ],
-    { observations: obs },
-  );
+  receipt("release-pin", ["templates/art-template/.github/scripts/pin.mjs"], { observations: obs });
 }
 
 // ------------------------------------------------------------------ renderer
@@ -589,28 +616,26 @@ if (wants("github-bot")) {
     GITHUB_WEBHOOK_SECRET: SECRET,
     INTERNAL_BOT_TOKEN: "synthetic",
   });
-  const send = async (env, event, payload, { delivery = "d-1", badSig = false } = {}) => {
+  const send = async (env, event, payload, { delivery = "d-1", badSig = false, respond } = {}) => {
     const raw = JSON.stringify(payload);
     const sig =
       "sha256=" +
       createHmac("sha256", badSig ? "wrong" : SECRET)
         .update(raw)
         .digest("hex");
-    const r = await withFetch(
-      async () => Response.json({ ok: true }),
-      () =>
-        w.fetch(
-          new Request("https://bot.invalid/webhook", {
-            method: "POST",
-            body: raw,
-            headers: {
-              "x-hub-signature-256": sig,
-              "x-github-event": event,
-              "x-github-delivery": delivery,
-            },
-          }),
-          env,
-        ),
+    const r = await withFetch(respond ?? (async () => Response.json({ ok: true })), () =>
+      w.fetch(
+        new Request("https://bot.invalid/webhook", {
+          method: "POST",
+          body: raw,
+          headers: {
+            "x-hub-signature-256": sig,
+            "x-github-event": event,
+            "x-github-delivery": delivery,
+          },
+        }),
+        env,
+      ),
     );
     return {
       status: r.result.status,
@@ -694,7 +719,30 @@ if (wants("github-bot")) {
     check: "PIN_QUEUE messages sent by the bot across all cases",
     count: env.PIN_QUEUE.sent.length,
   });
-  receipt("github-bot", ["workers/github-bot/src/index.ts"], {
+  // The cases above stub the API with a constant 200. Here the real API answers the bot.
+  const api = await load("workers/api/src/index.ts");
+  for (const status of ["draft", "review", "archived", "approved", "live"]) {
+    const apiEnv = { DB: d1(migration), PIN_QUEUE: queue(), INTERNAL_BOT_TOKEN: "synthetic" };
+    for (const name of ["SESSIONS", "RATE_LIMIT"]) apiEnv[name] = kv();
+    seedProject(apiEnv.DB, status);
+    const answer = await send(env, "release", release(), {
+      delivery: `d-${status}`,
+      respond: (r) => quiet(() => api.fetch(r, apiEnv)),
+    });
+    obs.push({
+      check: `release answered by the real API, project status ${status}`,
+      publishCalls: answer.publishCalls,
+      apiStatus: answer.body.status,
+      enqueued: apiEnv.PIN_QUEUE.sent.length,
+    });
+  }
+  const sources = [
+    "workers/github-bot/src/index.ts",
+    "workers/api/src/index.ts",
+    "workers/api/src/routes/projects.ts",
+    "workers/api/migrations/0001_init.sql",
+  ];
+  receipt("github-bot", sources, {
     dependencies: { hono: depVersion("hono") },
     observations: obs,
   });

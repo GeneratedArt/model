@@ -9,6 +9,18 @@
     {
       "path": "workers/github-bot/src/index.ts",
       "sha256": "8f4ecb23050053e4f0ace0679cf06e243f8e2a3604354ed0e57d4be4ab58d47e"
+    },
+    {
+      "path": "workers/api/src/index.ts",
+      "sha256": "7fdeca1765dc69ae00bf05a09a08e5117b95399a9cbfcd432cd53a5c21d8b6b9"
+    },
+    {
+      "path": "workers/api/src/routes/projects.ts",
+      "sha256": "df7a12b23c4b46a0d3d071495ab451b5737e7b1177c3ee88c5d43a5f2dd6cd3e"
+    },
+    {
+      "path": "workers/api/migrations/0001_init.sql",
+      "sha256": "01f3a55afe36a77e818a983364f6c437ee1843570cee42fd69de028a1d6f21fc"
     }
   ],
   "environment": {
@@ -102,6 +114,36 @@
     {
       "check": "PIN_QUEUE messages sent by the bot across all cases",
       "count": 0
+    },
+    {
+      "check": "release answered by the real API, project status draft",
+      "publishCalls": 1,
+      "apiStatus": 409,
+      "enqueued": 0
+    },
+    {
+      "check": "release answered by the real API, project status review",
+      "publishCalls": 1,
+      "apiStatus": 409,
+      "enqueued": 0
+    },
+    {
+      "check": "release answered by the real API, project status archived",
+      "publishCalls": 1,
+      "apiStatus": 409,
+      "enqueued": 0
+    },
+    {
+      "check": "release answered by the real API, project status approved",
+      "publishCalls": 1,
+      "apiStatus": 200,
+      "enqueued": 1
+    },
+    {
+      "check": "release answered by the real API, project status live",
+      "publishCalls": 1,
+      "apiStatus": 200,
+      "enqueued": 1
     }
   ]
 }

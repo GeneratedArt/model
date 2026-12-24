@@ -48,6 +48,16 @@
     },
     {
       "kind": "worker",
+      "value": "generatedart",
+      "left": [
+        "worker:root:default"
+      ],
+      "right": [
+        "worker:root:default"
+      ]
+    },
+    {
+      "kind": "worker",
       "value": "generatedart-api",
       "left": [
         "worker:api:default"

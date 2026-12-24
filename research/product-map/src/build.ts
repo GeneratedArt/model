@@ -97,6 +97,31 @@ export function quoteSource(
 /** Receipts whose inputs were entirely product files. All others used synthetic inputs. */
 const OBSERVED_RECEIPTS = new Set(["contracts-build", "release-template"]);
 
+/** A receipt counts only if it names this revision and hashed the same product files. */
+export function checkReceipt(revision: Revision, file: EvidenceFile): void {
+  const fail = (why: string): never => {
+    throw new Error(`receipt ${file.name}: ${why}`);
+  };
+  const receipt = JSON.parse(new TextDecoder().decode(file.bytes)) as {
+    exercise?: unknown;
+    product?: { repository?: unknown; revision?: unknown };
+    environment?: { networkNamespaceIsolated?: unknown };
+    sources?: { path: string; sha256: string }[];
+    observations?: unknown[];
+  };
+  if (receipt.exercise !== file.name) fail("names another exercise");
+  if (receipt.product?.repository !== revision.repository) fail("names another repository");
+  if (receipt.product?.revision !== revision.revision) fail("names another revision");
+  if (receipt.environment?.networkNamespaceIsolated !== true) fail("was not isolated");
+  if (!receipt.sources?.length || !receipt.observations?.length) return fail("is empty");
+  for (const source of receipt.sources) {
+    const known = revision.files.get(source.path);
+    if (known === undefined || sha256(known.bytes) !== `sha256:${source.sha256}`) {
+      fail(`ran a different ${source.path}`);
+    }
+  }
+}
+
 function receiptSource(project: string, createdAt: string, file: EvidenceFile): SourceRef {
   const digest = sha256(file.bytes);
   return sealRecord<"SourceRef">({
@@ -125,6 +150,7 @@ export function buildRecords(
   const sources = new Map<string, SourceRef>();
   const claims: Claim[] = [];
   for (const file of receipts) {
+    checkReceipt(revision, file);
     const source = receiptSource(project, createdAt, file);
     sources.set(source.id, source);
   }

@@ -1,6 +1,5 @@
-import { sha256 } from "@generatedart/contracts";
 import { type Revision, text } from "./revision.ts";
-import { parseToml, type TomlEntry, type TomlValue } from "./toml.ts";
+import { workerFacts, workerOf } from "./worker-config.ts";
 
 export type FactKind =
   | "astro_adapter"
@@ -9,13 +8,19 @@ export type FactKind =
   | "contract_event"
   | "contract_function"
   | "cron"
+  | "d1_statement"
   | "d1_table"
   | "deployment_registry"
+  | "environment"
   | "http_route"
   | "indexed_event"
   | "output_path"
   | "queue"
+  | "queue_message"
+  | "registry_address"
   | "route"
+  | "setting"
+  | "storage_key"
   | "var"
   | "worker"
   | "workflow";
@@ -29,68 +34,7 @@ export interface Fact {
   line: number;
 }
 
-const WORKER_CONFIG = /^workers\/([a-z0-9-]+)\/wrangler\.toml$/;
 const lineAt = (source: string, index: number): number => source.slice(0, index).split("\n").length;
-
-function show(value: TomlValue | undefined): string {
-  return typeof value === "string" ? value : JSON.stringify(value ?? null);
-}
-
-function workerFacts(worker: string, path: string, entries: TomlEntry[]): Fact[] {
-  const facts: Fact[] = [];
-  const add = (kind: FactKind, name: string, value: string, line: number): void => {
-    facts.push({ id: `${kind}:${worker}:${name}`, kind, value, path, line });
-  };
-  const sibling = (entry: TomlEntry, key: string): TomlValue | undefined =>
-    entries.find((e) => e.table === entry.table && e.key === key)?.value;
-
-  for (const entry of entries) {
-    const scoped = /^env\.([^.]+)(?:\.(.*))?$/.exec(entry.table);
-    const scope = scoped?.[1] ?? "default";
-    const table = scoped === null ? entry.table : (scoped[2] ?? "");
-    const { key, value, line } = entry;
-    if (table === "" && key === "name") add("worker", scope, show(value), line);
-    else if (table === "" && key === "routes") {
-      for (const route of Array.isArray(value) ? value : []) {
-        const pattern =
-          typeof route === "object" && !Array.isArray(route) ? show(route["pattern"]) : show(route);
-        add("route", `${scope}:${pattern}`, pattern, line);
-      }
-    } else if (
-      table === "" &&
-      key === "vars" &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
-      for (const [name, item] of Object.entries(value))
-        add("var", `${scope}:${name}`, show(item), line);
-    } else if (table === "vars") add("var", `${scope}:${key}`, show(value), line);
-    else if (table === "triggers" && key === "crons") add("cron", scope, show(value), line);
-    else if (table === "browser" && key === "binding") {
-      add("binding", `${scope}:${show(value)}`, "browser", line);
-    } else if (/^queues\.producers\.\d+$/.test(table) && key === "binding") {
-      add("binding", `${scope}:${show(value)}`, `queue:${show(sibling(entry, "queue"))}`, line);
-      add("queue", `${scope}:produces:${show(sibling(entry, "queue"))}`, "producer", line);
-    } else if (/^queues\.consumers\.\d+$/.test(table) && key === "queue") {
-      const dead = sibling(entry, "dead_letter_queue");
-      add("queue", `${scope}:consumes:${show(value)}`, `consumer dlq=${show(dead)}`, line);
-    } else if (key === "binding") {
-      const kind = /^([a-z0-9_]+)(?:\.\d+)?$/.exec(table)?.[1];
-      if (kind === undefined) throw new Error(`${path}:${line}: unknown binding table ${table}`);
-      const target = sibling(entry, "database_name") ?? sibling(entry, "bucket_name");
-      // An ID is configuration, not proof that a resource exists. A fingerprint is enough to
-      // see whether two declarations name the same one.
-      const id = sibling(entry, "database_id") ?? sibling(entry, "id");
-      add(
-        "binding",
-        `${scope}:${show(value)}`,
-        `${kind}${target === undefined ? "" : `:${show(target)}`}${id === undefined ? "" : ` id=${sha256(show(id)).slice(7, 19)}`}`,
-        line,
-      );
-    }
-  }
-  return facts;
-}
 
 function* matches(source: string, pattern: RegExp): Generator<[RegExpExecArray, number]> {
   for (const match of source.matchAll(pattern)) yield [match, lineAt(source, match.index)];
@@ -113,8 +57,7 @@ export function extractFacts(revision: Revision): Fact[] {
 
   for (const path of [...revision.files.keys()].sort()) {
     const source = text(revision, path) ?? "";
-    const worker = WORKER_CONFIG.exec(path)?.[1];
-    if (worker !== undefined) facts.push(...workerFacts(worker, path, parseToml(source)));
+    if (workerOf(path) !== undefined) facts.push(...workerFacts(path, source));
 
     const sourceOf = /^workers\/([a-z0-9-]+)\/src\/.*\.ts$/.exec(path)?.[1];
     if (sourceOf !== undefined) {
@@ -137,6 +80,24 @@ export function extractFacts(revision: Revision): Fact[] {
           path,
           line,
         );
+      }
+      // A Worker without a router compares the path itself.
+      for (const [match, line] of matches(source, /url\.pathname [!=]== "(\/[^"]*)"/g)) {
+        push("http_route", `${sourceOf}:${path}:pathname:${match[1] ?? ""}`, path, path, line);
+      }
+      for (const [match, line] of matches(source, /\b([A-Z_]+)\.send\(\{([^{}]*)\}\)/g)) {
+        const [, binding = "", body = ""] = match;
+        const type = /\btype: "([^"]+)"/.exec(body)?.[1] ?? "untyped";
+        const fields = body.split(",").flatMap((f) => /^\s*(\w+)/.exec(f)?.[1] ?? []);
+        push("queue_message", `${sourceOf}:${binding}:${type}`, fields.join(","), path, line);
+      }
+      // Keys written to R2 or KV are template strings assigned to a key or passed directly.
+      for (const [match, line] of matches(
+        source,
+        /(?:\b\w*[kK]ey\s*=[^;`]*|\.(?:put|get)\(\s*)`([^`\n]+)`/g,
+      )) {
+        const pattern = match[1] ?? "";
+        push("storage_key", `${sourceOf}:${path}:${pattern}`, pattern, path, line);
       }
       for (const [match, line] of matches(source, /"event (\w+)\(([^)]*)\)"/g)) {
         const name = match[1] ?? "";
@@ -181,6 +142,18 @@ export function extractFacts(revision: Revision): Fact[] {
     }
 
     if (/^workers\/[^/]+\/migrations\/.*\.sql$/.test(path)) {
+      // Every statement is kept as text, so that no change to a type or constraint is lost.
+      const sql = source.replace(/--[^\n]*/g, (comment) => " ".repeat(comment.length));
+      for (const [match, line] of matches(sql, /[^\s;][^;]*/g)) {
+        const statement = match[0].trim().replace(/\s+/g, " ");
+        push(
+          "d1_statement",
+          `${path}:${statement.split("(", 1)[0]?.trim() ?? ""}`,
+          statement,
+          path,
+          line,
+        );
+      }
       for (const [match, line] of matches(
         source,
         /CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(([\s\S]*?)\n\);/g,
@@ -194,19 +167,37 @@ export function extractFacts(revision: Revision): Fact[] {
     }
 
     const chain = /^contracts\/deployments\/(\d+)\.json$/.exec(path)?.[1];
-    if (chain !== undefined)
+    if (chain !== undefined) {
       push("deployment_registry", chain, registryState(source, chain), path, 1);
+      const { contracts = {} } = JSON.parse(source) as { contracts?: Record<string, unknown> };
+      for (const [name, address] of Object.entries(contracts)) {
+        const value = typeof address === "string" ? address : JSON.stringify(address);
+        push("registry_address", `${chain}:${name}`, value, path, 1);
+      }
+    }
 
     if (path.startsWith(".github/workflows/")) {
       push("workflow", path, /^name:\s*(.+)$/m.exec(source)?.[1]?.trim() ?? "unnamed", path, 1);
-      for (const [match, line] of matches(source, /run:.*jekyll build([^\n]*)/g)) {
-        const destination = /--destination\s+(\S+)/.exec(match[1] ?? "")?.[1];
-        push("output_path", `${path}:jekyll`, destination ?? "_site (tool default)", path, line);
+      const code = source.replace(/(^|\s)#[^\n]*/g, (c) => c.replace(/[^\n]/g, " "));
+      for (const [match, line] of matches(code, /jekyll build([^\n]*)/g)) {
+        const flag = /(?:^|\s)(?:--destination|-d)(?:=|\s+|(?<=-d))(\S+)/.exec(match[1] ?? "");
+        push("output_path", `${path}:jekyll`, flag?.[1] ?? "_site (tool default)", path, line);
+      }
+      for (const [match, line] of matches(code, /working-directory:\s*(\S+)/g)) {
+        push("output_path", `${path}:working-directory`, match[1] ?? "", path, line);
+      }
+      // The step's own block ends at the next list item.
+      for (const [match, line] of matches(
+        code,
+        /uses:\s*actions\/upload-(?:pages-)?artifact@[^\n]*((?:\n(?!\s*- )[^\n]*)*)/g,
+      )) {
+        const uploaded = /\n\s*path:\s*([^\n]+)/.exec(match[1] ?? "")?.[1]?.trim();
+        push("output_path", `${path}:upload`, uploaded ?? "_site/ (action default)", path, line);
       }
     }
-    if (path === "wrangler.jsonc") {
-      for (const [match, line] of matches(source, /"directory":\s*"([^"]+)"/g)) {
-        push("output_path", `${path}:assets.directory`, match[1] ?? "", path, line);
+    if (/^(?:site\/)?_config[\w.-]*\.ya?ml$/.test(path)) {
+      for (const [match, line] of matches(source, /^(source|destination):\s*([^\s#]+)/gm)) {
+        push("output_path", `${path}:${match[1] ?? ""}`, match[2] ?? "", path, line);
       }
     }
     if (path === ".replit") {
@@ -215,6 +206,9 @@ export function extractFacts(revision: Revision): Fact[] {
       }
     }
     if (/^app\/astro\.config\.\w+$/.test(path)) {
+      for (const [match, line] of matches(source, /\b(outDir|srcDir|root):\s*["']([^"']+)["']/g)) {
+        push("output_path", `${path}:${match[1] ?? ""}`, match[2] ?? "", path, line);
+      }
       for (const [match, line] of matches(source, /adapter:\s*(\w+)\(([^)]*)\)/g)) {
         const output = /output:\s*"(\w+)"/.exec(source)?.[1] ?? "static";
         push(

@@ -6,9 +6,10 @@
 export type TomlValue = string | number | boolean | TomlValue[] | { [key: string]: TomlValue };
 
 export interface TomlEntry {
+  /** Empty for the marker that each table header leaves, so that an empty table is still seen. */
+  key: string;
   /** Dotted table path. Arrays of tables carry their index, for example `queues.producers.0`. */
   table: string;
-  key: string;
   value: TomlValue;
   line: number;
 }
@@ -102,9 +103,11 @@ export function parseToml(source: string): TomlEntry[] {
       const index = counts.get(name) ?? 0;
       counts.set(name, index + 1);
       table = `${name}.${index}`;
+      entries.push({ table, key: "", value: true, line });
     } else if (reader.take("[")) {
       table = reader.match(/[A-Za-z0-9_.-]+/);
       reader.expect("]");
+      entries.push({ table, key: "", value: true, line });
     } else {
       const key = reader.match(/[A-Za-z0-9_-]+/);
       reader.skip(false);

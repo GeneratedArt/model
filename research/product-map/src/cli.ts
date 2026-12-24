@@ -1,6 +1,6 @@
 /**
  *   node research/product-map/src/cli.ts build  --repo <website checkout>
- *   node research/product-map/src/cli.ts verify --repo <website checkout>
+ *   node research/product-map/src/cli.ts verify --repo <website checkout> [--platform <platform checkout>]
  *   node research/product-map/src/cli.ts diff   --repo <website checkout> --to <full SHA>
  *   node research/product-map/src/cli.ts compare --repo <website checkout> --platform <platform checkout>
  *
@@ -52,10 +52,27 @@ function outputs(): Map<string, string> {
   ]);
 }
 
+const COMPARISON = "website-vs-platform.json";
+function comparison(): string {
+  if (values.platform === undefined) throw new Error("--platform is required");
+  const other = loadGitRevision(values.platform, PLATFORM.repository, PLATFORM.revision, isMapped);
+  const result = {
+    schema: "generatedart.namespace-comparison",
+    version: 1,
+    left: SUBJECT,
+    right: PLATFORM,
+    ...compareNamespaces(extractFacts(revision), extractFacts(other)),
+  };
+  return `${JSON.stringify(result, null, 2)}\n`;
+}
+
 if (command === "build") {
   for (const [name, body] of outputs()) writeFileSync(new URL(name, fixtures), body);
 } else if (command === "verify") {
-  for (const [name, body] of outputs()) {
+  const expected = outputs();
+  if (values.platform !== undefined) expected.set(COMPARISON, comparison());
+  else console.log(`${COMPARISON} not checked: pass --platform`);
+  for (const [name, body] of expected) {
     if (readFileSync(new URL(name, fixtures), "utf8") !== body) {
       console.error(`${name} does not match the pinned revision`);
       process.exitCode = 1;
@@ -68,17 +85,5 @@ if (command === "build") {
   console.log(JSON.stringify(changes, null, 2));
   if (changes.length > 0) process.exitCode = 1;
 } else if (command === "compare") {
-  if (values.platform === undefined) throw new Error("--platform is required");
-  const other = loadGitRevision(values.platform, PLATFORM.repository, PLATFORM.revision, isMapped);
-  const result = {
-    schema: "generatedart.namespace-comparison",
-    version: 1,
-    left: SUBJECT,
-    right: PLATFORM,
-    ...compareNamespaces(extractFacts(revision), extractFacts(other)),
-  };
-  writeFileSync(
-    new URL("website-vs-platform.json", fixtures),
-    `${JSON.stringify(result, null, 2)}\n`,
-  );
+  writeFileSync(new URL(COMPARISON, fixtures), comparison());
 } else throw new Error("expected build, verify, diff or compare");

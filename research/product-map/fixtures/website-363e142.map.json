@@ -541,6 +541,111 @@
       "line": 23
     },
     {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_user_id)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 106
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 107
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_owner ON editions",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_editions_owner ON editions(owner_address)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 60
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_project ON editions",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_editions_project ON editions(project_id)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 61
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_artist ON projects",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_projects_artist ON projects(artist_id)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 46
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_status ON projects",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 45
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS artists",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS artists ( user_id TEXT PRIMARY KEY REFERENCES users(id), slug TEXT UNIQUE NOT NULL, website TEXT, socials_json TEXT, status TEXT NOT NULL DEFAULT 'pending', approved_at INTEGER, approved_by TEXT REFERENCES users(id) )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 16
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS audit_log",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS audit_log ( id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, action TEXT NOT NULL, subject TEXT, details_json TEXT, created_at INTEGER NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 97
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS editions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS editions ( id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), token_id INTEGER NOT NULL, token_hash TEXT NOT NULL, owner_address TEXT NOT NULL, minted_at INTEGER NOT NULL, preview_r2_key TEXT, metadata_cid TEXT, UNIQUE(project_id, token_id) )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 48
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS exhibitions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS exhibitions ( id TEXT PRIMARY KEY, gallery_id TEXT NOT NULL REFERENCES galleries(id), title TEXT NOT NULL, starts_at INTEGER NOT NULL, ends_at INTEGER, project_ids_json TEXT NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 74
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS galleries",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS galleries ( id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, city TEXT, country TEXT, description TEXT, steward_user_id TEXT REFERENCES users(id), physical INTEGER NOT NULL DEFAULT 0 )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 63
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS physical_editions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS physical_editions ( edition_id TEXT PRIMARY KEY REFERENCES editions(id), dongle_serial TEXT UNIQUE, print_spec_json TEXT, shipped_to TEXT, status TEXT NOT NULL DEFAULT 'pending' )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 83
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS projects",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS projects ( id TEXT PRIMARY KEY, artist_id TEXT NOT NULL REFERENCES users(id), slug TEXT UNIQUE NOT NULL, title TEXT NOT NULL, description TEXT, github_repo TEXT NOT NULL, release_tag TEXT, bundle_cid TEXT, license TEXT NOT NULL DEFAULT 'CC-BY-NC-4.0', edition_size INTEGER NOT NULL, price_wei TEXT NOT NULL, royalty_bps INTEGER NOT NULL DEFAULT 750, contract_address TEXT, status TEXT NOT NULL DEFAULT 'draft', created_at INTEGER NOT NULL, minted_count INTEGER NOT NULL DEFAULT 0 )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 26
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS sessions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS sessions ( token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 91
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS users",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, github_login TEXT UNIQUE, wallet_address TEXT UNIQUE, display_name TEXT, bio TEXT, avatar_r2_key TEXT, role TEXT NOT NULL DEFAULT 'collector', created_at INTEGER NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 5
+    },
+    {
       "id": "d1_table:artists",
       "kind": "d1_table",
       "value": "user_id,slug,website,socials_json,status,approved_at,approved_by",
@@ -616,6 +721,41 @@
       "value": "unverified:empty",
       "path": "contracts/deployments/84532.json",
       "line": 1
+    },
+    {
+      "id": "environment:api:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/api/wrangler.toml",
+      "line": 46
+    },
+    {
+      "id": "environment:api:staging",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/api/wrangler.toml",
+      "line": 52
+    },
+    {
+      "id": "environment:capture:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/capture/wrangler.toml",
+      "line": 33
+    },
+    {
+      "id": "environment:github-bot:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 20
+    },
+    {
+      "id": "environment:renderer:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 14
     },
     {
       "id": "http_route:api:workers/api/src/index.ts:app:GET /",
@@ -786,6 +926,13 @@
       "line": 126
     },
     {
+      "id": "http_route:capture:workers/capture/src/index.ts:pathname:/health",
+      "kind": "http_route",
+      "value": "workers/capture/src/index.ts",
+      "path": "workers/capture/src/index.ts",
+      "line": 141
+    },
+    {
       "id": "http_route:github-bot:workers/github-bot/src/index.ts:app:GET /",
       "kind": "http_route",
       "value": "workers/github-bot/src/index.ts",
@@ -798,6 +945,41 @@
       "value": "workers/github-bot/src/index.ts",
       "path": "workers/github-bot/src/index.ts",
       "line": 55
+    },
+    {
+      "id": "http_route:indexer:workers/indexer/src/index.ts:pathname:/backfill",
+      "kind": "http_route",
+      "value": "workers/indexer/src/index.ts",
+      "path": "workers/indexer/src/index.ts",
+      "line": 167
+    },
+    {
+      "id": "http_route:indexer:workers/indexer/src/index.ts:pathname:/status",
+      "kind": "http_route",
+      "value": "workers/indexer/src/index.ts",
+      "path": "workers/indexer/src/index.ts",
+      "line": 181
+    },
+    {
+      "id": "http_route:renderer:workers/renderer/src/index.ts:pathname:/",
+      "kind": "http_route",
+      "value": "workers/renderer/src/index.ts",
+      "path": "workers/renderer/src/index.ts",
+      "line": 83
+    },
+    {
+      "id": "http_route:renderer:workers/renderer/src/index.ts:pathname:/health",
+      "kind": "http_route",
+      "value": "workers/renderer/src/index.ts",
+      "path": "workers/renderer/src/index.ts",
+      "line": 83
+    },
+    {
+      "id": "http_route:renderer:workers/renderer/src/index.ts:pathname:/render",
+      "kind": "http_route",
+      "value": "workers/renderer/src/index.ts",
+      "path": "workers/renderer/src/index.ts",
+      "line": 89
     },
     {
       "id": "indexed_event:indexer:workers/indexer/src/index.ts:ProjectCreated",
@@ -821,18 +1003,18 @@
       "line": 48
     },
     {
+      "id": "output_path:.github/workflows/jekyll.yml:upload",
+      "kind": "output_path",
+      "value": "_site/ (action default)",
+      "path": ".github/workflows/jekyll.yml",
+      "line": 53
+    },
+    {
       "id": "output_path:.replit:publicDir",
       "kind": "output_path",
       "value": "_site",
       "path": ".replit",
       "line": 40
-    },
-    {
-      "id": "output_path:wrangler.jsonc:assets.directory",
-      "kind": "output_path",
-      "value": "site/_site",
-      "path": "wrangler.jsonc",
-      "line": 15
     },
     {
       "id": "queue:api:default:produces:ipfs-pin-jobs",
@@ -863,6 +1045,69 @@
       "line": 17
     },
     {
+      "id": "queue_message:api:PIN_QUEUE:project.approved",
+      "kind": "queue_message",
+      "value": "type,project_id,slug",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 158
+    },
+    {
+      "id": "queue_message:api:PIN_QUEUE:project.publish",
+      "kind": "queue_message",
+      "value": "type,project_id,slug,bundle_cid,release_tag,metadata_cid",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 201
+    },
+    {
+      "id": "queue_message:api:RENDER_QUEUE:preview",
+      "kind": "queue_message",
+      "value": "type,project_id,slug,repo,tag,token_hash,r2_key,requested_by",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 283
+    },
+    {
+      "id": "registry_address:84532:GenArtFactory",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:84532:platformTreasury",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:84532:stewardMultisig",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:8453:GenArtFactory",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:8453:platformTreasury",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:8453:stewardMultisig",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
       "id": "route:api:production:api.generatedart.com/*",
       "kind": "route",
       "value": "api.generatedart.com/*",
@@ -889,6 +1134,279 @@
       "value": "renderer.generatedart.com/*",
       "path": "workers/renderer/wrangler.toml",
       "line": 15
+    },
+    {
+      "id": "setting:api:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/api/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:api:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/api/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:api:default:d1_databases.0.migrations_dir",
+      "kind": "setting",
+      "value": "migrations",
+      "path": "workers/api/wrangler.toml",
+      "line": 21
+    },
+    {
+      "id": "setting:api:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/api/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:api:production:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/api/wrangler.toml",
+      "line": 48
+    },
+    {
+      "id": "setting:api:staging:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/api/wrangler.toml",
+      "line": 54
+    },
+    {
+      "id": "setting:capture:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/capture/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:capture:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/capture/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:capture:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/capture/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:capture:default:queues.consumers.0.max_batch_size",
+      "kind": "setting",
+      "value": "4",
+      "path": "workers/capture/wrangler.toml",
+      "line": 28
+    },
+    {
+      "id": "setting:capture:default:queues.consumers.0.max_batch_timeout",
+      "kind": "setting",
+      "value": "10",
+      "path": "workers/capture/wrangler.toml",
+      "line": 29
+    },
+    {
+      "id": "setting:capture:default:queues.consumers.0.max_retries",
+      "kind": "setting",
+      "value": "3",
+      "path": "workers/capture/wrangler.toml",
+      "line": 30
+    },
+    {
+      "id": "setting:github-bot:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:github-bot:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:github-bot:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:github-bot:production:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 21
+    },
+    {
+      "id": "setting:indexer:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:indexer:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:indexer:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:renderer:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:renderer:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:renderer:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:renderer:production:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 15
+    },
+    {
+      "id": "setting:root:default:$schema",
+      "kind": "setting",
+      "value": "node_modules/wrangler/config-schema.json",
+      "path": "wrangler.jsonc",
+      "line": 9
+    },
+    {
+      "id": "setting:root:default:assets.directory",
+      "kind": "setting",
+      "value": "site/_site",
+      "path": "wrangler.jsonc",
+      "line": 14
+    },
+    {
+      "id": "setting:root:default:assets.not_found_handling",
+      "kind": "setting",
+      "value": "404-page",
+      "path": "wrangler.jsonc",
+      "line": 14
+    },
+    {
+      "id": "setting:root:default:build.command",
+      "kind": "setting",
+      "value": "cd site && BUNDLE_WITHOUT='' bundle install --jobs 4 --retry 3 && bundle exec jekyll build",
+      "path": "wrangler.jsonc",
+      "line": 18
+    },
+    {
+      "id": "setting:root:default:compatibility_date",
+      "kind": "setting",
+      "value": "2026-04-21",
+      "path": "wrangler.jsonc",
+      "line": 11
+    },
+    {
+      "id": "setting:root:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "wrangler.jsonc",
+      "line": 12
+    },
+    {
+      "id": "setting:root:default:observability.enabled",
+      "kind": "setting",
+      "value": "true",
+      "path": "wrangler.jsonc",
+      "line": 13
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/ratelimit.ts:u:${userId}",
+      "kind": "storage_key",
+      "value": "u:${userId}",
+      "path": "workers/api/src/lib/ratelimit.ts",
+      "line": 36
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/session.ts:session:${token}",
+      "kind": "storage_key",
+      "value": "session:${token}",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 9
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/session.ts:session:${token}#2",
+      "kind": "storage_key",
+      "value": "session:${token}",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 29
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/session.ts:session:${token}#3",
+      "kind": "storage_key",
+      "value": "session:${token}",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 37
+    },
+    {
+      "id": "storage_key:api:workers/api/src/routes/projects.ts:previews/${slug}/${parsed.token_hash}.png",
+      "kind": "storage_key",
+      "value": "previews/${slug}/${parsed.token_hash}.png",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 282
+    },
+    {
+      "id": "storage_key:capture:workers/capture/src/index.ts:captures/${job.contract.toLowerCase()}/${job.token_id}.png",
+      "kind": "storage_key",
+      "value": "captures/${job.contract.toLowerCase()}/${job.token_id}.png",
+      "path": "workers/capture/src/index.ts",
+      "line": 97
+    },
+    {
+      "id": "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}",
+      "kind": "storage_key",
+      "value": "last_block:${env.FACTORY_ADDRESS}",
+      "path": "workers/indexer/src/index.ts",
+      "line": 152
+    },
+    {
+      "id": "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#2",
+      "kind": "storage_key",
+      "value": "last_block:${env.FACTORY_ADDRESS}",
+      "path": "workers/indexer/src/index.ts",
+      "line": 175
+    },
+    {
+      "id": "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#3",
+      "kind": "storage_key",
+      "value": "last_block:${env.FACTORY_ADDRESS}",
+      "path": "workers/indexer/src/index.ts",
+      "line": 182
     },
     {
       "id": "var:api:default:CHAIN_ID",
@@ -1064,6 +1582,13 @@
       "value": "generatedart-renderer",
       "path": "workers/renderer/wrangler.toml",
       "line": 1
+    },
+    {
+      "id": "worker:root:default",
+      "kind": "worker",
+      "value": "generatedart",
+      "path": "wrangler.jsonc",
+      "line": 10
     },
     {
       "id": "workflow:.github/workflows/jekyll.yml",
@@ -1475,7 +2000,15 @@
       "tests": [],
       "factIds": [
         "output_path:.github/workflows/jekyll.yml:jekyll",
-        "output_path:wrangler.jsonc:assets.directory",
+        "output_path:.github/workflows/jekyll.yml:upload",
+        "setting:root:default:$schema",
+        "setting:root:default:assets.directory",
+        "setting:root:default:assets.not_found_handling",
+        "setting:root:default:build.command",
+        "setting:root:default:compatibility_date",
+        "setting:root:default:compatibility_flags",
+        "setting:root:default:observability.enabled",
+        "worker:root:default",
         "workflow:.github/workflows/jekyll.yml"
       ],
       "claims": {
@@ -1560,6 +2093,21 @@
         "binding_use:api:RENDER_QUEUE:workers/api/src/routes/projects.ts",
         "binding_use:api:SESSIONS:workers/api/src/lib/session.ts",
         "binding_use:api:SITE_ORIGIN:workers/api/src/index.ts",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_owner ON editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_project ON editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_artist ON projects",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_status ON projects",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS artists",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS audit_log",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS exhibitions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS galleries",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS physical_editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS projects",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS sessions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS users",
         "d1_table:artists",
         "d1_table:audit_log",
         "d1_table:editions",
@@ -1569,6 +2117,8 @@
         "d1_table:projects",
         "d1_table:sessions",
         "d1_table:users",
+        "environment:api:production",
+        "environment:api:staging",
         "http_route:api:workers/api/src/index.ts:app:GET /",
         "http_route:api:workers/api/src/index.ts:app:GET /health",
         "http_route:api:workers/api/src/routes/artists.ts:artist:GET /:slug",
@@ -1595,8 +2145,22 @@
         "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/submit",
         "queue:api:default:produces:ipfs-pin-jobs",
         "queue:api:default:produces:render-jobs",
+        "queue_message:api:PIN_QUEUE:project.approved",
+        "queue_message:api:PIN_QUEUE:project.publish",
+        "queue_message:api:RENDER_QUEUE:preview",
         "route:api:production:api.generatedart.com/*",
         "route:api:staging:api-staging.generatedart.com/*",
+        "setting:api:default:compatibility_date",
+        "setting:api:default:compatibility_flags",
+        "setting:api:default:d1_databases.0.migrations_dir",
+        "setting:api:default:main",
+        "setting:api:production:routes.0.zone_name",
+        "setting:api:staging:routes.0.zone_name",
+        "storage_key:api:workers/api/src/lib/ratelimit.ts:u:${userId}",
+        "storage_key:api:workers/api/src/lib/session.ts:session:${token}",
+        "storage_key:api:workers/api/src/lib/session.ts:session:${token}#2",
+        "storage_key:api:workers/api/src/lib/session.ts:session:${token}#3",
+        "storage_key:api:workers/api/src/routes/projects.ts:previews/${slug}/${parsed.token_hash}.png",
         "var:api:default:CHAIN_ID",
         "var:api:default:ENVIRONMENT",
         "var:api:default:GITHUB_ORG",
@@ -1641,10 +2205,15 @@
         "binding_use:github-bot:ENVIRONMENT:workers/github-bot/src/index.ts",
         "binding_use:github-bot:GITHUB_WEBHOOK_SECRET:workers/github-bot/src/index.ts",
         "binding_use:github-bot:INTERNAL_BOT_TOKEN:workers/github-bot/src/index.ts",
+        "environment:github-bot:production",
         "http_route:github-bot:workers/github-bot/src/index.ts:app:GET /",
         "http_route:github-bot:workers/github-bot/src/index.ts:app:POST /webhook",
         "queue:github-bot:default:produces:ipfs-pin-jobs",
         "route:github-bot:production:bot.generatedart.com/*",
+        "setting:github-bot:default:compatibility_date",
+        "setting:github-bot:default:compatibility_flags",
+        "setting:github-bot:default:main",
+        "setting:github-bot:production:routes.0.zone_name",
         "var:github-bot:default:API_BASE_URL",
         "var:github-bot:default:ENVIRONMENT",
         "var:github-bot:default:GITHUB_ORG",
@@ -1683,8 +2252,16 @@
         "binding_use:indexer:FACTORY_ADDRESS:workers/indexer/src/index.ts",
         "binding_use:indexer:INDEXER_STATE:workers/indexer/src/index.ts",
         "cron:indexer:default",
+        "http_route:indexer:workers/indexer/src/index.ts:pathname:/backfill",
+        "http_route:indexer:workers/indexer/src/index.ts:pathname:/status",
         "indexed_event:indexer:workers/indexer/src/index.ts:ProjectCreated",
         "indexed_event:indexer:workers/indexer/src/index.ts:Transfer",
+        "setting:indexer:default:compatibility_date",
+        "setting:indexer:default:compatibility_flags",
+        "setting:indexer:default:main",
+        "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}",
+        "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#2",
+        "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#3",
         "var:indexer:default:CHAIN_ID",
         "var:indexer:default:ENVIRONMENT",
         "var:indexer:default:ETH_RPC_URL",
@@ -1723,7 +2300,15 @@
         "binding:renderer:default:ASSETS",
         "binding_use:renderer:ENVIRONMENT:workers/renderer/src/index.ts",
         "binding_use:renderer:IPFS_GATEWAY:workers/renderer/src/index.ts",
+        "environment:renderer:production",
+        "http_route:renderer:workers/renderer/src/index.ts:pathname:/",
+        "http_route:renderer:workers/renderer/src/index.ts:pathname:/health",
+        "http_route:renderer:workers/renderer/src/index.ts:pathname:/render",
         "route:renderer:production:renderer.generatedart.com/*",
+        "setting:renderer:default:compatibility_date",
+        "setting:renderer:default:compatibility_flags",
+        "setting:renderer:default:main",
+        "setting:renderer:production:routes.0.zone_name",
         "var:renderer:default:ENVIRONMENT",
         "var:renderer:default:IPFS_GATEWAY",
         "worker:renderer:default"
@@ -1757,7 +2342,16 @@
         "binding_use:capture:DB:workers/capture/src/index.ts",
         "binding_use:capture:ENVIRONMENT:workers/capture/src/index.ts",
         "binding_use:capture:RENDERER_BASE:workers/capture/src/index.ts",
+        "environment:capture:production",
+        "http_route:capture:workers/capture/src/index.ts:pathname:/health",
         "queue:capture:default:consumes:render-jobs",
+        "setting:capture:default:compatibility_date",
+        "setting:capture:default:compatibility_flags",
+        "setting:capture:default:main",
+        "setting:capture:default:queues.consumers.0.max_batch_size",
+        "setting:capture:default:queues.consumers.0.max_batch_timeout",
+        "setting:capture:default:queues.consumers.0.max_retries",
+        "storage_key:capture:workers/capture/src/index.ts:captures/${job.contract.toLowerCase()}/${job.token_id}.png",
         "var:capture:default:ENVIRONMENT",
         "var:capture:default:IPFS_GATEWAY",
         "var:capture:default:RENDERER_BASE",
@@ -1810,7 +2404,13 @@
         "contract_function:RoyaltySplitter:release",
         "contract_function:RoyaltySplitter:setExhibitedAt",
         "deployment_registry:8453",
-        "deployment_registry:84532"
+        "deployment_registry:84532",
+        "registry_address:84532:GenArtFactory",
+        "registry_address:84532:platformTreasury",
+        "registry_address:84532:stewardMultisig",
+        "registry_address:8453:GenArtFactory",
+        "registry_address:8453:platformTreasury",
+        "registry_address:8453:stewardMultisig"
       ],
       "claims": {
         "documented": [],
@@ -1858,7 +2458,9 @@
       "claims": {
         "documented": [],
         "implemented": [],
-        "configured": [],
+        "configured": [
+          "clm_web-default-config-names-live-looking-resources"
+        ],
         "observed": [],
         "exercised": [],
         "conflicting": [

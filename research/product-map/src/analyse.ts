@@ -14,17 +14,16 @@ export interface Gap {
   factIds: string[];
 }
 
-/** Workers KV, D1, R2, queues, browser and vars are not inherited by named environments. */
+/** Bindings, queues and vars are not inherited by named environments. */
 export function findGaps(facts: Fact[]): Gap[] {
   const gaps: Gap[] = [];
   const of = (kind: Fact["kind"]) => facts.filter((f) => f.kind === kind);
   const parts = (fact: Fact) => fact.id.split(":");
 
   const environments = new Map<string, Set<string>>();
-  for (const fact of [...of("route"), ...of("var"), ...of("binding"), ...of("queue")]) {
+  for (const fact of of("environment")) {
     const [, worker = "", scope = ""] = parts(fact);
-    if (scope !== "default")
-      environments.set(worker, (environments.get(worker) ?? new Set()).add(scope));
+    environments.set(worker, (environments.get(worker) ?? new Set()).add(scope));
   }
   for (const [worker, scopes] of environments) {
     for (const scope of [...scopes].sort()) {
