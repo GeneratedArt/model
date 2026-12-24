@@ -70,7 +70,7 @@ export const consumer = {
   type: "worker",
   script_name: "demo-capture",
   dead_letter_queue: "render-jobs-dlq",
-  settings: { batch_size: 4, max_retries: 3 },
+  settings: { batch_size: 4, max_retries: 3, max_wait_time_ms: 10_000 },
 };
 export function setQueue(
   h: TestHost,
@@ -112,6 +112,8 @@ export function world(from: SourceSnapshot = source(), rows: Row[] = baseRows())
   );
   for (const script of Object.keys(settings)) {
     setSettings(host, script, {});
+    const schedules = script === "demo-indexer" ? [{ cron: "* * * * *" }] : [];
+    answers.set(`${A}/workers/scripts/${script}/schedules`, single({ schedules }));
     answers.set(
       `${A}/workers/scripts/${script}/versions`,
       single({ items: [{ id: "v2", number: 2, metadata: { source: "wrangler" } }] }),

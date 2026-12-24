@@ -64,16 +64,27 @@ const settled = (x: { state: string }): boolean =>
   x.state === "configured" || x.state === "observed";
 
 type Attributes = Record<string, Attribute>;
-/** Only what both report can differ. A null is a value nobody reported. */
-function changes(baseline: Attributes, current: Attributes): Difference["fields"] {
-  return Object.keys(baseline)
-    .filter((k) => Object.hasOwn(current, k) && baseline[k] != null && current[k] != null)
-    .filter((k) => canonicalize(baseline[k]) !== canonicalize(current[k]))
-    .map((field) => ({
-      field,
-      baseline: baseline[field] ?? null,
-      current: current[field] ?? null,
-    }));
+/**
+ * Two settled sides, field by field. Only what both report can differ. What the baseline sets and
+ * the current side does not report was not compared, so the two do not match either.
+ */
+function judge(
+  baseline: Attributes,
+  current: Attributes,
+): [Verdict, string | null, Difference["fields"]] {
+  const differ: Difference["fields"] = [];
+  const open: Difference["fields"] = [];
+  for (const [field, before] of Object.entries(baseline)) {
+    // An empty list sets nothing, unless the other side says that it could not read its own.
+    const empty = Array.isArray(before) && before.length === 0;
+    if (before === null || (empty && !Object.hasOwn(current, field))) continue;
+    const after = current[field] ?? null;
+    const item = { field, baseline: before, current: after };
+    if (after === null) open.push(item);
+    else if (canonicalize(before) !== canonicalize(after)) differ.push(item);
+  }
+  if (differ.length > 0) return ["mismatch", null, differ];
+  return open.length > 0 ? ["unknown", "not_compared", open] : ["match", null, []];
 }
 
 function nodeVerdict(
@@ -101,8 +112,7 @@ function nodeVerdict(
       : say("unknown", "baseline_incomplete");
   }
   if (current === undefined) return say("unknown", node.ref === null ? "not_granted" : "not_read");
-  const fields = changes(baseline.attributes, current.attributes);
-  return fields.length > 0 ? say("mismatch", null, fields) : say("match", null);
+  return say(...judge(baseline.attributes, current.attributes));
 }
 
 /**
@@ -144,8 +154,7 @@ function edgeVerdict(
       return other && known ? say("mismatch", "another_target") : say("unknown", current.reason);
     }
     if (!settled(current)) return say("unknown", current.reason);
-    const fields = changes(baseline.attributes, current.attributes);
-    return fields.length > 0 ? say("mismatch", null, fields) : say("match", null);
+    return say(...judge(baseline.attributes, current.attributes));
   }
   if (baseline !== undefined) {
     const read = wasRead(baseline, sides.baseline, sides.current);

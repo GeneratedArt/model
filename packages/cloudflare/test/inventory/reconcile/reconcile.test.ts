@@ -93,9 +93,9 @@ describe("intended and observed", () => {
 
   it("sends a known number of requests for a known inventory", async () => {
     const w = await refreshed();
-    // Zones, Workers, D1, R2 and KV: 5. Each of 6 Workers: settings, routes, domains, versions,
-    // deployments. Each of 3 queues: detail and consumers.
-    assert.equal(w.host.client.sent.length, 5 + 6 * 5 + 3 * 2);
+    // Zones, Workers, D1, R2 and KV: 5. Each of 6 Workers: settings, schedules, routes, domains,
+    // versions, deployments. Each of 3 queues: detail and consumers.
+    assert.equal(w.host.client.sent.length, 5 + 6 * 6 + 3 * 2);
   });
 
   it("finds changed settings, targets and limits", async () => {
@@ -107,7 +107,9 @@ describe("intended and observed", () => {
       ),
     });
     setSettings(w.host, "demo-indexer", { bindings: [] });
-    setQueue(w.host, 0, [{ ...consumer, settings: { batch_size: 4, max_retries: 9 } }]);
+    setQueue(w.host, 0, [
+      { ...consumer, settings: { batch_size: 4, max_retries: 9, max_wait_time_ms: 10_000 } },
+    ]);
     setQueue(w.host, 2, [consumer]);
     const o = await compare(await refreshed(w));
     const details = o.data?.differences.find((d) => d.subject === "main/worker/api");
@@ -294,14 +296,56 @@ routes = [${value}]`,
     ]);
   });
 
-  it("does not compare a list of variables that was not read whole", async () => {
-    const w = world();
-    // The provider has the declared variable, and its entry cannot be read.
-    const [pins] = settings["demo-bot"]?.bindings ?? [];
-    setSettings(w.host, "demo-bot", { bindings: [pins, { type: "plain_text", name: 7 }] });
-    const o = await compare(await refreshed(w));
-    assert.equal(verdictOf(o, "main/worker/bot"), undefined);
-    assert.equal(o.data?.counts.mismatch, 0);
+  it("gives no match while a field that the repository sets was not compared", async () => {
+    const judged = async (change: (w: World) => void, subject = "main/worker/api") => {
+      const w = world();
+      change(w);
+      const o = await compare(await refreshed(w));
+      const found = o.data?.differences.find((d) => d.subject === subject);
+      return [found?.verdict, found?.reason, found?.fields.map((f) => f.field).sort()];
+    };
+    const open = (...fields: string[]) => ["unknown", "not_compared", fields];
+    const bindings = settings["demo-api"]?.bindings ?? [];
+    const compatibility_flags = ["other_flag"];
+    const unreadable = [...bindings, { type: "plain_text", name: 7 }];
+    assert.deepEqual(
+      await judged((w) => {
+        setSettings(w.host, "demo-api", { compatibility_flags, bindings: unreadable });
+      }),
+      open("compatibilityFlags", "variables"),
+    );
+    assert.deepEqual(
+      await judged((w) => {
+        setSettings(w.host, "demo-api", { compatibility_flags });
+      }),
+      ["mismatch", null, ["compatibilityFlags"]],
+    );
+    // The list of Workers does not know the date either.
+    const noDate = await judged((w) => {
+      setSettings(w.host, "demo-api", { compatibility_date: undefined });
+      w.host.client.answers.set(`${A}/workers/scripts`, single([{ id: "demo-api" }]));
+    });
+    assert.deepEqual(noDate, open("compatibilityDate"));
+
+    const crons = (page: Page) => (w: World) => {
+      w.host.client.answers.set(`${A}/workers/scripts/demo-indexer/schedules`, [page]);
+    };
+    const indexer = "main/worker/indexer";
+    assert.deepEqual(await judged(crons({ error: "forbidden" }), indexer), open("crons"));
+    assert.deepEqual(await judged(crons({ result: { schedules: [] } }), indexer), [
+      "mismatch",
+      null,
+      ["crons"],
+    ]);
+
+    const link = "main/queue/render-jobs consumed_by main/worker/capture";
+    const waits = (max_wait_time_ms?: number) => (w: World) => {
+      const limits = { batch_size: 4, max_retries: 3, max_wait_time_ms };
+      setQueue(w.host, 0, [{ ...consumer, settings: limits }]);
+    };
+    assert.deepEqual(await judged(waits(10_000), link), [undefined, undefined, undefined]);
+    assert.deepEqual(await judged(waits(5000), link), ["mismatch", null, ["maxBatchTimeout"]]);
+    assert.deepEqual(await judged(waits(), link), open("maxBatchTimeout"));
   });
 
   it("does not call a binding missing when the settings were cut off", async () => {

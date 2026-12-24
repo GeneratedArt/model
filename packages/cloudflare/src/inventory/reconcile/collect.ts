@@ -81,11 +81,12 @@ const LISTS: [ResourceKind, ListTool][] = [
   ["gateway_rule", inspectZeroTrust],
 ];
 
-/** The plain values of a summary. Null means the provider did not say, so there is nothing to keep. */
+/** The plain values of a summary. Null means that the provider did not say, or we could not read. */
 function attributesOf(summary: object): Record<string, Attribute> {
   return Object.fromEntries(
     Object.entries(summary).filter(
       ([, value]) =>
+        value === null ||
         ["string", "number", "boolean"].includes(typeof value) ||
         (Array.isArray(value) && value.every((v) => typeof v === "string")),
     ),
@@ -153,7 +154,12 @@ class Collector {
     this.#nodes.set(key, {
       ...{ key, kind: ref.kind, ref, parent: null, origin: "provider", state: "observed" },
       reason: null,
-      attributes: { ...settled?.attributes, ...attributes },
+      // A tool that does not know a value takes nothing away from one that did.
+      attributes: {
+        ...attributes,
+        ...settled?.attributes,
+        ...Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== null)),
+      },
       evidence: [...(settled?.evidence ?? []), from],
       // The oldest answer decides how fresh the node is.
       observedAt: settled?.observedAt != null && settled.observedAt < at ? settled.observedAt : at,
@@ -222,8 +228,8 @@ class Collector {
       const attributes = attributesOf(data);
       if (lost("binding", "workers.settings.get")) {
         // Half a list would look like a different one.
-        delete attributes["variables"];
-        delete attributes["compatibilityFlags"];
+        attributes["variables"] = null;
+        attributes["compatibilityFlags"] = null;
       } else {
         this.complete.add(`${key}#bindings`);
       }
@@ -315,9 +321,11 @@ class Collector {
     if (!provenance.coverage.missing.some((m) => cut.test(m))) {
       this.complete.add(`${key}#consumers`);
     }
-    for (const { worker, deadLetterQueue, batchSize, maxRetries } of data.consumers) {
+    for (const { worker, deadLetterQueue, batchSize, maxWaitMs, maxRetries } of data.consumers) {
       if (worker !== null) {
-        const limits = { maxBatchSize: batchSize, maxRetries };
+        // Wrangler writes seconds.
+        const maxBatchTimeout = maxWaitMs === null ? null : maxWaitMs / 1000;
+        const limits = { maxBatchSize: batchSize, maxBatchTimeout, maxRetries };
         this.#edge(key, "consumed_by", keyOf(worker), evidence, { attributes: limits });
       }
       if (deadLetterQueue !== null) {
