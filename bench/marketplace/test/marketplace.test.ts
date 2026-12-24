@@ -1,0 +1,312 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build, ops } from "../../indexer/test/chain.ts";
+import {
+  ACTIONS,
+  type Action,
+  DIVERGENCES,
+  type EditionEvidence,
+  explain,
+  parseUint,
+  reconcile,
+  royaltySignal,
+  TermsError,
+  type Use,
+} from "../src/index.ts";
+import {
+  A,
+  artifact,
+  B,
+  blockAt,
+  chain,
+  complete,
+  contract,
+  finalAt,
+  index,
+  otherBundle,
+  plan,
+  release,
+  request,
+  zipBundle,
+} from "./scenario.ts";
+
+const terms = complete().terms;
+const grants = (use: Use, over: object | null): Partial<EditionEvidence> => ({
+  grants: complete().grants.flatMap((g) =>
+    g.use !== use ? [g] : over === null ? [] : [{ ...g, ...over }],
+  ),
+});
+const indexed = (of: typeof chain, finalized = 105): Partial<EditionEvidence> => ({
+  index: { state: index(of), finality: [finalAt(of, finalized)], reads: [] },
+  contract: { ...contract, blockHash: of.headers.at(-1)?.hash ?? "" },
+  cache: null,
+});
+const later = build(plan({ ops: [ops.move(B, A, 0n)], salt: "a" }));
+const returned = build(plan({ ops: [ops.move(B, A, 0n), ops.move(A, B, 0n)], salt: "a" }));
+const reorganised = build([
+  ...plan().slice(0, 2),
+  ...plan()
+    .slice(3)
+    .map((b) => ({ ...b, salt: "b" })),
+]);
+const unhashed = (): NonNullable<EditionEvidence["index"]> => {
+  const state = index(chain);
+  const tokens = new Map([...state.tokens].map(([k, t]) => [k, { ...t, tokenHash: null }]));
+  return { state: { ...state, tokens }, finality: [finalAt(chain, 105)], reads: [] };
+};
+const disputed = (): NonNullable<EditionEvidence["index"]> => {
+  const { hash: blockHash } = blockAt(chain, 105);
+  const read = { chainId: 8453, contract: contract.address, tokenId: "0", blockHash };
+  const reads = [{ ...read, value: `0x${"cd".repeat(32)}` }];
+  return { state: index(chain), finality: [finalAt(chain, 105)], reads };
+};
+
+/**
+ * The expected answers, written by hand from the issue and the product's principles rather than
+ * from the code. `dmrp` stands for display, mint, render and physical request. A capital letter
+ * means that the action is blocked.
+ */
+const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, codes: string][] = [
+  ["everything in order", {}, "dmrp", ""],
+  ["same request notified twice", { requests: [request, { ...request }] }, "dmrp", ""],
+  ["transfer after the request", indexed(later, 106), "dmrP", "owner_changed_since_request"],
+  ["token left and came back", indexed(returned, 106), "dmrP", "owner_changed_since_request"],
+  [
+    "request by the previous owner",
+    { requests: [{ ...request, requester: A }] },
+    "dmrP",
+    "requester_not_owner",
+  ],
+  [
+    "request checked in an orphaned block",
+    indexed(reorganised, 104),
+    "dmrP",
+    "request_block_orphaned",
+  ],
+  [
+    "two different requests",
+    { requests: [request, { ...request, id: "req-2" }] },
+    "dmrP",
+    "request_conflict",
+  ],
+  ["no request", { requests: [] }, "dmrP", "request_absent"],
+  [
+    "unsigned request",
+    { requests: [{ ...request, signature: "not_checked" }] },
+    "dmrP",
+    "request_unsigned",
+  ],
+  [
+    "unconfirmed index",
+    { index: { state: index(chain), finality: [], reads: [] } },
+    "dmrP",
+    "index_unconfirmed",
+  ],
+  [
+    "transfer newer than finality",
+    { index: { state: index(chain), finality: [finalAt(chain, 101)], reads: [] } },
+    "dmrP",
+    "index_unconfirmed",
+  ],
+  [
+    "finality evidence from another fork",
+    { index: { state: index(chain), finality: [finalAt(reorganised, 103)], reads: [] } },
+    "dmrP",
+    "finality_conflict",
+  ],
+  ["no index", { index: null }, "dMRP", "index_absent"],
+  [
+    "index of Base Sepolia",
+    { index: { ...indexed(build(plan(), 84532)).index!, reads: [] } },
+    "dMRP",
+    "chain_differs",
+  ],
+  [
+    "contract on Base Sepolia",
+    { contract: { ...contract, chainId: 84532 } },
+    "dMrP",
+    "chain_differs",
+  ],
+  [
+    "incorrect price",
+    { contract: { ...contract, priceWei: "1000000000000001" } },
+    "dMrp",
+    "price_differs",
+  ],
+  ["edition sold out", { ...sized("1") }, "dMrp", "sold_out"],
+  ["more tokens than the edition", { ...sized("0") }, "dMrp", "supply_exceeded"],
+  [
+    "contract holds another bundle",
+    { contract: { ...contract, bundleCid: "bafyother" } },
+    "dMRP",
+    "contract_differs",
+  ],
+  [
+    "contract not from the factory",
+    { contract: { ...contract, address: A } },
+    "dMRP",
+    "contract_not_indexed,request_absent,token_absent",
+  ],
+  ["contract not read", { contract: null }, "dMrP", "contract_absent,request_absent"],
+  ["changed release", { terms: { ...terms, tag: "v1.1.0" } }, "dMrP", "release_differs"],
+  [
+    "release without validation",
+    { release: release((e) => (e.observation.kind === "check" ? null : e)) },
+    "dMrP",
+    "release_not_verified",
+  ],
+  ["no release evidence", { release: null }, "dMrP", "release_absent"],
+  ["unavailable gateway", { artifact: artifact({ blocks: [] }) }, "DMRp", "artwork_unavailable"],
+  [
+    "another bundle published",
+    { artifact: otherBundle() },
+    "DMRp",
+    "artifact_differs,metadata_broken",
+  ],
+  [
+    "ZIP pinned as bundle and metadata",
+    { artifact: zipBundle() },
+    "DMRp",
+    "artifact_differs,artwork_broken,metadata_broken",
+  ],
+  ["event and contract read disagree", { index: disputed() }, "dmRP", "token_hash_conflict"],
+  ["artifact not checked", { artifact: null }, "DMRp", "artifact_absent"],
+  [
+    "metadata not published",
+    { artifact: artifact({ metadataCid: null }) },
+    "Dmrp",
+    "metadata_broken",
+  ],
+  ["token hash unresolved", { index: unhashed() }, "dmRP", "cache_differs,token_hash_unresolved"],
+  ["no render receipt", { render: null }, "dmrP", "render_absent"],
+  [
+    "render of another token",
+    { render: { ...complete().render!, tokenHash: "0x00" } },
+    "dmRP",
+    "render_differs",
+  ],
+  ["unknown token", { tokenId: "7" }, "dmRP", "request_absent,token_absent"],
+  [
+    "print rights expired",
+    grants("print", { until: "2026-05-31T23:59:59.999Z" }),
+    "dmrP",
+    "grant_expired",
+  ],
+  [
+    "print rights not started",
+    grants("print", { from: "2026-07-01T00:00:00.000Z" }),
+    "dmrP",
+    "grant_expired",
+  ],
+  ["no print grant for the owner", grants("print", null), "dmrP", "grant_absent"],
+  ["display rights revoked", grants("display", { revoked: true }), "Dmrp", "grant_revoked"],
+  ["mint rights missing", grants("mint", null), "dMrp", "grant_absent"],
+  ["render rights missing", grants("render", null), "dmRp", "grant_absent"],
+  ["stale cache", { cache: staleCache() }, "dmrp", "cache_differs"],
+];
+
+function sized(editionSize: string): Partial<EditionEvidence> {
+  return { contract: { ...contract, editionSize }, terms: { ...terms, editionSize } };
+}
+function staleCache(): NonNullable<EditionEvidence["cache"]> {
+  const cache = structuredClone(complete().cache);
+  assert.ok(cache?.editions[0]);
+  cache.editions[0].owner_address = A;
+  return cache;
+}
+
+for (const [name, over, expected, codes] of TABLE) {
+  test(`state table: ${name}`, () => {
+    const report = reconcile(complete(over));
+    const letters: Record<Action, string> = {
+      display: "d",
+      mint: "m",
+      render: "r",
+      physical_request: "p",
+    };
+    const actual = ACTIONS.map((a) =>
+      report.actions[a].status === "blocked" ? letters[a].toUpperCase() : letters[a],
+    ).join("");
+    assert.equal(actual, expected);
+    assert.equal([...new Set(report.findings.map((f) => f.code))].sort().join(), codes);
+    for (const finding of report.findings) {
+      assert.ok(finding.evidence.length > 0);
+      for (const key of finding.evidence) assert.ok(key in report.evidence, key);
+      if (finding.state === "diverged") {
+        assert.ok(
+          finding.evidence.every((key) => report.evidence[key] !== null),
+          finding.code,
+        );
+      }
+      assert.ok(finding.explanation.length > 0 && finding.recovery.length > 0);
+    }
+  });
+}
+
+test("the ledger owner is reported even when the cache names someone else", () => {
+  const report = reconcile(complete({ cache: staleCache() }));
+  assert.equal(report.ledger.owner, B);
+  const byCacheOwner = { cache: staleCache(), requests: [{ ...request, requester: A }] };
+  assert.equal(reconcile(complete(byCacheOwner)).actions.physical_request.status, "blocked");
+});
+
+test("the next edition can be minted before any token exists to render or print", () => {
+  const empty = build([{ ops: [], salt: "a" }]);
+  const report = reconcile(
+    complete({
+      ...indexed(empty, 100),
+      tokenId: null,
+      requests: [],
+      render: null,
+      artifact: artifact({ metadataCid: null }),
+    }),
+  );
+  assert.equal(report.actions.mint.status, "eligible");
+  assert.equal(report.actions.render.status, "blocked");
+  assert.equal(report.actions.physical_request.status, "blocked");
+  assert.equal(report.ledger.supply, 0);
+});
+
+test("ownership never stands in for a print grant or a royalty payment", () => {
+  const report = reconcile(complete(grants("print", null)));
+  assert.equal(report.ledger.owner, request.requester);
+  assert.deepEqual(report.actions.physical_request.blockers, ["grant_absent"]);
+  assert.equal(report.royalty, "signal_only");
+  assert.equal(royaltySignal("1000000000000000001", "750"), "75000000000000000");
+});
+
+test("a grant for another bundle does not count", () => {
+  const report = reconcile(complete(grants("display", { bundleCid: "bafyother" })));
+  assert.deepEqual(report.actions.display.blockers, ["grant_absent"]);
+});
+
+test("wei stays exact and other number formats are refused", () => {
+  assert.equal(parseUint("9007199254740993", "x"), 9007199254740993n);
+  assert.throws(() => parseUint((1n << 256n).toString(), "x"), TermsError);
+  for (const priceWei of ["1e15", "0.001", "-1", "01", "", " 1"]) {
+    assert.throws(() => reconcile(complete({ contract: { ...contract, priceWei } })), TermsError);
+  }
+  assert.throws(() => reconcile(complete({ asOf: "today" })), TermsError);
+});
+
+test("the report is reproducible and changes with its evidence", () => {
+  const report = reconcile(complete());
+  assert.equal(reconcile(complete()).digest, report.digest);
+  assert.notEqual(reconcile(complete({ render: null })).digest, report.digest);
+  assert.ok(Object.values(report.evidence).every((d) => d?.startsWith("sha256:")));
+});
+
+test("the explanation gives each divergence, its recovery and its evidence", () => {
+  const text = explain(reconcile(complete(indexed(later, 106))));
+  const [explanation, recovery] = DIVERGENCES.owner_changed_since_request;
+  assert.ok(text.includes("- physical_request: blocked (owner_changed_since_request)"));
+  assert.ok(text.includes(explanation) && text.includes(recovery));
+  assert.match(text, /Evidence: requests sha256:[0-9a-f]{64}; index sha256:/);
+  assert.ok(explain(reconcile(complete({ release: null }))).includes("release not supplied"));
+});
+
+test("every divergence is reached by the state table", () => {
+  const reached = new Set(TABLE.flatMap(([, , , codes]) => codes.split(",")));
+  const missing = Object.keys(DIVERGENCES).filter((code) => !reached.has(code));
+  assert.deepEqual(missing, []);
+});
