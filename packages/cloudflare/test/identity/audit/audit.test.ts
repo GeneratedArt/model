@@ -331,7 +331,7 @@ describe("changes in the log", () => {
     assert.deepEqual(log.open("alpha"), []);
     // A second step under the first approval makes the first one history.
     const step = { ...jobs, use: first };
-    await log.append(world.event(world.context(), step, intent));
+    await begin(world, step);
     const late = log.append(world.event(world.ops(), { ...configure, use: first }, reading));
     await assert.rejects(late, /no change fits/);
     const nameless = world.event(world.ops(), step, { ...reading, approvalRef: null });

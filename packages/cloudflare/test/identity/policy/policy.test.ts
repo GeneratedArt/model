@@ -276,6 +276,51 @@ describe("a change without a known result", () => {
     assert.equal((await next()).sent, true);
   });
 
+  it("can be read back although later intents were refused", async () => {
+    for (const status of ["ok", "unknown"] as const) {
+      for (const isSettled of [true, false]) {
+        const world = await ready();
+        const { log } = world.identity;
+        const jobs = { ...configure, target: ref({ alias: "jobs-dev" }) };
+        const use = world.approve([configure, jobs]);
+        const step = { ...configure, use };
+        const read = (outcome: "ok" | "failed") =>
+          log.append(
+            world.event(world.ops(), step, {
+              ...{ kind: "reconciliation", status: outcome },
+              errorCode: outcome === "ok" ? null : "conflict",
+            }),
+          );
+        if (status === "unknown") {
+          world.http.respond = () => Promise.reject(new Error("reset"));
+          await assert.rejects(world.run(world.context(), step));
+        } else {
+          await world.run(world.context(), step);
+          await read("failed");
+        }
+        // The next step and a retry are written down as intents, and then nothing is signed.
+        for (const [requestId, wish] of [
+          ["request-2", { ...jobs, use }],
+          ["request-3", step],
+        ] as const) {
+          const context = world.context({ requestId });
+          const got = await world.run(context, wish, { ignore: true, consume: false });
+          assert.equal(got.sent, false);
+          const nothing = { status: "denied", errorCode: "policy_denied", attempt: 0 } as const;
+          if (isSettled) await log.append(world.event(context, wish, nothing));
+        }
+        assert.equal(world.sent, 1);
+        await read("ok");
+        assert.equal(log.done(use.approvalRef), 1);
+        assert.deepEqual(log.verify("alpha").problems, []);
+        if (!isSettled) continue;
+        world.http.respond = () => Promise.resolve(answer({ success: true }));
+        const context = world.context({ requestId: "request-4" });
+        assert.equal((await world.run(context, withApproval(world))).sent, true);
+      }
+    }
+  });
+
   it("leaves another target alone", async () => {
     const { world } = await lost();
     const jobs = { ...configure, target: ref({ alias: "jobs-dev" }) };
