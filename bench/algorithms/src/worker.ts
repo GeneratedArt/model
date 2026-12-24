@@ -1,0 +1,69 @@
+import { parentPort, workerData } from "node:worker_threads";
+import type { Candidate, TaskReport } from "./evaluate.ts";
+import { expectedCollisions } from "./evaluate.ts";
+import { tasks } from "./index.ts";
+import { Checks } from "./task.ts";
+import type { AlgorithmTask } from "./task.ts";
+
+const {
+  task: id,
+  candidate,
+  seeds,
+  intent,
+} = workerData as {
+  task: string;
+  candidate: Candidate;
+  seeds: number[];
+  intent: "varies" | "fixed";
+};
+
+async function load(task: AlgorithmTask<unknown>): Promise<unknown> {
+  if (candidate.kind === "reference") return task.reference;
+  if (candidate.kind === "defect") return task.defects[candidate.name];
+  const module = (await import(candidate.url)) as Record<string, unknown>;
+  return (module["default"] as Record<string, unknown> | undefined)?.[task.id] ?? module[task.id];
+}
+
+const task = (tasks as unknown as AlgorithmTask<unknown>[]).find((t) => t.id === id);
+if (!task) throw new Error("unknown task");
+const implementation = await load(task);
+if (typeof implementation !== "function") throw new Error("candidate does not export this task");
+
+const checks = new Checks();
+let crash: string | null = null;
+try {
+  task.oracle(implementation, checks, seeds);
+} catch (error) {
+  crash = error instanceof Error ? error.message : "threw a non-error";
+}
+let variation: TaskReport["variation"] = null;
+if (task.sample && crash === null) {
+  const { sample } = task;
+  const texts = seeds.map((seed) => sample(implementation, seed));
+  checks.ok(
+    "repeated-seed-identity",
+    seeds.every((s, i) => sample(implementation, s) === texts[i]),
+  );
+  const distinct = new Set(texts).size;
+  const judged = intent === "varies";
+  // Samples carry far more than 32 bits, so distinct seeds should all differ.
+  if (judged)
+    checks.ok(
+      "varies-with-seed",
+      distinct === new Set(seeds).size,
+      () => `${distinct} of ${seeds.length}`,
+    );
+  variation = {
+    seeds: seeds.length,
+    distinct,
+    repeated: seeds.length - distinct,
+    expectedRepeats: expectedCollisions(seeds.length, 32),
+    judged,
+  };
+}
+checks.ok("does-not-throw", crash === null, () => crash ?? "");
+parentPort?.postMessage({
+  outcome: checks.results.every((r) => r.ok) ? "pass" : "fail",
+  checks: checks.results,
+  variation,
+} satisfies Pick<TaskReport, "outcome" | "checks" | "variation">);

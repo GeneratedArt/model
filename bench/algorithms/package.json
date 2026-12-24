@@ -1,0 +1,13 @@
+{
+  "name": "@generatedart/bench-algorithms",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./library": "./src/library/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/contracts": "workspace:*"
+  }
+}

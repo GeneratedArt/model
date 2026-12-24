@@ -1,0 +1,119 @@
+import { Worker } from "node:worker_threads";
+import { sha256 } from "@generatedart/contracts";
+import type { CheckResult } from "./task.ts";
+
+/** Which implementation to judge. A module exports one function per task ID, or a default map. */
+export type Candidate =
+  { kind: "reference" } | { kind: "defect"; name: string } | { kind: "module"; url: string };
+
+export interface EvaluateOptions {
+  seeds?: readonly number[];
+  /** `fixed` states that sameness across seeds is deliberate, so it is reported but not judged. */
+  intent?: "varies" | "fixed";
+  timeoutMs?: number;
+  /** Set for private seeds: counterexamples are withheld because they can name a seed. */
+  withholdDetails?: boolean;
+}
+
+export interface VariationReport {
+  seeds: number;
+  distinct: number;
+  /** Seeds whose samples repeat another's, and what chance alone would give. */
+  repeated: number;
+  expectedRepeats: number;
+  judged: boolean;
+}
+
+export interface TaskReport {
+  task: string;
+  outcome: "pass" | "fail" | "timeout" | "error";
+  checks: CheckResult[];
+  variation: VariationReport | null;
+  /** Identifies the seed set. Guessable for small sets, so add a private nonce as an extra seed. */
+  seedDigest: string;
+  /** Wall time in this run. Context only, never part of the outcome. */
+  elapsedMs: number;
+}
+
+export const PUBLIC_SEEDS: readonly number[] = Array.from(
+  { length: 32 },
+  (_, i) => Math.imul(i, 0x9e3779b1) >>> 0,
+);
+
+/** Expected number of colliding pairs among `count` uniform values of `bits` bits. */
+export const expectedCollisions = (count: number, bits: number) =>
+  (count * (count - 1)) / 2 / 2 ** bits;
+
+/**
+ * Judge one candidate in its own thread, which is stopped at the time limit.
+ * The thread bounds time and memory. It is not a sandbox: run code you have not read
+ * only inside the isolated runner (#17).
+ */
+export async function evaluate(
+  task: string,
+  candidate: Candidate,
+  options: EvaluateOptions = {},
+): Promise<TaskReport> {
+  const seeds = options.seeds ?? PUBLIC_SEEDS;
+  const base = {
+    task,
+    variation: null,
+    seedDigest: sha256(`algorithm-seeds/v1\n${seeds.join(",")}`),
+  };
+  const failed = (outcome: "timeout" | "error", detail: string, elapsedMs: number): TaskReport => ({
+    ...base,
+    outcome,
+    checks: [{ rule: outcome === "timeout" ? "terminates" : "runs", ok: false, detail }],
+    elapsedMs,
+  });
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+    workerData: { task, candidate, seeds, intent: options.intent ?? "varies" },
+    resourceLimits: { maxOldGenerationSizeMb: 512 },
+    env: {},
+  });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await new Promise<TaskReport>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(failed("timeout", `no result in ${timeoutMs} ms`, elapsed()));
+      }, timeoutMs);
+      worker.once("message", (result: Pick<TaskReport, "outcome" | "checks" | "variation">) => {
+        const checks = options.withholdDetails
+          ? result.checks.map((r) => ({ ...r, detail: r.ok ? null : "withheld" }))
+          : result.checks;
+        resolve({ ...base, ...result, checks, elapsedMs: elapsed() });
+      });
+      worker.once("error", (error) => {
+        resolve(
+          failed("error", error instanceof Error ? error.message : "worker failed", elapsed()),
+        );
+      });
+      worker.once("exit", () => {
+        resolve(failed("error", "worker ended without a result", elapsed()));
+      });
+    });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
+}
+
+/** Evaluate many candidates with a bounded number of threads. Results keep the input order. */
+export async function evaluateAll(
+  jobs: { task: string; candidate: Candidate; options?: EvaluateOptions }[],
+  threads = 4,
+): Promise<TaskReport[]> {
+  const reports: TaskReport[] = [];
+  let next = 0;
+  const lane = async () => {
+    for (let i = next++; i < jobs.length; i = next++) {
+      const job = jobs[i];
+      if (job) reports[i] = await evaluate(job.task, job.candidate, job.options);
+    }
+  };
+  await Promise.all(Array.from({ length: threads }, lane));
+  return reports;
+}
