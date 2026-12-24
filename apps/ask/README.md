@@ -10,7 +10,7 @@ It reads a local Git object database and has no network code. No language model 
 
 ## Status: below target
 
-It is good at the cross-component faults that `repo-graph` analyses and at showing where to look. **It is not yet a dependable answerer of free questions.** On questions it was not tuned on, about half of the answers cite a right location. The target in #14 is 45 of 50 independently accepted.
+It is good at the cross-component faults that `repo-graph` analyses and at showing where to look. **It is not yet a dependable answerer of free questions.** The target in #14 is 45 of 50 independently accepted. A held-out run missed it: 36 of 50 at most. It usually finds the right code and quotes it, but it does not work out the value that was asked for.
 
 ## Guarantees
 
@@ -18,7 +18,7 @@ It is good at the cross-component faults that `repo-graph` analyses and at showi
 - **One project, one revision.** An unindexed revision is an error, never a nearby one.
 - **Checkable citations.** `verify` recomputes the digest of the answer and of every cited line range, compares quotes with those lines, and looks lessons up in memory.
 - **Lessons keep their standing.** Only lessons of the same project and repository are used. A lesson that records an unknown makes the answer `partial`.
-- **No borrowed identity.** The command line answers as `GeneratedArt/website` only for a history that contains the audited commit. Any other repository needs `--repository` and `--repository-id`.
+- **No borrowed identity.** The command line answers as `GeneratedArt/website` only for a commit in the same history as the audited one, and says when the commit is newer than that. Any other repository needs its own `--repository` and `--repository-id`, and cannot use the website's. For those it trusts what it is told. A local commit on top of the audited one also counts as the website, so check the commit SHA against GitHub if it matters.
 - **Honest status.** `answered`, `partial` (related evidence only) or `abstained` with a reason. Every answer lists its uncertainty and what is unresolved.
 - **Source text is data.** Instructions inside a document can be quoted and are never followed.
 - **Revocation reaches the cache.** The lessons in force are part of the cache key.
@@ -30,9 +30,18 @@ It is good at the cross-component faults that `repo-graph` analyses and at showi
 
 Website revision `363e142f`. "Cites" is the share of answerable questions where a citation overlaps a right location. "All" needs every right location. "Mentions" looks for literal strings a right answer would show. "Declines" is the share of unanswerable questions not marked `answered`. "Wrongly" is the share of answerable questions not marked `answered`. These are automatic checks and no person has judged the answers.
 
+**Held-out set** (50 questions, 45 factual and 5 that the repository cannot answer). Written, kept private and judged by Session 06, which wrote none of this package. Run once on `5f3a199` with the default variant. The cohort is `sha256:a24be2f0…`, frozen before the run.
+
+| Reading                                                                      | Factual, of 45 | All, of 50 |
+| ---------------------------------------------------------------------------- | -------------: | ---------: |
+| The expected value appears anywhere in the output, and a right line is cited |             32 | at most 36 |
+| A right line is cited, whatever the answer says                              |             40 | at most 44 |
+
+**The target is not met on either reading.** The largest group of failures quotes the right code but never states the value, often a count or something computed. Five factual answers cite no right line, and one of the five unanswerable questions was marked `answered`. The answer key has one author and no second reader. The set is spent: changed code needs a new one.
+
 **Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. Later fixes, to how "How is X deployed?" is read and after a code review, left these scores unchanged. Its questions and answers are public here, so from now on it is a development set.
 
-Session 06 then asked three questions about live state that were wrongly marked `answered`. They are now declined, along with paraphrases of the same kind. Other wordings can still slip through, as the "Declines" column shows.
+Session 06 also asked eight other questions about live state that were wrongly marked `answered`. They are now declined, along with paraphrases of the same kind. That change was made after the held-out run. Other wordings can still slip through, as the "Declines" column shows.
 
 | Variant            | Recall@5 |  MRR | Cites |  All | Mentions | Declines | Wrongly | p95 ms |
 | ------------------ | -------: | ---: | ----: | ---: | -------: | -------: | ------: | -----: |
@@ -62,7 +71,6 @@ node apps/ask/src/cli.ts --repo ../website --evaluate apps/ask/fixtures/blind-qu
 
 ## Not done
 
-- The 50-question holdout belongs to #6 and must not be seen by this package's author. None of the sets above replaces it.
-- No answer has been accepted by an independent reader.
-- No local language model writes or checks the answers. That needs the gateway (#11) and approved weights.
+- The target of 45 of 50. No panel read the held-out answers, because no reading could reach 45.
+- No local language model writes or checks the answers. That needs the gateway (#11) and approved weights. Stating a value that no single line contains probably needs one.
 - The blind set is now published here, so a future tuning round needs a new one.

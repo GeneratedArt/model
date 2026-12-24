@@ -44,29 +44,43 @@ if (
 
 const revision = resolveRevision(values.repo, values.ref);
 
-/** The audited commit. A history that contains it is the website's own. */
+/** The audited commit. The website's history contains it or leads up to it. */
 const BASELINE = "363e142fb9f636478761e80d94e6dfe752e98159";
-function isWebsite(repo: string): boolean {
+const WEBSITE = { repositoryId: 729939093, repository: "GeneratedArt/website" };
+function contains(repo: string, older: string, newer: string): boolean {
   try {
-    return isAncestor(repo, BASELINE, revision);
+    return isAncestor(repo, older, newer);
   } catch {
     return false;
   }
 }
+const later = contains(values.repo, BASELINE, revision);
+const isWebsite = later || contains(values.repo, revision, BASELINE);
 
 const id = Number(values["repository-id"]);
 const named = values.repository !== undefined && Number.isSafeInteger(id) && id > 0;
-if (!named && !isWebsite(values.repo)) {
-  console.error("this is not GeneratedArt/website: give --repository and --repository-id");
+const short = named
+  ? (values.repository ?? "")
+      .replace(/\.git$/i, "")
+      .split("/")
+      .at(-1)
+      ?.toLowerCase() || "other"
+  : "website";
+// The name "website" is also the namespace of its evidence, so nothing else may use it.
+const claimsWebsite = !named || short === "website" || id === WEBSITE.repositoryId;
+if (claimsWebsite && !isWebsite) {
+  console.error("this is not GeneratedArt/website: give its own --repository and --repository-id");
   process.exit(2);
+}
+if (claimsWebsite && later && revision !== BASELINE) {
+  console.error(
+    "note: this commit is newer than the audited one. Nothing here shows that it was published.",
+  );
 }
 /** The one project this command answers about, and only for engineering. */
 const project = {
-  namespace: named
-    ? (values.repository ?? "").split("/").at(-1)?.toLowerCase() || "other"
-    : "website",
-  repositoryId: named ? id : 729939093,
-  repository: named ? (values.repository ?? "") : "GeneratedArt/website",
+  namespace: short,
+  ...(claimsWebsite ? WEBSITE : { repositoryId: id, repository: values.repository ?? "" }),
   classification: values.private ? ("private" as const) : ("public" as const),
 };
 const store = new GraphStore(values.db);

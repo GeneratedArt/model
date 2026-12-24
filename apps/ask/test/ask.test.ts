@@ -147,6 +147,13 @@ describe("answers", () => {
       "Has the capture worker been rolled out to customers?",
       "Which version of the capture worker is serving traffic?",
       "Did the preview route go live?",
+      "Which commit is running in production?",
+      "What is deployed to production?",
+      "What is the deployed Piece address?",
+      "Did the last deployment succeed?",
+      "When was the most recent release?",
+      "Is the capture worker healthy?",
+      "Do customers already use the capture worker?",
     ]) {
       assert.notEqual(ask.ask(q(text)).status, "answered", text);
       assert.match(reason(text), /live state/, text);
@@ -155,6 +162,10 @@ describe("answers", () => {
       "Which address does the Piece contract send royalties to?",
       "How is the capture worker released?",
       "Which file stores the contract address?",
+      "Which branch is deployed to production?",
+      "Where is the deployed address read?",
+      "Is the capture worker allowed to retry?",
+      "Do users need a wallet to preview?",
     ]) {
       assert.doesNotMatch(reason(text), /live state/, text);
     }
@@ -237,6 +248,16 @@ describe("limits", () => {
         { encoding: "utf8" },
       );
     assert.equal(cli().status, 2);
+    // The website's name or number does not turn another repository into the website.
+    for (const [name, id] of [
+      ["GeneratedArt/website", "7"],
+      ["generatedart/WEBSITE.git", "7"],
+      ["synthetic/website", "7"],
+      ["synthetic/other", "729939093"],
+    ] as const) {
+      const wrong = cli("--repository", name, "--repository-id", id);
+      assert.deepEqual([wrong.status, wrong.stdout], [2, ""], name);
+    }
     const r = cli("--repository", "synthetic/platform", "--repository-id", "7", "--private");
     const a = JSON.parse(r.stdout) as Answer;
     assert.equal(a.project, "platform");

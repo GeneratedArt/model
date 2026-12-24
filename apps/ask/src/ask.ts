@@ -105,7 +105,7 @@ interface Loaded {
 const OUTSIDE: readonly (readonly [string, RegExp])[] = [
   [
     "It asks about live state, which a repository does not record.",
-    /\b(?:right now|current (?:depth|signers?|balance|price|status|load)|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|(?<!\b(?:how|where|why|when) )is (?:it|the (?:[\w-]+ ){0,2}[\w-]+) (?:up|down|deployed|live|running)|(?<!\b(?:how|where|why|when) )are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed (?:address|version|to production)|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
+    /\b(?:right now|current (?:depth|signers?|balance|price|status|load)|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|(?<!\b(?:how|where|why|when) )is (?:it|the (?:[\w-]+ ){0,2}[\w-]+) (?:up|down|deployed|live|running)|(?<!\b(?:how|where|why|when) )are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed version|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
   ],
   [
     "It asks for usage or operating figures, which a repository does not record.",
@@ -115,10 +115,16 @@ const OUTSIDE: readonly (readonly [string, RegExp])[] = [
 
 /** The same question put as "has it been released?" or "what serves traffic?". */
 const LIVE: readonly RegExp[] = [
+  /^(?:what|who|is|are|was|were)\b.*\bdeployed to production\b/i,
   /^(?:has|have|did|was|were|is|are)\b.*\b(?:rolled out|shipped|launched|released|gone live|went live|go live|in use by)\b/i,
   /\b(?:is|are) (?:\w+ ){0,2}(?:serving|handling|receiving|processing) (?:\w+ ){0,2}(?:traffic|customers?|users?|visitors?)\b/i,
   /\b(?:mainnet|testnet|sepolia|live|production|on-?chain) (?:[\w-]+ ){0,3}address(?:es)?\b/i,
   /\baddress(?:es)?\b.*\b(?:on|to) (?:the )?(?:base|ethereum|mainnet|testnet|sepolia)\b/i,
+  /^(?:what|which) (?:is|are|was) (?:the |our )?deployed (?:[\w-]+ ){0,4}address(?:es)?\b/i,
+  /^(?:what|which) (?:commit|version|build|release|revision|sha|tag)\b.*\b(?:is|are|was) (?:\w+ )?(?:running|live|deployed|active|serving|released)\b/i,
+  /^(?:did|has|have|is|was|when)\b.*\b(?:last|latest|most recent|previous|newest) (?:[\w-]+ )?(?:deploy(?:ment)?|release|build|run|rollout|migration|backup)\b/i,
+  /^(?:is|are|was|were) .*\b(?:healthy|unhealthy|online|offline|reachable|responding|degraded|operational|down)\s*(?:\?|$)/i,
+  /^(?:do|does|have|has|are|is) (?:any |the |our |many |some )?(?:real )?(?:customers?|users?|collectors?|artists?|people|anyone|anybody)\b.*\b(?:already|yet|currently|still|these days)\b/i,
 ];
 
 /** The question is about something going wrong, so findings are looked for more widely. */
