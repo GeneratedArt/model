@@ -1,0 +1,332 @@
+import { readFileSync } from "node:fs";
+import { canonicalize, ContractError, isSafeRelativePath } from "@generatedart/contracts";
+import { Ajv } from "ajv";
+import {
+  bundleDigest,
+  intentDigest,
+  manifestDigest,
+  recipeDigest,
+  tokenIdentity,
+} from "./digests.ts";
+import type { ArtworkManifest } from "./generated/manifest.ts";
+import { isArtistMapping, mapSeed } from "./seed.ts";
+
+export interface ManifestProblem {
+  /** JSON pointer. */
+  path: string;
+  rule: string;
+}
+
+const shape = new Ajv({ strict: true, strictTypes: false, strictRequired: false }).compile(
+  JSON.parse(
+    readFileSync(new URL("../schemas/artwork-manifest.v1.schema.json", import.meta.url), "utf8"),
+  ) as object,
+);
+
+/** A wallet, email address or raw key has no place in a permanent public record. */
+const PERSONAL = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])|[^\s@]+@[^\s@]+\.[a-z]{2,}/;
+/** The one place where an address, that of the contract, belongs. */
+const CHECKED_BY_FORMAT = /^\/mint\//;
+
+function* leaves(value: unknown, path = ""): Generator<[string, unknown]> {
+  if (typeof value === "object" && value !== null) {
+    for (const [key, item] of Object.entries(value)) yield* leaves(item, `${path}/${key}`);
+  } else yield [path, value];
+}
+
+/** Every rule JSON Schema cannot express. Assumes the shape is already valid. */
+function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
+  const out: ManifestProblem[] = [];
+  const need = (ok: boolean, path: string, rule: string) => {
+    if (!ok) out.push({ path, rule });
+  };
+  const unique = (values: string[], path: string) => {
+    need(new Set(values).size === values.length, path, "entries repeat");
+  };
+
+  for (const [path, value] of leaves(m)) {
+    if (typeof value === "string") {
+      if (path.endsWith("At") || path.endsWith("/validUntil")) {
+        const time = Date.parse(value);
+        need(
+          !Number.isNaN(time) && new Date(time).toISOString() === value,
+          path,
+          "not a real instant",
+        );
+      }
+      if (!CHECKED_BY_FORMAT.test(path)) {
+        need(!PERSONAL.test(value), path, "looks like a personal address");
+      }
+    }
+    // Negative zero survives in memory but not in canonical bytes, so the record would lie.
+    need(!Object.is(value, -0), path, "negative zero has no canonical form");
+  }
+
+  const paths = m.bundle.files.map((f) => f.path);
+  m.bundle.files.forEach((f, i) => {
+    need(isSafeRelativePath(f.path), `/bundle/files/${i}/path`, "path is not normalized");
+    need(f.path === f.path.normalize("NFC"), `/bundle/files/${i}/path`, "path is not NFC");
+  });
+  unique(
+    paths.map((p) => p.toLowerCase()),
+    "/bundle/files",
+  );
+  need(paths.includes(m.bundle.entrypoint), "/bundle/entrypoint", "file is not in the bundle");
+  need(m.bundle.digest === bundleDigest(m.bundle.files), "/bundle/digest", "does not match files");
+  m.dependencies.forEach((d, i) => {
+    need(
+      d.files.every((f) => paths.includes(f)),
+      `/dependencies/${i}/files`,
+      "file is not in the bundle",
+    );
+  });
+  unique(
+    m.dependencies.map((d) => d.name),
+    "/dependencies",
+  );
+  unique(
+    m.externalInputs.map((d) => d.name),
+    "/externalInputs",
+  );
+  unique(
+    m.parameters.map((p) => p.name),
+    "/parameters",
+  );
+  unique(
+    m.seed.streams.map((s) => s.name),
+    "/seed/streams",
+  );
+
+  checkSeed(m, need);
+  checkClass(m, need);
+
+  const approval = m.intentApproval;
+  if (approval.status === "approved") {
+    need(
+      approval.approvedBy === m.artwork.artistId,
+      "/intentApproval/approvedBy",
+      "must be the artist",
+    );
+    need(approval.approvedAt !== null, "/intentApproval/approvedAt", "required once approved");
+    need(
+      approval.evidenceDigest !== null,
+      "/intentApproval/evidenceDigest",
+      "required once approved",
+    );
+    need(
+      approval.intentDigest === intentDigest(m),
+      "/intentApproval/intentDigest",
+      "the approved intent is not this one",
+    );
+  }
+
+  if (m.status !== "draft") {
+    need(m.source.commit !== null, "/source/commit", "required after draft");
+    need(m.source.tag !== null, "/source/tag", "required after draft");
+    need(m.ipfs.bundleCid !== null, "/ipfs/bundleCid", "required after draft");
+    need(approval.status === "approved", "/intentApproval/status", "required after draft");
+  }
+  if (m.status === "released") {
+    // A minted work cannot be unminted, so its rights may lapse and still be recorded.
+    need(
+      m.rights.uses.some((u) => u.purpose === "display" && u.outcome === "eligible"),
+      "/rights/uses",
+      "release needs display rights",
+    );
+  }
+  const minted = m.status === "minted";
+  need(
+    (m.mint !== null) === minted,
+    "/mint",
+    minted ? "a mint reference is required" : "not minted",
+  );
+  need((m.token !== null) === minted, "/token", minted ? "a token is required" : "not minted");
+  unique(
+    m.rights.uses.map((u) => u.purpose),
+    "/rights/uses",
+  );
+  if (m.rights.uses.length > 0) {
+    need(m.rights.graphDigest !== null, "/rights/graphDigest", "decisions need their graph");
+    need(m.rights.policyVersion !== null, "/rights/policyVersion", "decisions need their policy");
+  }
+
+  m.outputs.forEach((o, i) => {
+    need(
+      o.width === Math.round(m.frame.width * m.frame.devicePixelRatio) &&
+        o.height === Math.round(m.frame.height * m.frame.devicePixelRatio),
+      `/outputs/${i}`,
+      "raster size does not match the frame",
+    );
+  });
+  m.verification.forEach((v, i) => {
+    need(
+      v.verifiedBy !== m.provenance.createdBy,
+      `/verification/${i}/verifiedBy`,
+      "verification must be independent",
+    );
+    need(
+      v.recipeDigest === recipeDigest(m),
+      `/verification/${i}/recipeDigest`,
+      "verified a different recipe",
+    );
+  });
+  need(
+    m.provenance.parents.every((p) => p.manifestId !== m.id),
+    "/provenance/parents",
+    "a manifest cannot be its own parent",
+  );
+  return out;
+}
+
+type Need = (ok: boolean, path: string, rule: string) => void;
+
+function checkSeed(m: ArtworkManifest, need: Need): void {
+  const { source, input, mapping, seed32, streams } = m.seed;
+  if (source === "none") {
+    need(input === null && mapping === null && seed32 === null, "/seed", "no seed was declared");
+    need(
+      streams.every((s) => s.seeding === "unseeded" || s.seeding === "constant"),
+      "/seed/streams",
+      "a stream needs a seed that was not declared",
+    );
+    return;
+  }
+  need(input !== null, "/seed/input", "required for this source");
+  need(mapping !== null, "/seed/mapping", "required for this source");
+  if (source === "token-hash") {
+    need(m.token !== null && input === m.token.tokenHash, "/seed/input", "is not the token hash");
+  } else
+    need(
+      m.status !== "minted" || source === "fixed",
+      "/seed/source",
+      "a minted work uses its token",
+    );
+  if (input === null || mapping === null) return;
+  const expected = mapSeed(mapping, input);
+  if (expected === undefined) need(isArtistMapping(mapping), "/seed/mapping", "unknown mapping");
+  else need(seed32 === expected, "/seed/seed32", "does not follow from the input");
+}
+
+function checkClass(m: ArtworkManifest, need: Need): void {
+  const r = m.reproducibility;
+  const live = m.externalInputs.filter((x) => x.digest === null);
+  const settled = m.status !== "draft";
+  if (r.class === "variable") {
+    const v = r.expectedVariation;
+    need(
+      v === null || v.minDistinct <= v.samples,
+      "/reproducibility/expectedVariation",
+      "impossible",
+    );
+    return;
+  }
+  // The other three promise a repeatable result, so nothing may vary unrecorded.
+  need(
+    m.frame.clock.mode !== "realtime",
+    "/frame/clock/mode",
+    "a repeatable work needs a fixed clock",
+  );
+  need(
+    m.seed.streams.every((s) => s.seeding !== "unseeded"),
+    "/seed/streams",
+    "a repeatable work cannot use unseeded randomness",
+  );
+  need(live.length === 0, "/externalInputs", "a repeatable work needs recorded inputs");
+  need(
+    !settled || r.checkpoints.length > 0,
+    "/reproducibility/checkpoints",
+    "required after draft",
+  );
+  if (r.class === "interactive") {
+    need(
+      !settled || r.traceDigest !== null,
+      "/reproducibility/traceDigest",
+      "required after draft",
+    );
+    need(
+      m.externalInputs.some((x) => x.kind === "pointer" || x.kind === "keyboard"),
+      "/externalInputs",
+      "an interactive work declares its input device",
+    );
+    return;
+  }
+  need(
+    r.checkpoints.every((c) => m.frame.clock.captureFrames.includes(c.frame)),
+    "/reproducibility/checkpoints",
+    "checkpoint frame is not captured",
+  );
+  if (r.class === "frozen") {
+    need(
+      !settled || m.runtime.pinnedEnvironment !== null,
+      "/runtime/pinnedEnvironment",
+      "exact pixels need a pinned environment",
+    );
+  } else {
+    need(
+      r.maxChannelDelta > 0 || r.maxChangedPixelRatio > 0,
+      "/reproducibility",
+      "a zero tolerance is the frozen class",
+    );
+  }
+}
+
+/** All problems. An empty list means the manifest is valid. */
+export function manifestProblems(value: unknown): ManifestProblem[] {
+  if (!shape(value)) {
+    return (shape.errors ?? []).map((e) => ({ path: e.instancePath, rule: e.keyword }));
+  }
+  return semanticProblems(value as ArtworkManifest);
+}
+
+export function validateManifest(value: unknown): ArtworkManifest {
+  const version = (value as { schemaVersion?: unknown } | null)?.schemaVersion;
+  if (version !== undefined && version !== 1) {
+    throw new ContractError("unsupported_version", "only version 1 is supported", "/schemaVersion");
+  }
+  const code = shape(value) ? "semantic_violation" : "schema_violation";
+  const problem = manifestProblems(value)[0];
+  if (problem) throw new ContractError(code, problem.rule, problem.path);
+  return value as ArtworkManifest;
+}
+
+/** One canonical line, newline included. */
+export function serializeManifest(m: ArtworkManifest): string {
+  return `${canonicalize(validateManifest(m))}\n`;
+}
+
+/** Accepts only canonical bytes, which also rejects duplicate keys and lossy numbers. */
+export function parseManifest(text: string): ArtworkManifest {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new ContractError("invalid_json", "not JSON");
+  }
+  if (`${canonicalize(value)}\n` !== text) {
+    throw new ContractError("not_canonical", "bytes are not in canonical form");
+  }
+  return validateManifest(value);
+}
+
+/** Checks parent links across a set of valid manifests. */
+export function lineageProblems(manifests: ArtworkManifest[]): ManifestProblem[] {
+  const out: ManifestProblem[] = [];
+  const byId = new Map(manifests.map((m) => [m.id, m]));
+  if (byId.size !== manifests.length) out.push({ path: "", rule: "manifest identifiers repeat" });
+  for (const m of manifests) {
+    const add = (rule: string) => out.push({ path: `/${m.id}/provenance/parents`, rule });
+    for (const link of m.provenance.parents) {
+      const parent = byId.get(link.manifestId);
+      if (!parent) add("parent is missing");
+      else if (manifestDigest(parent) !== link.digest) add("parent has changed");
+      else if (link.relation === "supersedes") {
+        if (parent.artwork.projectId !== m.artwork.projectId) add("supersedes another project");
+        const before = tokenIdentity(parent);
+        // A correction may not turn one minted token into another.
+        if (before !== null && before !== tokenIdentity(m)) add("changes the token identity");
+      }
+    }
+  }
+  // Digest links make a real cycle infeasible, so any cycle already shows as a changed parent.
+  return out;
+}

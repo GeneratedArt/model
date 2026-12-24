@@ -1,0 +1,345 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ContractError } from "@generatedart/contracts";
+import {
+  compareRasters,
+  gaFirst8,
+  intentDigest,
+  judgeReplay,
+  lineageProblems,
+  manifestDigest,
+  manifestProblems,
+  parseManifest,
+  rasterDigest,
+  recipeDigest,
+  rightsSnapshot,
+  serializeManifest,
+  tokenIdentity,
+  validateManifest,
+} from "../src/index.ts";
+import type { ArtworkManifest, ReplayObservation } from "../src/index.ts";
+import type { RightsGraph } from "@generatedart/rights";
+import { buildFixtures, reseal } from "./make-fixtures.ts";
+
+const file = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const NAMES = ["frozen", "bounded", "interactive", "variable", "minted", "corrected"] as const;
+type FixtureName = (typeof NAMES)[number];
+const load = (name: FixtureName) => parseManifest(file(`../fixtures/valid/${name}.json`));
+
+function setPointer(target: unknown, pointer: string, value: unknown): void {
+  const keys = pointer.slice(1).split("/");
+  const last = keys.pop()!;
+  const parent = keys.reduce((o, k) => (o as Record<string, unknown>)[k], target);
+  (parent as Record<string, unknown>)[last] = value;
+}
+
+const observe = (m: ArtworkManifest, over: Partial<ReplayObservation> = {}): ReplayObservation => {
+  const r = m.reproducibility;
+  return {
+    recipeDigest: recipeDigest(m),
+    environment: m.outputs[0]!.environment,
+    externalInputs: m.externalInputs.map((x) => x.name),
+    frames:
+      r.class === "frozen" || r.class === "bounded-visual"
+        ? r.checkpoints.map((c) => ({ ...c, changedPixelRatio: null }))
+        : [],
+    traceDigest: r.class === "interactive" ? r.traceDigest : null,
+    states: r.class === "interactive" ? structuredClone(r.checkpoints) : [],
+    invariants: r.class === "variable" ? r.invariants.map(({ id }) => ({ id, held: true })) : [],
+    variation: r.class === "variable" ? { samples: 32, distinct: 32 } : null,
+    ...over,
+  };
+};
+
+describe("fixtures", () => {
+  it("are valid, canonical and reproducible", () => {
+    const built = buildFixtures();
+    for (const name of NAMES) {
+      const m = load(name);
+      assert.deepEqual(manifestProblems(m), []);
+      assert.equal(serializeManifest(m), file(`../fixtures/valid/${name}.json`));
+      assert.deepEqual(m, built[name]);
+    }
+  });
+
+  const cases = JSON.parse(file("../fixtures/invalid.json")) as {
+    name: string;
+    base: FixtureName;
+    set: Record<string, unknown>;
+    path: string;
+    keepSeals?: boolean;
+  }[];
+  for (const c of cases) {
+    it(`rejects ${c.name}`, () => {
+      const m = load(c.base);
+      for (const [pointer, value] of Object.entries(c.set)) setPointer(m, pointer, value);
+      const problems = manifestProblems(c.keepSeals ? m : reseal(m));
+      assert.ok(
+        problems.some((p) => p.path === c.path || p.path.startsWith(`${c.path}/`)),
+        JSON.stringify(problems),
+      );
+      if (c.path !== "") assert.ok(problems.every((p) => p.path === "" || p.path.startsWith("/")));
+      assert.throws(() => validateManifest(m), ContractError);
+    });
+  }
+
+  it("agree with digests recomputed in Python", (t) => {
+    const golden = JSON.parse(file("../fixtures/digests.json")) as Record<string, unknown>;
+    for (const name of NAMES) {
+      const m = load(name);
+      assert.deepEqual(
+        {
+          recipe: recipeDigest(m),
+          intent: intentDigest(m),
+          token: tokenIdentity(m),
+          manifest: manifestDigest(m),
+        },
+        golden[name],
+      );
+    }
+    const dir = fileURLToPath(new URL("../fixtures/valid", import.meta.url));
+    const run = spawnSync(
+      "python3",
+      ["-I", fileURLToPath(new URL("../reference/digests.py", import.meta.url)), dir],
+      { encoding: "utf8" },
+    );
+    if (run.error) {
+      t.skip("python3 is unavailable");
+      return;
+    }
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), golden);
+  });
+
+  it("match the generated types", () => {
+    const run = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("../scripts/gen-types.mjs", import.meta.url)), "--check"],
+      { encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stderr);
+  });
+});
+
+describe("parsing", () => {
+  const text = file("../fixtures/valid/frozen.json");
+  const rejects = (input: string, code: string) => {
+    assert.throws(
+      () => parseManifest(input),
+      (e) => e instanceof ContractError && e.code === code,
+    );
+  };
+  it("fails closed", () => {
+    rejects("{", "invalid_json");
+    rejects(text.trimEnd(), "not_canonical");
+    rejects(text.replace('{"artwork"', '{ "artwork"'), "not_canonical");
+    rejects(
+      text.replace('"schemaVersion":1', '"schemaVersion":1,"schemaVersion":1'),
+      "not_canonical",
+    );
+    rejects(text.replace("0.35", "0.350"), "not_canonical");
+    rejects(text.replace('"schemaVersion":1', '"schemaVersion":2'), "unsupported_version");
+  });
+  it("refuses negative zero, which canonical bytes would hide", () => {
+    const m = load("frozen");
+    setPointer(m, "/parameters/1/value", -0);
+    assert.ok(manifestProblems(reseal(m)).some((p) => p.path === "/parameters/1/value"));
+  });
+});
+
+describe("digests", () => {
+  const changes: Record<string, (m: ArtworkManifest) => void> = {
+    dependency: (m) => (m.dependencies[0]!.version = "1.11.12"),
+    "library bytes": (m) => (m.bundle.files[2]!.digest = `sha256:${"0".repeat(64)}`),
+    parameter: (m) => (m.parameters[0]!.value = 121),
+    seed: (m) => (m.seed.input = `0x${"0".repeat(64)}`),
+    "random stream": (m) => (m.seed.streams[2]!.algorithm = "simplex"),
+    "renderer revision": (m) => (m.runtime.renderer.revision = "other"),
+    "pixel ratio": (m) => (m.frame.devicePixelRatio = 2),
+    "capture frame": (m) => (m.frame.clock.captureFrames = [1, 30]),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    it(`a changed ${name} changes the recipe and intent, not the token`, () => {
+      const before = load("minted"),
+        after = load("minted");
+      change(after);
+      assert.notEqual(recipeDigest(after), recipeDigest(before));
+      assert.notEqual(intentDigest(after), intentDigest(before));
+      assert.equal(tokenIdentity(after), tokenIdentity(before));
+    });
+  }
+  it("re-encoding an output changes neither recipe nor token identity", () => {
+    const before = load("minted"),
+      after = load("minted");
+    after.outputs[0]!.encodedDigest = `sha256:${"9".repeat(64)}`;
+    assert.equal(recipeDigest(after), recipeDigest(before));
+    assert.equal(tokenIdentity(after), tokenIdentity(before));
+    assert.notEqual(manifestDigest(after), manifestDigest(before));
+  });
+  it("listing order does not matter", () => {
+    const m = load("frozen"),
+      shuffled = load("frozen");
+    shuffled.bundle.files.reverse();
+    shuffled.parameters.reverse();
+    shuffled.seed.streams.reverse();
+    assert.equal(recipeDigest(shuffled), recipeDigest(m));
+    assert.deepEqual(manifestProblems(shuffled), []);
+  });
+  it("tokens that share a seed prefix keep separate identities", () => {
+    const a = load("minted"),
+      b = load("minted");
+    const other = `${a.token!.tokenHash.slice(0, 10)}${"0".repeat(56)}`;
+    b.token!.tokenHash = other;
+    b.seed.input = other;
+    reseal(b);
+    assert.deepEqual(manifestProblems(b), []);
+    assert.equal(a.seed.seed32, b.seed.seed32);
+    assert.notEqual(tokenIdentity(a), tokenIdentity(b));
+    assert.notEqual(recipeDigest(a), recipeDigest(b));
+  });
+  it("raster digests include the dimensions", () => {
+    const pixels = new Uint8Array(32);
+    assert.notEqual(rasterDigest(4, 2, pixels), rasterDigest(2, 4, pixels));
+    assert.throws(() => rasterDigest(3, 3, pixels), RangeError);
+  });
+});
+
+describe("historical seed mapping", () => {
+  it("keeps the product's behaviour, quirks included", () => {
+    for (const [input, seed] of [
+      ["0xdeadbeefcafebabe", 0xdeadbeef],
+      ["0xDEADBEEF", 0xdeadbeef],
+      ["0xab", 0xab],
+      ["0x", 0],
+      ["0xpreview", 0],
+      ["0x12zz5678", 0x12],
+      ["deadbeef", 0xdeadbeef],
+      ["0xffffffff", 0xffffffff],
+    ] as const)
+      assert.equal(gaFirst8(input), seed, input);
+  });
+});
+
+describe("lineage", () => {
+  it("accepts a correction that keeps the token", () => {
+    assert.deepEqual(lineageProblems([load("minted"), load("corrected")]), []);
+  });
+  it("rejects missing, altered and token-changing parents", () => {
+    const minted = load("minted"),
+      corrected = load("corrected");
+    const rules = (...ms: ArtworkManifest[]) => lineageProblems(ms).map((p) => p.rule);
+    assert.deepEqual(rules(corrected), ["parent is missing"]);
+    const altered = structuredClone(minted);
+    altered.artwork.title = "Another title";
+    assert.deepEqual(rules(altered, corrected), ["parent has changed"]);
+    const moved = structuredClone(corrected);
+    moved.token!.tokenId = "8";
+    assert.deepEqual(rules(minted, moved), ["changes the token identity"]);
+    assert.deepEqual(rules(minted, minted), ["manifest identifiers repeat"]);
+  });
+});
+
+describe("replay", () => {
+  const judge = (m: ArtworkManifest, over: Partial<ReplayObservation> = {}) => {
+    const { outcome, reasons } = judgeReplay(m, observe(m, over));
+    return `${outcome}:${reasons.join(",")}`;
+  };
+  const wrong = [
+    { frame: 0, rgbaDigest: "sha256:x", changedPixelRatio: 0.5 },
+    { frame: 30, rgbaDigest: "sha256:x", changedPixelRatio: 0.5 },
+  ];
+
+  it("each class passes its own promise", () => {
+    for (const name of NAMES) assert.equal(judge(load(name)), "pass:");
+  });
+  it("rejects an undeclared external input in every class", () => {
+    for (const name of NAMES) {
+      const m = load(name);
+      const seen = [...m.externalInputs.map((x) => x.name), "network:font"];
+      assert.equal(judge(m, { externalInputs: seen }), "fail:undeclared_external_input");
+    }
+  });
+  it("rejects a replay of another recipe", () => {
+    assert.equal(judge(load("frozen"), { recipeDigest: "sha256:x" }), "fail:recipe_differs");
+  });
+  it("frozen fails on any pixel, but only where the promise applies", () => {
+    const m = load("frozen");
+    assert.equal(judge(m, { frames: wrong }), "fail:pixels_differ");
+    const environment = { ...m.outputs[0]!.environment, engineVersion: "synthetic-2" };
+    assert.equal(judge(m, { frames: wrong, environment }), "inconclusive:environment_differs");
+    assert.equal(judge(m, { environment }), "pass:");
+    assert.equal(judge(m, { frames: [] }), "inconclusive:frame_missing");
+  });
+  it("bounded-visual applies the declared limits and never assumes a measurement", () => {
+    const m = load("bounded");
+    const at = (changedPixelRatio: number | null) =>
+      judge(m, { frames: wrong.map((f) => ({ ...f, changedPixelRatio })) });
+    assert.equal(at(0.01), "pass:");
+    assert.equal(at(0.0101), "fail:outside_tolerance");
+    assert.equal(at(null), "inconclusive:difference_not_measured");
+  });
+  it("interactive ignores pixels and checks state", () => {
+    const m = load("interactive");
+    assert.equal(judge(m, { frames: wrong }), "pass:");
+    assert.equal(judge(m, { states: [] }), "inconclusive:state_missing");
+    assert.equal(judge(m, { traceDigest: "sha256:x" }), "fail:trace_differs");
+    assert.equal(
+      judge(m, {
+        states: [
+          { event: 0, stateDigest: "x" },
+          { event: 5, stateDigest: "x" },
+        ],
+      }),
+      "fail:state_differs",
+    );
+  });
+  it("variable tests invariants and variation, never sameness", () => {
+    const m = load("variable");
+    assert.equal(judge(m, { frames: wrong }), "pass:");
+    assert.equal(
+      judge(m, { invariants: [{ id: "horizon-row", held: false }] }),
+      "fail:invariant_broken",
+    );
+    assert.equal(judge(m, { invariants: [] }), "inconclusive:invariant_not_checked");
+    assert.equal(
+      judge(m, { variation: { samples: 32, distinct: 1 } }),
+      "fail:too_little_variation",
+    );
+    assert.equal(judge(m, { variation: null }), "inconclusive:variation_not_measured");
+  });
+  it("measures raster differences", () => {
+    const a = new Uint8Array(16).fill(100),
+      b = a.slice();
+    b[5] = 105;
+    assert.deepEqual(compareRasters(a, b, 4), { changedPixelRatio: 0.25, largestDelta: 5 });
+    assert.deepEqual(compareRasters(a, b, 5), { changedPixelRatio: 0, largestDelta: 5 });
+    assert.throws(() => compareRasters(a, b.slice(4), 0), RangeError);
+  });
+});
+
+describe("rights", () => {
+  const graph = JSON.parse(
+    readFileSync(
+      new URL("../../../governance/rights/fixtures/synthetic-gallery.graph.json", import.meta.url),
+      "utf8",
+    ),
+  ) as RightsGraph;
+  const release = (subject: string) => {
+    const m = load("minted");
+    m.status = "released";
+    m.mint = m.token = null;
+    m.seed.source = "sample";
+    m.rights = rightsSnapshot(graph, subject, "2026-03-01T00:00:00.000Z");
+    return reseal(m);
+  };
+  it("permits release only with display rights", () => {
+    const m = release("out-lattice");
+    assert.deepEqual(manifestProblems(m), []);
+    assert.equal(m.rights.attribution, "Synthetic Artist A; Synthetic Foundry");
+    assert.ok(manifestProblems(release("out-unknown")).some((p) => p.path === "/rights/uses"));
+    assert.ok(manifestProblems(release("nobody")).some((p) => p.path === "/rights/uses"));
+  });
+});

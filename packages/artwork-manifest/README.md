@@ -1,5 +1,68 @@
-# ArtworkManifest v1 and replay classes
+# ArtworkManifest v1
 
-Owned by [#21](https://github.com/GeneratedArt/model/issues/21).
+Owned by [#21](https://github.com/GeneratedArt/model/issues/21). One canonical record of a generative artwork: what must stay fixed, what the artist wants to vary, and what has been checked. [`schemas/artwork-manifest.v1.schema.json`](schemas/artwork-manifest.v1.schema.json) is authoritative and the types are generated from it.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```ts
+import { judgeReplay, parseManifest, recipeDigest } from "@generatedart/artwork-manifest";
+```
+
+## Reproducibility classes
+
+| Class            | The artist promises                          | A replay fails when                                                                                |
+| ---------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `frozen`         | These exact pixels in one pinned environment | A checkpoint's decoded pixels differ in that environment. Elsewhere a difference is `inconclusive` |
+| `bounded-visual` | Close to a reference                         | More than `maxChangedPixelRatio` of pixels differ by more than `maxChannelDelta` in some channel   |
+| `interactive`    | The same state after the same events         | A declared state digest differs. Pixels are never compared                                         |
+| `variable`       | It differs, within named invariants          | An invariant breaks, or it varies less than the artist expected                                    |
+
+The first three need a fixed clock, seeded randomness and recorded inputs. `variable` needs none of these. Nothing in this package pushes a variable work towards determinism.
+
+A verdict is `pass`, `fail` or `inconclusive`. Something not measured is `inconclusive`, never a pass. A verdict is technical and says nothing about artistic quality.
+
+## Identities
+
+| Digest           | Covers                                                                  | Does not change when                                     |
+| ---------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
+| `recipeDigest`   | Bundle, dependencies, external inputs, seed, parameters, runtime, frame | An output is re-encoded, a CID, right or review is added |
+| `intentDigest`   | Recipe and reproducibility promise. The artist approves this            | As above                                                 |
+| `tokenIdentity`  | Chain, contract, token ID, full token hash                              | Anything about the recipe or outputs changes             |
+| `manifestDigest` | The whole record. Parent links use it                                   | Nothing: any edit changes it                             |
+| `rasterDigest`   | Dimensions and decoded RGBA rows                                        | The same pixels are encoded differently                  |
+
+Each is SHA-256 over `generatedart:<domain>\n` and RFC 8785 JSON, using `@generatedart/contracts`. Lists of named items are sorted first, so listing order does not matter.
+
+## Conventions
+
+- Every property is required. Unknown is an explicit `null`. Unknown properties and versions fail.
+- Numbers are IEEE 754 doubles. Token IDs are decimal strings. Negative zero is rejected because canonical JSON would hide it.
+- Colors name their space and use unpremultiplied alpha. Frame width and height are CSS pixels. Output width and height are raster pixels.
+- `adapterClass` keeps software rendering separate from hardware.
+- No wallets, email addresses or legal names. The only address field is the contract's. The minter is deliberately absent, so the on-chain token hash cannot be recomputed from this record alone.
+- `privateProofs` holds salted commitments, never documents or their locations.
+
+## States
+
+A `draft` may be incomplete. A `released` record needs a commit, tag, bundle CID, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
+
+Corrections are new manifests that link to the old digest with `supersedes`. A correction may not change a token's identity.
+
+## Seed mappings
+
+Mapping names are permanent. `ga-first8-mulberry32/1` is the product's current rule, recorded with its quirks (website `363e142f`, `workers/renderer/src/index.ts:25`). Only eight hex digits reach the generator, so tokens can share a random stream while staying distinct tokens. A new rule needs a new name.
+
+## Tests
+
+```bash
+pnpm test packages/artwork-manifest
+```
+
+Six valid fixtures, 29 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
+
+## Limits
+
+- Independent review is outstanding. The digests' second implementation has the same author.
+- The fixtures use placeholder digests. Manifests of rendered synthetic works are in `bench/p5`.
+- Drive documents named in #21 could not be read from this session.
+- An approval records a claim that the artist agreed. Whoever accepts it must check the evidence.
+
+To roll back, revert the commit that added this package.

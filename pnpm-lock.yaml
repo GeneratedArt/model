@@ -80,6 +80,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/rights':
+        specifier: workspace:*
+        version: link:../../governance/rights
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
 
   packages/artwork-sandbox:
     dependencies:

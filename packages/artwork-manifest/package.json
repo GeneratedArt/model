@@ -1,12 +1,15 @@
 {
   "name": "@generatedart/artwork-manifest",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./schemas/artwork-manifest.v1.schema.json": "./schemas/artwork-manifest.v1.schema.json"
   },
   "dependencies": {
-    "@generatedart/contracts": "workspace:*"
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/rights": "workspace:*",
+    "ajv": "8.20.0"
   }
 }
