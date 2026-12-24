@@ -130,8 +130,11 @@ function tokensPerAttempt({ input, contextLimit }: GatewayRequest): number {
  * Tokens to charge for one attempt. Vectors have no output, so their input count is complete.
  * When a chat reports only part of its use, that part can raise the charge but not lower it.
  */
-function tokensUsed({ output, usage }: GatewayResult, reserved: number): number {
-  const { inputTokens, outputTokens } = usage;
+function tokensUsed({ output, usage, promptTokens }: GatewayResult, reserved: number): number {
+  const { outputTokens } = usage;
+  // The gateway counted the prompt before running it. A runtime cannot claim fewer.
+  const counted = promptTokens.method === "exact" ? promptTokens.count : null;
+  const inputTokens = usage.inputTokens === null ? null : Math.max(usage.inputTokens, counted ?? 0);
   const known = (inputTokens ?? 0) + (outputTokens ?? 0);
   const complete = inputTokens !== null && (outputTokens !== null || output.kind !== "text");
   return complete ? known : Math.max(known, reserved);

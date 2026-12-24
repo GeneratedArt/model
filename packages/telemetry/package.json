@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@generatedart/contracts": "workspace:*",
+    "@generatedart/evidence-store": "workspace:*",
     "@generatedart/gateway": "workspace:*"
   }
 }

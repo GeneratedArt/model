@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -117,7 +125,7 @@ const review = (
     ...overrides,
   } satisfies Draft<Decision>);
 const locate = (digest: Sha256) =>
-  [0, 1, 2].some((n) => sha256(`patch ${n}`) === digest) ? target : undefined;
+  [0, 1, 2].some((n) => sha256(`patch ${n}`) === digest) ? { ...target, job: digest } : undefined;
 
 describe("sample allowlist", () => {
   it("rejects content, identifiers and secrets in any field", () => {
@@ -298,6 +306,20 @@ describe("jobs replayed through the gateway", () => {
     assert.equal(budget.held.tokens, 100);
   });
 
+  it("does not let a runtime claim fewer tokens than it was sent or wrote", async () => {
+    const limits = { requests: null, tokens: 1000, busyMs: null, costMicros: null };
+    const charge = async (inputTokens: number, outputTokens: number) => {
+      const { clock, gateway } = setup([[say, { type: "usage", inputTokens, outputTokens }, done]]);
+      const budget = new Budget(limits);
+      await clock.drive(runWithinBudget(gateway, budget, request()));
+      return budget.held.tokens;
+    };
+    assert.equal(await charge(0, 0), 100, "not measured, so charged as reserved");
+    // The gateway's own count of this prompt is 2.
+    assert.equal(await charge(1, 3), 5);
+    assert.equal(await charge(9, 3), 12);
+  });
+
   it("charges the full reservation when an earlier attempt failed", async () => {
     const usage: FakeStep = { type: "usage", inputTokens: 4, outputTokens: 1 };
     const { clock, gateway } = setup([[{ type: "fail", kind: "transient" }], [usage, done]]);
@@ -423,7 +445,8 @@ describe("cost per accepted result", () => {
 
   it("does not let synthetic reviews count toward observed work", () => {
     const observed = [sample({ evidenceClass: "observed" })];
-    const reviews = countReviews([review(0, "approve")], locate, AT);
+    const located = { ...target, job: "job-1", evidenceClass: "observed" } as const;
+    const reviews = countReviews([review(0, "approve")], () => located, AT);
     assert.throws(() => report(observed, period, reviews, [rate]), /matches no recorded jobs/);
     const groups = report([sample(), ...observed], period, reviews, [rate]);
     assert.deepEqual(
@@ -432,6 +455,22 @@ describe("cost per accepted result", () => {
         ["observed", 0],
         ["synthetic", 1],
       ],
+    );
+  });
+
+  it("counts several outputs of one job as one result", () => {
+    const located = { ...target, job: "job-1" };
+    const count = (...decisions: Decision[]) => {
+      const reviews = countReviews(decisions, () => located, AT);
+      return report([sample(), sample()], period, reviews)[0]?.review;
+    };
+    const one = { accepted: 1, rejected: 0 };
+    assert.deepEqual(count(review(0, "approve"), review(1, "approve")), one);
+    assert.deepEqual(count(review(0, "reject"), review(1, "approve")), one);
+    assert.deepEqual(count(review(0, "approve"), review(1, "reject")), one);
+    assert.throws(
+      () => countReviews([review(0, "approve")], () => ({ ...target, job: "" }), AT),
+      /needs its job/,
     );
   });
 
@@ -462,7 +501,11 @@ describe("cost per accepted result", () => {
   it("does not let results from before the period share its cost", () => {
     const both = [review(0, "approve"), review(1, "approve")];
     const day = (digest: Sha256) => (digest === sha256("patch 0") ? "2026-01-01" : "2026-01-02");
-    const reviews = countReviews(both, (digest) => ({ ...target, day: day(digest) }), AT);
+    const reviews = countReviews(
+      both,
+      (digest) => ({ ...target, job: digest, day: day(digest) }),
+      AT,
+    );
     const recent = { from: "2026-01-02", missingSamples: 0 };
     // Two jobs were recorded, but only one of the accepted results came from this period.
     const [group] = report([sample(), sample()], recent, reviews, [rate]);
@@ -527,6 +570,33 @@ describe("local log", () => {
       ["2026-01-02", "2026-01-03"],
     );
     assert.ok(readdirSync(join(dir, "a")).includes("notes.txt"));
+  });
+
+  it("refuses a sample from a later day, which retention would not remove", () => {
+    const path = join(dir, "later");
+    const log = new TelemetryLog(path, allowed, { days: 1, maxBytes: 1e6 }, () => "2026-01-02");
+    assert.throws(() => log.append(sample({ day: "2026-01-03" })), /later day/);
+    assert.deepEqual(readdirSync(path), []);
+  });
+
+  it("counts a line that was cut short as missing and keeps the rest", () => {
+    const path = join(dir, "torn");
+    const log = new TelemetryLog(path, allowed, { days: 1, maxBytes: 1e6 }, () => "2026-01-02");
+    log.append(sample());
+    appendFileSync(join(path, "2026-01-02.jsonl"), '{"attempts":1,"bu');
+    assert.equal(log.read().period.missingSamples, 1);
+    log.append(sample());
+    const { samples, period: kept } = log.read();
+    assert.deepEqual([samples.length, kept.missingSamples], [2, 1]);
+  });
+
+  it("stays private and outside Git", () => {
+    const open = (path: string) => new TelemetryLog(path, allowed, { days: 1, maxBytes: 1 });
+    mkdirSync(join(dir, "repo", ".git"), { recursive: true });
+    assert.throws(() => open(join(dir, "repo", "telemetry")), /outside every Git/);
+    mkdirSync(join(dir, "shared"));
+    chmodSync(join(dir, "shared"), 0o755);
+    assert.throws(() => open(join(dir, "shared")), /open to other users/);
   });
 
   it("counts what the size cap drops and refuses unlisted values", () => {

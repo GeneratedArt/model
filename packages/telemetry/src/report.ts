@@ -79,13 +79,16 @@ export interface GroupReport extends GroupKey {
 
 /** The recorded job that produced the reviewed output. */
 export interface ReviewTarget extends GroupKey {
+  /** Any stable name for the job. Several outputs of one job are one result. */
+  readonly job: string;
   /** The day in the job's sample. */
   readonly day: string;
 }
 
 /**
  * Counts independent review outcomes as of one instant. The latest verdict on each target
- * stands until it expires. A revocation withdraws it and an abstention changes nothing.
+ * stands until it expires. A revocation withdraws it and an abstention changes nothing. A job
+ * counts once however many outputs it had, and is accepted if any of them was.
  * Contract validation has already ruled out self-approval.
  */
 export function countReviews(
@@ -106,7 +109,7 @@ export function countReviews(
       latest.set(decision.target.digest, decision);
     }
   }
-  return [...latest.values()].flatMap((decision) => {
+  const counted = [...latest.values()].flatMap((decision) => {
     if (decision.verdict !== "approve" && decision.verdict !== "reject") return [];
     if (decision.expiresAt !== null && decision.expiresAt <= at) return [];
     const target = locate(decision.target.digest);
@@ -120,6 +123,13 @@ export function countReviews(
       },
     ];
   });
+  const jobs = new Map<string, (typeof counted)[number]>();
+  for (const item of counted) {
+    if (item.target.job === "") throw new TelemetryError("reviews", "a review needs its job");
+    const key = JSON.stringify([item.target.job, item.target.evidenceClass]);
+    if (jobs.get(key)?.accepted !== true) jobs.set(key, item);
+  }
+  return [...jobs.values()];
 }
 
 const total = (samples: readonly Sample[], pick: (s: Sample) => number | null): Total => {
