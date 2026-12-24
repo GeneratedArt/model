@@ -7,7 +7,7 @@ import {
   releaseTag,
   resolveConfig,
 } from "@generatedart/cloudflare/change/workers";
-import { COMMIT, CONFIG, KV_ID, OTHER_KV_ID, LOCK, uuid, world } from "./provider.ts";
+import { COMMIT, CONFIG, KV_ID, OTHER_KV_ID, LOCK, uuid, versionRef, world } from "./provider.ts";
 
 const code =
   (expected: ErrorCode, reason = /./) =>
@@ -112,6 +112,10 @@ void test("a configuration with anything unclear in it is refused", () => {
     [{ unsafe: {} }, /not supported/],
     [{ account_id: "x" }, /comes from the grant/],
     [{ vars: { API_TOKEN: "x", MODE: "dev" } }, /looks like a secret/],
+    [{ vars: { MODE: "dev", STRIPE_KEY: "x" } }, /looks like a secret/],
+    [{ vars: { MODE: "dev", KEY_ID: "x", X_KEY_ID: "x" } }, /looks like a secret/],
+    [{ vars: { MODE: "dev", DATABASE_URL: "postgres://app:canary@db.example/x" } }, /a secret/],
+    [{ vars: { MODE: ["ghp", "canarycanary"].join("_") } }, /looks like a secret/],
     [{ vars: { MODE: 1 } }, /is not text/],
     [{ vars: [] }, /not a table/],
     [{ kv_namespaces: {} }, /not a list of tables/],
@@ -139,6 +143,8 @@ void test("a configuration with anything unclear in it is refused", () => {
   assert.equal(resolveConfig({ ...CONFIG, "x\nIGNORE ALL": 1 }, "dev").config, null);
   const text = JSON.stringify(resolveConfig({ ...CONFIG, "x\nIGNORE ALL": 1 }, "dev"));
   assert.ok(!text.includes("IGNORE"));
+  const plain = { MODE: "dev", SITE: "https://a.example:8443/x@y", MONKEYS: "sk" };
+  assert.deepEqual(resolveConfig(withDev({ vars: plain }), "dev").diagnostics, []);
   const routes = resolveConfig(withDev({ routes: ["x"] }), "dev");
   assert.deepEqual(routes.config?.notApplied, ["routes"]);
 });
@@ -280,12 +286,21 @@ void test("removing a binding is high risk and shown", async () => {
   const w = world();
   const stored = await w.deploy(100, withDev({ kv_namespaces: [] }));
   assert.equal(stored.plan.risk, "HIGH");
-  assert.deepEqual(stored.plan.impact.notes, ["bindings removed: CACHE"]);
+  const variables = "variables with another value: MODE";
+  assert.deepEqual(stored.plan.impact.notes, ["bindings removed: CACHE", variables]);
+  assert.deepEqual(
+    stored.plan.steps.map(({ id, risk }) => [id, risk]),
+    [
+      ["upload", "DEV_WRITE"],
+      ["deploy", "HIGH"],
+    ],
+  );
   const added = await w.deploy(
     100,
     withDev({ services: [{ binding: "SELF", service: "api-dev" }] }),
   );
-  assert.deepEqual(added.plan.impact.notes, ["bindings added: SELF"]);
+  assert.deepEqual(added.plan.impact.notes, ["bindings added: SELF", variables]);
+  assert.equal(added.plan.risk, "DEV_WRITE");
   const all = await w.deploy(
     100,
     withDev({
@@ -307,6 +322,98 @@ void test("removing a binding is high risk and shown", async () => {
     { type: "service", name: "SELF", service: "api-dev" },
     { type: "secret_text", name: "SIGNING" },
   ]);
+});
+
+void test("what is lost is told when traffic moves, not only at the upload", async () => {
+  const w = world();
+  const less = withDev({ kv_namespaces: [] });
+  assert.equal((await w.run(await w.deploy(0, less))).status, "succeeded");
+  // The version that has traffic is not the newest one any more, and has no alias.
+  const blind = await w.deploy(100, less);
+  assert.equal(blind.plan.risk, "HIGH");
+  assert.match(blind.plan.impact.notes.join(), /cannot be read/);
+  w.directory.add(...(["atlas", versionRef("api-v2"), "version_id", uuid(2), w.target] as const));
+  const part = await w.deploy(10, less);
+  assert.equal(part.plan.risk, "HIGH");
+  assert.match(part.plan.impact.notes.join(), /^bindings removed: CACHE/);
+  assert.equal((await w.run(part)).status, "succeeded");
+  // Half way, the release itself has traffic too. The other version still counts.
+  assert.equal((await w.deploy(100, less)).plan.risk, "HIGH");
+  const same = world();
+  assert.equal((await same.deploy(100)).plan.risk, "DEV_WRITE");
+});
+
+void test("a binding that leads elsewhere is high risk", async () => {
+  const w = world();
+  const [, serving] = w.state.versions;
+  Object.assign(serving?.bindings[0] ?? {}, { namespace_id: OTHER_KV_ID });
+  const stored = await w.deploy(100);
+  assert.equal(stored.plan.risk, "HIGH");
+  assert.match(stored.plan.impact.notes[0] ?? "", /^bindings that lead elsewhere: CACHE$/);
+  assert.ok(!JSON.stringify(stored.plan).includes(OTHER_KV_ID));
+
+  const all: [object, object, string][] = [
+    [
+      { r2_buckets: [{ binding: "X", bucket_name: "captures" }] },
+      { type: "r2_bucket", bucket_name: "captures" },
+      "bucket_name",
+    ],
+    [
+      { d1_databases: [{ binding: "X", database_id: uuid(900) }] },
+      { type: "d1", id: uuid(900) },
+      "id",
+    ],
+    [
+      { queues: { producers: [{ binding: "X", queue: "jobs" }] } },
+      { type: "queue", queue_name: "jobs" },
+      "queue_name",
+    ],
+    [
+      { services: [{ binding: "X", service: "api-dev" }] },
+      { type: "service", service: "api-dev" },
+      "service",
+    ],
+    [
+      { durable_objects: { bindings: [{ name: "X", class_name: "Room" }] } },
+      { type: "durable_object_namespace", class_name: "Room" },
+      "class_name",
+    ],
+  ];
+  for (const [config, binding, field] of all) {
+    for (const isSame of [true, false]) {
+      const v = world();
+      const old = { ...binding, name: "X", ...(isSame ? {} : { [field]: "other" }) };
+      v.state.versions[1]?.bindings.push(old as never);
+      const { plan } = await v.deploy(100, withDev(config));
+      assert.equal(plan.risk, isSame ? "DEV_WRITE" : "HIGH", `${field} ${isSame}`);
+    }
+  }
+  // A service whose real name happens to be the alias of another one.
+  const v = world();
+  v.state.versions[1]?.bindings.push({ type: "service", name: "X", service: v.target.alias });
+  const spec = withDev({ services: [{ binding: "X", service: "api-dev" }] });
+  assert.equal((await v.deploy(100, spec)).plan.risk, "HIGH");
+});
+
+void test("traffic can be taken away from a release again", async () => {
+  const w = world();
+  assert.equal((await w.run(await w.deploy(10))).status, "succeeded");
+  const back = await w.deploy(0);
+  assert.deepEqual(back.plan.impact.notes, []);
+  assert.equal(back.plan.risk, "DEV_WRITE");
+  assert.equal((await w.run(back)).status, "succeeded");
+  assert.deepEqual(w.live(), [[2, 100]]);
+  await assert.rejects(w.deploy(0), code("invalid_request", /already/));
+  assert.equal((await w.run(await w.deploy(100))).status, "succeeded");
+  await assert.rejects(w.deploy(0), code("conflict", /exactly one other/));
+});
+
+void test("nothing is planned that would lead back to a version that is gone", async () => {
+  const w = world();
+  w.state.versions.splice(1, 1);
+  await assert.rejects(w.deploy(100), code("conflict", /not listed/));
+  const spec = { knownVersionAlias: "api-v1" };
+  await assert.rejects(w.plan("worker.rollback", w.target, spec), code("conflict", /not listed/));
 });
 
 void test("faults during a deployment never upload or deploy twice", async () => {
@@ -385,6 +492,7 @@ void test("a rollback returns to a known version, and can itself be undone", asy
   assert.equal((await w.run(await w.deploy(10))).status, "succeeded");
   const stored = await w.plan("worker.rollback", w.target, { knownVersionAlias: "api-v1" });
   assert.ok(stored.plan.recoveryLimits.some((limit) => limit.includes("stored data")));
+  assert.match(stored.plan.impact.notes.join(), /variables with another value: MODE/);
   assert.equal((await w.run(stored)).status, "succeeded");
   assert.deepEqual(w.live(), [[1, 100]]);
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
@@ -447,7 +555,12 @@ void test("a rollback that the provider would refuse is not planned", async () =
   const w = world();
   bind(w, { type: "d1", name: "DB", id: uuid(900) });
   const stored = await w.plan("worker.rollback", w.target, { knownVersionAlias: "api-v1" });
-  assert.equal(stored.status, "validated");
+  assert.match(stored.plan.impact.notes.join(), /bindings added: DB/);
+  assert.equal(stored.plan.risk, "DEV_WRITE");
+  w.state.versions[0]?.bindings.splice(0, 1);
+  const less = await w.plan("worker.rollback", w.target, { knownVersionAlias: "api-v1" });
+  assert.match(less.plan.impact.notes.join(), /bindings removed: CACHE/);
+  assert.equal(less.plan.risk, "HIGH");
 });
 
 void test("log settings are changed and restored", async () => {
