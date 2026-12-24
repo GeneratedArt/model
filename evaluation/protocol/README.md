@@ -54,7 +54,7 @@ To replace a leaked, stale or disputed cohort, write a new one with new lineages
 
 ## Frozen cohorts
 
-[`l1-website-363e142-a`](cohorts/l1-website-363e142-a.json): 50 questions about `GeneratedArt/website` at `363e142`, 5 of them unanswerable. Status: **not run**. The questions and key are held privately by the programme owner. One person wrote both, and a second verifier has not yet checked the key. All citations were checked against committed bytes.
+[`l1-website-363e142-a`](cohorts/l1-website-363e142-a.json): 50 questions about `GeneratedArt/website` at `363e142`, 5 of them unanswerable. Status: **spent**. It was run once, on `apps/ask` at `5f3a199`, a search tool without a model. The target of 45 was missed: at most 36 of 50 on the strict reading. Findings went back to its author, so the cohort cannot be held out again. No model has been evaluated on it. The questions and key are held privately by the programme owner. One person wrote both and judged the run, and a second verifier has not yet checked the key. All citations were checked against committed bytes.
 
 There is no L2, L3 or L4 cohort yet. Session 05's fixtures ship with their answers, so they are examples and not holdouts.
 
