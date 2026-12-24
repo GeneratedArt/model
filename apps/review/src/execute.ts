@@ -1,0 +1,130 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+export interface TestOutcome {
+  id: string;
+  outcome: "pass" | "fail" | "skip" | "todo";
+  /** For a failure: an assertion failed, as opposed to a crash or a missing module. */
+  assertion: boolean | null;
+}
+
+export interface RunResult {
+  status: "completed" | "timeout" | "no_tests" | "blocked";
+  exitCode: number | null;
+  tests: TestOutcome[];
+  coverage: { file: string; covered: number[]; uncovered: number[] }[];
+}
+
+export interface RunSpec {
+  /** A disposable directory. The process starts there. */
+  directory: string;
+  /** Test files relative to `directory`. */
+  files: string[];
+  /** Where the code under test is, for an oracle that lives elsewhere. */
+  subject: string;
+  coverage: boolean;
+  timeoutMs: number;
+}
+
+/**
+ * Runs tests somewhere. `isolation` states what the host really provides. An isolated runner such as
+ * #17 implements this interface. It returns `blocked` when it cannot prove its isolation.
+ */
+export interface Executor {
+  isolation: "none" | "container" | "vm";
+  runtime: string;
+  run(spec: RunSpec): Promise<RunResult>;
+}
+
+const REPORTER = fileURLToPath(new URL("./reporter.ts", import.meta.url));
+const MAX_OUTPUT = 16 * 1024 * 1024;
+
+interface Line {
+  kind: string;
+  id: string;
+  outcome: TestOutcome["outcome"];
+  assertion: boolean | null;
+  file: string;
+  covered: number[];
+  uncovered: number[];
+}
+
+export function parseReport(text: string): Pick<RunResult, "tests" | "coverage"> {
+  const lines = text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Line);
+  return {
+    tests: lines
+      .filter((l) => l.kind === "test")
+      .map(({ id, outcome, assertion }) => ({ id, outcome, assertion })),
+    coverage: lines
+      .filter((l) => l.kind === "coverage")
+      .map(({ file, covered, uncovered }) => ({ file, covered, uncovered })),
+  };
+}
+
+/**
+ * An ordinary process with an empty environment. This is **not** a sandbox: use it only for
+ * synthetic tasks from this repository. The gate refuses observed evidence produced this way.
+ */
+export const localExecutor: Executor = {
+  isolation: "none",
+  runtime: `node-${process.versions.node}`,
+  run: (spec) =>
+    new Promise((resolve, reject) => {
+      if (spec.files.length === 0) {
+        resolve({ status: "no_tests", exitCode: null, tests: [], coverage: [] });
+        return;
+      }
+      const child = spawn(
+        process.execPath,
+        [
+          "--disable-warning=ExperimentalWarning",
+          "--test",
+          ...(spec.coverage ? ["--experimental-test-coverage"] : []),
+          `--test-reporter=${REPORTER}`,
+          "--test-reporter-destination=stdout",
+          ...spec.files,
+        ],
+        {
+          cwd: spec.directory,
+          env: { PATH: "/usr/bin:/bin", HOME: spec.directory, GART_SUBJECT: spec.subject },
+          stdio: ["ignore", "pipe", "ignore"],
+          // Its own group, so a test's children end with it.
+          detached: true,
+        },
+      );
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let stopped = false;
+      const stop = () => {
+        stopped = true;
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // It has already ended.
+        }
+      };
+      const timer = setTimeout(stop, spec.timeoutMs);
+      child.stdout.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_OUTPUT) stop();
+        else chunks.push(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (exitCode) => {
+        clearTimeout(timer);
+        if (stopped) {
+          resolve({ status: "timeout", exitCode: null, tests: [], coverage: [] });
+          return;
+        }
+        const report = parseReport(Buffer.concat(chunks).toString("utf8"));
+        resolve({
+          status: report.tests.length === 0 ? "no_tests" : "completed",
+          exitCode,
+          ...report,
+        });
+      });
+    }),
+};

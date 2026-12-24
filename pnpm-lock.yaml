@@ -41,6 +41,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@generatedart/evaluation-protocol':
+        specifier: workspace:*
+        version: link:../../evaluation/protocol
 
   bench/inference:
     dependencies:

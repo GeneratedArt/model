@@ -1,0 +1,24 @@
+diff --git a/src/palette.mjs b/src/palette.mjs
+index 5e858ab..ccd9eec 100644
+--- a/src/palette.mjs
++++ b/src/palette.mjs
+@@ -12,5 +12,5 @@ export function random(seed) {
+ /** Picks one of `length` positions from a number in [0, 1). */
+ export function pickIndex(value, length) {
+   if (!Number.isInteger(length) || length < 1) throw new RangeError("length must be positive");
+-  return Math.round(value * length);
++  return Math.floor(value * length);
+ }
+diff --git a/test/palette.test.mjs b/test/palette.test.mjs
+index 579dc12..45601dc 100644
+--- a/test/palette.test.mjs
++++ b/test/palette.test.mjs
+@@ -14,3 +14,8 @@ test("an empty palette is refused", () => {
+ test("the first position is reachable", () => {
+   assert.equal(pickIndex(0, 5), 0);
+ });
++
++test("a value close to one stays inside the palette", () => {
++  assert.equal(pickIndex(0.999, 5), 4);
++  assert.equal(pickIndex(0.5, 5), 2);
++});

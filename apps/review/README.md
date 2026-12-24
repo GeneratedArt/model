@@ -1,5 +1,61 @@
 # Regression evidence and independent patch review
 
-Owned by [#18](https://github.com/GeneratedArt/model/issues/18).
+Owned by [#18](https://github.com/GeneratedArt/model/issues/18). Runs the evidence for a patch itself, writes a packet a reviewer can check, and decides a handoff only from an independent approval of that exact evidence. It does not push, merge or post.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```bash
+node apps/review/src/cli.ts example
+```
+
+This verifies the [synthetic repair](fixtures/tasks/pick-index) and prints the preview. It ends as `pending_review`, because nobody has approved it.
+
+## Checks
+
+Nothing the writer reports is read. Every check runs on trees built from the base commit and the patch bytes.
+
+| Check                   | Passes when                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `oracle-independent`    | The writer wrote neither the oracle nor this verification                                       |
+| `patch-applies`         | The patch applies exactly and changes something                                                 |
+| `failure-reproduced`    | Exactly the named oracle tests fail at the base, each on an assertion and not a crash           |
+| `oracle`                | The same oracle tests all run and pass with the patch                                           |
+| `suite`                 | The project's own suite passes                                                                  |
+| `no-new-skips`          | No test became skipped or todo                                                                  |
+| `test-integrity`        | No test, test file or assertion was removed or changed, and no check configuration was touched  |
+| `base-tests-still-pass` | The base's own tests pass on the patched code, so a weakened expectation is exposed             |
+| `regression-test`       | An added test fails when the fix is taken away                                                  |
+| `coverage-measured`     | Coverage ran. Uncovered and unclassified changed lines are listed                               |
+| `oracle-sensitivity`    | The oracle notices every seeded defect. This also exposes a patch that disables assertions      |
+| `rollback`              | Reversing the patch was tried and gave back the exact base tree                                 |
+| `suite-sensitivity`     | Advisory. The project's suite notices the seeded defects too                                    |
+| `security-scan`         | Advisory. A pattern scan that points a reviewer at risky lines. It is **not** a security review |
+
+A check that did not run is `missing`, `timeout` or `blocked`, and never a pass.
+
+## Handoff
+
+`disposePatch` returns `accepted`, `rejected`, `pending_review` or `blocked`. Acceptance needs all of these:
+
+- every required check passed, on the patch bytes and base commit being handed off now
+- a contract `Decision` from someone who did not work on the patch, made after the evidence, unexpired and unrevoked
+- that decision names the patch digest **and** cites the receipt for this packet
+- its reasons include `expected_behavior_confirmed` and `security_reviewed`, and `security_findings_accepted` when the scan found something
+- no reviewer's latest decision is a rejection
+
+`compareReceipts` lists every check that a supplied receipt claims as better than a fresh run showed. `toItemResult` passes a reviewed patch to [#6](../../evaluation/protocol). Values nobody measured stay null.
+
+## With the orchestrator and runner
+
+- **#16** binds a decision to a patch digest. This package adds the receipt link, so an approval also names its evidence.
+- **#17** can implement `Executor`. A `blocked` run stays blocked here.
+- The included `localExecutor` is an ordinary process and **not a sandbox**. Use it only for synthetic tasks from this repository. Observed evidence produced without isolation is refused with `isolation_required`.
+
+## Limits
+
+- Only Node's test runner is supported. Foundry and browser suites need their own executor.
+- Tests run once. A flaky test can pass by chance.
+- `test-integrity` reads lines, not syntax. It can flag a harmless edit, which the task owner may allow by path. `base-tests-still-pass` does not depend on that reading, except for the files allowed.
+- A patch could detect the oracle and behave differently for it. Hidden oracles and human reading are the defence.
+- Principals are names. The caller must establish who sent a decision.
+- **L2 is not qualified.** One public example exists. There is no 50-task held-out cohort, and no candidate has been run.
+
+Rollback: remove `src`, `test` and `fixtures`. Nothing on `main` depends on them.

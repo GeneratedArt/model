@@ -1,0 +1,407 @@
+import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  canonicalize,
+  ContractError,
+  type RecordOf,
+  sealRecord,
+  sha256,
+  structuredDigest,
+  type Subject,
+} from "@generatedart/contracts";
+import { type Executor, type RunResult } from "./execute.ts";
+import { inspectTests, scanSecurity } from "./inspect.ts";
+import {
+  oracleSpec,
+  Packet,
+  type PatchPacket,
+  type RunSummary,
+  type TaskSpec,
+  taskSpec,
+} from "./packet.ts";
+import { type ChangedFile, directoryDigest, listFiles, replaceInFile, Trees } from "./trees.ts";
+
+export interface VerifyInput {
+  repository: string;
+  subject: Subject;
+  patch: Uint8Array;
+  task: unknown;
+  /** Holds `oracle.json` and `*.test.*` files. Read by the verifier only. */
+  oracleDirectory: string;
+  author: string;
+  verifier: string;
+  executor: Executor;
+  evidenceClass: "synthetic" | "observed";
+  project: string;
+  now: () => Date;
+  timeoutMs?: number;
+}
+
+export interface Verification {
+  packet: PatchPacket;
+  receipt: RecordOf<"Receipt">;
+}
+
+type Check = PatchPacket["checks"][number];
+type CheckOutcome = Check["outcome"];
+
+const TEST_FILE = /\.test\.(m?[jt]s)$/;
+const summarize = (r: RunResult): RunSummary => ({
+  status: r.status,
+  exitCode: r.exitCode,
+  passed: r.tests.filter((t) => t.outcome === "pass").length,
+  failed: r.tests.filter((t) => t.outcome === "fail").map((t) => t.id),
+  skipped: r.tests.filter((t) => t.outcome === "skip" || t.outcome === "todo").map((t) => t.id),
+});
+const green = (r: RunResult) =>
+  r.status === "completed" && r.exitCode === 0 && r.tests.every((t) => t.outcome !== "fail");
+const outcomeOf = (r: RunResult, ok: boolean): CheckOutcome =>
+  r.status === "timeout"
+    ? "timeout"
+    : r.status === "blocked"
+      ? "blocked"
+      : r.status === "no_tests"
+        ? "missing"
+        : ok
+          ? "pass"
+          : "fail";
+
+/**
+ * Runs every check itself and records what happened. Nothing the writer reports is read. The result
+ * is a draft for a reviewer: a packet that passes is still not an accepted patch.
+ */
+export async function verifyPatch(input: VerifyInput): Promise<Verification> {
+  const startedAt = input.now().toISOString();
+  const task = taskSpec.check(input.task, "");
+  const oracle = oracleSpec.check(
+    JSON.parse(readFileSync(join(input.oracleDirectory, "oracle.json"), "utf8")),
+    "",
+  );
+  const isTest = (path: string) => task.testDirectories.some((d) => path.startsWith(d));
+  const trees = new Trees(input.repository);
+  try {
+    const { executor } = input;
+    const timeoutMs = input.timeoutMs ?? 60_000;
+    const baseTree = trees.treeOf(input.subject.revision);
+    const headTree = trees.apply(baseTree, input.patch);
+    const checks: Check[] = [];
+    const check = (id: string, outcome: CheckOutcome, required = true) => {
+      checks.push({ id, required, outcome });
+    };
+    const body: Omit<PatchPacket, "digest" | "checks" | "createdAt"> = {
+      schema: "PatchPacket",
+      version: 1,
+      evidenceClass: input.evidenceClass,
+      subject: { ...input.subject },
+      taskId: task.id,
+      taskDigest: structuredDigest("review-task/v1", task),
+      author: input.author,
+      verifiedBy: input.verifier,
+      environment: { isolation: executor.isolation, runtime: executor.runtime },
+      patch: { digest: sha256(input.patch), baseTree, headTree, files: [] },
+      oracle: {
+        id: oracle.id,
+        digest: directoryDigest(input.oracleDirectory),
+        definedBy: oracle.definedBy,
+        base: null,
+        head: null,
+      },
+      suite: {
+        base: null,
+        head: null,
+        baseTestsOnHead: null,
+        removedTests: [],
+        newlySkipped: [],
+      },
+      regressionTests: [],
+      integrity: [],
+      coverage: null,
+      seededDefects: oracle.seededDefects.map(({ id }) => ({
+        id,
+        suite: "not_run",
+        oracle: "not_run",
+      })),
+      security: { findings: [], scanIsNotAReview: true },
+      rollback: {
+        instructions: `Reverse the patch with digest ${sha256(input.patch)} using "git apply --reverse", then confirm the tree is ${baseTree}.`,
+        verified: false,
+      },
+    };
+
+    check(
+      "oracle-independent",
+      oracle.definedBy !== input.author && input.verifier !== input.author ? "pass" : "fail",
+    );
+    check("patch-applies", headTree === null || headTree === baseTree ? "fail" : "pass");
+    if (headTree !== null && headTree !== baseTree) {
+      await inspect(headTree);
+    } else {
+      for (const id of REQUIRED_AFTER_APPLY) check(id, "missing");
+    }
+
+    const createdAt = input.now().toISOString();
+    const packet = Packet.seal({ ...body, createdAt, checks });
+    return { packet, receipt: toReceipt(packet, input, startedAt) };
+
+    async function inspect(head: string): Promise<void> {
+      const files = trees.diff(baseTree, head);
+      body.patch.files = files.map((f) => ({
+        path: f.path,
+        status: f.status,
+        mode: f.mode,
+        added: f.added.length,
+        removed: f.removed.length,
+      }));
+      body.security.findings = scanSecurity(files);
+      body.rollback.verified = trees.apply(head, input.patch, true) === baseTree;
+
+      const baseDir = trees.extract(baseTree);
+      const headDir = trees.extract(head);
+      const suite = (directory: string, coverage = false) =>
+        executor.run({
+          directory,
+          files: listFiles(directory).filter((f) => isTest(f) && TEST_FILE.test(f)),
+          subject: directory,
+          coverage,
+          timeoutMs,
+        });
+      const oracleRun = (subjectDirectory: string) => {
+        const directory = trees.copy(input.oracleDirectory);
+        return executor.run({
+          directory,
+          files: listFiles(directory).filter((f) => TEST_FILE.test(f)),
+          subject: subjectDirectory,
+          coverage: false,
+          timeoutMs,
+        });
+      };
+
+      const touchesTests = files.some((f) => isTest(f.path) && f.status !== "added");
+      const [suiteBase, suiteHead, oracleBase, oracleHead] = await Promise.all([
+        suite(trees.copy(baseDir)),
+        suite(trees.copy(headDir), true),
+        oracleRun(trees.copy(baseDir)),
+        oracleRun(trees.copy(headDir)),
+      ]);
+      body.suite.base = summarize(suiteBase);
+      body.suite.head = summarize(suiteHead);
+      body.oracle.base = summarize(oracleBase);
+      body.oracle.head = summarize(oracleHead);
+
+      // Reproduced: exactly the named oracle tests fail at the base, each on an assertion.
+      const failedAtBase = oracleBase.tests.filter((t) => t.outcome === "fail");
+      check(
+        "failure-reproduced",
+        outcomeOf(
+          oracleBase,
+          canonicalize(failedAtBase.map((t) => t.id).sort()) ===
+            canonicalize([...oracle.mustFailAtBase].sort()) &&
+            failedAtBase.every((t) => t.assertion === true),
+        ),
+      );
+      const sameOracle =
+        canonicalize(oracleHead.tests.map((t) => t.id).sort()) ===
+        canonicalize(oracleBase.tests.map((t) => t.id).sort());
+      check(
+        "oracle",
+        outcomeOf(
+          oracleHead,
+          green(oracleHead) && sameOracle && oracleHead.tests.every((t) => t.outcome === "pass"),
+        ),
+      );
+      check("suite", outcomeOf(suiteHead, green(suiteHead)));
+
+      const atHead = new Map(suiteHead.tests.map((t) => [t.id, t.outcome]));
+      const atBase = new Map(suiteBase.tests.map((t) => [t.id, t.outcome]));
+      const skipped = (o: string | undefined) => o === "skip" || o === "todo";
+      body.suite.removedTests = [...atBase.keys()].filter((id) => !atHead.has(id));
+      body.suite.newlySkipped = [...atHead]
+        .filter(([id, o]) => skipped(o) && !skipped(atBase.get(id)))
+        .map(([id]) => id);
+      check("no-new-skips", outcomeOf(suiteHead, body.suite.newlySkipped.length === 0));
+
+      const allowed = new Set(task.expectationChangesAllowed);
+      body.integrity = inspectTests(files, isTest).filter(
+        (f) => f.rule !== "assertion_removed_or_changed" || !allowed.has(f.path),
+      );
+      check(
+        "test-integrity",
+        outcomeOf(suiteHead, body.integrity.length === 0 && body.suite.removedTests.length === 0),
+      );
+      if (touchesTests) {
+        const mixed = overlayTests(trees.copy(headDir), baseDir, isTest, files, allowed);
+        const carried = await suite(mixed);
+        body.suite.baseTestsOnHead = summarize(carried);
+        check("base-tests-still-pass", outcomeOf(carried, green(carried)));
+      } else check("base-tests-still-pass", outcomeOf(suiteHead, green(suiteHead)));
+
+      const added = [...atHead].filter(([id, o]) => o === "pass" && !atBase.has(id));
+      const withoutFix = await suite(overlayTests(trees.copy(baseDir), headDir, isTest, files));
+      const failing = new Set(
+        withoutFix.tests.filter((t) => t.outcome === "fail").map((t) => t.id),
+      );
+      body.regressionTests = added.map(([id]) => ({ id, failsWithoutFix: failing.has(id) }));
+      check(
+        "regression-test",
+        outcomeOf(
+          withoutFix,
+          body.regressionTests.some((t) => t.failsWithoutFix),
+        ),
+      );
+
+      body.coverage = suiteHead.status === "completed" ? coverage(files, suiteHead, isTest) : null;
+      check("coverage-measured", body.coverage === null ? "missing" : "pass");
+
+      body.seededDefects = [];
+      for (const defect of oracle.seededDefects) {
+        const directory = trees.copy(headDir);
+        if (!replaceInFile(directory, defect.path, defect.find, defect.replace)) {
+          body.seededDefects.push({ id: defect.id, suite: "not_applied", oracle: "not_applied" });
+          continue;
+        }
+        const [bySuite, byOracle] = await Promise.all([suite(directory), oracleRun(directory)]);
+        const verdict = (r: RunResult) =>
+          r.status !== "completed" ? "not_run" : green(r) ? "survived" : "detected";
+        body.seededDefects.push({
+          id: defect.id,
+          suite: verdict(bySuite),
+          oracle: verdict(byOracle),
+        });
+      }
+      // The oracle must notice every seeded defect, or its green result means little.
+      const oracleResults = body.seededDefects.map((d) => d.oracle);
+      check(
+        "oracle-sensitivity",
+        oracleResults.every((r) => r === "detected")
+          ? "pass"
+          : oracleResults.includes("survived")
+            ? "fail"
+            : "incomplete",
+      );
+      check(
+        "suite-sensitivity",
+        body.seededDefects.every((d) => d.suite === "detected") ? "pass" : "advisory",
+        false,
+      );
+      check("security-scan", body.security.findings.length === 0 ? "pass" : "advisory", false);
+      check("rollback", body.rollback.verified ? "pass" : "fail");
+    }
+  } finally {
+    trees.close();
+  }
+}
+
+export const REQUIRED_AFTER_APPLY = [
+  "failure-reproduced",
+  "oracle",
+  "suite",
+  "no-new-skips",
+  "test-integrity",
+  "base-tests-still-pass",
+  "regression-test",
+  "coverage-measured",
+  "oracle-sensitivity",
+  "rollback",
+] as const;
+export const REQUIRED_CHECKS = ["oracle-independent", "patch-applies", ...REQUIRED_AFTER_APPLY];
+
+/** Replaces the changed test files in `target` with their versions in `source`. */
+function overlayTests(
+  target: string,
+  source: string,
+  isTest: (path: string) => boolean,
+  files: ChangedFile[],
+  keep: Set<string> = new Set(),
+): string {
+  for (const { path } of files) {
+    if (!isTest(path) || keep.has(path)) continue;
+    rmSync(join(target, path), { force: true });
+    if (existsSync(join(source, path))) {
+      cpSync(join(source, path), join(target, path), {
+        recursive: existsSync(dirname(join(target, path))),
+        verbatimSymlinks: true,
+      });
+    }
+  }
+  return target;
+}
+
+function coverage(
+  files: ChangedFile[],
+  result: RunResult,
+  isTest: (path: string) => boolean,
+): PatchPacket["coverage"] {
+  const byFile = new Map(result.coverage.map((c) => [c.file, c]));
+  const uncovered: { path: string; line: number }[] = [];
+  let changedLines = 0;
+  let covered = 0;
+  let unclassified = 0;
+  for (const file of files) {
+    if (isTest(file.path)) continue;
+    const measured = byFile.get(file.path);
+    const hit = new Set(measured?.covered);
+    const missed = new Set(measured?.uncovered);
+    for (const { line, text } of file.added) {
+      if (text.trim() === "") continue;
+      changedLines += 1;
+      if (hit.has(line)) covered += 1;
+      else if (missed.has(line)) uncovered.push({ path: file.path, line });
+      else unclassified += 1;
+    }
+  }
+  return { changedLines, covered, uncovered, unclassified };
+}
+
+function toReceipt(
+  packet: PatchPacket,
+  input: VerifyInput,
+  startedAt: string,
+): RecordOf<"Receipt"> {
+  const blocking = packet.checks.find((c) => c.required && c.outcome !== "pass");
+  const text = canonicalize(packet);
+  return sealRecord<"Receipt">({
+    schema: "Receipt",
+    schemaVersion: 1,
+    id: `rcp_review-${packet.digest.slice(7, 31)}`,
+    project: input.project,
+    classification: "internal",
+    policyVersion: "review-1",
+    createdAt: packet.createdAt,
+    provenance: {
+      producer: input.verifier,
+      method: "deterministic",
+      evidenceClass: packet.evidenceClass,
+      derivedFrom: [packet.patch.digest, packet.oracle.digest],
+    },
+    subject: input.subject,
+    task: null,
+    actor: { id: input.verifier, role: "verifier" },
+    action: "verify_patch",
+    outcome: blocking?.outcome ?? "pass",
+    reasonCode: blocking === undefined ? null : blocking.id.replaceAll("-", "_"),
+    attempt: 1,
+    leaseEpoch: null,
+    startedAt,
+    finishedAt: packet.createdAt,
+    patchDigest: packet.patch.digest,
+    checks: packet.checks,
+    artifacts: [{ name: "packet.json", digest: sha256(text), byteLength: Buffer.byteLength(text) }],
+  });
+}
+
+export function assertPacketMatchesReceipt(
+  packet: PatchPacket,
+  receipt: RecordOf<"Receipt">,
+): void {
+  const digest = sha256(canonicalize(packet));
+  if (
+    !receipt.artifacts.some((a) => a.name === "packet.json" && a.digest === digest) ||
+    receipt.patchDigest !== packet.patch.digest ||
+    receipt.subject.revision !== packet.subject.revision ||
+    canonicalize(receipt.checks) !== canonicalize(packet.checks)
+  ) {
+    throw new ContractError("content_mismatch", "receipt does not describe this packet");
+  }
+}
+
+export type { TaskSpec };

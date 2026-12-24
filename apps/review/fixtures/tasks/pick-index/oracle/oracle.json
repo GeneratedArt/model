@@ -1,0 +1,13 @@
+{
+  "id": "pick-index-oracle",
+  "definedBy": "oracle-author",
+  "mustFailAtBase": [
+    "pick.test.mjs: every position is valid",
+    "pick.test.mjs: positions are equally likely"
+  ],
+  "seededDefects": [
+    { "id": "rounds-up", "path": "src/palette.mjs", "find": "Math.floor(value * length)", "replace": "Math.ceil(value * length)" },
+    { "id": "clamps-instead", "path": "src/palette.mjs", "find": "Math.floor(value * length)", "replace": "Math.min(length - 1, Math.round(value * length))" },
+    { "id": "drops-last", "path": "src/palette.mjs", "find": "Math.floor(value * length)", "replace": "Math.floor(value * (length - 1))" }
+  ]
+}

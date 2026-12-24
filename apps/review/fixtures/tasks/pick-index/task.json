@@ -1,0 +1,6 @@
+{
+  "id": "pick-index",
+  "statement": "Some seeds crash the sketch because pickIndex returns a position outside the palette. Every value in [0, 1) must map to a valid position, and positions must be equally likely.",
+  "testDirectories": ["test/"],
+  "expectationChangesAllowed": []
+}
