@@ -205,6 +205,7 @@ export function complete(over: Partial<EditionEvidence> = {}): EditionEvidence {
     tokenId: "0",
     release: release(),
     artifact: artifact(),
+    loadChecks: [],
     contract,
     index: { state, finality: [finalAt(chain, 105)], reads: [] },
     cache: rebuildCache(state).rows,

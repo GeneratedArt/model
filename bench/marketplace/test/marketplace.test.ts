@@ -8,6 +8,7 @@ import {
   DIVERGENCES,
   type EditionEvidence,
   explain,
+  type LoadCheck,
   parseUint,
   reconcile,
   royaltySignal,
@@ -68,6 +69,21 @@ const disputed = (): NonNullable<EditionEvidence["index"]> => {
  * from the code. `dmrp` stands for display, mint, render and physical request. A capital letter
  * means that the action is blocked.
  */
+const unread: NonNullable<EditionEvidence["artifact"]> = {
+  ...artifact(),
+  layout: {
+    status: "unknown",
+    findings: [{ code: "scan_incomplete", path: "art.js", cause: null }],
+  },
+};
+const loadCheck = (over: Partial<LoadCheck> = {}): LoadCheck => ({
+  bundleCid: BUNDLE,
+  reviewer: "reviewer-1",
+  checkedAt: "2026-05-01T00:00:00.000Z",
+  outcome: "nothing_missing",
+  ...over,
+});
+
 const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, codes: string][] = [
   ["everything in order", {}, "dmrp", ""],
   ["same request notified twice", { requests: [request, { ...request }] }, "dmrp", ""],
@@ -297,19 +313,30 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "DMrp",
     "contract_stale",
   ],
+  ["artwork that the scan cannot read", { artifact: unread }, "DMRp", "artwork_unread"],
   [
-    "artwork that the scan cannot read",
-    {
-      artifact: {
-        ...artifact(),
-        layout: {
-          status: "unknown",
-          findings: [{ code: "scan_incomplete", path: "art.js", cause: null }],
-        },
-      },
-    },
+    "unreadable artwork that a person has checked",
+    { artifact: unread, loadChecks: [loadCheck()] },
+    "dmrp",
+    "",
+  ],
+  [
+    "unreadable artwork, checked for another bundle",
+    { artifact: unread, loadChecks: [loadCheck({ bundleCid: "bafyother" })] },
     "DMRp",
     "artwork_unread",
+  ],
+  [
+    "unreadable artwork, checked in the future",
+    { artifact: unread, loadChecks: [loadCheck({ checkedAt: "2026-07-01T00:00:00.000Z" })] },
+    "DMRp",
+    "artwork_unread",
+  ],
+  [
+    "a person found a file missing",
+    { artifact: unread, loadChecks: [loadCheck({ outcome: "file_missing" }), loadCheck()] },
+    "DMRp",
+    "artwork_broken",
   ],
   [
     "contract not read",
@@ -516,6 +543,14 @@ test("wei stays exact and other number formats are refused", () => {
     assert.throws(() => reconcile(complete({ contract: { ...contract, priceWei } })), TermsError);
   }
   assert.throws(() => reconcile(complete({ asOf: "today" })), TermsError);
+});
+
+test("a load check names a reviewer and settles nothing but the scan", () => {
+  const nobody = complete({ loadChecks: [loadCheck({ reviewer: " " })] });
+  assert.throws(() => reconcile(nobody), TermsError);
+  const broken = artifact({ blocks: [] });
+  const report = reconcile(complete({ artifact: broken, loadChecks: [loadCheck()] }));
+  assert.equal(report.actions.display.status, "blocked");
 });
 
 test("a grant that does not say whether it was revoked is refused", () => {

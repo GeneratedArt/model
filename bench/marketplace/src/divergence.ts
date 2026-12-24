@@ -54,7 +54,7 @@ export const DIVERGENCES = {
   ],
   artwork_unread: [
     "The artwork holds code or markup that the dependency scan cannot read, so a missing file may be hidden.",
-    "Load the artwork offline and check every request, or write the named file more simply.",
+    "Have a named person load the artwork, watch every request and record a load check for this bundle.",
   ],
   contract_stale: [
     "The contract was read before the last indexed block. Its price, metadata or renderer may differ now.",

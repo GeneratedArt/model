@@ -49,6 +49,18 @@ export interface RenderReceipt {
   outcome: "pass" | "fail";
 }
 
+/**
+ * What a person saw when they loaded the artwork and watched its requests. It settles only what the
+ * dependency scan could not read, and only for this bundle. Like every ID here, the reviewer is
+ * asserted and not proven.
+ */
+export interface LoadCheck {
+  bundleCid: string;
+  reviewer: string;
+  checkedAt: string;
+  outcome: "nothing_missing" | "file_missing";
+}
+
 export type Use = "display" | "mint" | "render" | "print";
 
 /** A decision made by the rights review (#7). This package reads grants and never infers one. */
@@ -83,6 +95,7 @@ export interface EditionEvidence {
   release: ReleaseTrace | null;
   /** Its `subject` names the CIDs and tokens it covers. It counts for nothing else. */
   artifact: ReleaseReport | null;
+  loadChecks: LoadCheck[];
   contract: ContractRead | null;
   index: { state: IndexState; finality: FinalityEvidence[]; reads: HashRead[] } | null;
   /** The D1 cache. It is compared and never used to decide. */

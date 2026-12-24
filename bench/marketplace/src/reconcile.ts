@@ -102,7 +102,14 @@ function checkRelease({ release, terms }: EditionEvidence, out: Findings): void 
 
 const isMetadata = (code: string): boolean => code.startsWith("metadata_");
 
-function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): void {
+function checkArtifact(input: EditionEvidence, out: Findings): void {
+  const { artifact, terms, loadChecks } = input;
+  const now = parseInstant(input.asOf, "asOf");
+  if (loadChecks.some((c) => c.reviewer.trim() === "")) throw new TermsError("loadCheck.reviewer");
+  const checks = loadChecks.filter(
+    (c) =>
+      c.bundleCid === terms.bundleCid && parseInstant(c.checkedAt, "loadCheck.checkedAt") <= now,
+  );
   const blocks: Action[] = ["display", "mint", "render"];
   if (artifact === null) {
     out.add("missing", "artifact_absent", blocks, "artifact");
@@ -124,7 +131,13 @@ function checkArtifact({ artifact, terms }: EditionEvidence, out: Findings): voi
     out.add("diverged", "artwork_broken", blocks, "artifact");
   }
   if (codes.includes("scan_incomplete")) {
-    out.add("missing", "artwork_unread", blocks, "artifact");
+    if (!checks.some((c) => c.outcome === "nothing_missing")) {
+      out.add("missing", "artwork_unread", blocks, "artifact", "loadChecks");
+    }
+  }
+  // Bytes do not change under a CID, so one missing file outweighs any later check.
+  if (checks.some((c) => c.outcome !== "nothing_missing")) {
+    out.add("diverged", "artwork_broken", blocks, "loadChecks");
   }
 }
 
@@ -368,6 +381,7 @@ export function reconcile(input: EditionEvidence): EditionReport {
     terms: digestOf(input.terms),
     release: input.release === null ? null : traceDigest(input.release),
     artifact: digestOf(artifact),
+    loadChecks: digestOf(input.loadChecks),
     contract: digestOf(input.contract),
     index: digestOf(
       index && {
