@@ -5,6 +5,7 @@ import type {
   GatewayRequest,
   ModelAdapter,
   ModelDescriptor,
+  PolicyDecision,
   PolicyPort,
   RoutePolicy,
 } from "./types.ts";
@@ -24,6 +25,9 @@ export interface RoutingInputs {
   /** Wall-clock instant used for rights expiry. */
   readonly today: string;
 }
+
+/** Only an exact `true` permits. An untyped policy could answer "false", which is truthy. */
+export const permits = ({ allow }: PolicyDecision): boolean => (allow as unknown) === true;
 
 /** Why a model may not serve a request, or null if it may. Order: fact, rights, then policy. */
 function ineligible(
@@ -87,7 +91,7 @@ export function selectCandidates(
       classification: request.classification,
       purpose: request.purpose,
     });
-    if (decision.allow) {
+    if (permits(decision)) {
       candidates.push({ model, adapter, policyVersion: decision.policyVersion });
     } else {
       policyDenied = true;

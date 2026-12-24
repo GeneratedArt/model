@@ -329,6 +329,21 @@ describe("jobs replayed through the gateway", () => {
     assert.equal(budget.held.tokens, 200);
   });
 
+  it("keeps a finished result when the alert for a stopped budget fails", async () => {
+    const { clock, gateway } = setup([[usage, done]]);
+    const limits = { requests: null, tokens: null, busyMs: null, costMicros: 10 };
+    const budget = new Budget(limits, () => {
+      throw new Error("pager is down");
+    });
+    // Costs more than was reserved, so settling it stops the budget.
+    let asked = 0;
+    const result = await clock.drive(
+      runWithinBudget(gateway, budget, request(), () => (asked++ === 0 ? 1 : 99)),
+    );
+    assert.equal(result.output.kind, "text");
+    assert.equal(budget.signal.aborted, true);
+  });
+
   it("charges failed work in full and stops running work", async () => {
     const { clock, gateway } = setup([[{ type: "crash" }], [{ type: "hang" }]]);
     const budget = new Budget({ requests: null, tokens: 1000, busyMs: null, costMicros: null });
@@ -468,10 +483,12 @@ describe("cost per accepted result", () => {
     assert.deepEqual(count(review(0, "approve"), review(1, "approve")), one);
     assert.deepEqual(count(review(0, "reject"), review(1, "approve")), one);
     assert.deepEqual(count(review(0, "approve"), review(1, "reject")), one);
-    assert.throws(
-      () => countReviews([review(0, "approve")], () => ({ ...target, job: "" }), AT),
-      /needs its job/,
-    );
+    for (const job of ["", undefined as never]) {
+      assert.throws(
+        () => countReviews([review(0, "approve")], () => ({ ...target, job }), AT),
+        /needs its job/,
+      );
+    }
   });
 
   it("ignores abstentions and expired or future decisions", () => {
@@ -588,6 +605,19 @@ describe("local log", () => {
     log.append(sample());
     const { samples, period: kept } = log.read();
     assert.deepEqual([samples.length, kept.missingSamples], [2, 1]);
+  });
+
+  it("keeps the rest readable when a name is no longer declared", () => {
+    const path = join(dir, "renamed");
+    const today = () => "2026-01-02";
+    const retention = { days: 1, maxBytes: 1e6 };
+    const log = new TelemetryLog(path, allowed, retention, today);
+    log.append(sample());
+    const workload = "retired";
+    const before = { ...allowed, workloads: [...allowed.workloads, workload] };
+    new TelemetryLog(path, before, retention, today).append(sample({ workload }));
+    assert.equal(log.read().samples.length, 1);
+    assert.equal(log.read().period.missingSamples, 1);
   });
 
   it("stays private and outside Git", () => {

@@ -1,5 +1,5 @@
 import type { Classification, Role, Sha256 } from "@generatedart/contracts";
-import type { Attempt } from "./errors.ts";
+import type { Attempt, Rejection } from "./errors.ts";
 
 export const ROUTES = [
   "code",
@@ -172,6 +172,11 @@ export interface GatewayResult {
   readonly promptTokens: { readonly count: number; readonly method: "exact" | "upper_bound" };
   readonly timing: Timing;
   readonly attempts: readonly Attempt[];
+  /**
+   * Listed models that could not serve, and why. With `fallback`, this shows that a preferred
+   * model was passed over, for example a local one whose rights ended.
+   */
+  readonly rejections: readonly Rejection[];
   readonly evidenceClass: "synthetic" | "observed";
   readonly policyVersion: string;
 }
