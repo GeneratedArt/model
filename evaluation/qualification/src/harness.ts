@@ -95,7 +95,10 @@ export async function runCohort(options: HarnessOptions): Promise<ItemResult[]> 
     }
     let result: ItemResult;
     if (existsSync(startedPath)) {
-      result = seal(item, empty("error", "interrupted", readFileSync(startedPath, "utf8")));
+      const text = readFileSync(startedPath, "utf8");
+      // The process can die between creating the marker and writing the time.
+      const startedAt = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(text) ? text : null;
+      result = seal(item, empty("error", "interrupted", startedAt));
     } else {
       const startedAt = now().toISOString();
       const marker = openSync(startedPath, "wx", 0o600);

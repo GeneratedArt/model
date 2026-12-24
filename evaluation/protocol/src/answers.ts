@@ -142,11 +142,22 @@ export function openAnswerKey(
   return parseAnswerKey(value, cohort);
 }
 
-export interface LeakReport {
-  leaks: { itemId: string; source: string; kind: "canary" | "salt" | "value" }[];
+const sourceName = str(/^.{1,500}$/s, "a source name");
+export const leakReportShape = obj({
+  /** The cohort and the frozen configuration that this check is about. */
+  cohortDigest: digest,
+  configDigest: digest,
+  /** What was searched. An empty list is not a clean result. */
+  sources: list(sourceName),
+  leaks: list(
+    obj({ itemId: code, source: sourceName, kind: oneOf("canary", "salt", "value") }),
+    0,
+    1_000_000,
+  ),
   /** Items whose answers are too short or numeric to search for. Not evidence of no leak. */
-  valuesNotSearchable: string[];
-}
+  valuesNotSearchable: list(code),
+});
+export type LeakReport = Infer<typeof leakReportShape>;
 
 const MIN_SEARCHABLE = 16;
 const squash = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
@@ -156,7 +167,11 @@ const squash = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim(
  * tool output. A distinctive expected value counts as a leak only outside the cited source, so pass
  * the candidate's inputs and memory here and not the repository itself.
  */
-export function findLeaks(key: AnswerKey, visible: { source: string; text: string }[]): LeakReport {
+export function findLeaks(
+  key: AnswerKey,
+  about: { cohortDigest: string; configDigest: string },
+  visible: { source: string; text: string }[],
+): LeakReport {
   const leaks: LeakReport["leaks"] = [];
   const valuesNotSearchable: string[] = [];
   const prepared = visible.map((v) => ({ source: v.source, text: squash(v.text) }));
@@ -173,5 +188,7 @@ export function findLeaks(key: AnswerKey, visible: { source: string; text: strin
       }
     }
   }
-  return { leaks, valuesNotSearchable };
+  const { cohortDigest, configDigest } = about;
+  const sources = visible.map((v) => v.source);
+  return { cohortDigest, configDigest, sources, leaks, valuesNotSearchable };
 }

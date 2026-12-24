@@ -42,7 +42,9 @@ export function compareAnimation(
     if (
       comparison.geometry.status !== "pass" ||
       comparison.pixels?.status !== "pass" ||
-      comparison.perceptual?.status !== "pass"
+      comparison.perceptual?.status !== "pass" ||
+      comparison.color.status === "fail" ||
+      comparison.color.reason === "profile_differs"
     ) {
       reasons.add("checkpoint_differs");
       const match = reference.find(
@@ -60,8 +62,12 @@ export function compareAnimation(
   if (distinct(reference) > 1 && matched.length > 1 && distinct(matched) === 1) {
     reasons.add("animation_frozen");
   }
+  // Equal profiles that this package cannot convert: the frames may match, but colour is unknown.
+  const failed = reasons.size > 0;
+  const unmeasured = checkpoints.some((c) => c.comparison?.color.reason === "profile_not_srgb");
+  if (unmeasured) reasons.add("color_not_measured");
   return {
-    status: reasons.size === 0 ? "pass" : "fail",
+    status: failed ? "fail" : unmeasured ? "not_measured" : "pass",
     reasons: [...reasons].sort(),
     checkpoints,
     drift,

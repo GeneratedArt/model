@@ -15,6 +15,8 @@ import { type Grant, permission } from "./rights.ts";
 
 export const locator = str(/^loc_[0-9a-f]{32}$/, "an opaque locator");
 
+const MAX_COPIES = 100;
+
 const certificate = obj({
   /** Everything here is invented. The field stops a sample from being read as a real certificate. */
   synthetic: oneOf(true),
@@ -26,7 +28,7 @@ const certificate = obj({
   editionNumber: int(1, 100_000),
   editionSize: int(1, 100_000),
   /** Counts physical objects made for this edition number. A replacement gets the next one. */
-  copy: int(1, 100),
+  copy: int(1, MAX_COPIES),
   status: oneOf("active", "replaced", "revoked"),
   reason: nullable(code),
   /** Random. It says where to look and carries no serial, owner or place. */
@@ -50,7 +52,8 @@ export interface PublicView {
   synthetic: true;
   workId: string;
   edition: string;
-  status: Certificate["status"];
+  /** `superseded`: newer paper exists for this object, and this locator is no longer the current one. */
+  status: Certificate["status"] | "superseded";
   version: number;
   reason: string | null;
   recordedAt: string;
@@ -147,6 +150,8 @@ export class Registry {
     const last = this.#latest(id);
     const allowed = permission(grants, "print", last.masterDigest, now);
     if (!allowed.allowed) refuse(`print permission: ${allowed.reason}`, "/grants");
+    // Checked first, so a refusal does not leave the edition without an active certificate.
+    if (last.copy >= MAX_COPIES) refuse("no further copy can be recorded", "/copy");
     this.#supersede(id, { status: "replaced", reason }, now);
     return this.#create(last, last.copy + 1, now);
   }
@@ -166,7 +171,7 @@ export class Registry {
       synthetic: true,
       workId: c.workId,
       edition: `${c.editionNumber} of ${c.editionSize}`,
-      status: c.status,
+      status: c.status === "active" && !hit.current ? "superseded" : c.status,
       version: c.version,
       reason: c.reason,
       recordedAt: c.recordedAt,

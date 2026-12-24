@@ -25,6 +25,9 @@ export const grant = obj({
 export type Grant = Infer<typeof grant>;
 
 export interface Permission {
+  /** What was asked about. An answer for one route or master says nothing about another. */
+  route: Route;
+  masterDigest: string;
   allowed: boolean;
   reason:
     "granted" | "no_grant" | "grant_for_another_master" | "not_started" | "expired" | "revoked";
@@ -40,6 +43,8 @@ export function permission(
 ): Permission {
   const at = now.toISOString();
   const no = (reason: Permission["reason"]): Permission => ({
+    route,
+    masterDigest,
     allowed: false,
     reason,
     until: null,
@@ -54,7 +59,9 @@ export function permission(
       (g.until === null || g.until > at) &&
       (g.revokedAt === null || g.revokedAt > at),
   );
-  if (live !== undefined) return { allowed: true, reason: "granted", until: live.until };
+  if (live !== undefined) {
+    return { route, masterDigest, allowed: true, reason: "granted", until: live.until };
+  }
   if (mine.some((g) => g.revokedAt !== null && g.revokedAt <= at)) return no("revoked");
   return no(mine.some((g) => g.from > at) ? "not_started" : "expired");
 }

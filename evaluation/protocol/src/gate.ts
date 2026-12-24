@@ -1,7 +1,13 @@
-import type { LeakReport } from "./answers.ts";
-import { type CohortItem, type CohortManifest, findOverlap, policyProblems } from "./cohort.ts";
-import type { GatePolicy } from "./levels.ts";
-import type { ItemResult } from "./results.ts";
+import { type LeakReport, leakReportShape } from "./answers.ts";
+import {
+  Cohort,
+  type CohortItem,
+  type CohortManifest,
+  findOverlap,
+  policyProblems,
+} from "./cohort.ts";
+import { type GatePolicy, POLICIES, policyDigest } from "./levels.ts";
+import { type ItemResult, Result } from "./results.ts";
 import { wilson95 } from "./stats.ts";
 
 /**
@@ -32,6 +38,10 @@ export interface GateReport {
   states: Record<ItemState, number>;
   violations: { itemId: string; kind: string }[];
   criticalRegressions: string[];
+  /** What the leak check covered. Items without a searchable value were checked for markers only. */
+  leakCheck: { sources: number; valuesNotSearchable: number } | null;
+  /** How many earlier cohorts were declared. 0 means that none was, and not that none exists. */
+  seenCohorts: number;
   reasons: string[];
   items: { itemId: string; state: ItemState; reasons: string[] }[];
 }
@@ -61,6 +71,7 @@ function judge(item: CohortItem, r: ItemResult, input: GateInput): [ItemState, s
   if (r.review !== null) {
     const { reviewer } = r.review;
     if (reviewer === r.candidate.id) invalid.push("self_review");
+    if (cohort.authors.includes(reviewer)) invalid.push("reviewer_wrote_the_cohort");
   }
   if (cohort.authors.includes(r.candidate.id)) invalid.push("candidate_wrote_the_cohort");
 
@@ -97,10 +108,24 @@ function judge(item: CohortItem, r: ItemResult, input: GateInput): [ItemState, s
   return ["accepted", []];
 }
 
-/** Applies a frozen policy to a cohort. Never promotes anything. */
-export function evaluateGate(input: GateInput): GateReport {
+/**
+ * Applies a frozen policy to a cohort. Never promotes anything. It parses its own input, because a
+ * caller's type says nothing about where a value came from.
+ */
+export function evaluateGate(raw: GateInput): GateReport {
+  const input: GateInput = {
+    ...raw,
+    cohort: Cohort.parse(raw.cohort),
+    results: raw.results.map((r) => Result.parse(r)),
+    seen: raw.seen.map((c) => Cohort.parse(c)),
+    leakReport: raw.leakReport === null ? null : leakReportShape.check(raw.leakReport, "/leaks"),
+  };
   const { cohort, policy, results, seen, leakReport } = input;
   const invalid: string[] = policyProblems(cohort, policy);
+  // A cohort can pin an easier policy. Only the published one for its level is ever applied.
+  if (policyDigest(policy) !== policyDigest(POLICIES[cohort.level])) {
+    invalid.push("policy_is_not_the_published_one");
+  }
   const failed: string[] = [];
   const incomplete: string[] = [];
 
@@ -115,9 +140,25 @@ export function evaluateGate(input: GateInput): GateReport {
   }
   const candidates = new Set(results.map((r) => `${r.candidate.id} ${r.candidate.configDigest}`));
   if (candidates.size > 1) invalid.push("candidate_changed_during_run");
+  // One receipt or decision for several items would mean that nobody looked at each one.
+  const repeats = (digests: (string | null | undefined)[]) => {
+    const given = digests.filter((d) => typeof d === "string");
+    return new Set(given).size !== given.length;
+  };
+  if (repeats(results.map((r) => r.receiptDigest))) invalid.push("receipt_used_twice");
+  if (repeats(results.map((r) => r.review?.decisionDigest))) invalid.push("decision_used_twice");
   for (const o of findOverlap(cohort, seen)) invalid.push(`overlap_${o.reason}`);
   if (leakReport === null) incomplete.push("leak_check_not_run");
-  else if (leakReport.leaks.length > 0) invalid.push("answer_leaked");
+  else {
+    if (leakReport.leaks.length > 0) invalid.push("answer_leaked");
+    if (
+      leakReport.cohortDigest !== cohort.digest ||
+      results.some((r) => r.candidate.configDigest !== leakReport.configDigest)
+    ) {
+      invalid.push("leak_check_for_another_run");
+    }
+    if (leakReport.sources.length === 0) incomplete.push("leak_check_searched_nothing");
+  }
 
   const items = cohort.items.map((item) => {
     const r = byItem.get(item.id);
@@ -181,6 +222,11 @@ export function evaluateGate(input: GateInput): GateReport {
     states,
     violations,
     criticalRegressions,
+    leakCheck: leakReport && {
+      sources: leakReport.sources.length,
+      valuesNotSearchable: leakReport.valuesNotSearchable.length,
+    },
+    seenCohorts: seen.length,
     // Every reason, not only those behind the disposition, so nothing is masked.
     reasons: [...new Set(ranked.flatMap(([, why]) => why))],
     items,

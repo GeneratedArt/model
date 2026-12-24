@@ -1,4 +1,4 @@
-import { type RecordOf, validateRecord } from "@generatedart/contracts";
+import { type RecordOf, structuredDigest, validateRecord } from "@generatedart/contracts";
 import type { AnimationResult } from "./animation.ts";
 import type { Comparison } from "./compare.ts";
 import type { HumanResult } from "./human.ts";
@@ -84,9 +84,14 @@ export interface Baseline {
 export type BaselineChange =
   { changed: true; baseline: Baseline } | { changed: false; reason: string };
 
+type Proposed = Omit<Baseline, "approvedBy">;
+/** What a person approves: this image, for this item, on this platform, within these limits. */
+export const baselineDigest = ({ itemId, platform, pixelDigest, tolerancesDigest }: Proposed) =>
+  structuredDigest("visual-baseline/v1", { itemId, platform, pixelDigest, tolerancesDigest });
+
 /** A reference changes only when a person who did not make the change approves that exact image. */
 export function changeBaseline(
-  next: Omit<Baseline, "approvedBy"> & { proposedBy: string },
+  next: Proposed & { proposedBy: string },
   decision: RecordOf<"Decision"> | null,
   now: Date,
 ): BaselineChange {
@@ -94,10 +99,11 @@ export function changeBaseline(
   if (decision === null) return no("approval_missing");
   const d = validateRecord(decision) as RecordOf<"Decision">;
   if (d.kind !== "review" || d.verdict !== "approve") return no("not_an_approval");
-  if (d.target.digest !== next.pixelDigest) return no("approval_for_another_image");
+  if (d.target.digest !== baselineDigest(next)) return no("approval_for_another_baseline");
   if (d.target.authoredBy !== next.proposedBy) return no("approval_names_another_author");
   // The contract already refuses a decider who is the named author.
   if (d.provenance.method !== "human") return no("a_model_cannot_approve_a_reference");
+  if (d.createdAt > now.toISOString()) return no("approval_from_the_future");
   if (d.expiresAt !== null && d.expiresAt <= now.toISOString()) return no("approval_expired");
   const { itemId, platform, pixelDigest, tolerancesDigest } = next;
   return {

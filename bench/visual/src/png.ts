@@ -26,13 +26,33 @@ export interface DecodedPng extends Raster {
   bitDepth: number;
   colorType: number;
   /** `untagged` is commonly shown as sRGB, but the file does not say so. */
-  profile: "untagged" | "srgb" | "gamma" | `icc ${string}`;
+  profile: "untagged" | "srgb" | `custom ${string}` | `icc ${string}` | `cicp ${string}`;
   hasTransparency: boolean;
 }
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 export const MAX_PIXELS = 4096 * 4096;
+
+const COLOR_LENGTH: Record<string, number> = { cICP: 4, sRGB: 1, gAMA: 4, cHRM: 32 };
+/** The values that encoders write beside sRGB. */
+const SRGB_GAMMA = 45455;
+const SRGB_PRIMARIES = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
+
+/** The one description a viewer uses, in the order that the PNG specification gives. */
+function profileOf(tags: Map<string, Buffer>): DecodedPng["profile"] {
+  const cicp = tags.get("cICP")?.toString("hex");
+  if (cicp !== undefined) return cicp === "010d0001" ? "srgb" : `cicp ${cicp}`;
+  const icc = tags.get("iCCP");
+  if (icc !== undefined) return `icc ${sha256(icc)}`;
+  if (tags.has("sRGB")) return "srgb";
+  const gamma = tags.get("gAMA")?.readUInt32BE(0) ?? SRGB_GAMMA;
+  const chroma = tags.get("cHRM");
+  const primaries = SRGB_PRIMARIES.map((v, i) => chroma?.readUInt32BE(i * 4) ?? v);
+  return gamma === SRGB_GAMMA && primaries.every((v, i) => v === SRGB_PRIMARIES[i])
+    ? "untagged"
+    : `custom ${[gamma, ...primaries].join(" ")}`;
+}
 
 export function pixelDigest({ width, height, data }: Raster): string {
   const visible = Buffer.from(data);
@@ -52,7 +72,7 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   let colorType = -1;
   let palette: Buffer | undefined;
   let transparency: Buffer | undefined;
-  let profile: DecodedPng["profile"] = "untagged";
+  const tags = new Map<string, Buffer>();
   const parts: Buffer[] = [];
   let ended = false;
   let offset = 8;
@@ -76,6 +96,9 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
         colorType = body.readUInt8(9);
         if (width === 0 || height === 0) throw new PngError("damaged", "image is empty");
         if (width * height > MAX_PIXELS) throw new PngError("too_large", "too many pixels");
+        if (body.readUInt8(10) !== 0 || body.readUInt8(11) !== 0) {
+          throw new PngError("damaged", "unknown compression or filter method");
+        }
         if (bitDepth !== 8 || !(colorType in CHANNELS) || body.readUInt8(12) !== 0) {
           throw new PngError("unsupported", "only 8-bit, non-interlaced images");
         }
@@ -86,15 +109,16 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
       case "tRNS":
         transparency = body;
         break;
+      case "cICP":
       case "iCCP":
-        profile = `icc ${sha256(body)}`;
-        break;
       case "sRGB":
-        if (!profile.startsWith("icc")) profile = "srgb";
-        break;
       case "gAMA":
-        // Encoders write 45455 beside sRGB. Any other gamma changes how the file is shown.
-        if (profile === "untagged" && body.readUInt32BE(0) !== 45455) profile = "gamma";
+      case "cHRM":
+        if (tags.has(type)) throw new PngError("damaged", "colour chunk is repeated");
+        if (length !== (COLOR_LENGTH[type] ?? length)) {
+          throw new PngError("damaged", "colour chunk has the wrong size");
+        }
+        tags.set(type, body);
         break;
       case "acTL":
         throw new PngError("unsupported", "animated PNG");
@@ -115,11 +139,20 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   const channels = CHANNELS[colorType] ?? 0;
   const stride = width * channels;
   let raw: Buffer;
+  let used: boolean;
   try {
-    raw = inflateSync(Buffer.concat(parts), { maxOutputLength: (stride + 1) * height + 1 });
+    const packed = Buffer.concat(parts);
+    // The types do not describe the result that `info` gives.
+    const out = inflateSync(packed, {
+      maxOutputLength: (stride + 1) * height + 1,
+      info: true,
+    }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+    raw = out.buffer;
+    used = out.engine.bytesWritten === packed.length;
   } catch {
     throw new PngError("damaged", "image data does not inflate");
   }
+  if (!used) throw new PngError("damaged", "data after the end of the image data");
   if (raw.length !== (stride + 1) * height) throw new PngError("damaged", "wrong amount of data");
   const pixels = unfilter(raw, stride, height, channels);
   const data = expand(pixels, width * height, colorType, palette, transparency);
@@ -132,7 +165,7 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
     pixelDigest: pixelDigest(raster),
     bitDepth,
     colorType,
-    profile,
+    profile: profileOf(tags),
     hasTransparency,
   };
 }

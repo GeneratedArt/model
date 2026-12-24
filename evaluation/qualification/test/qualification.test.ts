@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { sha256 } from "@generatedart/contracts";
+import { sha256, structuredDigest } from "@generatedart/contracts";
 import {
   type CohortDraft,
   type CohortManifest,
@@ -32,7 +32,13 @@ import {
 } from "../src/index.ts";
 
 const day = (n: number) => new Date(Date.UTC(2026, 2, n));
-const clean = { leaks: [], valuesNotSearchable: [] };
+const cleanFor = (cohort: CohortManifest, configDigest = sha256("config")) => ({
+  cohortDigest: cohort.digest,
+  configDigest,
+  sources: ["prompt"],
+  leaks: [],
+  valuesNotSearchable: [],
+});
 const context: RunContext = {
   specialist: "candidate-1",
   configDigest: sha256("config"),
@@ -55,16 +61,14 @@ const inputFor = (
   accepted: number,
   change?: (draft: ResultDraft, i: number) => void,
   seen: CohortManifest[] = [],
-) => ({
-  cohort,
-  policy: POLICIES[cohort.level],
-  results: syntheticResults(cohort, accepted, (draft, i) => {
+) => {
+  const results = syntheticResults(cohort, accepted, (draft, i) => {
     draft.startedAt = "2026-06-01T00:00:00.000Z";
     change?.(draft, i);
-  }),
-  seen,
-  leakReport: clean,
-});
+  });
+  const leakReport = cleanFor(cohort, results[0]?.candidate.configDigest);
+  return { cohort, policy: POLICIES[cohort.level], results, seen, leakReport };
+};
 const cohortOf = (level: GateLevel, prefix = "a", month = 1) =>
   syntheticCohort(
     level,
@@ -319,12 +323,55 @@ describe("scope", () => {
       entry.digest,
       run.evidence[3],
       context.evidenceGeneration,
+      context.configDigest,
+      run.policyDigest,
+      run.reportDigest,
+      sha256("output a-001"),
+      sha256("oracle a-001"),
       approved.head,
     ]) {
       assert.ok(target);
       const ledger = approved.revoke({ target, decidedBy: "owner-1", reason: "withdrawn" }, day(4));
       assert.match(scope(ledger).reason, /revoked/);
     }
+    const typo = { target: sha256("typo"), decidedBy: "owner-1", reason: "withdrawn" };
+    assert.throws(() => approved.revoke(typo, day(4)), /nothing in this ledger/);
+  });
+
+  it("falls when one configuration digest names two setups, or an answer leaks later", () => {
+    const next = cohortOf("L4", "d", 2);
+    const input = inputFor(next, 100, undefined, [cohort]);
+    const model = { id: "another-model", revision: "1" };
+    const swapped = approved.recordRun(input, { ...context, model }, day(5));
+    assert.equal(scope(swapped).reason, "configuration_digest_used_twice");
+    const leaks = [{ itemId: "d-001", source: "prompt", kind: "canary" as const }];
+    const leaked = { ...input, leakReport: { ...input.leakReport, leaks } };
+    assert.equal(
+      scope(approved.recordRun(leaked, context, day(5))).reason,
+      "later_critical_failure",
+    );
+  });
+
+  it("does not start before it was recorded", () => {
+    assert.equal(scope(approved, day(1)).reason, "not_yet_approved");
+  });
+
+  it("approves L4 only on top of a standing L3 approval", () => {
+    const l4 = inputFor(cohortOf("L4", "d", 2), 200, undefined, [cohort]);
+    const request = (ledger: Ledger, i: number) => ({
+      ...approval(ledger),
+      run: runAt(ledger, i).entry.digest,
+      decisionDigest: sha256("owner decision on L4"),
+    });
+    const without = passed.recordRun(l4, context, day(5));
+    assert.throws(() => without.approve(request(without, 1), day(6)), /needs an L3 approval/);
+    const target = approved.head ?? "";
+    const withdrawn = approved
+      .revoke({ target, decidedBy: "owner-1", reason: "withdrawn" }, day(4))
+      .recordRun(l4, context, day(5));
+    assert.throws(() => withdrawn.approve(request(withdrawn, 3), day(6)), /needs an L3 approval/);
+    const both = approved.recordRun(l4, context, day(5));
+    assert.equal(scope(both.approve(request(both, 2), day(6))).level, "L4");
   });
 });
 
@@ -346,6 +393,37 @@ describe("ledger", () => {
     const { entry } = runAt(approved, 0);
     assert.equal(verifyRun(approved, entry, inputFor(cohort, 100)), true);
     assert.equal(verifyRun(approved, entry, inputFor(cohort, 99)), false);
+  });
+
+  it("applies the same rules when it reads an entry that someone else appended", () => {
+    const seal = (ledger: Ledger, body: Entry["body"]): Entry => {
+      const draft = {
+        schema: "QualificationEntry" as const,
+        version: 1 as const,
+        sequence: ledger.entries.length,
+        previous: ledger.head,
+        recordedAt: day(3).toISOString(),
+        body,
+      };
+      return { ...draft, digest: structuredDigest("qualification-entry/v1", draft) };
+    };
+    const weak = new Ledger().recordRun(inputFor(cohort, 0), context, day(1));
+    const forged = seal(weak, { kind: "approval", ...approval(weak), decidedBy: "candidate-1" });
+    assert.throws(() => new Ledger([...weak.entries, forged], weak.head ?? ""), /did not qualify/);
+    // A summary that claims more than its own counts allow.
+    const { run } = runAt(weak, 0);
+    for (const change of [
+      { qualifies: true },
+      { qualifies: true, disposition: "met" as const, reasons: [] },
+      { accepted: 100 },
+      { accepted: 100, rejected: 0 },
+      { domains: run.domains.map((d) => ({ ...d, meetsLevel: true })) },
+    ]) {
+      const entry = seal(new Ledger(), { ...run, ...change });
+      assert.throws(() => new Ledger([entry]), /counts|domain|without_grounds/);
+    }
+    assert.equal(new Ledger([...approved.entries], passed.head ?? "").afterKnownHead, 1);
+    assert.equal(new Ledger([...approved.entries]).afterKnownHead, null);
   });
 
   it("appends to a file, and refuses a torn or diverged one", () => {
@@ -395,7 +473,11 @@ describe("L5 improvement", () => {
       return round;
     });
   };
-  const assess = (r: Round[]) => assessImprovement(r, wilson95);
+  /** A ledger that holds exactly these runs. */
+  const holding = (runs: Round["run"][]) =>
+    ({ runs: () => runs.map((run) => ({ run })) }) as unknown as Ledger;
+  const assess = (r: Round[], recorded = r) =>
+    assessImprovement(holding(recorded.map((x) => x.run)), r, wilson95);
 
   it("needs three fresh cohorts that each improve", () => {
     const good = assess(rounds([72, 80, 92]));
@@ -405,6 +487,23 @@ describe("L5 improvement", () => {
     assert.equal(assess(rounds([72, 76, 80])).distinguishable, false);
     assert.equal(assess(rounds([72, 80])).disposition, "incomplete");
     assert.ok(assess(rounds([80, 80, 84])).reasons.includes("no_repeat_improvement"));
+  });
+
+  it("sees a round that was left out, a low level and an empty rollback receipt", () => {
+    const four = rounds([72, 60, 80, 92]);
+    const picked = four.filter((_, i) => i !== 1);
+    assert.ok(assess(picked, four).reasons.includes("rounds_are_not_the_recorded_runs"));
+    assert.ok(
+      assess(rounds([72, 80, 92]), []).reasons.includes("rounds_are_not_the_recorded_runs"),
+    );
+    const low = rounds([72, 80, 92], ({ run }) => {
+      run.level = "L1";
+    });
+    assert.ok(assess(low).reasons.includes("level_too_low"));
+    const blank = rounds([72, 80, 92], (r) => {
+      r.rollbackReceipt = "";
+    });
+    assert.deepEqual(assess(blank).reasons, ["rollback_receipt_malformed"]);
   });
 
   it("rolls back to the configuration before a regression", () => {
@@ -531,6 +630,11 @@ describe("harness", () => {
     assert.equal(first[3]?.reasonCode, "executor_failed");
     assert.ok(!JSON.stringify(first).includes("private detail"));
     assert.equal(calls, 99);
+    const other = directory();
+    writeFileSync(join(other, "0.started"), "");
+    const blank = await runCohort({ ...base, directory: other, execute });
+    assert.deepEqual([blank[0]?.reasonCode, blank[0]?.startedAt], ["interrupted", null]);
+    calls = 99;
     const second = await runCohort({ ...base, directory: dir, execute });
     assert.equal(calls, 99);
     assert.deepEqual(second, first);

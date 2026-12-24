@@ -60,6 +60,7 @@ console.log(
       pilots: (["print", "exhibition"] as const).map((route) =>
         decidePilot({
           route,
+          masterDigest: masterDigest(master),
           permission: permission([], route, masterDigest(master), now),
           artistApproved: null,
           demand: null,

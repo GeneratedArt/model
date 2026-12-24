@@ -14,6 +14,8 @@ import {
   nullable,
   obj,
   oneOf,
+  POLICIES,
+  policyDigest,
   principal,
   revision,
   timestamp,
@@ -75,7 +77,7 @@ export const runBody = obj({
   activeMs: nullable(count),
   reviewMs: nullable(count),
   costMicros: nullable(count),
-  /** Decisions and receipts the run rests on. Revoking one revokes the run. */
+  /** Decisions, receipts, outputs and oracles the run rests on. Revoking one revokes the run. */
   evidence: list(digest, 0, 2000),
 });
 export type Run = Infer<typeof runBody>;
@@ -84,6 +86,40 @@ const sum = (values: (number | null)[]): number | null =>
   values.length === 0 || values.includes(null)
     ? null
     : values.reduce<number>((total, v) => total + (v ?? 0), 0);
+
+/**
+ * Whether a stored summary agrees with itself and with the published policy. It cannot show that
+ * the evidence exists. Only `verifyRun` can.
+ */
+export function runProblem(run: Run): string | null {
+  const policy = POLICIES[run.level];
+  const reaches = (accepted: number, total: number) =>
+    accepted * policy.items >= policy.minAccepted * total;
+  const total = (pick: (d: Run["domains"][number]) => number) =>
+    run.domains.reduce((n, d) => n + pick(d), 0);
+  if (run.accepted + run.rejected + run.pending + run.invalid !== run.total) return "counts_differ";
+  if (total((d) => d.accepted) !== run.accepted || total((d) => d.total) !== run.total) {
+    return "domains_differ";
+  }
+  if (run.domains.some((d) => d.meetsLevel && !reaches(d.accepted, d.total))) {
+    return "domain_below_level";
+  }
+  if (!run.qualifies) return null;
+  const sound =
+    run.disposition === "met" &&
+    run.evidenceClass === "observed" &&
+    run.reasons.length === 0 &&
+    run.violations.length === 0 &&
+    run.criticalRegressions.length === 0 &&
+    run.context.model !== null &&
+    run.context.runtime !== null &&
+    run.context.hardware !== null &&
+    run.policyDigest === policyDigest(policy) &&
+    run.total === policy.items &&
+    run.accepted >= policy.minAccepted &&
+    (policy.minOracleCorrect === null || (run.oracleCorrect ?? 0) >= policy.minOracleCorrect);
+  return sound ? null : "qualifies_without_grounds";
+}
 
 export interface RunRecord {
   run: Run;
@@ -184,7 +220,9 @@ export function buildRun(
     evidence: [
       ...new Set(
         results.flatMap((r) =>
-          [r.receiptDigest, r.review?.decisionDigest].filter((d) => typeof d === "string"),
+          [r.receiptDigest, r.review?.decisionDigest, r.outputDigest, r.oracle?.digest].filter(
+            (d) => typeof d === "string",
+          ),
         ),
       ),
     ].sort(),

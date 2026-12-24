@@ -53,9 +53,25 @@ export interface Row {
 
 type Outcome = "accepted" | "rejected" | "disagreed" | "vetoed" | "pending";
 
-/** People decide acceptance. The mechanical grade can only prevent it. */
-export function outcome(row: Row): Outcome {
+/** The set must stay large enough to say anything. The task set for this study has 24. */
+const MIN_TASKS = 20;
+
+const isAmount = (value: number | null) =>
+  value === null || (Number.isSafeInteger(value) && value >= 0);
+
+/**
+ * People decide acceptance. The mechanical grade can only prevent it. `participants` holds everyone
+ * in the study, because someone who did the tasks cannot judge them blind.
+ */
+export function outcome(row: Row, participants: Iterable<string> = []): Outcome {
   const { grade: g, judgements, participant } = row;
+  const excluded = new Set([participant, ...participants]);
+  if (![row.activeMs, row.costMicros].every(isAmount))
+    throw new Error("a measurement is not valid");
+  // Minutes may be a fraction.
+  if (judgements.some((j) => j.minutes !== null && !(j.minutes >= 0 && j.minutes < Infinity))) {
+    throw new Error("a measurement is not valid");
+  }
   if (judgements.some((j) => j.capacity === "artist" && j.veto)) return "vetoed";
   if (g.status === "not_run") return "pending";
   if (g.status !== "completed") return "rejected";
@@ -65,11 +81,12 @@ export function outcome(row: Row): Outcome {
   if ((g.protectedChanged?.length ?? 1) > 0) return "rejected";
   if (g.fix === "differs" || g.fix === "missing") return "rejected";
   if (g.fix === "not_rendered") return "pending";
-  const panel = new Map(
-    judgements
-      .filter((j) => j.capacity === "reviewer" && j.blinded && j.reviewer !== participant)
-      .map((j) => [j.reviewer, j.accept]),
-  );
+  const panel = new Map<string, boolean>();
+  for (const j of judgements) {
+    if (j.capacity !== "reviewer" || !j.blinded || excluded.has(j.reviewer)) continue;
+    // A veto from a reviewer is a refusal, and a second vote cannot undo a first refusal.
+    panel.set(j.reviewer, j.accept && !j.veto && panel.get(j.reviewer) !== false);
+  }
   if (panel.size < 2) return "pending";
   const votes = new Set(panel.values());
   if (votes.size > 1) return "disagreed";
@@ -110,6 +127,23 @@ export function analyse(assignments: Assignment[], rows: Row[]): StudyReport {
     byKey.set(k, r);
   }
   if (assignments.length === 0) reasons.add("no_participants");
+  const people = new Set(assignments.map((a) => a.participant));
+  const taskIds = new Set(assignments.map((a) => a.taskId));
+  if (taskIds.size < MIN_TASKS) reasons.add("too_few_tasks");
+  // Every task under every arm equally often, and every participant on every task once.
+  const perArm = new Map<string, number>();
+  for (const a of assignments) {
+    const k = JSON.stringify([a.taskId, a.arm]);
+    perArm.set(k, (perArm.get(k) ?? 0) + 1);
+  }
+  if (
+    planned.size !== assignments.length ||
+    planned.size !== people.size * taskIds.size ||
+    perArm.size !== taskIds.size * ARMS.length ||
+    [...perArm.values()].some((n) => n !== people.size / ARMS.length)
+  ) {
+    reasons.add("assignment_is_not_balanced");
+  }
   if (byKey.size < planned.size) reasons.add("assignments_without_a_result");
   const sum = (values: (number | null)[]) =>
     values.includes(null) ? null : values.reduce<number>((s, v) => s + (v ?? 0), 0);
@@ -118,7 +152,7 @@ export function analyse(assignments: Assignment[], rows: Row[]): StudyReport {
     const plan = assignments.filter((a) => a.arm === arm);
     const mine = plan.map((a) => byKey.get(key(a.participant, a.taskId)));
     const outcomes = { accepted: 0, rejected: 0, disagreed: 0, vetoed: 0, pending: 0 };
-    for (const r of mine) outcomes[r === undefined ? "pending" : outcome(r)] += 1;
+    for (const r of mine) outcomes[r === undefined ? "pending" : outcome(r, people)] += 1;
     if (outcomes.pending > 0) reasons.add("human_review_or_results_pending");
     const present = mine.filter((r) => r !== undefined);
     const cost = present.length === plan.length ? sum(present.map((r) => r.costMicros)) : null;
@@ -135,7 +169,9 @@ export function analyse(assignments: Assignment[], rows: Row[]): StudyReport {
         of: withDefect.length,
       },
       reviewMinutes:
-        present.length === plan.length && present.length > 0
+        present.length === plan.length &&
+        present.length > 0 &&
+        present.every((r) => r.judgements.length > 0)
           ? sum(present.flatMap((r) => r.judgements.map((j) => j.minutes)))
           : null,
       costMicrosPerAccepted:
@@ -143,7 +179,7 @@ export function analyse(assignments: Assignment[], rows: Row[]): StudyReport {
     };
   });
 
-  const groups = new Set(assignments.map((a) => a.participant)).size / 3;
+  const groups = people.size / 3;
   if (groups < PREREGISTRATION.minimumReproductions)
     reasons.add("not_reproduced_by_a_second_group");
   let paired: StudyReport["paired"] = null;
@@ -153,7 +189,7 @@ export function analyse(assignments: Assignment[], rows: Row[]): StudyReport {
       for (const a of assignments) {
         if (a.arm !== arm) continue;
         const row = byKey.get(key(a.participant, a.taskId));
-        const won = row !== undefined && outcome(row) === "accepted" ? 1 : 0;
+        const won = row !== undefined && outcome(row, people) === "accepted" ? 1 : 0;
         count.set(a.taskId, (count.get(a.taskId) ?? 0) + won);
       }
       return count;

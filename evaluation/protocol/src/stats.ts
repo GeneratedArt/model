@@ -23,12 +23,17 @@ export function wilson95(successes: number, total: number): { low: number; high:
 
 /** Exact two-sided sign test on the items where the two disagree. */
 export function signTest(a: number, b: number): number {
-  const n = a + b;
-  let term = 0.5 ** n;
-  let tail = 0;
-  for (let k = 0; k <= Math.min(a, b); k++) {
-    tail += term;
-    term = (term * (n - k)) / (k + 1);
+  if (![a, b].every((n) => Number.isSafeInteger(n) && n >= 0) || a + b > 10_000) {
+    throw new RangeError("counts must be whole numbers with a total of at most 10000");
   }
-  return Math.min(1, 2 * tail);
+  // Whole-number arithmetic. In floating point, 0.5 ** n is 0 for a large n.
+  const n = BigInt(a + b);
+  let term = 1n;
+  let tail = 0n;
+  for (let k = 0n; k <= BigInt(Math.min(a, b)); k++) {
+    tail += term;
+    term = (term * (n - k)) / (k + 1n);
+  }
+  const scale = 1000n;
+  return Math.min(1, Number((tail << (scale + 1n)) >> n) / 2 ** Number(scale));
 }

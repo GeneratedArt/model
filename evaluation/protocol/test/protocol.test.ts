@@ -26,22 +26,31 @@ import {
   parseAnswerKey,
   policyProblems,
   POLICIES,
+  policyDigest,
   Result,
   type ResultDraft,
   scoreAnswer,
+  signTest,
   syntheticCohort,
   syntheticResults,
   wilson95,
 } from "../src/index.ts";
 
-const clean = { leaks: [], valuesNotSearchable: [] };
+const configDigest = sha256("config");
+const cleanFor = (cohort: CohortManifest) => ({
+  cohortDigest: cohort.digest,
+  configDigest,
+  sources: ["prompt"],
+  leaks: [],
+  valuesNotSearchable: [],
+});
 const gate = (cohort: CohortManifest, results: GateInput["results"], more = {}) =>
   evaluateGate({
     cohort,
     policy: POLICIES[cohort.level],
     results,
     seen: [],
-    leakReport: clean,
+    leakReport: cleanFor(cohort),
     ...more,
   });
 const failFirst = (d: ResultDraft, outcome: "fail" | "skip") =>
@@ -171,7 +180,11 @@ describe("evidence that cannot pass", () => {
       if (i === 0) d.cohortDigest = sha256("another cohort");
     });
     assert.deepEqual(gate(cohort, moved).reasons, ["result_for_another_cohort"]);
-    const extra = syntheticResults(cohort, 50, (d) => (d.itemId = "unknown-item")).slice(0, 1);
+    const extra = syntheticResults(cohort, 50, (d) => {
+      d.itemId = "unknown-item";
+      d.receiptDigest = null;
+      d.review = null;
+    }).slice(0, 1);
     assert.deepEqual(gate(cohort, [...results, ...extra]).reasons, ["result_for_unknown_item"]);
   });
 
@@ -371,6 +384,13 @@ describe("answers", () => {
     assert.equal(outcome({ citations: [cite(1, 1)] }), "unsupported");
     assert.equal(outcome({ citations: [cite(1, 2, "d".repeat(40))] }), "unsupported");
     assert.equal(outcome({ citations: [cite(1, 90)] }), "unsupported");
+    // The same bytes, cited at another commit beside the right one.
+    const elsewhere = scoreAnswer(
+      answer({ citations: [cite(2, 2), cite(2, 2, "d".repeat(40))] }),
+      expected,
+      (path) => readAt(path, REV),
+    );
+    assert.deepEqual(elsewhere.reasons, ["citation_at_another_revision"]);
     const forged = { ...cite(1, 2), digest: sha256("forged") };
     assert.equal(outcome({ citations: [forged] }), "unsupported");
     // One good citation does not excuse a fabricated one.
@@ -418,6 +438,9 @@ describe("answers", () => {
     assert.equal(read("missing.txt", head), undefined);
     assert.equal(read("../a.txt", head), undefined);
     assert.equal(read("a.txt", "HEAD"), undefined);
+    git("-c", "commit.gpgsign=false", "commit", "-qam", "y");
+    git("replace", head, git("rev-parse", "HEAD"));
+    assert.equal(Buffer.from(read("a.txt", head) ?? []).toString(), "committed\n");
   });
 });
 
@@ -492,9 +515,10 @@ describe("private answer keys", () => {
   it("finds leaked canaries, salts and values, and admits what it cannot search for", () => {
     const { cohort, key, entries } = keyed();
     const parsed = parseAnswerKey(key, cohort);
-    const quiet = findLeaks(parsed, [{ source: "prompt", text: "What is the seed? 7" }]);
-    assert.deepEqual(quiet, { leaks: [], valuesNotSearchable: ["a-001"] });
-    const leaked = findLeaks(parsed, [
+    const about = { cohortDigest: cohort.digest, configDigest };
+    const quiet = findLeaks(parsed, about, [{ source: "prompt", text: "What is the seed? 7" }]);
+    assert.deepEqual(quiet, { ...cleanFor(cohort), valuesNotSearchable: ["a-001"] });
+    const leaked = findLeaks(parsed, about, [
       { source: "memory", text: `note ${entries[0]!.canary}` },
       { source: "prompt", text: "A  Distinctive\nanswer for a-002" },
     ]);
@@ -510,6 +534,76 @@ describe("private answer keys", () => {
     assert.ok(report.reasons.includes("answer_leaked"));
     const unchecked = gate(cohort, syntheticResults(cohort, 50), { leakReport: null });
     assert.equal(unchecked.disposition, "incomplete");
+  });
+});
+
+describe("input that did not come from this code", () => {
+  const cohort = syntheticCohort("L3");
+  const results = syntheticResults(cohort, 100);
+
+  it("applies only the published policy, even when the cohort pins an easier one", () => {
+    const easy = { ...POLICIES.L3, items: 1, minAccepted: 0, minOracleCorrect: 0 };
+    const tiny = syntheticCohort("L3", (c) => {
+      c.items.splice(1);
+      c.policyDigest = policyDigest(easy);
+    });
+    const report = gate(tiny, syntheticResults(tiny, 0), { policy: easy });
+    assert.equal(report.disposition, "invalid");
+    assert.deepEqual(report.reasons, ["policy_is_not_the_published_one"]);
+  });
+
+  it("parses cohorts, results and leak reports again", () => {
+    for (const change of [
+      { criticalRegression: undefined },
+      { receiptDigest: undefined },
+      { activeMs: NaN },
+      { attempts: NaN },
+    ]) {
+      const changed = results.map((r) => ({ ...r, ...change })) as unknown as typeof results;
+      rejects(() => gate(cohort, changed), "schema_violation");
+    }
+    const edited = [{ ...results[0]!, activeMs: 1 }, ...results.slice(1)];
+    rejects(() => gate(cohort, edited), "digest_mismatch");
+    rejects(() => gate({ ...cohort, id: "another" }, results), "digest_mismatch");
+    rejects(() => gate(cohort, results, { leakReport: { leaks: [] } }), "schema_violation");
+  });
+
+  it("binds a leak check to the run and shows what it covered", () => {
+    const leaks = (change: object) =>
+      gate(cohort, results, { leakReport: { ...cleanFor(cohort), ...change } });
+    assert.deepEqual(leaks({ cohortDigest: sha256("x") }).reasons, ["leak_check_for_another_run"]);
+    assert.deepEqual(leaks({ configDigest: sha256("x") }).reasons, ["leak_check_for_another_run"]);
+    const nothing = leaks({ sources: [] });
+    assert.equal(nothing.disposition, "incomplete");
+    assert.deepEqual(nothing.reasons, ["leak_check_searched_nothing"]);
+    const unsearchable = leaks({ valuesNotSearchable: ["a-001", "a-002"] });
+    assert.deepEqual(unsearchable.leakCheck, { sources: 1, valuesNotSearchable: 2 });
+    assert.equal(unsearchable.seenCohorts, 0);
+  });
+
+  it("needs a receipt and a decision for each item, from someone who did not write the cohort", () => {
+    const reasons = (change: (d: ResultDraft) => void) =>
+      gate(cohort, syntheticResults(cohort, 100, change)).reasons;
+    assert.deepEqual(
+      reasons((d) => {
+        d.receiptDigest = sha256("one");
+      }),
+      ["receipt_used_twice"],
+    );
+    assert.deepEqual(
+      reasons((d) => {
+        if (d.review) d.review.decisionDigest = sha256("one");
+      }),
+      ["decision_used_twice"],
+    );
+    const own = gate(
+      cohort,
+      syntheticResults(cohort, 100, (d) => {
+        if (d.review) d.review.reviewer = "cohort-author";
+      }),
+    );
+    assert.equal(own.disposition, "invalid");
+    assert.deepEqual(own.items[0]?.reasons, ["reviewer_wrote_the_cohort"]);
   });
 });
 
@@ -541,6 +635,13 @@ describe("statistics and command line", () => {
     assert.throws(() => wilson95(1, 0), RangeError);
   });
 
+  it("computes the sign test exactly, for large counts too", () => {
+    assert.equal(signTest(600, 600), 1);
+    assert.equal(signTest(0, 10), 2 / 1024);
+    assert.ok(signTest(700, 800) > 0.009 && signTest(700, 800) < 0.011);
+    for (const bad of [NaN, -1, 1.5]) assert.throws(() => signTest(bad, 3), RangeError);
+  });
+
   it("exits non-zero unless the gate is met", (t) => {
     const dir = temp(t);
     const cohort = syntheticCohort("L1");
@@ -562,7 +663,7 @@ describe("statistics and command line", () => {
               .join(""),
           ),
           "--leaks",
-          write("leaks.json", JSON.stringify(clean)),
+          write("leaks.json", JSON.stringify(cleanFor(cohort))),
         ],
         { encoding: "utf8" },
       );

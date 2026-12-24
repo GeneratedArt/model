@@ -3,7 +3,7 @@
 // node bench/visual/src/cli.ts compare <ref> <png>  each dimension apart
 import { readFileSync } from "node:fs";
 import { BROWSERS, measureBrowser } from "./browsers.ts";
-import { calibrate, SAME_PLATFORM } from "./calibrate.ts";
+import { alarms, calibrate, SAME_PLATFORM } from "./calibrate.ts";
 import { compareImages } from "./compare.ts";
 import { assessPerformance } from "./performance.ts";
 import { decodePng, PngError } from "./png.ts";
@@ -56,8 +56,8 @@ if (command === "calibrate") {
       SAME_PLATFORM,
     );
     print(result);
-    process.exitCode =
-      result.pixels?.status === "pass" && result.geometry.status === "pass" ? 0 : 1;
+    // A dimension that could not be measured is not a pass.
+    process.exitCode = alarms(result) ? 1 : 0;
   } catch (error) {
     if (!(error instanceof PngError)) throw error;
     print({ integrity: { status: "fail", reason: error.code } });

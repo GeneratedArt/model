@@ -40,6 +40,22 @@ export function assessPerformance(
   sample: PerformanceSample | null,
   budget: PerformanceBudget | null,
 ): PerformanceResult {
+  if (
+    budget !== null &&
+    ![budget.maxStartupMs, budget.maxP95FrameMs].every((v) => Number.isFinite(v) && v > 0)
+  ) {
+    throw new RangeError("a budget must be a positive number");
+  }
+  const isTime = (v: number | null) => v === null || (Number.isFinite(v) && v >= 0);
+  // Two frames cannot be presented at the same instant, so a zero means a broken clock.
+  if (
+    sample !== null &&
+    (!sample.frameMs.every((f) => Number.isFinite(f) && f > 0) ||
+      ![sample.startupMs, sample.cpuMs, sample.gpuMemoryBytes].every(isTime))
+  ) {
+    const nothing = assessPerformance(null, null);
+    return { ...nothing, reasons: ["sample_not_valid"] };
+  }
   const frames = sample?.frameMs ?? [];
   const total = frames.reduce((sum, f) => sum + f, 0);
   const result: PerformanceResult = {

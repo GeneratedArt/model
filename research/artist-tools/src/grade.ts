@@ -87,7 +87,8 @@ export function grade(
   if (key.fixed === null) fix = changed ? "differs" : "not_needed";
   else if (!changed) fix = "missing";
   else if (task.language === "text") fix = "needs_people";
-  else if (render === null) fix = "not_rendered";
+  // With no frame to compare, nothing was checked.
+  else if (render === null || task.framesMs.length === 0) fix = "not_rendered";
   else {
     try {
       const got = render(source, task.framesMs);

@@ -3,14 +3,14 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { ContractError } from "@generatedart/contracts";
-import { type LeakReport, openAnswerKey } from "./answers.ts";
+import { leakReportShape, openAnswerKey } from "./answers.ts";
 import { Cohort } from "./cohort.ts";
 import { evaluateGate } from "./gate.ts";
 import { gitReader } from "./git.ts";
 import { POLICIES } from "./levels.ts";
 import { Result } from "./results.ts";
 import { parseAnswer, scoreAnswer } from "./score-answer.ts";
-import { code, list, obj, oneOf, str } from "./shape.ts";
+import { unique } from "./shape.ts";
 
 const json = (path: string): unknown => {
   try {
@@ -29,17 +29,6 @@ const lines = (path: string): unknown[] => {
     throw new ContractError("invalid_json", "file is missing or is not valid JSONL");
   }
 };
-const leakReport = obj({
-  leaks: list(
-    obj({
-      itemId: code,
-      source: str(/^.{1,500}$/s, "a source name"),
-      kind: oneOf("canary", "salt", "value"),
-    }),
-  ),
-  valuesNotSearchable: list(code),
-});
-
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -60,10 +49,7 @@ try {
       policy: POLICIES[cohort.level],
       results: lines(second).map((r) => Result.parse(r)),
       seen: values.seen.map((p) => Cohort.parse(json(p))),
-      leakReport:
-        values.leaks === undefined
-          ? null
-          : (leakReport.check(json(values.leaks), "") satisfies LeakReport),
+      leakReport: values.leaks === undefined ? null : leakReportShape.check(json(values.leaks), ""),
     });
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.disposition === "met" ? 0 : 1;
@@ -83,11 +69,10 @@ try {
       { id: values.verifier, role: "verifier" },
       { candidates: values.candidate },
     );
-    const answers = new Map(
-      lines(third)
-        .map(parseAnswer)
-        .map((a) => [a.itemId, a]),
-    );
+    const given = lines(third).map(parseAnswer);
+    // Two answers to one question would let someone keep the better one.
+    unique(given, (a) => a.itemId, "/answers");
+    const answers = new Map(given.map((a) => [a.itemId, a]));
     const readAt = gitReader(values.repo);
     const totals: Record<string, number> = { not_answered: 0 };
     for (const entry of key.entries) {

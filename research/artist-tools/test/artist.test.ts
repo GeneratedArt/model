@@ -17,6 +17,7 @@ import {
   loadTasks,
   outcome,
   parseTasks,
+  proposalDigest,
   participantView,
   renderTrusted,
   type Row,
@@ -120,6 +121,7 @@ describe("grading", () => {
     assert.equal(g.fix, "differs");
     assert.equal(grade(task, key, hand({ source: task.source }), renderTrusted).fix, "missing");
     assert.equal(grade(task, key, hand(), null).fix, "not_rendered");
+    assert.equal(grade({ ...task, framesMs: [] }, key, hand(), renderTrusted).fix, "not_rendered");
     const endless = ["function pixel() { throw new Error('x') }", task.source[2] ?? ""];
     assert.equal(grade(task, key, hand({ source: endless }), renderTrusted).fix, "differs");
   });
@@ -217,6 +219,28 @@ describe("acceptance", () => {
   });
 });
 
+describe("judges and measurements", () => {
+  it("counts a reviewer's veto as a refusal and keeps a first refusal", () => {
+    const veto = vote("b", true, { veto: true });
+    assert.equal(outcome(row({ judgements: [vote("a"), veto] })), "disagreed");
+    const again = [vote("a"), vote("b", false), vote("b", true)];
+    assert.equal(outcome(row({ judgements: again })), "disagreed");
+  });
+  it("does not let participants judge one another", () => {
+    const peers = row({ judgements: [vote("a"), vote("person-1")] });
+    assert.equal(outcome(peers, ["person-0", "person-1"]), "pending");
+  });
+  it("refuses a measurement that is not a number", () => {
+    for (const bad of [
+      { activeMs: NaN },
+      { costMicros: -1 },
+      { judgements: [vote("a", true, { minutes: NaN }), vote("b")] },
+    ]) {
+      assert.throws(() => outcome(row(bad)), /not valid/);
+    }
+  });
+});
+
 describe("analysis", () => {
   const plan = assign(ids, people(6), "seed");
   const rows = (change: (r: Row, i: number) => void = () => undefined) =>
@@ -264,6 +288,27 @@ describe("analysis", () => {
     const own = rows().filter((r) => once.some((a) => a.participant === r.participant));
     assert.ok(analyse(once, own).reasons.includes("not_reproduced_by_a_second_group"));
   });
+  it("does not complete with too few tasks, a lopsided plan or unmeasured review time", () => {
+    const small = assign(ids.slice(0, 3), people(6), "seed");
+    const kept = rows().filter((r) => ["t0", "t1", "t2"].includes(r.grade.taskId));
+    const few = small.map((a, i) => ({
+      ...(kept[i] ?? row()),
+      participant: a.participant,
+      arm: a.arm,
+    }));
+    few.forEach((r, i) => (r.grade = { ...r.grade, taskId: small[i]?.taskId ?? "" }));
+    assert.deepEqual(analyse(small, few).reasons, ["too_few_tasks"]);
+    const lopsided = plan.map((a) => ({ ...a, arm: "manual" as const }));
+    const same = rows().map((r) => ({ ...r, arm: "manual" as const }));
+    assert.ok(analyse(lopsided, same).reasons.includes("assignment_is_not_balanced"));
+    const unread = analyse(
+      plan,
+      rows((r) => {
+        r.judgements = [];
+      }),
+    );
+    assert.ok(unread.arms.every((a) => a.reviewMinutes === null));
+  });
   it("refuses rows that leave the plan or repeat", () => {
     const all = rows();
     const [first] = all;
@@ -283,7 +328,11 @@ describe("analysis", () => {
 
 describe("external concepts", () => {
   type Decision = RecordOf<"Decision">;
-  const proposal = { digest: sha256("proposal"), authoredBy: "writer-1" };
+  const proposal = {
+    concept: "curation" as const,
+    documentDigest: sha256("proposal"),
+    authoredBy: "writer-1",
+  };
   const decide = (change: Partial<Omit<Decision, "digest">> = {}) =>
     sealRecord<"Decision">({
       schema: "Decision",
@@ -302,7 +351,7 @@ describe("external concepts", () => {
       subject: null,
       kind: "review",
       verdict: "approve",
-      target: proposal,
+      target: { digest: proposalDigest(proposal), authoredBy: "writer-1" },
       decidedBy: { id: "owner-1", role: "owner" },
       reasons: ["pilot_only"],
       evidence: [{ id: "rcp_study", digest: sha256("study") }],
@@ -320,8 +369,21 @@ describe("external concepts", () => {
     assert.equal(state(decide({ decidedBy: verifier })).reason, "not_approved_by_owner");
     const other = { digest: sha256("other"), authoredBy: "writer-1" };
     assert.equal(state(decide({ target: other })).reason, "decision_is_for_another_proposal");
-    const hidden = { digest: proposal.digest, authoredBy: "owner-1" };
-    assert.equal(conceptState("curation", hidden, decide(), now).reason, "self_approval");
+    const own = { ...proposal, authoredBy: "owner-1" };
+    const target = { digest: proposalDigest(own), authoredBy: "writer-1" };
+    assert.equal(conceptState("curation", own, decide({ target }), now).reason, "self_approval");
+    // One approval serves one concept, whatever proposal is shown beside it.
+    for (const c of CONCEPTS.filter((x) => x !== "curation")) {
+      assert.equal(
+        conceptState(c, proposal, decide(), now).reason,
+        "proposal_is_for_another_concept",
+      );
+      const relabelled = { ...proposal, concept: c };
+      assert.equal(
+        conceptState(c, relabelled, decide(), now).reason,
+        "decision_is_for_another_proposal",
+      );
+    }
     assert.equal(state(decide({ expiresAt: null })).reason, "no_current_end_date");
   });
 });

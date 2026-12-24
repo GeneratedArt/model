@@ -221,6 +221,26 @@ describe("privacy", () => {
   });
 });
 
+describe("superseded paper and the last copy", () => {
+  it("does not show an old locator as active", () => {
+    const registry = new Registry();
+    const c = registry.issue(input, print, day(2));
+    const next = registry.reissue(c.id, "damaged_paper", day(3));
+    assert.equal(registry.publicView(c.locator)?.status, "superseded");
+    assert.equal(registry.publicView(next.locator)?.status, "active");
+    registry.revoke(c.id, "error", day(4));
+    assert.equal(registry.publicView(c.locator)?.status, "revoked");
+  });
+  it("keeps the active certificate when no further copy can be recorded", () => {
+    const registry = new Registry();
+    let c = registry.issue(input, print, day(2));
+    for (let i = 1; i < 100; i++) c = registry.replace(c.id, "lost", print, day(3));
+    assert.equal(c.copy, 100);
+    assert.throws(() => registry.replace(c.id, "lost", print, day(3)), /no further copy/);
+    assert.equal(registry.publicView(c.locator)?.status, "active");
+  });
+});
+
 describe("installations", () => {
   const place = {
     masterDigest: id,
@@ -242,6 +262,13 @@ describe("installations", () => {
     assert.equal(decideDisplay(place, null, null, day(7)).reason, "permission_never_checked");
     assert.equal(decideDisplay(place, null, at(9), day(7)).reason, "clock_not_trusted");
   });
+  it("shows no artwork when it cannot read its own times", () => {
+    const unknown = { ...at(6), checkedAt: "unknown" };
+    assert.equal(decideDisplay(place, null, unknown, day(7)).reason, "clock_not_trusted");
+    const forever = { ...place, maxOfflineMs: NaN };
+    assert.equal(decideDisplay(forever, null, at(6), day(7)).reason, "offline_too_long");
+    assert.throws(() => decideDisplay({ ...place, closesAt: "never" }, at(6), null, day(7)));
+  });
   it("stops when the permission or the window ends, online or not", () => {
     const revoked = at(8, { revokedAt: day(8).toISOString() });
     assert.equal(decideDisplay(place, revoked, at(6), day(8)).reason, "permission_revoked");
@@ -255,6 +282,7 @@ describe("installations", () => {
 describe("go, defer or reject", () => {
   const full: PilotEvidence = {
     route: "print",
+    masterDigest: id,
     permission: permission(print, "print", id, day(2)),
     artistApproved: true,
     demand: { commitments: 20, needed: 20 },
@@ -280,6 +308,24 @@ describe("go, defer or reject", () => {
     assert.equal(decide({ sampleAccepted: false }).recommendation, "reject");
     const thin = { incomePerUnit: 100, costPerUnit: 100 };
     assert.equal(decide({ economics: thin }).recommendation, "reject");
+  });
+  it("takes only an explicit yes, for this route and this master", () => {
+    const wrongRoute = permission([grant("exhibition")], "exhibition", id, day(2));
+    const wrongMaster = { ...full.permission, masterDigest: sha256("another master") };
+    for (const p of [wrongRoute, wrongMaster]) {
+      assert.deepEqual(decide({ permission: p }).reasons, ["permission_is_for_something_else"]);
+    }
+    for (const [change, reason] of [
+      [{ artistApproved: undefined }, "artist_approval_missing"],
+      [{ sampleAccepted: undefined }, "no_physical_sample"],
+      [{ privacyReviewed: "yes" }, "privacy_not_reviewed"],
+      [{ demand: { commitments: NaN, needed: NaN } }, "demand_too_low"],
+      [{ economics: {} }, "economics_unknown"],
+      [{ economics: { incomePerUnit: NaN, costPerUnit: 1 } }, "economics_unknown"],
+    ] as unknown as [Partial<PilotEvidence>, string][]) {
+      const result = decide(change);
+      assert.deepEqual([result.recommendation, result.reasons], ["defer", [reason]]);
+    }
   });
   it("only ever hands a go to the owner", () => {
     assert.deepEqual(decide({}), {

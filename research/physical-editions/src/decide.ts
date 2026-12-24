@@ -1,8 +1,9 @@
 import type { Permission, Route } from "./rights.ts";
 
-/** null always means that nobody has looked, and never that the answer is good. */
+/** null always means that nobody has looked. Anything but an explicit `true` is not a yes. */
 export interface PilotEvidence {
   route: Route;
+  masterDigest: string;
   permission: Permission;
   /** The artist approved this exact master for this exact route. */
   artistApproved: boolean | null;
@@ -23,6 +24,9 @@ export interface PilotDecision {
   next: "owner_decision" | "collect_evidence" | "stop";
 }
 
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
 export function decidePilot(e: PilotEvidence): PilotDecision {
   const reject: string[] = [];
   const defer: string[] = [];
@@ -30,17 +34,30 @@ export function decidePilot(e: PilotEvidence): PilotDecision {
   if (e.permission.reason === "revoked") reject.push("permission_revoked");
   if (e.sampleAccepted === false) reject.push("sample_rejected");
   if (e.privacyReviewed === false) reject.push("privacy_review_failed");
-  if (e.economics !== null && e.economics.incomePerUnit <= e.economics.costPerUnit) {
+  const amounts = e.economics && [e.economics.incomePerUnit, e.economics.costPerUnit];
+  const [income = 0, cost = 0] = amounts?.every(isCount) ? amounts : [];
+  const economicsKnown = amounts?.every(isCount) === true;
+  if (economicsKnown && income <= cost) {
     reject.push("loses_money_on_each_unit");
   }
-  if (!e.permission.allowed && e.permission.reason !== "revoked") defer.push("permission_missing");
-  if (e.artistApproved === null) defer.push("artist_approval_missing");
+  if (e.permission.route !== e.route || e.permission.masterDigest !== e.masterDigest) {
+    defer.push("permission_is_for_something_else");
+  } else if ((e.permission.allowed as unknown) !== true && e.permission.reason !== "revoked") {
+    defer.push("permission_missing");
+  }
+  if (e.artistApproved !== true && e.artistApproved !== false)
+    defer.push("artist_approval_missing");
   if (e.demand === null) defer.push("no_demand_evidence");
-  else if (e.demand.needed < 1 || e.demand.commitments < e.demand.needed)
+  else if (
+    !isCount(e.demand.needed) ||
+    !isCount(e.demand.commitments) ||
+    e.demand.needed < 1 ||
+    e.demand.commitments < e.demand.needed
+  )
     defer.push("demand_too_low");
-  if (e.economics === null) defer.push("economics_unknown");
-  if (e.sampleAccepted === null) defer.push("no_physical_sample");
-  if (e.privacyReviewed === null) defer.push("privacy_not_reviewed");
+  if (!economicsKnown) defer.push("economics_unknown");
+  if (e.sampleAccepted !== true && e.sampleAccepted !== false) defer.push("no_physical_sample");
+  if (e.privacyReviewed !== true && e.privacyReviewed !== false) defer.push("privacy_not_reviewed");
   const reasons = [...reject, ...defer];
   if (reject.length > 0) {
     return { route: e.route, recommendation: "reject", reasons, next: "stop" };

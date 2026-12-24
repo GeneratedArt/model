@@ -175,6 +175,13 @@ function findShift(a: Float64Array, b: Float64Array, width: number, height: numb
   return best.value <= still * 0.1 && still > 0 ? { dx: best.dx, dy: best.dy } : null;
 }
 
+/** Lab colour of one pixel drawn on a grey page. */
+const over = (pixel: Uint8Array, background: number) => {
+  const [r = 0, g = 0, b = 0, a = 0] = pixel;
+  const mix = (c: number) => Math.round((c * a + background * (255 - a)) / 255);
+  return srgbToLab(mix(r), mix(g), mix(b));
+};
+
 /** sRGB, or untagged, which browsers draw as sRGB. */
 const isSrgb = (p: DecodedPng) => p.profile === "srgb" || p.profile === "untagged";
 
@@ -224,13 +231,10 @@ export function compareImages(
       mask[i] = 1;
       changed += 1;
     }
-    if (colorValid && pa === 255 && qa === 255) {
-      deltas.push(
-        deltaE2000(
-          srgbToLab(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0),
-          srgbToLab(q[0] ?? 0, q[1] ?? 0, q[2] ?? 0),
-        ),
-      );
+    if (colorValid) {
+      // What a viewer sees of a translucent pixel depends on the page, so the worse of two counts.
+      const on = (background: number) => deltaE2000(over(p, background), over(q, background));
+      deltas.push(pa === 255 && qa === 255 ? on(255) : Math.max(on(255), on(0)));
     }
   }
   const regions = findRegions(mask, width, height);

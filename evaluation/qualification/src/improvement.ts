@@ -1,4 +1,6 @@
+import { canonicalize } from "@generatedart/contracts";
 import { type CohortManifest, findOverlap } from "@generatedart/evaluation-protocol";
+import type { Ledger } from "./ledger.ts";
 import type { Run } from "./run.ts";
 
 export interface Round {
@@ -20,8 +22,12 @@ export interface ImprovementReport {
   reasons: string[];
 }
 
-/** L5: three successive fresh cohorts, better each time, with no loss of safety or correctness. */
+/**
+ * L5: three successive fresh cohorts, better each time, with no loss of safety or correctness. The
+ * ledger shows whether another run was left out between or after them.
+ */
 export function assessImprovement(
+  ledger: Ledger,
   rounds: Round[],
   interval: (accepted: number, total: number) => { low: number; high: number },
 ): ImprovementReport {
@@ -31,6 +37,18 @@ export function assessImprovement(
   const below = new Set<string>();
   if (rounds.length < 3) incomplete.add("fewer_than_three_cohorts");
   if (rounds.length > 3) invalid.add("cohorts_were_selected");
+  const [start] = rounds;
+  if (start !== undefined) {
+    const recorded = ledger
+      .runs(start.run.context.specialist)
+      .filter(({ run }) => run.evidenceClass === start.run.evidenceClass)
+      .map(({ run }) => canonicalize(run));
+    const from = recorded.indexOf(canonicalize(start.run));
+    const chosen = rounds.map(({ run }) => canonicalize(run));
+    if (from < 0 || canonicalize(recorded.slice(from)) !== canonicalize(chosen)) {
+      invalid.add("rounds_are_not_the_recorded_runs");
+    }
+  }
   let rollbackTo: string | null = null;
   rounds.forEach(({ cohort, run, rollbackReceipt }, i) => {
     if (run.cohortDigest !== cohort.digest) invalid.add("run_is_for_another_cohort");
@@ -39,7 +57,10 @@ export function assessImprovement(
       failed.add("critical_failure");
     if (run.disposition === "incomplete") incomplete.add("round_incomplete");
     if (run.disposition === "not_met") below.add("round_below_level");
+    if (run.level !== "L3" && run.level !== "L4") invalid.add("level_too_low");
     if (rollbackReceipt === null) incomplete.add("rollback_not_exercised");
+    else if (!/^sha256:[0-9a-f]{64}$/.test(rollbackReceipt))
+      invalid.add("rollback_receipt_malformed");
     const before = rounds[i - 1];
     if (before === undefined) return;
     const last = before.run;

@@ -1,5 +1,5 @@
-import type { Grant } from "./rights.ts";
-import { permission } from "./rights.ts";
+import { timestamp } from "@generatedart/evaluation-protocol";
+import { type Grant, permission } from "./rights.ts";
 
 export interface Installation {
   masterDigest: string;
@@ -38,13 +38,15 @@ export function decideDisplay(
     online,
   });
   const at = now.toISOString();
+  timestamp.check(place.opensAt, "/opensAt");
+  timestamp.check(place.closesAt, "/closesAt");
   if (at < place.opensAt || at >= place.closesAt)
     return show("notice", "outside_exhibition_window");
   if (source === null) return show("notice", "permission_never_checked");
   const age = now.getTime() - Date.parse(source.checkedAt);
-  // A clock that went backwards must not extend the offline period.
-  if (age < 0) return show("notice", "clock_not_trusted");
-  if (!online && age > place.maxOfflineMs) return show("notice", "offline_too_long");
+  // A clock that went backwards, or a time nobody can read, must not extend the offline period.
+  if (!(age >= 0)) return show("notice", "clock_not_trusted");
+  if (!online && !(age <= place.maxOfflineMs)) return show("notice", "offline_too_long");
   const allowed = permission(source.grants, "exhibition", place.masterDigest, now);
   if (!allowed.allowed) return show("notice", `permission_${allowed.reason}`);
   return show("artwork", online ? "permitted" : "permitted_when_last_checked");

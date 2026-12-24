@@ -76,7 +76,9 @@ export function scoreAnswer(value: Answer, expected: Expected, readAt: ReadAt): 
   if (value.facts.length > expected.facts.length) reasons.push("fact_not_asked_for");
   if (reasons.length > 0) return { outcome: "incorrect", reasons: [...new Set(reasons)] };
 
+  const pinned = new Set(expected.citations.map((e) => e.revision));
   for (const c of value.citations) {
+    if (!pinned.has(c.revision)) reasons.push("citation_at_another_revision");
     if (c.endLine - c.startLine >= MAX_CITED_LINES) reasons.push("citation_too_wide");
     const bytes = readAt(c.path, c.revision);
     let slice: Uint8Array | undefined;

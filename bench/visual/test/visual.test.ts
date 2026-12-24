@@ -6,6 +6,7 @@ import {
   alarms,
   assessHuman,
   assessPerformance,
+  baselineDigest,
   buildReport,
   calibrate,
   changeBaseline,
@@ -156,6 +157,22 @@ describe("decoding", () => {
     assert.throws(() => decode(small, { chunks: bomb }), isCode("damaged"));
   });
 
+  it("refuses unknown methods and bytes after the image data", () => {
+    const samples = [1, 2, 3, 255];
+    const good = rawPng(6, [1, 1], 4, samples, 0);
+    for (const at of [26, 27]) {
+      const bad = Buffer.from(good);
+      bad[at] = 7;
+      bad.writeUInt32BE(crc32(bad.subarray(12, 29)), 29);
+      assert.throws(() => decodePng(bad), isCode("damaged"));
+    }
+    const end = good.length - 12;
+    const extra = Buffer.from("00000004494441540102030400000000", "hex");
+    extra.writeUInt32BE(crc32(extra.subarray(4, 12)), 12);
+    const padded = Buffer.concat([good.subarray(0, end), extra, good.subarray(end)]);
+    assert.throws(() => decodePng(padded), isCode("damaged"));
+  });
+
   it("ignores colour hidden under full transparency", () => {
     const clear = (r: number): Raster => ({
       width: 1,
@@ -202,6 +219,58 @@ describe("colour", () => {
     assert.equal(result.color.reason, "profile_differs");
     assert.equal(result.samePixels, false);
     assert.equal(alarms(result), true);
+  });
+});
+
+describe("colour tags", () => {
+  const u32 = (...values: number[]) => {
+    const out = Buffer.alloc(values.length * 4);
+    values.forEach((v, i) => out.writeUInt32BE(v, i * 4));
+    return out;
+  };
+  const primaries = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
+  const tag = (...chunks: [string, Uint8Array][]) => decode(image, { chunks });
+  it("tells sRGB from every other description", () => {
+    assert.equal(tag(["cICP", Buffer.from([1, 13, 0, 1])]).profile, "srgb");
+    assert.equal(tag(["cICP", Buffer.from([9, 16, 0, 1])]).profile, "cicp 09100001");
+    assert.equal(tag(["gAMA", u32(45455)], ["cHRM", u32(...primaries)]).profile, "untagged");
+    const wide = [31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000];
+    assert.match(tag(["cHRM", u32(...wide)]).profile, /^custom /);
+    // cICP outranks a profile, a profile outranks sRGB, and sRGB outranks gamma.
+    const icc: [string, Uint8Array] = ["iCCP", Buffer.from("p")];
+    const srgb: [string, Uint8Array] = ["sRGB", Buffer.from([0])];
+    assert.match(tag(icc, ["cICP", Buffer.from([9, 16, 0, 1])]).profile, /^cicp /);
+    assert.match(tag(srgb, icc).profile, /^icc /);
+    assert.equal(tag(["gAMA", u32(100_000)], srgb).profile, "srgb");
+  });
+  it("does not call two gammas the same picture", () => {
+    const [a, b] = [tag(["gAMA", u32(100_000)]), tag(["gAMA", u32(50_000)])];
+    const result = compareImages(a, b, EXACT);
+    assert.equal(result.samePixels, false);
+    assert.equal(result.color.reason, "profile_differs");
+  });
+  it("refuses short, long and repeated colour chunks", () => {
+    for (const chunks of [
+      [["gAMA", new Uint8Array(2)]],
+      [["cHRM", new Uint8Array(33)]],
+      [
+        ["sRGB", new Uint8Array(1)],
+        ["sRGB", new Uint8Array(1)],
+      ],
+    ] as [string, Uint8Array][][]) {
+      assert.throws(() => decode(image, { chunks }), isCode("damaged"));
+    }
+  });
+  it("measures the colour of translucent pixels", () => {
+    const fill = (r: number, b: number) =>
+      decode({
+        width: 16,
+        height: 16,
+        data: new Uint8Array(16 * 16 * 4).map((_, i) => [r, 0, b, 254][i % 4] ?? 0),
+      });
+    const { color } = compareImages(fill(255, 0), fill(0, 255), SAME_PLATFORM);
+    assert.equal(color.status, "fail");
+    assert.ok(color.max !== null && color.max > 50);
   });
 });
 
@@ -295,6 +364,25 @@ describe("animation", () => {
     assert.deepEqual(short.reasons, ["checkpoint_missing"]);
     assert.equal(compareAnimation(frames([1]), frames([1]), EXACT).status, "not_measured");
   });
+  it("does not pass frames whose colour changed or cannot be measured", () => {
+    const tagged = (profile: string) =>
+      [1, 2].map((seed, i) => ({
+        atMs: i * 100,
+        image: decode(syntheticImage(seed, 48, 48), { chunks: [["iCCP", Buffer.from(profile)]] }),
+      }));
+    const changed = compareAnimation(frames([1, 2]), tagged("a"), EXACT);
+    assert.deepEqual([changed.status, changed.reasons], ["fail", ["checkpoint_differs"]]);
+    const same = compareAnimation(tagged("a"), tagged("a"), EXACT);
+    assert.deepEqual([same.status, same.reasons], ["not_measured", ["color_not_measured"]]);
+    const cast = DEFECTS["color-cast"];
+    assert.ok(cast);
+    const warm = expected.map(({ atMs }, i) => ({
+      atMs,
+      image: decode(cast(syntheticImage(i + 1, 48, 48))),
+    }));
+    const loose = { ...SAME_PLATFORM, channel: 255, minMeanSsim: -1, minWindowSsim: -1 };
+    assert.equal(compareAnimation(expected, warm, loose).status, "fail");
+  });
 });
 
 describe("performance", () => {
@@ -318,6 +406,19 @@ describe("performance", () => {
     assert.equal(assessPerformance(sample, null).status, "not_measured");
     assert.equal(assessPerformance(null, budget).startupMs, null);
     assert.equal(assessPerformance({ ...sample, frameMs: [16] }, budget).status, "not_measured");
+  });
+  it("does not pass a sample or budget that is not a measurement", () => {
+    for (const bad of [
+      { frameMs: new Array<number>(60).fill(NaN) },
+      { frameMs: new Array<number>(60).fill(0) },
+      { startupMs: NaN },
+      { startupMs: -1 },
+    ]) {
+      const result = assessPerformance({ ...sample, ...bad }, budget);
+      assert.deepEqual([result.status, result.reasons], ["not_measured", ["sample_not_valid"]]);
+      assert.equal(result.framesPerSecond, null);
+    }
+    assert.throws(() => assessPerformance(sample, { ...budget, maxStartupMs: NaN }), RangeError);
   });
   it("uses the slow frames and not the average", () => {
     const frameMs = [...new Array<number>(54).fill(10), ...new Array<number>(6).fill(90)];
@@ -429,7 +530,7 @@ describe("baselines", () => {
       subject: null,
       kind: "review",
       verdict: "approve",
-      target: { digest: reference.pixelDigest, authoredBy: "writer-1" },
+      target: { digest: baselineDigest(next), authoredBy: "writer-1" },
       decidedBy: { id: "person-1", role: "verifier" },
       reasons: ["intent_confirmed"],
       evidence: [{ id: "rcp_capture", digest: sha256("capture") }],
@@ -446,15 +547,27 @@ describe("baselines", () => {
       [decide({ verdict: "reject" }), "not_an_approval"],
       [
         decide({ target: { digest: sha256("other"), authoredBy: "writer-1" } }),
-        "approval_for_another_image",
+        "approval_for_another_baseline",
       ],
       [
-        decide({ target: { digest: reference.pixelDigest, authoredBy: "writer-2" } }),
+        decide({ target: { digest: baselineDigest(next), authoredBy: "writer-2" } }),
         "approval_names_another_author",
       ],
       [decide({ expiresAt: "2026-01-02T00:00:00.000Z" }), "approval_expired"],
+      [decide({ createdAt: "2026-03-01T00:00:00.000Z" }), "approval_from_the_future"],
     ] as [Decision | null, string][]) {
       assert.deepEqual(changeBaseline(next, decision, now), { changed: false, reason });
+    }
+    for (const other of [
+      { itemId: "work-2" },
+      { platform: "firefox" },
+      { tolerancesDigest: tolerancesDigest(SAME_PLATFORM) },
+      { pixelDigest: sha256("another image") },
+    ]) {
+      assert.deepEqual(changeBaseline({ ...next, ...other }, decide(), now), {
+        changed: false,
+        reason: "approval_for_another_baseline",
+      });
     }
   });
 });
