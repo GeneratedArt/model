@@ -42,7 +42,13 @@ export const S3_OPERATIONS: readonly ManifestEntry[] = [
       ...{ ...base, id: "r2.objects.head", method: "HEAD", path: "/{bucket_name}/{object_key}" },
       pagination: { mode: "single", maxPageSize: null },
     },
-    query: { type: "object", additionalProperties: false, required: [], properties: {} },
+    // The one parameter that belongs in the path. No alias can stand for an object.
+    query: {
+      type: "object",
+      additionalProperties: false,
+      required: ["object_key"],
+      properties: { object_key: text },
+    },
     paging: null,
     ...rest,
   },
