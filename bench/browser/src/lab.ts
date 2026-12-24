@@ -7,7 +7,12 @@ import type { Raster } from "./png.ts";
 
 /** The parts of Playwright used here. It is found at run time and is not a dependency. */
 interface Route {
-  request(): { url(): string };
+  request(): {
+    url(): string;
+    isNavigationRequest(): boolean;
+    /** Throws for a window that is only just opening. */
+    frame(): Frame;
+  };
   fulfill(response: {
     status: number;
     contentType: string;
@@ -15,6 +20,10 @@ interface Route {
     headers: Record<string, string>;
   }): Promise<void>;
   abort(reason: string): Promise<void>;
+}
+interface Frame {
+  url(): string;
+  parentFrame(): Frame | null;
 }
 export interface Page {
   goto(url: string, options: { waitUntil: "load"; timeout: number }): Promise<unknown>;
@@ -28,6 +37,8 @@ export interface Page {
     timeout: number;
   }): Promise<Buffer>;
   setViewportSize(size: { width: number; height: number }): Promise<void>;
+  close(): Promise<void>;
+  on(event: "framenavigated", run: (frame: Frame) => void): void;
   on(event: "pageerror", run: (error: Error) => void): void;
   on(event: "console", run: (message: { type(): string; text(): string }) => void): void;
   mouse: {
@@ -40,6 +51,7 @@ export interface Page {
 interface Context {
   newPage(): Promise<Page>;
   route(url: string, run: (route: Route) => Promise<void>): Promise<void>;
+  on(event: "page", run: (page: Page) => void): void;
   setDefaultTimeout(ms: number): void;
   close(): Promise<void>;
 }
@@ -73,6 +85,51 @@ export interface OpenOptions {
   idFunctions?: string[];
   /** Inserted at the start of <head>, where the product's renderer puts its runtime. */
   headScript?: string;
+  /** How long one call into the page may take. An endless loop in the work ends there. */
+  deadlineMs?: number;
+}
+
+/**
+ * Requests are answered from memory, but WebRTC, WebTransport and sockets go around that.
+ * These send every other connection to a proxy that does not exist.
+ */
+const NO_NETWORK = [
+  "--proxy-server=http://127.0.0.1:1",
+  "--proxy-bypass-list=<-loopback>",
+  "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+];
+
+/** Give calls into the page a deadline. After one is missed, the rest fail at once. */
+function limitCalls(page: Page, ms: number): void {
+  let stuck = false;
+  const limit = (owner: object, names: string[]) => {
+    for (const name of names) {
+      const real = Reflect.get(owner, name) as (...a: unknown[]) => Promise<unknown>;
+      Reflect.set(owner, name, async (...args: unknown[]) => {
+        const late = new Error("page code did not finish in time");
+        if (stuck) throw late;
+        let timer: NodeJS.Timeout | undefined;
+        const deadline = new Promise((_, fail) => {
+          timer = setTimeout(() => {
+            stuck = true;
+            fail(late);
+          }, ms);
+        });
+        const work = Reflect.apply(real, owner, args);
+        // If the deadline wins, closing the page makes this fail later. That is expected.
+        work.catch(() => undefined);
+        try {
+          return await Promise.race([work, deadline]);
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+    }
+  };
+  limit(page, ["evaluate", "screenshot", "setViewportSize"]);
+  limit(page.mouse, ["move", "down", "up"]);
+  limit(page.keyboard, ["down", "up"]);
 }
 
 const ORIGIN = "https://artwork.invalid/";
@@ -94,15 +151,18 @@ export class LabPage {
   readonly errors: string[];
   readonly console: string[];
   readonly #context: Context;
+  /** Documents the page went to, or opened, where nothing is watched. */
+  readonly #left: string[];
   #frame = 0;
 
   constructor(
     page: Page,
     context: Context,
-    logs: { missing: string[]; errors: string[]; console: string[] },
+    logs: { missing: string[]; errors: string[]; console: string[]; left: string[] },
   ) {
     this.page = page;
     this.#context = context;
+    this.#left = logs.left;
     this.missing = logs.missing;
     this.errors = logs.errors;
     this.console = logs.console;
@@ -148,13 +208,15 @@ export class LabPage {
       mathRandom: number;
       wallClock: number;
       workers: number;
+      network: string[];
     }>("__lab.used");
     return [
       ...(used.mathRandom > 0 ? ["math.random"] : []),
       ...(used.wallClock > 0 ? ["wall-clock"] : []),
       // Nothing inside a worker is watched, so its use is itself reported.
       ...(used.workers > 0 ? ["unwatched-worker"] : []),
-      ...new Set(this.missing.map((url) => `network:${url}`)),
+      ...new Set(this.#left),
+      ...new Set([...this.missing, ...used.network].map((url) => `network:${url}`)),
     ];
   }
 
@@ -165,6 +227,15 @@ export class LabPage {
 
   async close(): Promise<void> {
     await this.#context.close();
+  }
+}
+
+/** The bundle path a URL asks for. A malformed one names no file. */
+function filePath(url: URL): string {
+  try {
+    return decodeURIComponent(url.pathname.slice(1));
+  } catch {
+    return url.pathname.slice(1);
   }
 }
 
@@ -199,7 +270,9 @@ export class BrowserLab {
       return { outcome: "blocked", reason: "playwright_not_installed" };
     }
     try {
-      return new BrowserLab(await playwright.chromium.launch({ args: options.args ?? [] }));
+      return new BrowserLab(
+        await playwright.chromium.launch({ args: [...NO_NETWORK, ...(options.args ?? [])] }),
+      );
     } catch {
       return { outcome: "blocked", reason: "chromium_did_not_start" };
     }
@@ -226,13 +299,39 @@ export class BrowserLab {
       serviceWorkers: "block",
       acceptDownloads: false,
     });
+    let wentAway = () => false;
     try {
       context.setDefaultTimeout(20_000);
-      const logs = { missing: [] as string[], errors: [] as string[], console: [] as string[] };
+      const logs = {
+        missing: [] as string[],
+        errors: [] as string[],
+        console: [] as string[],
+        left: [] as string[],
+      };
+      wentAway = () => logs.left.length > 0;
+      const page = await context.newPage();
+      limitCalls(page, options.deadlineMs ?? 30_000);
+      let entered = false;
+      let leftEarly = () => {};
       const entry = options.entrypoint ?? "index.html";
       await context.route("**/*", async (route) => {
-        const url = new URL(route.request().url());
-        const path = decodeURIComponent(url.pathname.slice(1));
+        const request = route.request();
+        let top = request.isNavigationRequest();
+        try {
+          top &&= request.frame().parentFrame() === null;
+        } catch {
+          // The frame of a new window is not there yet.
+        }
+        if (top && entered) {
+          // Going on would discard the record of what the page did, so it stays.
+          logs.left.push("unwatched-navigation");
+          await route.abort("aborted");
+          leftEarly();
+          return;
+        }
+        if (top) entered = true;
+        const url = new URL(request.url());
+        const path = filePath(url);
         const bytes = url.origin === new URL(ORIGIN).origin ? options.files.get(path) : undefined;
         if (!bytes) {
           logs.missing.push(url.origin === new URL(ORIGIN).origin ? path : url.origin);
@@ -256,7 +355,15 @@ export class BrowserLab {
           headers: { "cache-control": "no-store" },
         });
       });
-      const page = await context.newPage();
+      context.on("page", (other) => {
+        logs.left.push("unwatched-window");
+        other.close().catch(() => undefined);
+      });
+      // Blob and blank documents need no request, so they show only once they are there.
+      page.on("framenavigated", (frame) => {
+        if (entered && frame.parentFrame() === null && !frame.url().startsWith(ORIGIN))
+          logs.left.push("unwatched-navigation");
+      });
       page.on("pageerror", (e) => logs.errors.push(e.message));
       page.on("console", (m) => logs.console.push(`${m.type()}: ${m.text()}`));
       await page.addInitScript(installLab, {
@@ -265,10 +372,18 @@ export class BrowserLab {
         libraries: options.libraries ?? [],
         idFunctions: options.idFunctions ?? [],
       });
-      await page.goto(`${ORIGIN}${entry}${options.query ?? ""}`, {
+      const left = new Promise((_, fail) => {
+        leftEarly = () => {
+          fail(new Error("the page went elsewhere"));
+        };
+      });
+      left.catch(() => undefined);
+      const loaded = page.goto(`${ORIGIN}${entry}${options.query ?? ""}`, {
         waitUntil: "load",
         timeout: 20_000,
       });
+      loaded.catch(() => undefined);
+      await Promise.race([loaded, left]);
       await page.evaluate(async () => {
         const g = globalThis as unknown as {
           __lab: { settle(): Promise<void> };
@@ -280,6 +395,7 @@ export class BrowserLab {
       return new LabPage(page, context, logs);
     } catch (error) {
       await context.close();
+      if (wentAway()) throw new Error("the page went elsewhere while loading", { cause: error });
       throw error;
     }
   }

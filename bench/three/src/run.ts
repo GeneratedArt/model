@@ -174,6 +174,7 @@ export async function runScene(
     const reasons = [
       ...(page.missing.length > 0 ? ["file_missing"] : []),
       ...(page.errors.length > 0 ? ["page_error"] : []),
+      ...((await page.page.evaluate<boolean>("__gl.lost()")) ? ["context_lost"] : []),
       ...(page.console.some((line) => line.startsWith("error: THREE")) ? ["renderer_error"] : []),
     ];
     return {
@@ -219,11 +220,12 @@ export async function runCycles(
     if (!ready) throw new Error(`the scene did not start: ${page.errors[0] ?? "unknown"}`);
     const readings: CycleReading[] = [];
     for (let i = 0; i < cycles; i++) {
-      readings.push(
-        await page.page.evaluate<CycleReading>(
-          `__cycle(${i}).then((three) => ({ three, gl: __gl() }))`,
-        ),
+      const { lost, ...reading } = await page.page.evaluate<CycleReading & { lost: boolean }>(
+        `__cycle(${i}).then((three) => ({ three, gl: __gl(), lost: __gl.lost() }))`,
       );
+      // A lost context creates nothing, which would look like a scene without leaks.
+      if (lost) throw new Error("the graphics context was lost, so nothing was counted");
+      readings.push(reading);
     }
     if (page.errors.length > 0) throw new Error(`a cycle failed: ${page.errors[0] ?? ""}`);
     return readings;

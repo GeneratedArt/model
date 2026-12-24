@@ -8,14 +8,16 @@ import { judgeReplay, parseManifest, recipeDigest } from "@generatedart/artwork-
 
 ## Reproducibility classes
 
-| Class            | The artist promises                          | A replay fails when                                                                                |
-| ---------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `frozen`         | These exact pixels in one pinned environment | A checkpoint's decoded pixels differ in that environment. Elsewhere a difference is `inconclusive` |
-| `bounded-visual` | Close to a reference                         | More than `maxChangedPixelRatio` of pixels differ by more than `maxChannelDelta` in some channel   |
-| `interactive`    | The same state after the same events         | A declared state digest differs. Pixels are never compared                                         |
-| `variable`       | It differs, within named invariants          | An invariant breaks, or it varies less than the artist expected                                    |
+| Class            | The artist promises                          | A replay fails when                                                                                        |
+| ---------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `frozen`         | These exact pixels in one pinned environment | A checkpoint's decoded pixels differ in that environment. Elsewhere a difference is `inconclusive`         |
+| `bounded-visual` | Close to a reference                         | More than `maxChangedPixelRatio` of the drawn pixels differ by more than `maxChannelDelta` in some channel |
+| `interactive`    | The same state after the same events         | A declared state digest differs. Pixels are never compared                                                 |
+| `variable`       | It differs, within named invariants          | An invariant breaks, or it varies less than the artist expected                                            |
 
 The first three need a fixed clock, seeded randomness and recorded inputs. `variable` needs none of these. Nothing in this package pushes a variable work towards determinism.
+
+Drawn pixels are those that differ from the most common color of the reference. Over a gradient or a photograph that is nearly all of them, so there a small missing mark can still stay within the tolerance. Check such marks by place, as `bench/three` does.
 
 A verdict is `pass`, `fail` or `inconclusive`. Something not measured is `inconclusive`, never a pass. A verdict is technical and says nothing about artistic quality.
 

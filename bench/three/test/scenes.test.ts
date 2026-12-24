@@ -24,7 +24,7 @@ import {
   toScreen,
   transformsPose,
 } from "../src/index.ts";
-import type { FaultName, Landmark, SceneName, SceneRequest } from "../src/index.ts";
+import type { Edit, FaultName, Landmark, SceneName, SceneRequest } from "../src/index.ts";
 
 const fixture = (path: string) => readFileSync(new URL(`../fixtures/${path}`, import.meta.url));
 const reference = (name: string) => decodePng(fixture(`references/${name}.png`));
@@ -217,6 +217,41 @@ describe("Three.js scenes", { concurrency: 3 }, async () => {
       assert.deepEqual(sustainedGrowth(readings.map((r) => r.gl)), kinds);
     });
   }
+
+  it("says so when the context is lost, instead of finding no leak and no fault", async () => {
+    const lose = 'renderer.getContext().getExtension("WEBGL_lose_context").loseContext();';
+    await assert.rejects(
+      () => runCycles(lab, 10, [{ file: "scene.js", find: "  texture.dispose();", replace: lose }]),
+      /context was lost/,
+    );
+    const seen = await run("motion", {
+      edits: [{ file: "scene.js", find: "pose(0);", replace: `pose(0);\n${lose}` }],
+    });
+    assert.equal(seen.outcome, "failed");
+    assert.ok(seen.reasons.includes("context_lost"));
+  });
+  it("missing marks break the promise although most of the canvas is the same", async () => {
+    const against = async (name: "motion" | "transforms", edits: Edit[]) => {
+      const manifest = parseManifest(fixture(`manifests/${name}.json`).toString("utf8"));
+      const references = new Map(
+        SCENES[name].frames.map((f) => [f, reference(`${name}-${f}`)] as const),
+      );
+      const seen = await run(name, { references, manifest, edits });
+      return judgeReplay(manifest, seen.observation).reasons;
+    };
+    const blank = {
+      file: "scene.js",
+      find: "scene.add(bar);",
+      replace: "scene.add(bar); bar.visible = false;",
+    };
+    assert.ok((await against("motion", [blank])).includes("outside_tolerance"));
+    const one = {
+      file: "scene.js",
+      find: "  bar.add(mark);",
+      replace: "  if (i === 0) bar.add(mark);",
+    };
+    assert.ok((await against("motion", [one])).includes("outside_tolerance"));
+  });
 
   it("object ids are not mistaken for randomness in the work", async () => {
     assert.deepEqual((await run("transforms")).observation.externalInputs, []);

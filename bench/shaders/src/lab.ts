@@ -204,3 +204,32 @@ export async function capabilityRow(
     await shaders.close();
   }
 }
+
+/** What a set of results was measured on, and what that leaves out. */
+export function measuredOn(matrix: readonly Pick<CapabilityRow, "webgl2">[]) {
+  const seen = matrix.flatMap(({ webgl2 }) => ("adapterClass" in webgl2 ? [webgl2] : []));
+  const classes = new Set(seen.map((c) => c.adapterClass));
+  const adapterClass = classes.size === 1 ? ([...classes][0] ?? "unknown") : "unknown";
+  const notes = {
+    software: "Software rendering. These are not GPU measurements.",
+    hardware: "Hardware rendering, on the adapter named in the matrix.",
+    unknown: "The adapter is not known, or differs. Do not read these as GPU measurements.",
+  };
+  return {
+    adapterClass,
+    note: notes[adapterClass],
+    notRun: [
+      ...(classes.has("hardware")
+        ? []
+        : [
+            {
+              configuration: "hardware GPU",
+              outcome: "blocked",
+              reason: "no_hardware_adapter_here",
+            },
+          ]),
+      { configuration: "Firefox", outcome: "blocked", reason: "browser_not_installed" },
+      { configuration: "WebKit", outcome: "blocked", reason: "browser_not_installed" },
+    ],
+  };
+}

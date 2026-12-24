@@ -156,6 +156,13 @@ void main() {
     const ready = prepare(job);
     if (ready.outcome !== "ready") return ready;
     const started = performance.now();
+    const losses = events.length;
+    // A lost context accepts every call and returns at once, which looks very fast.
+    const broken = () => {
+      if (gl.isContextLost() || events.length > losses) return stop("context_lost", null);
+      const error = gl.getError();
+      return error === gl.NO_ERROR ? null : stop("gl_error", String(error));
+    };
     const once = () => {
       const from = performance.now();
       ready.draw();
@@ -196,8 +203,11 @@ void main() {
         }
       }
     }
-    const gpu = samples.length > 0 ? await gpuFrame(ready.draw) : { reason: "no_frame_ran" };
+    let fault = broken();
+    const gpu = samples.length > 0 && !fault ? await gpuFrame(ready.draw) : { reason: "no_frame_ran" };
+    fault ??= broken();
     ready.free();
+    if (fault) return fault;
     return { outcome, detail, samples, elapsedMs: performance.now() - started, gpu };
   }
 

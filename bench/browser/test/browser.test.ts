@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createSocket } from "node:dgram";
+import { createServer } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { rasterDigest } from "@generatedart/artwork-manifest";
 import {
@@ -8,6 +10,7 @@ import {
   decodePng,
   encodePng,
   pixelAt,
+  sustainedGrowth,
 } from "../src/index.ts";
 import type { LabPage, OpenOptions } from "../src/index.ts";
 
@@ -236,6 +239,114 @@ describe("browser", async () => {
         [false, true, true, false],
       );
     });
+  });
+
+  it("has no way out except the bundle", async () => {
+    const datagrams = createSocket("udp4");
+    let reached = 0;
+    datagrams.on("message", () => reached++);
+    const stream = createServer((socket) => {
+      reached++;
+      socket.destroy();
+    });
+    await new Promise<void>((done) => datagrams.bind(0, "127.0.0.1", done));
+    await new Promise<void>((done) => stream.listen(0, "127.0.0.1", done));
+    const { port: tcp } = stream.address() as { port: number };
+    const { port: udp } = datagrams.address();
+    try {
+      const html = `<script>
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${udp}" },
+          { urls: "turn:127.0.0.1:${tcp}?transport=tcp", username: "a", credential: "b" }] });
+        pc.createDataChannel("x");
+        pc.createOffer().then((o) => pc.setLocalDescription(o));
+        const socket = new WebSocket("ws://127.0.0.1:${tcp}/");
+        window.failed = new Promise((done) => { socket.onerror = () => done(true); });
+        if (window.WebTransport) {
+          const t = new WebTransport("https://127.0.0.1:${udp}");
+          t.ready.catch(() => {}); t.closed.catch(() => {});
+        }
+      </script>`;
+      await using({ files: files(html), clock: "real" }, async (p) => {
+        assert.equal(await p.page.evaluate("failed"), true);
+        // Without the launch options, both listeners hear from this page well within this time.
+        await new Promise((done) => setTimeout(done, 1500));
+        const inputs = await p.externalInputs();
+        assert.ok(inputs.includes("network:webrtc"));
+        assert.ok(inputs.includes(`network:ws://127.0.0.1:${tcp}`));
+        assert.ok(inputs.includes(`network:https://127.0.0.1:${udp}`));
+      });
+      assert.equal(reached, 0);
+    } finally {
+      datagrams.close();
+      stream.close();
+    }
+  });
+
+  it("survives a malformed address", async () => {
+    await using({ files: files('<img src="100%.png">') }, async (p) => {
+      assert.deepEqual(await p.externalInputs(), ["network:100%.png"]);
+    });
+  });
+
+  it("ends page code that never returns, and says so", async () => {
+    const html = "<script>requestAnimationFrame(() => { for (;;); })</script>";
+    const started = performance.now();
+    await using({ files: files(html), deadlineMs: 1000 }, async (p) => {
+      await assert.rejects(() => p.toFrame(1), /did not finish in time/);
+      await assert.rejects(() => p.capture(), /did not finish in time/);
+    });
+    assert.ok(performance.now() - started < 10_000);
+  });
+
+  it("does not lose the record when the page goes elsewhere", async () => {
+    const random = "location.replace('?seed=' + Math.random())";
+    const later = (code: string) => `<script>onload = () => setTimeout(() => { ${code} })</script>`;
+    await using({ files: files(later(random)) }, async (p) => {
+      await p.toFrame(1);
+      assert.deepEqual(await p.externalInputs(), ["math.random", "unwatched-navigation"]);
+    });
+    const blob = "location = URL.createObjectURL(new Blob(['<p>z'], { type: 'text/html' }))";
+    const slow = `<script>setTimeout(() => { ${blob} }, 1000)</script>`;
+    await using({ files: files(slow), clock: "real" }, async (p) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      assert.ok((await p.externalInputs()).includes("unwatched-navigation"));
+    });
+    await using({ files: files("<script>open('?window')</script>") }, async (p) => {
+      assert.ok((await p.externalInputs()).some((name) => name.startsWith("unwatched-")));
+    });
+    await assert.rejects(
+      () => using({ files: files(`<script>${random}</script>`) }, () => Promise.resolve()),
+      /went elsewhere/,
+    );
+  });
+
+  it("runs chained timers and cancelled frames as a browser does", async () => {
+    const script = `window.log = []; let n = 0;
+      const again = () => { n++; setTimeout(again, 0); }; again();
+      let second;
+      requestAnimationFrame(() => { log.push("first"); cancelAnimationFrame(second); });
+      second = requestAnimationFrame(() => log.push("cancelled"));
+      class Day extends Date { twice() { return 2 * this.getTime(); } }
+      window.sum = [new Day().twice(), new Day(5).twice(), new (new Date().constructor)().getTime()];
+      window.t = window.Temporal ? Temporal.Now.instant().epochMilliseconds : sum[2];
+      window.day = window.Temporal ? String(Temporal.Now.plainDateISO()) : "2026-01-01";`;
+    await using({ files: files(`<script>${script}</script>`), framesPerSecond: 50 }, async (p) => {
+      await p.toFrame(3);
+      assert.deepEqual(await p.page.evaluate("log"), ["first"]);
+      const epoch = Date.UTC(2026, 0, 1);
+      assert.deepEqual(await p.page.evaluate("sum"), [2 * epoch, 10, epoch]);
+      assert.equal(await p.page.evaluate("t"), epoch);
+      assert.equal(await p.page.evaluate("day"), "2026-01-01");
+      // Five at once, then one every four milliseconds until 60.
+      const n = await p.page.evaluate<number>("n");
+      assert.ok(n >= 15 && n <= 25, String(n));
+    });
+  });
+
+  it("counts a rise that later falls as growth", () => {
+    const readings = [0, 0, 1, 5, 1].map((Texture) => ({ Texture }));
+    assert.deepEqual(sustainedGrowth(readings), ["Texture"]);
+    assert.deepEqual(sustainedGrowth([9, 9, 1, 1].map((Texture) => ({ Texture }))), []);
   });
 
   it("holds pointer events back until input is opened", async () => {

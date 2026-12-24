@@ -25,7 +25,7 @@ export function installLab(options: {
       return undefined; // Another origin. Such a page has no route to load here.
     }
   })();
-  const own = { mathRandom: 0, wallClock: 0, workers: 0 };
+  const own = { mathRandom: 0, wallClock: 0, workers: 0, network: [] as string[] };
   const used = shared ?? own;
   const libraryStartup = { mathRandom: 0, wallClock: 0, ids: 0 };
   /** True only when a library file's named id function called Math.random directly. */
@@ -48,7 +48,7 @@ export function installLab(options: {
     const starting =
       source !== undefined &&
       source !== "" &&
-      options.libraries.includes(decodeURIComponent(new URL(source).pathname.slice(1)));
+      options.libraries.some((path) => new URL(path, new URL("/", source)).href === source);
     if (!starting && input === "mathRandom" && callerMakesIds()) {
       libraryStartup.ids++;
       return;
@@ -105,14 +105,23 @@ export function installLab(options: {
   let now = 0;
   let nextId = 1;
   const frames = new Map<number, (t: number) => void>();
-  const timers = new Map<number, { due: number; every: number | null; run: () => void }>();
+  const timers = new Map<
+    number,
+    { due: number; every: number | null; depth: number; run: () => void }
+  >();
+  /** How many timers led to the code now running, each setting the next. */
+  let depth = 0;
+  /** As in the HTML standard, the sixth in a chain waits at least four milliseconds. */
+  const clamp = (ms: number, chain: number) => (chain > 5 ? Math.max(ms, 4) : ms);
   const RealDate = Date;
   const controlled = options.clock === "controlled";
   page["Date"] = new Proxy(RealDate, {
     construct(target, args: unknown[], newTarget) {
-      if (args.length > 0) return Reflect.construct(target, args, newTarget) as object;
-      count("wallClock");
-      return controlled ? new RealDate(EPOCH + now) : new RealDate();
+      if (args.length === 0) {
+        count("wallClock");
+        args = [controlled ? EPOCH + now : RealDate.now()];
+      }
+      return Reflect.construct(target, args, newTarget) as object;
     },
     apply() {
       count("wallClock");
@@ -126,6 +135,40 @@ export function installLab(options: {
       };
     },
   });
+
+  // Otherwise `new (new Date().constructor)()` would reach the real clock.
+  Reflect.set(RealDate.prototype, "constructor", page["Date"]);
+
+  interface Zoned {
+    toPlainDateTime(): unknown;
+    toPlainDate(): unknown;
+    toPlainTime(): unknown;
+  }
+  interface Instant {
+    toZonedDateTimeISO(zone: unknown): Zoned;
+  }
+  const temporal = page["Temporal"] as
+    | {
+        Instant: { fromEpochMilliseconds(ms: number): Instant };
+        Now: { instant(): Instant; timeZoneId(): string };
+      }
+    | undefined;
+  if (temporal) {
+    const { Now, Instant } = temporal;
+    const real = Now.instant.bind(Now);
+    const instant = () => {
+      count("wallClock");
+      return controlled ? Instant.fromEpochMilliseconds(Math.floor(EPOCH + now)) : real();
+    };
+    const zoned = (zone: unknown = Now.timeZoneId()) => instant().toZonedDateTimeISO(zone);
+    Object.assign(Now, {
+      instant,
+      zonedDateTimeISO: zoned,
+      plainDateTimeISO: (zone?: unknown) => zoned(zone).toPlainDateTime(),
+      plainDateISO: (zone?: unknown) => zoned(zone).toPlainDate(),
+      plainTimeISO: (zone?: unknown) => zoned(zone).toPlainTime(),
+    });
+  }
 
   /** Call `before` with the arguments, then the real function. */
   const watch = (
@@ -200,6 +243,22 @@ export function installLab(options: {
       count("wallClock");
   });
   for (const name of ["Worker", "SharedWorker"]) construct(name, () => used.workers++);
+  // These do not pass through request routing. The browser is started without a way out, so
+  // they fail, and here they are recorded.
+  const { href } = (globalThis as unknown as { location: { href: string } }).location;
+  for (const name of ["WebSocket", "WebTransport"])
+    construct(name, ([url]) => {
+      let to = name;
+      try {
+        const { protocol, host } = new URL(String(url), href);
+        to = `${protocol}//${host}`;
+      } catch {
+        // The constructor will refuse this address itself.
+      }
+      used.network.push(to);
+    });
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"])
+    construct(name, () => used.network.push("webrtc"));
 
   const getter = (owner: object, name: string, wrapped: (real: () => number) => number) => {
     const found = Object.getOwnPropertyDescriptor(owner, name);
@@ -238,11 +297,13 @@ export function installLab(options: {
       (repeats: boolean) =>
       (run: unknown, ms: unknown, ...args: unknown[]) => {
         if (typeof run !== "function") throw new TypeError("timers need a function");
-        const wait = Math.max(repeats ? 1 : 0, Number(ms) || 0);
+        const asked = Math.max(repeats ? 1 : 0, Number(ms) || 0);
+        const chain = depth + 1;
         const call = run as (...a: unknown[]) => void;
         timers.set(nextId, {
-          due: now + wait,
-          every: repeats ? wait : null,
+          due: now + clamp(asked, chain),
+          every: repeats ? asked : null,
+          depth: chain,
           run: () => {
             call(...args);
           },
@@ -263,13 +324,21 @@ export function installLab(options: {
         const [id, t] = next;
         now = Math.max(now, t.due);
         if (t.every === null) timers.delete(id);
-        else t.due += t.every;
-        t.run();
+        else t.due += clamp(t.every, ++t.depth);
+        depth = t.depth;
+        try {
+          t.run();
+        } finally {
+          depth = 0;
+        }
       }
       now = end;
-      const due = [...frames.values()];
-      frames.clear();
-      for (const run of due) run(now);
+      // One callback may cancel a later one. What they request belongs to the next frame.
+      for (const id of [...frames.keys()]) {
+        const run = frames.get(id);
+        frames.delete(id);
+        run?.(now);
+      }
       await settle();
     };
   }

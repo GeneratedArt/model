@@ -464,12 +464,20 @@ describe("replay", () => {
       assert.equal(judge(m, { variation }), "inconclusive:variation_not_measured");
   });
   it("measures raster differences", () => {
-    const a = new Uint8Array(16).fill(100),
+    // Five colors, so one is the ground and four are drawn.
+    const a = Uint8Array.from({ length: 20 }, (_, i) => i),
       b = a.slice();
-    b[5] = 105;
+    b[5] = 10;
     assert.deepEqual(compareRasters(a, b, 4), { changedPixelRatio: 0.25, largestDelta: 5 });
     assert.deepEqual(compareRasters(a, b, 5), { changedPixelRatio: 0, largestDelta: 5 });
     assert.throws(() => compareRasters(a, b.slice(4), 0), RangeError);
+    // Two marks on a ground of 98. Losing one is half of the work, not one in a hundred.
+    const marked = new Uint8Array(400);
+    marked.fill(255, 0, 8);
+    const missing = marked.slice();
+    missing.fill(0, 0, 4);
+    assert.equal(compareRasters(marked, missing, 4).changedPixelRatio, 0.5);
+    assert.equal(compareRasters(new Uint8Array(400), marked, 4).changedPixelRatio, 1);
   });
 });
 

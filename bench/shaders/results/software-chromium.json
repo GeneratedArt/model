@@ -1,7 +1,8 @@
 {
   "evidenceClass": "synthetic",
   "browser": "chromium 159.0.8154.112",
-  "note": "Software rendering on a shared 4-core machine. These are not GPU measurements.",
+  "adapterClass": "software",
+  "note": "Software rendering. These are not GPU measurements.",
   "notRun": [
     {
       "configuration": "hardware GPU",
@@ -458,13 +459,13 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 440.79999999981374,
+      "elapsedMs": 489.9000000000233,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 5.199999999254942,
-        "p95Ms": 6.2000000001862645
+        "p50Ms": 6.099999999976717,
+        "p95Ms": 7.299999999930151
       },
       "gpuTime": {
         "status": "unavailable",
@@ -481,13 +482,13 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 359.79999999981374,
+      "elapsedMs": 339,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 4.199999999254942,
-        "p95Ms": 5.7000000001862645
+        "p50Ms": 3.800000000046566,
+        "p95Ms": 5.099999999976717
       },
       "gpuTime": {
         "status": "unavailable",
@@ -504,18 +505,18 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 475.6000000005588,
+      "elapsedMs": 496.9000000000233,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 5.2999999998137355,
-        "p95Ms": 7.2999999998137355
+        "p50Ms": 5.400000000023283,
+        "p95Ms": 8.399999999906868
       },
       "gpuTime": {
         "status": "measured",
         "clock": "gpu",
-        "nanoseconds": 4750095
+        "nanoseconds": 5061992
       },
       "memory": {
         "status": "estimated",
@@ -528,18 +529,18 @@
       "size": "512x512",
       "outcome": "ran",
       "detail": null,
-      "elapsedMs": 355.80000000074506,
+      "elapsedMs": 348.5,
       "frameTime": {
         "status": "measured",
         "clock": "wall",
         "frames": 60,
-        "p50Ms": 3.900000000372529,
-        "p95Ms": 5.400000000372529
+        "p50Ms": 3.599999999976717,
+        "p95Ms": 5.100000000093132
       },
       "gpuTime": {
         "status": "measured",
         "clock": "gpu",
-        "nanoseconds": 3967575
+        "nanoseconds": 3802835
       },
       "memory": {
         "status": "estimated",

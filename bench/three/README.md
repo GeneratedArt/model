@@ -35,6 +35,10 @@ Each is one edit to a scene, and an edit that matches nothing is an error. Refer
 | Stale resize            | All twelve marks miss after the page changes size              |
 | Missing `dispose()`     | Textures, buffers or framebuffers grow each cycle              |
 
+A lost graphics context ends the count with an error and makes a scene `failed`, because a lost context creates nothing and reports nothing.
+
+The tolerance of a replay is a share of the pixels a scene draws, not of the canvas, so a missing mark breaks the promise.
+
 Live objects are counted by watching WebGL create and delete calls, so the library's own counters are not taken on trust.
 
 ## Three renderers

@@ -2,7 +2,7 @@
 // Prints the capability matrix, comparisons and timings for this machine's Chromium.
 import { writeFileSync } from "node:fs";
 import { BrowserLab, SOFTWARE_WEBGPU_ARGS } from "@generatedart/bench-browser";
-import { capabilityRow, judge, ShaderLab } from "./lab.ts";
+import { capabilityRow, judge, measuredOn, ShaderLab } from "./lab.ts";
 import { DEFAULTS, shaderJob } from "./shaders.ts";
 import { draw, REFERENCE, toleranceFor } from "./reference.ts";
 
@@ -63,18 +63,13 @@ for (const [configuration, args] of CONFIGURATIONS) {
 const report = {
   evidenceClass: "synthetic",
   browser: `chromium ${version}`,
-  note: "Software rendering on a shared 4-core machine. These are not GPU measurements.",
-  notRun: [
-    { configuration: "hardware GPU", outcome: "blocked", reason: "no_hardware_adapter_here" },
-    { configuration: "Firefox", outcome: "blocked", reason: "browser_not_installed" },
-    { configuration: "WebKit", outcome: "blocked", reason: "browser_not_installed" },
-  ],
+  ...measuredOn(matrix),
   matrix,
   comparisons,
   timings,
 };
 const text = `${JSON.stringify(report, null, 2)}\n`;
 if (process.argv[2] === "record") {
-  writeFileSync(new URL("../results/software-chromium.json", import.meta.url), text);
+  writeFileSync(new URL(`../results/${report.adapterClass}-chromium.json`, import.meta.url), text);
   console.log("recorded");
 } else process.stdout.write(text);

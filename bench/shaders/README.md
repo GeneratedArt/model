@@ -6,7 +6,7 @@ For [#26](https://github.com/GeneratedArt/model/issues/26). Runs small committed
 node bench/shaders/src/cli.ts
 ```
 
-It prints the capability matrix, comparisons and timings. `record` saves them to [`results/software-chromium.json`](results/software-chromium.json).
+It prints the capability matrix, comparisons and timings. `record` saves them to a file named after the kind of adapter, here [`results/software-chromium.json`](results/software-chromium.json).
 
 **Only shaders in [`fixtures/shaders`](fixtures/shaders) can run.** The runner takes a name, not source text, because a draw cannot be interrupted once a driver has it. Unknown shaders belong in the isolated runner ([#17](https://github.com/GeneratedArt/model/issues/17)).
 
@@ -22,7 +22,7 @@ It prints the capability matrix, comparisons and timings. `record` saves them to
 | `unsupported`                             | The machine lacks something the job declared. Checked before compiling     |
 | `context_lost`, `over_budget`, `gl_error` | The run ended early                                                        |
 
-WebGL silently ignores a misspelled uniform and reads an unset one as zero. Both are errors here.
+WebGL silently ignores a misspelled uniform and reads an unset one as zero, and WebGPU does not check what is in a buffer. Both are errors here in either API.
 
 ## Shaders
 
@@ -60,7 +60,8 @@ This engine reports 10 bits for `mediump` and then computes at full precision. A
 
 ## Time, memory and loss
 
-- **Frame time** is wall time around a draw and a one-pixel readback, as median and 95th percentile over at least 20 warm frames. At 512 × 512, `fbm` took 5.9 ms and 7.1 ms, and `fbm-fast` 4.1 ms and 4.8 ms, on a shared 4-core machine.
+- **Frame time** is wall time around a draw and a one-pixel readback, as median and 95th percentile over at least 20 warm frames. At 512 × 512, `fbm` took 6.1 ms and 7.3 ms, and `fbm-fast` 3.8 ms and 5.1 ms, in the recorded run with default options on a shared 4-core machine.
+- A context lost during the measurement gives `context_lost` and no times.
 - **GPU time** comes from the timer extension if there is one. On this machine it times a software renderer, so it says nothing about a GPU. A missing, interrupted or zero reading is `unavailable` with a reason, never 0.
 - **Memory** is an estimate from the sizes requested.
 - **Budget.** A growing tile predicts the cost of a full frame. Work that would not fit is refused before its first full frame. A second deadline outside the page covers a stuck driver.
@@ -69,7 +70,7 @@ This engine reports 10 bits for `mediump` and then computes at full precision. A
 
 ## Limits
 
-- Session 2 reviewed the tolerance and the sine-hash claim at `a29be5c`. Both were corrected and the corrections are not yet reviewed. The browser code has had no review.
+- Session 2 reviewed the tolerance and the sine-hash claim at `a29be5c`. Both were corrected and the corrections are not yet reviewed. Session 1 reviewed the browser code at `fdf3eef`, and those fixes are not yet reviewed.
 - The WGSL limit for `sin` is quoted from memory of the specification, which could not be opened here. GLSL ES states none that was checked.
 - No hardware GPU, phone, Firefox or WebKit result exists. Performance on real devices is unknown.
 - WebGL2 and WebGPU here share one software rasterizer, so their exact agreement is weak evidence. The CPU comparison is the independent one.

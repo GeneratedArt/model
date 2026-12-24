@@ -109,12 +109,7 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
   try {
     const reasons: string[] = [];
     const facts = await page.page.evaluate<PageFacts>(FACTS);
-    // `document.fonts.check` is true for a family nobody declared, so look at the faces.
-    for (const family of fonts) {
-      if (!facts.fonts.some((f) => f.family === family && f.status === "loaded")) {
-        reasons.push("font_missing");
-      }
-    }
+    reasons.push(...missingFonts(facts, fonts));
 
     const rasters = new Map<number, Raster>();
     const frames: ReplayObservation["frames"] = [];
@@ -159,7 +154,11 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
     if (page.errors.length > 0) reasons.push("page_error");
     if (page.missing.length > 0) reasons.push("file_missing");
 
-    const externalInputs = [...(await page.externalInputs()), ...(trace ? ["pointer"] : [])];
+    const logs = { errors: [...page.errors], missing: [...page.missing] };
+    const externalInputs = new Set([
+      ...(await page.externalInputs()),
+      ...(trace ? ["pointer"] : []),
+    ]);
     const every = [...rasters.values()];
     let variation: ReplayObservation["variation"] = null;
     const samples = request.variationSamples ?? 0;
@@ -170,7 +169,16 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
         const batch = Array.from({ length: Math.min(4, samples - done) }, async () => {
           const again = await open(lab, request);
           try {
-            return await again.capture();
+            const shot = await again.capture();
+            const seen = await again.page.evaluate<PageFacts>(FACTS);
+            // Every viewing is evidence, so trouble in any of them counts.
+            reasons.push(...missingFonts(seen, fonts));
+            if (again.errors.length > 0) reasons.push("page_error");
+            if (again.missing.length > 0) reasons.push("file_missing");
+            for (const input of await again.externalInputs()) externalInputs.add(input);
+            logs.errors.push(...again.errors);
+            logs.missing.push(...again.missing);
+            return shot;
           } finally {
             await again.close();
           }
@@ -193,7 +201,7 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
       observation: {
         recipeDigest: recipeAsRun(m, request.files),
         environment,
-        externalInputs,
+        externalInputs: [...externalInputs],
         frames,
         traceDigest: trace ? traceDigest(trace) : null,
         states,
@@ -203,12 +211,18 @@ export async function replay(lab: BrowserLab, request: ReplayRequest): Promise<R
         })),
         variation,
       },
-      logs: { errors: [...page.errors], missing: [...page.missing] },
+      logs,
     };
   } finally {
     await page.close();
   }
 }
+
+/** `document.fonts.check` is true for a family nobody declared, so look at the faces. */
+const missingFonts = (facts: PageFacts, fonts: string[]): string[] =>
+  fonts.every((name) => facts.fonts.some((f) => f.family === name && f.status === "loaded"))
+    ? []
+    : ["font_missing"];
 
 function isUniform({ rgba }: Raster): boolean {
   for (let i = 4; i < rgba.length; i++) if (rgba[i] !== rgba[i - 4]) return false;

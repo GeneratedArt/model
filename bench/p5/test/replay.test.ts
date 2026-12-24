@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import type { ArtworkManifest } from "@generatedart/artwork-manifest";
 import { judgeReplay, recipeDigest, tokenIdentity } from "@generatedart/artwork-manifest";
+import type { OpenOptions } from "@generatedart/bench-browser";
 import { BrowserLab, pixelAt } from "@generatedart/bench-browser";
 import {
   draftManifest,
@@ -331,6 +332,36 @@ describe("replay", { concurrency: 3 }, async () => {
     assert.ok(judged("weather", low).reasons.includes("invariant_broken"));
     assert.deepEqual(stuck.observation.variation, { samples: 32, distinct: 1 });
     assert.ok(judged("weather", stuck).reasons.includes("too_little_variation"));
+  });
+
+  it("trouble in any of the extra viewings counts", async () => {
+    let opened = 0;
+    // Only the third viewing gets the bad code, as a rare random branch would.
+    const bad = `${sketch("weather")}\nfetch("https://example.com/x").catch(() => {}); throw new Error("rare");`;
+    const rare = {
+      environment: lab.environment.bind(lab),
+      open: (options: OpenOptions) =>
+        lab.open(++opened === 3 ? { ...options, files: edit("weather", bad) } : options),
+    } as unknown as BrowserLab;
+    const work = workNamed("weather");
+    const seen = await replay(rare, {
+      ...requestFor(work, recordedManifest(work)),
+      variationSamples: 4,
+    });
+    assert.equal(seen.outcome, "failed");
+    assert.deepEqual(seen.reasons.sort(), ["file_missing", "page_error"]);
+    assert.ok(seen.observation.externalInputs.includes("network:https://example.com"));
+    assert.deepEqual(seen.logs.errors, ["rare"]);
+  });
+
+  it("a missing letter breaks the promise although most of the page is the same", async () => {
+    const seen = await run("type", (r) => {
+      const code = sketch("type");
+      const fewer = code.replace('fillText("AB"', 'fillText("A"');
+      assert.notEqual(fewer, code);
+      r.files = edit("type", fewer);
+    });
+    assert.ok(judged("type", seen).reasons.includes("outside_tolerance"));
   });
 
   it("a blank page after an error is not evidence, even though repeats agree", async () => {

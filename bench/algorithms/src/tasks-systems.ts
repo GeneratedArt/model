@@ -34,10 +34,25 @@ const fractal = defineTask<(cx: number, cy: number, limit: number) => number>({
       if (inside) c.equal("known-interior-never-escapes", n, 200);
       if (Math.hypot(x, y) > 2) c.equal("far-points-escape-first", n, 1);
     }
+    // Just outside the circle of radius 2 it escapes at once. Just inside, on the real axis,
+    // it is part of the set.
+    for (const d of [1e-3, 1e-6, 1e-9, 1e-12]) {
+      c.equal("threshold-is-two", [run(-2 - d, 0, 50), run(0, 2 + d, 50)], [1, 1]);
+      c.equal("threshold-is-two", run(-2 + d, 0, 50), 50);
+    }
     c.equal("smallest-limit", run(0, 0, 1), 1);
     for (const bad of [0, -1, 1.5, Infinity]) c.rejects("rejects-bad-limit", () => run(0, 0, bad));
   },
   defects: {
+    "threshold-too-large": (x, y, limit) => {
+      if (!Number.isInteger(limit) || limit < 1) throw new RangeError("limit");
+      let [a, b] = [0, 0];
+      for (let n = 1; n <= limit; n++) {
+        [a, b] = [a * a - b * b + x, 2 * a * b + y];
+        if (a * a + b * b > 4.0001) return n;
+      }
+      return limit;
+    },
     "off-by-one": (x, y, n) => Math.min(n, escapeTime(x, y, n) + 1),
     "threshold-inclusive": (x, y, n) => (x === -2 && y === 0 ? 1 : escapeTime(x, y, n)),
     "sign-error": (x, y, n) => escapeTime(x, y < 0 ? y * 0.999 : y, n),
@@ -321,8 +336,31 @@ const lsystem = defineTask<
     c.equal("empty-axiom", run("", algae, 5, 100), "");
     c.equal("exact-limit-is-allowed", run("A", { A: "AA" }, 5, 32).length, 32);
     c.rejects("stops-explosive-growth", () => run("A", { A: "A".repeat(10) }, 60, 1000));
+    // One step makes 2³⁰ symbols, more than a string can hold. Code that builds the string
+    // before checking its length meets the engine's own limit, which is a RangeError too.
+    let refusal: unknown = null;
+    try {
+      run("A".repeat(2 ** 10), { A: "A".repeat(2 ** 20) }, 1, 1000);
+    } catch (error) {
+      refusal = error;
+    }
+    c.ok(
+      "checks-before-building",
+      refusal instanceof RangeError && !/invalid (string|array) length/i.test(refusal.message),
+      () => String(refusal),
+    );
   },
   defects: {
+    "builds-before-checking": (axiom, rules, steps, max) => {
+      let text = axiom;
+      for (let s = 0; s < steps; s++) {
+        text = Array.from(text)
+          .map((symbol) => rules[symbol] ?? symbol)
+          .join("");
+        if (text.length > max) throw new RangeError("too long");
+      }
+      return text;
+    },
     "sequential-rewriting": (axiom, rules, steps, max) => {
       let text = axiom;
       for (let s = 0; s < steps; s++) {
@@ -446,9 +484,14 @@ const lyapunov = defineTask<(r: number, x0: number, steps: number, burnIn: numbe
     c.ok("chaos-is-positive", run(3.9, 0.3, 50_000, 1000) > 0.4);
     c.ok("superstable-orbit", run(2, 0.5, 10, 0) === -Infinity);
     c.near("collapses-to-zero", run(0.5, 0.3, 1000, 5000), Math.log(0.5), 1e-9);
+    // One step from x0 is ln|r(1 − 2·x0)|, whatever the map does later.
+    for (const x of [0, 0.1, 0.3, 0.45, 0.8, 1])
+      c.near("starts-at-x0", run(3.7, x, 1, 0), Math.log(Math.abs(3.7 * (1 - 2 * x))), 1e-12);
+    for (const bad of [-0.1, 1.1, NaN]) c.rejects("rejects-bad-x0", () => run(3, bad, 10, 0));
     for (const bad of [-0.1, 4.1, NaN]) c.rejects("rejects-bad-r", () => run(bad, 0.5, 10, 0));
   },
   defects: {
+    "ignores-x0": (r, x, n, b) => logisticLyapunov(r, x === 0.5 ? x : 0.3, n, b),
     "wrong-logarithm": (r, x, n, b) => logisticLyapunov(r, x, n, b) / Math.LN2,
     "missing-absolute-value": (r, x, n, b) => {
       const v = logisticLyapunov(r, x, n, b);
@@ -494,8 +537,10 @@ const rhythm = defineTask<(pulses: number, steps: number) => number[]>({
     }
     c.rejects("rejects-too-many-pulses", () => run(5, 4));
     c.rejects("rejects-empty-cycle", () => run(0, 0));
+    for (const bad of [-1, 1.5, NaN]) c.rejects("rejects-bad-pulses", () => run(bad, 4));
   },
   defects: {
+    "accepts-negative-pulses": (k, n) => euclideanRhythm(k < 0 ? 0 : k, n),
     "front-loaded": (k, n) => {
       if (k > n || n < 1) throw new RangeError("domain");
       return Array.from({ length: n }, (_, i) => (i < k ? 1 : 0));

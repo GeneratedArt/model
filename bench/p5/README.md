@@ -31,7 +31,7 @@ Exit code 0 means every promise was kept, 1 that one was broken, and 3 that the 
 - **Events.** The page must receive exactly the trace, as trusted events, or the run fails.
 - **Outside inputs.** Unseeded randomness, wall clock, pointer and refused requests.
 
-A run with a page error, a missing file or font, or an undelivered event is `failed`, even if its pixels repeat perfectly.
+A run with a page error, a missing file or font, or an undelivered event is `failed`, even if its pixels repeat perfectly. For a variable work this covers every extra viewing.
 
 ## The product's seed mapping
 

@@ -20,6 +20,21 @@
     return null;
   }
 
+  // The committed shaders all read one block named `u`, and WebGPU does not check its content.
+  const FIELDS = { u_resolution: ["resolution", "vec2"], u_seed: ["seed", "uint"], u_scale: ["scale", "float"] };
+  function uniformProblem({ wgsl, uniforms = {} }) {
+    for (const name of Object.keys(uniforms)) if (!FIELDS[name]) return `${name} is not used`;
+    for (const [name, [field, type]] of Object.entries(FIELDS)) {
+      const [read, given] = [new RegExp(`\\bu\\.${field}\\b`).test(wgsl), uniforms[name]];
+      // Row order differs from WebGL, so WGSL may need the size where GLSL does not.
+      if (name === "u_resolution" && !given) continue;
+      if (read && !given) return `${name} is not set`;
+      if (!read && given) return `${name} is not used`;
+      if (given && given.type !== type) return `${name} is not a ${given.type}`;
+    }
+    return null;
+  }
+
   async function run(job) {
     const missing = await open();
     if (missing) return { outcome: "unsupported", detail: missing };
@@ -33,6 +48,8 @@
         return { outcome: "compile_error",
           detail: errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join("\n") };
       }
+      const wrong = uniformProblem(job);
+      if (wrong) return { outcome: "uniform_error", detail: wrong };
       d.pushErrorScope("validation");
       const pipeline = await d.createRenderPipelineAsync({
         layout: "auto",
@@ -40,9 +57,9 @@
         fragment: { module, targets: [{ format: "rgba32float" }] },
       });
       const block = new ArrayBuffer(16);
-      new Float32Array(block, 0, 2).set([job.width, job.height]);
+      new Float32Array(block, 0, 2).set(job.uniforms?.u_resolution?.value ?? [job.width, job.height]);
       new Uint32Array(block, 8, 1)[0] = job.uniforms?.u_seed?.value ?? 0;
-      new Float32Array(block, 12, 1)[0] = job.uniforms?.u_scale?.value ?? 1;
+      new Float32Array(block, 12, 1)[0] = job.uniforms?.u_scale?.value ?? 0;
       const uniforms = own(d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
       d.queue.writeBuffer(uniforms, 0, block);
       const target = own(d.createTexture({ size: [job.width, job.height], format: "rgba32float",

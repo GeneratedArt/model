@@ -192,7 +192,10 @@ const noise = defineTask<(seed: number) => (x: number, y: number) => number>({
         c.near("smooth-across-cells", slope(i - h), slope(i), 1e-3);
       }
     }
-    c.rejects("rejects-non-finite", () => make(1)(NaN, 0));
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      c.rejects("rejects-non-finite", () => make(1)(bad, 0));
+      c.rejects("rejects-non-finite", () => make(1)(0, bad));
+    }
   },
   sample: (make, seed) => {
     const f = make(seed);
@@ -201,6 +204,7 @@ const noise = defineTask<(seed: number) => (x: number, y: number) => number>({
   defects: {
     "truncates-negatives": (seed) => (x, y) =>
       gradientNoise(seed)(x < 0 ? x + 2 * (Math.trunc(x) - x) : x, y),
+    "accepts-non-finite-y": (seed) => (x, y) => gradientNoise(seed)(x, Number.isFinite(y) ? y : 0),
     "linear-fade": (seed) => (x, y) => {
       const [ix, iy] = [Math.floor(x), Math.floor(y)];
       const [u, v] = [x - ix, y - iy];

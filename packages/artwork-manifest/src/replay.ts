@@ -110,18 +110,28 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
   return { outcome: fail.length > 0 ? "fail" : open.length > 0 ? "inconclusive" : "pass", reasons };
 }
 
-/** Compare two decoded RGBA rasters of the same size. */
+/**
+ * Compare a raster with its reference, both decoded RGBA of the same size. The ratio is the
+ * number of changed pixels over the number the reference draws, at most 1. Drawn means
+ * different from the most common color, so a small mark does not vanish in a large ground.
+ */
 export function compareRasters(a: Uint8Array, b: Uint8Array, maxChannelDelta: number) {
   if (a.length !== b.length || a.length === 0 || a.length % 4 !== 0) {
     throw new RangeError("rasters must be non-empty RGBA data of the same size");
   }
+  const colors = new Map<number, number>();
   let changed = 0;
   let largestDelta = 0;
   for (let p = 0; p < a.length; p += 4) {
     let delta = 0;
+    const color = a.slice(p, p + 4).reduce((sum, v) => sum * 256 + v, 0);
+    colors.set(color, (colors.get(color) ?? 0) + 1);
     for (let c = p; c < p + 4; c++) delta = Math.max(delta, Math.abs((a[c] ?? 0) - (b[c] ?? 0)));
     if (delta > maxChannelDelta) changed++;
     largestDelta = Math.max(largestDelta, delta);
   }
-  return { changedPixelRatio: changed / (a.length / 4), largestDelta };
+  let ground = 0;
+  for (const count of colors.values()) ground = Math.max(ground, count);
+  const drawn = Math.max(a.length / 4 - ground, 1);
+  return { changedPixelRatio: Math.min(changed / drawn, 1), largestDelta };
 }

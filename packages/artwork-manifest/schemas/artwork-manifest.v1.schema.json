@@ -890,7 +890,7 @@
               "maximum": 1
             }
           },
-          "description": "Close to a reference. A pixel has changed when some channel differs by more than maxChannelDelta. At most maxChangedPixelRatio of pixels may change."
+          "description": "Close to a reference. A pixel has changed when some channel differs by more than maxChannelDelta. The changed pixels may be at most maxChangedPixelRatio of those the reference draws, which are the ones that differ from its most common color."
         },
         {
           "type": "object",

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
+import type { OpenOptions } from "@generatedart/bench-browser";
 import { BrowserLab, probeWebGpu, SOFTWARE_WEBGPU_ARGS } from "@generatedart/bench-browser";
 import {
   capabilityRow,
@@ -9,6 +10,7 @@ import {
   estimatedBytes,
   gpuTime,
   judge,
+  measuredOn,
   percentile,
   REFERENCE,
   shaderJob,
@@ -18,7 +20,7 @@ import {
   toHalf,
   toleranceFor,
 } from "../src/index.ts";
-import type { FieldSettings, JobResult, ShaderName } from "../src/index.ts";
+import type { Capabilities, FieldSettings, JobResult, ShaderName } from "../src/index.ts";
 
 const TOLERANCE = 2e-6;
 /** Share of values further apart than 0.01, where 0.999 and 0.001 are neighbours. */
@@ -117,6 +119,16 @@ describe("timing and comparison", () => {
     job.textures = { u_image: { width: 4, height: 4, space: "linear", data: [] } };
     assert.equal(estimatedBytes(job), 10 * 10 * 16 + 4 * 4 * 4);
   });
+  it("labels results by the adapter that made them", () => {
+    const on = (...classes: ("hardware" | "software" | "unknown")[]) =>
+      measuredOn(classes.map((adapterClass) => ({ webgl2: { adapterClass } as Capabilities })));
+    assert.equal(on("software", "software").adapterClass, "software");
+    assert.equal(on("hardware").adapterClass, "hardware");
+    assert.ok(!on("hardware").notRun.some((n) => n.configuration === "hardware GPU"));
+    assert.equal(on("hardware", "software").adapterClass, "unknown");
+    assert.equal(on().adapterClass, "unknown");
+  });
+
   it("refuses a fault edit that changes nothing", () => {
     assert.throws(() => shaderJob("fbm", {}, [{ find: "absent", replace: "" }]), /exactly once/);
   });
@@ -287,6 +299,26 @@ for (const [configuration, args] of [
         assert.ok(seen.frameTime.p95Ms >= seen.frameTime.p50Ms);
       }
     });
+    it("gives no frame times once the context is lost", async () => {
+      const losing = `(() => {
+        const proto = WebGL2RenderingContext.prototype, real = proto.drawArrays;
+        let draws = 0;
+        proto.drawArrays = function (...a) {
+          if (++draws === 25) this.getExtension("WEBGL_lose_context").loseContext();
+          return real.apply(this, a);
+        };
+      })();`;
+      const wrapped = {
+        open: (o: OpenOptions) => browser.open({ ...o, headScript: losing + (o.headScript ?? "") }),
+      } as unknown as BrowserLab;
+      const doomed = await ShaderLab.open(wrapped);
+      try {
+        const seen = await doomed.time(shaderJob("fbm", { width: 64, height: 64 }));
+        assert.deepEqual(seen, { outcome: "context_lost", detail: null });
+      } finally {
+        await doomed.close();
+      }
+    });
     it("refuses work that will not fit the budget", async () => {
       const job = shaderJob("heavy", { width: 512, height: 512 });
       job.uniforms["u_steps"] = { type: "int", value: 50_000 };
@@ -371,6 +403,22 @@ describe("WebGPU (experimental)", async () => {
     assert.equal(seen.outcome, "compile_error");
     assert.match(seen.detail ?? "", /^6:\d+ .*uw/);
     assert.equal((await lab.runWebGpu(shaderJob("fbm"))).outcome, "unsupported");
+  });
+  it("reports a uniform that is missing, misspelled, unused or of the wrong type", async () => {
+    const job = shaderJob("value-noise");
+    const { u_scale: scale, ...rest } = job.uniforms;
+    for (const [uniforms, detail] of [
+      [rest, "u_scale is not set"],
+      [{ ...rest, u_sacle: scale! }, "u_sacle is not used"],
+      [{ ...rest, u_scale: { type: "int", value: 6 } as const }, "u_scale is not a int"],
+    ] as const)
+      assert.deepEqual(await lab.runWebGpu({ ...job, uniforms }), {
+        outcome: "uniform_error",
+        detail,
+      });
+    const plain = shaderJob("gradient");
+    plain.uniforms["u_seed"] = { type: "uint", value: 1 };
+    assert.equal((await lab.runWebGpu(plain)).outcome, "uniform_error");
   });
   it("gets a new device after losing one", async () => {
     const seen = await lab.lose(shaderJob("value-noise"), "webgpu");
