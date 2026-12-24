@@ -83,7 +83,7 @@ const scriptList = (session: Session, accountAlias: string): ListSpec<WorkerSumm
   kind: "worker",
   scopeAlias: accountAlias,
   rows,
-  match: (item) => refOf(session, "worker", accountAlias, dig(item, "id")),
+  idPath: "id",
   read: (item, ref) => {
     const build: ResourceRef = { ...ref, kind: "worker_build" };
     const known = session.host.directory.resolve(session.context, build)?.pathIds;
@@ -262,7 +262,9 @@ export const getWorkerConfiguration = defineTool<{ workerAlias: string }, Worker
 
     const { host, context } = session;
     let routes: WorkerConfiguration["routes"] = null;
-    for (const zone of host.directory.granted(context, "zone", ref.scopeAlias)) {
+    const zones = host.directory.granted(context, "zone", ref.scopeAlias);
+    if (zones.length === 0) session.miss("routes", "no zone is granted");
+    for (const zone of zones) {
       const found = await session.part(`routes of zone/${zone.alias}`, async () =>
         (await allRows(session, "workers.routes.list", zone, rows))
           .filter((item) => dig(item, "script") === script)
@@ -441,7 +443,7 @@ export const listPagesProjects = defineTool<ListInput & { accountAlias: string }
         kind: "pages_project",
         scopeAlias: accountAlias,
         rows,
-        match: (item) => refOf(session, "pages_project", accountAlias, dig(item, "name")),
+        idPath: "name",
         read: (item, ref) => ({ ref, ...shape(projectFields).read(item) }),
       },
       asked,
