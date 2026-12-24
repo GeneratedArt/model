@@ -605,7 +605,24 @@ test("a run without evidence never looks like a test result", needsBoundary, asy
   }
   const killer = `test("x", () => {}); test("y", async () => {
     process.kill(process.ppid, "SIGKILL"); await new Promise((r) => setTimeout(r, 500)); });`;
-  assert.equal(await status(killer), "blocked", "the test process was killed");
+  for (const signal of ["SIGKILL", "SIGTERM", "SIGINT"])
+    assert.equal(await status(killer.replace("SIGKILL", signal)), "blocked", signal);
+  // Node ignores test files in this directory.
+  const dropped = input({
+    "a.test.mjs": head + alone,
+    "node_modules/m/n.test.mjs": `${head} test("n", () => assert.fail());`,
+  });
+  const files = ["a.test.mjs", "node_modules/m/n.test.mjs"];
+  assert.equal((await e.run(spec(dropped, { files }))).status, "blocked", "a dropped file");
+  const several = input({
+    "a.test.mjs": head + alone,
+    "b/b.test.mjs": "",
+    "c.test.mjs": "throw 1;",
+  });
+  const all = { files: ["a.test.mjs", "b/b.test.mjs", "c.test.mjs"] };
+  const mixed = await e.run(spec(several, all));
+  assert.deepEqual([mixed.status, mixed.exitCode], ["completed", 1], "no tests, and a crash");
+  assert.equal((await e.run(spec(several, { ...all, coverage: true }))).status, "completed");
   // Text that is not a report blocks the run.
   assert.equal(
     await status(`test("x", () => fs.writeFileSync("/proc/1/fd/1", "not a report\\n"));`),

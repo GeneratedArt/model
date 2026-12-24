@@ -29,7 +29,7 @@ Every job goes through the [#4](../../security/policy) policy. The runner fills 
 
 ## Running tests for a reviewer
 
-`testExecutor` runs a list of test files and returns what a reporter wrote about them. It has the shape of the `Executor` that [#18](https://github.com/GeneratedArt/model/issues/18) defines. A job that used up a limit is `timeout`. Every other job without evidence is `blocked`, and so is a run with a missing test file or whose `node --test` process was killed.
+`testExecutor` runs a list of test files and returns what a reporter wrote about them. It has the shape of the `Executor` that [#18](https://github.com/GeneratedArt/model/issues/18) defines. A job that used up a limit is `timeout`. Every other job without evidence is `blocked`, and so is a run in which a requested file gave no result or `node --test` was stopped.
 
 - Tests start in `/input/work`, which is read-only. They can write to `$TMPDIR`.
 - Another subject directory is at `$GART_SUBJECT`. Links in either directory block the run.

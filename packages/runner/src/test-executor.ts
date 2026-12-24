@@ -40,12 +40,25 @@ const EXHAUSTED: readonly RunOutcome[] = ["TIMEOUT", "OUTPUT_LIMIT", "OOM_KILLED
 const LAUNCHER = `import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 const { files, coverage, subject } = JSON.parse(readFileSync("/input/launcher/job.json", "utf8"));
+const seen = "/scratch/.files-" + process.pid;
 const { status } = spawnSync(process.execPath, [
   "--disable-warning=ExperimentalWarning", "--disable-sigusr1", "--test",
   ...(coverage ? ["--experimental-test-coverage"] : []),
-  "--test-reporter=/input/launcher/reporter.ts", "--test-reporter-destination=stdout", ...files,
+  "--test-reporter=/input/launcher/reporter.ts", "--test-reporter-destination=stdout",
+  "--test-reporter=/input/launcher/files.mjs", "--test-reporter-destination=" + seen, ...files,
 ], { cwd: "/input/work", env: { ...process.env, GART_SUBJECT: subject }, stdio: ["ignore", "inherit", "ignore"] });
-process.exit(status ?? 70);
+let ran = [];
+try { ran = readFileSync(seen, "utf8").split("\\n"); } catch {}
+const complete = ran.includes("end") && files.every((f) => ran.includes("file /input/work/" + f));
+process.exit(complete ? (status ?? 70) : 71);
+`;
+/** Notes which files gave a result, because `node --test` drops some without a word. */
+const FILES = `export default async function* (events) {
+  for await (const { type, data } of events) {
+    if ((type === "test:pass" || type === "test:fail") && data.file) yield "file " + data.file + "\\n";
+    if (type === "test:summary" && data.file === undefined) yield "end\\n";
+  }
+}
 `;
 
 /**
@@ -85,6 +98,7 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
         if (!shared) copy(spec.subject, "subject");
         mkdirSync(join(input, "launcher"));
         writeFileSync(join(input, "launcher", "run.mjs"), LAUNCHER);
+        writeFileSync(join(input, "launcher", "files.mjs"), FILES);
         writeFileSync(join(input, "launcher", "reporter.ts"), readFileSync(options.reporter));
         writeFileSync(
           join(input, "launcher", "job.json"),
@@ -109,7 +123,7 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
         );
         options.onReceipt?.(receipt);
         if (EXHAUSTED.includes(receipt.outcome)) return none("timeout");
-        // Any other code means that `node --test` was killed, so its list is not complete.
+        // Any other code means that a file gave no result or that `node --test` was stopped.
         if (!evidence || (receipt.exitCode !== 0 && receipt.exitCode !== 1)) return none("blocked");
         const report = options.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(evidence.stdout),

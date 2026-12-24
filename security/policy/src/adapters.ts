@@ -156,7 +156,16 @@ export function authorizeActions(
     }
     if (query.action === "task.lease" && kind === "task") {
       // The question names an epoch when a lease is renewed.
-      if (query.leaseEpoch !== null && context.lease?.epoch !== query.leaseEpoch)
+      const { lease, currentLeaseEpoch, now } = context;
+      if (
+        query.leaseEpoch !== null &&
+        !(
+          lease?.epoch === query.leaseEpoch &&
+          lease.epoch === currentLeaseEpoch &&
+          lease.project === query.project &&
+          lease.expiresAt > now
+        )
+      )
         return refuse("lease_stale");
       return ask(options, "task.lease", resource, context);
     }

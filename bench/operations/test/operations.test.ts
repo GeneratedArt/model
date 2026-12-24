@@ -176,6 +176,8 @@ test("a health page that says ok over a failed database is not ready", () => {
     { db: "unavailable" },
     { status: "ok", degraded: true, error: true },
     { status: "ok", service: { db: "error" } },
+    { status: "ok", db: { service: "down", version: "error" } },
+    { status: "ok", service: ["error"] },
     { status: "ok", checks: [{ db: "ok" }, { kv: false }] },
   ])
     assert.equal(readiness(bad), "not-ready", JSON.stringify(bad));
@@ -191,6 +193,7 @@ test("a health page that says ok over a failed database is not ready", () => {
     ],
     ...[
       { status: "ok", readOnly: true },
+      { status: "ok", service: "down" },
       { status: "ok", errors: "ok" },
       { status: "ok", error: false },
     ],

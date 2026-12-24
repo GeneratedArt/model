@@ -103,7 +103,7 @@ const answers = (h: HealthAnswer): boolean =>
 
 const GOOD = /^(?:ok|pass|passed|up|healthy|ready)$/i;
 const BAD = /^(?:error|fail|down|unknown|degraded|timeout|unavailable|unhealthy|not)/i;
-/** Fields whose plain value describes the service and not its health. */
+/** Top-level fields whose plain value describes the service and not its health. */
 const INFORMATION = new Set(["time", "timestamp", "version", "uptime", "service", "environment"]);
 /** `true` means healthy under the first names and unhealthy under the second. */
 const GOOD_KEY = /^(?:ok|up|healthy|ready|success|connected|available)$/i;
@@ -122,7 +122,9 @@ function signal(key: string, value: unknown): Signal {
 /** What each value in the body says about health. An empty object or list says nothing clear. */
 function* signals(body: unknown, key = "", depth = 0): Generator<Signal> {
   if (typeof body !== "object" || body === null) {
-    if (!INFORMATION.has(key)) yield signal(key, body);
+    const isInformation = depth === 1 && INFORMATION.has(key);
+    if (!isInformation) yield signal(key, body);
+    else if (typeof body === "string" && BAD.test(body)) yield "unclear";
     return;
   }
   const entries = Object.entries(body);

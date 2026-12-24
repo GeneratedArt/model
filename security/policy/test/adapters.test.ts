@@ -79,6 +79,12 @@ test("the orchestrator gets a lease for open scopes and writes inside its lease 
   assert.equal(answer(query({ leaseEpoch: 4 }), {}, held), "allowed", "renewal");
   assert.equal(answer(query({ leaseEpoch: 3 }), {}, held), "lease_stale");
   assert.equal(answer(query({ leaseEpoch: 4 }), {}, { ...held, halted: true }), "halted");
+  for (const other of [
+    { ...held, currentLeaseEpoch: 5 },
+    { ...held, lease: { ...held.lease, expiresAt: NOW } },
+    { ...held, lease: { ...held.lease, project: "generatedart-website" } },
+  ])
+    assert.equal(answer(query({ leaseEpoch: 4 }), {}, other), "lease_stale");
   assert.equal(answer(write(file, 3), {}, held), "lease_stale");
   assert.equal(answer(write(file, 4), {}, {}), "lease_stale");
   assert.equal(answer(write(file, 4), {}, { ...held, currentLeaseEpoch: 5 }), "lease_stale");
