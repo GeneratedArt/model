@@ -902,6 +902,22 @@ void test("what no observer sees is checked again before the approval and each s
   assert.equal(asked.length, before);
 });
 
+void test("an error of a check that the kind did not expect stays inside", async () => {
+  const kind: ChangeKind = {
+    ...{ ...pair, kind: "queue.broken" },
+    recheck: () => Promise.reject(new Error("canary-secret")),
+  };
+  const w = world({}, [kind]);
+  const stored = await w.plan("queue.broken", queueRef, { delay: 5 });
+  await assert.rejects(w.run(stored), (error: unknown) => {
+    assert.ok(error instanceof ConnectorError);
+    assert.equal(error.code, "internal_error");
+    assert.ok(!String(error.stack).includes("canary"));
+    return true;
+  });
+  assert.deepEqual(w.cloud.changes, []);
+});
+
 void test("clearing a plan also clears stopped attempts to undo it", async () => {
   const ill = { problem: null as string | null };
   const w = world({}, [checkedPair(ill)]);
