@@ -1,12 +1,15 @@
 {
   "name": "@generatedart/rights",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./schemas/rights-graph.v1.schema.json": "./schemas/rights-graph.v1.schema.json",
+    "./schemas/eligibility-decision.v1.schema.json": "./schemas/eligibility-decision.v1.schema.json"
   },
   "dependencies": {
-    "@generatedart/contracts": "workspace:*"
+    "@generatedart/contracts": "workspace:*",
+    "ajv": "8.20.0"
   }
 }

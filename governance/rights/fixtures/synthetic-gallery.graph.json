@@ -1,0 +1,870 @@
+{
+  "schemaVersion": "rights-graph/1",
+  "graphId": "synthetic-gallery",
+  "nodes": [
+    {
+      "id": "platform",
+      "kind": "platform-software",
+      "material": "synthetic"
+    },
+    {
+      "id": "lib-p5",
+      "kind": "dependency",
+      "material": "synthetic"
+    },
+    {
+      "id": "src-lattice",
+      "kind": "artist-source",
+      "material": "synthetic"
+    },
+    {
+      "id": "font-synth",
+      "kind": "font",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-lattice",
+      "kind": "output",
+      "material": "synthetic",
+      "durableCopies": true
+    },
+    {
+      "id": "src-unknown",
+      "kind": "artist-source",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-unknown",
+      "kind": "output",
+      "material": "synthetic"
+    },
+    {
+      "id": "src-default",
+      "kind": "artist-source",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-show",
+      "kind": "output",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-print",
+      "kind": "output",
+      "material": "synthetic"
+    },
+    {
+      "id": "tex-nc",
+      "kind": "texture",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-mixed",
+      "kind": "output",
+      "material": "synthetic"
+    },
+    {
+      "id": "ds-open",
+      "kind": "dataset",
+      "material": "synthetic"
+    },
+    {
+      "id": "ds-consented",
+      "kind": "dataset",
+      "material": "synthetic"
+    },
+    {
+      "id": "weights",
+      "kind": "model-weights",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-model",
+      "kind": "derivative",
+      "material": "synthetic"
+    },
+    {
+      "id": "src-public",
+      "kind": "artist-source",
+      "material": "synthetic"
+    },
+    {
+      "id": "out-dual",
+      "kind": "output",
+      "material": "synthetic"
+    }
+  ],
+  "edges": [
+    {
+      "from": "src-lattice",
+      "to": "lib-p5",
+      "relation": "uses"
+    },
+    {
+      "from": "src-lattice",
+      "to": "font-synth",
+      "relation": "contains"
+    },
+    {
+      "from": "out-lattice",
+      "to": "src-lattice",
+      "relation": "derived-from"
+    },
+    {
+      "from": "out-lattice",
+      "to": "platform",
+      "relation": "rendered-by"
+    },
+    {
+      "from": "out-unknown",
+      "to": "src-unknown",
+      "relation": "derived-from"
+    },
+    {
+      "from": "out-mixed",
+      "to": "src-lattice",
+      "relation": "derived-from"
+    },
+    {
+      "from": "out-mixed",
+      "to": "tex-nc",
+      "relation": "contains"
+    },
+    {
+      "from": "weights",
+      "to": "ds-open",
+      "relation": "trained-on"
+    },
+    {
+      "from": "weights",
+      "to": "ds-consented",
+      "relation": "trained-on"
+    },
+    {
+      "from": "out-model",
+      "to": "weights",
+      "relation": "derived-from"
+    }
+  ],
+  "grants": [
+    {
+      "id": "g-platform",
+      "subject": "platform",
+      "basis": {
+        "type": "license",
+        "identifier": "MIT"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      },
+      "conditions": [
+        "Keep the MIT notice with copies of the software."
+      ]
+    },
+    {
+      "id": "g-p5",
+      "subject": "lib-p5",
+      "basis": {
+        "type": "license",
+        "identifier": "LGPL-2.1"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      },
+      "conditions": [
+        "Ship the LGPL-2.1 text and offer the library source with copies of the library."
+      ]
+    },
+    {
+      "id": "g-src",
+      "subject": "src-lattice",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [
+        "training"
+      ],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": true,
+        "text": "Synthetic Artist A"
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-font",
+      "subject": "font-synth",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": true,
+        "text": "Synthetic Foundry"
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-out",
+      "subject": "out-lattice",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": true,
+        "text": "No generative model was used."
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-out-unknown",
+      "subject": "out-unknown",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-default",
+      "subject": "src-default",
+      "basis": {
+        "type": "platform-default",
+        "identifier": "CC-BY-NC-4.0"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "display",
+        "index"
+      ],
+      "prohibits": [
+        "commercial"
+      ],
+      "evidence": [],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-show",
+      "subject": "out-show",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "exhibit"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": "2026-06-01T00:00:00.000Z",
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      },
+      "limits": {
+        "venues": [
+          "venue-1"
+        ]
+      }
+    },
+    {
+      "id": "g-show-index",
+      "subject": "out-show",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-print",
+      "subject": "out-print",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "physical-reproduction"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      },
+      "limits": {
+        "maxCopies": 25,
+        "territories": [
+          "PT",
+          "GB"
+        ]
+      }
+    },
+    {
+      "id": "g-tex",
+      "subject": "tex-nc",
+      "basis": {
+        "type": "license",
+        "identifier": "CC-BY-NC-4.0"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "redistribute"
+      ],
+      "prohibits": [
+        "commercial"
+      ],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": true,
+        "text": "Synthetic Texture Author"
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-mixed",
+      "subject": "out-mixed",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-ds-open",
+      "subject": "ds-open",
+      "basis": {
+        "type": "license",
+        "identifier": "CC0-1.0"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-ds-yes",
+      "subject": "ds-consented",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights",
+      "subject": "weights",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-model-out",
+      "subject": "out-model",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-public",
+      "subject": "src-public",
+      "basis": {
+        "type": "public-url"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-dual-a",
+      "subject": "out-dual",
+      "basis": {
+        "type": "license",
+        "identifier": "MIT"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "display",
+        "commercial"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-dual-b",
+      "subject": "out-dual",
+      "basis": {
+        "type": "license",
+        "identifier": "CC-BY-NC-4.0"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "display"
+      ],
+      "prohibits": [
+        "commercial"
+      ],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    }
+  ],
+  "events": []
+}

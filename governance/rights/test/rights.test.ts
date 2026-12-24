@@ -1,0 +1,409 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import {
+  applyEvent,
+  decide,
+  decisionProblems,
+  graphProblems,
+  isCurrent,
+  PURPOSES,
+  retention,
+  RightsGraphError,
+  sweepIndex,
+} from "../src/index.ts";
+import type {
+  EligibilityRequest,
+  Grant,
+  Outcome,
+  Purpose,
+  RightsEvent,
+  RightsGraph,
+} from "../src/index.ts";
+
+const read = (p: string): unknown => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
+const gallery = () => read("../fixtures/synthetic-gallery.graph.json") as RightsGraph;
+const { cases } = read("../fixtures/decisions.json") as {
+  cases: (EligibilityRequest & { name: string; expect: { outcome: Outcome; code: string } })[];
+};
+const DISPLAY = {
+  subject: "out-lattice",
+  purpose: "display",
+  at: "2026-03-01T00:00:00.000Z",
+} as const;
+const MARCH = "2026-03-01T00:00:00.000Z",
+  APRIL = "2026-04-01T00:00:00.000Z";
+const event = (over: Partial<RightsEvent>): RightsEvent => ({
+  id: "ev-1",
+  kind: "withdraw",
+  target: { type: "grant", id: "g-font" },
+  at: MARCH,
+  actor: "holder:f",
+  reason: "rights-holder-request",
+  ...over,
+});
+const outcome = (g: RightsGraph, subject: string, purpose: Purpose, at = MARCH) =>
+  decide(g, { subject, purpose, at }).outcome;
+
+for (const c of cases) {
+  test(`case: ${c.name}`, () => {
+    const d = decide(gallery(), c);
+    assert.equal(d.outcome, c.expect.outcome);
+    assert.ok(
+      d.reasons.some((r) => r.code === c.expect.code),
+      JSON.stringify(d.reasons),
+    );
+  });
+}
+
+test("decisions match their published schema", () => {
+  for (const c of cases) assert.deepEqual(decisionProblems(decide(gallery(), c)), []);
+  assert.deepEqual(decisionProblems(decide(null, DISPLAY)), []);
+});
+
+test("an eligible decision carries every obligation from the closure", () => {
+  const d = decide(gallery(), { subject: "out-lattice", purpose: "commercial", at: MARCH });
+  assert.deepEqual(d.obligations.map((o) => `${o.node}:${o.kind}`).sort(), [
+    "font-synth:attribution",
+    "lib-p5:condition",
+    "out-lattice:ai-disclosure",
+    "platform:condition",
+    "src-lattice:attribution",
+  ]);
+});
+
+test("invalid input never grants and never throws", () => {
+  const g = gallery();
+  const bad: unknown[] = [
+    null,
+    7,
+    {},
+    { ...g, schemaVersion: "rights-graph/2" },
+    { ...g, extra: 1 },
+    { ...g, edges: [...g.edges, { from: "out-lattice", to: "ghost", relation: "uses" }] },
+    { ...g, nodes: [...g.nodes, g.nodes[0]] },
+    { ...g, grants: g.grants.map((x) => ({ ...x, expiresAt: "2026-02-31T00:00:00.000Z" })) },
+  ];
+  for (const b of bad) {
+    const d = decide(b, { subject: "out-lattice", purpose: "display", at: MARCH });
+    assert.equal(d.outcome, "pending_review");
+    assert.equal(d.reasons[0]?.code, "INVALID_GRAPH");
+  }
+  assert.equal(decide(g, null as unknown as EligibilityRequest).outcome, "pending_review");
+  assert.equal(
+    decide(g, { subject: "out-lattice", purpose: "resale" as Purpose, at: MARCH }).reasons[0]?.code,
+    "UNKNOWN_PURPOSE",
+  );
+  assert.equal(
+    decide(g, { subject: "out-lattice", purpose: "display", at: "yesterday" }).reasons[0]?.code,
+    "INVALID_TIME",
+  );
+});
+
+test("the recorder of a grant cannot verify it", () => {
+  const g = gallery();
+  g.grants.find((x) => x.id === "g-font")!.evidence[0]!.verifiedBy = "recorder:a";
+  assert.equal(outcome(g, "font-synth", "display"), "pending_review");
+});
+
+test("a withdrawn font blocks affected outputs and purges retrieval entries", () => {
+  const before = gallery();
+  const { graph, receipt } = applyEvent(before, event({}));
+  assert.equal(before.events.length, 0);
+  assert.equal(outcome(graph, "out-lattice", "display"), "denied");
+  assert.equal(outcome(graph, "platform", "display"), "eligible");
+  assert.deepEqual([...new Set(receipt.changes.map((c) => c.node))].sort(), [
+    "font-synth",
+    "out-lattice",
+    "out-mixed",
+    "src-lattice",
+  ]);
+  assert.deepEqual(receipt.notRecallable, ["out-lattice"]);
+
+  const entries = [
+    { entryId: "chunk-font", nodes: ["font-synth"], text: "secret" },
+    { entryId: "chunk-out", nodes: ["platform", "out-lattice"], text: "secret" },
+    { entryId: "chunk-platform", nodes: ["platform"], text: "fine" },
+    { entryId: "chunk-unknown", nodes: ["src-unknown"], text: "?" },
+    { entryId: "chunk-no-source", nodes: [], text: "?" },
+  ];
+  assert.equal(sweepIndex(before, entries, MARCH).markers.length, 0);
+  const swept = sweepIndex(graph, entries, MARCH);
+  assert.deepEqual(
+    swept.kept.map((e) => e.entryId),
+    ["chunk-platform"],
+  );
+  assert.deepEqual(
+    swept.suspended.map((e) => e.entryId),
+    ["chunk-unknown", "chunk-no-source"],
+  );
+  assert.equal(swept.markers.length, 2);
+  assert.doesNotMatch(JSON.stringify(swept.markers), /secret|chunk|font/);
+});
+
+test("history is preserved: a decision before the withdrawal still evaluates as it did", () => {
+  const { graph } = applyEvent(gallery(), event({ at: APRIL }));
+  assert.equal(outcome(graph, "out-lattice", "display", MARCH), "eligible");
+  assert.equal(outcome(graph, "out-lattice", "display", APRIL), "denied");
+  assert.equal(
+    decide(graph, { subject: "out-lattice", purpose: "display", at: MARCH }).validUntil,
+    APRIL,
+  );
+});
+
+test("disputes hold, resolution releases, withdrawal is final", () => {
+  const disputed = applyEvent(
+    gallery(),
+    event({
+      kind: "dispute",
+      target: { type: "node", id: "src-lattice" },
+      reason: "ownership-dispute",
+    }),
+  ).graph;
+  assert.equal(outcome(disputed, "out-lattice", "display"), "pending_review");
+  const resolve = event({
+    id: "ev-2",
+    kind: "resolve",
+    target: { type: "event", id: "ev-1" },
+    at: APRIL,
+    actor: "reviewer:b",
+    reason: "resolved-in-favour",
+    evidenceDigest: `sha256:${"b".repeat(64)}`,
+  });
+  assert.throws(() => applyEvent(disputed, { ...resolve, actor: "holder:f" }), RightsGraphError);
+  assert.throws(
+    () => applyEvent(disputed, { ...resolve, evidenceDigest: "none" }),
+    RightsGraphError,
+  );
+  const settled = applyEvent(disputed, resolve).graph;
+  assert.equal(outcome(settled, "out-lattice", "display", MARCH), "pending_review");
+  assert.equal(outcome(settled, "out-lattice", "display", APRIL), "eligible");
+  const withdrawn = applyEvent(gallery(), event({})).graph;
+  assert.throws(() => applyEvent(withdrawn, resolve), /new grant/);
+  for (const kind of ["takedown", "quarantine"] as const) {
+    assert.equal(
+      outcome(
+        applyEvent(gallery(), event({ kind, target: { type: "node", id: "lib-p5" } })).graph,
+        "out-lattice",
+        "display",
+      ),
+      "denied",
+    );
+  }
+});
+
+test("a stored decision goes stale when the graph or the clock moves", () => {
+  const g = gallery();
+  const d = decide(g, {
+    subject: "out-show",
+    purpose: "exhibit",
+    at: MARCH,
+    context: { venue: "venue-1" },
+  });
+  assert.equal(d.validUntil, "2026-06-01T00:00:00.000Z");
+  assert.ok(isCurrent(d, g, APRIL));
+  assert.ok(!isCurrent(d, g, "2026-06-01T00:00:00.000Z"));
+  assert.ok(!isCurrent(d, g, "2026-02-01T00:00:00.000Z"));
+  assert.ok(!isCurrent(d, applyEvent(g, event({})).graph, APRIL));
+});
+
+test("retention separates keeping bytes from using them", () => {
+  const g = gallery();
+  assert.deepEqual(retention(g, "out-lattice", MARCH), { action: "retain", until: null });
+  assert.equal(retention(g, "src-unknown", MARCH).action, "review");
+  const withdrawn = applyEvent(g, event({})).graph;
+  assert.deepEqual(retention(withdrawn, "out-lattice", MARCH), {
+    action: "retain",
+    until: "2026-03-31T00:00:00.000Z",
+  });
+  assert.equal(retention(withdrawn, "out-lattice", "2026-03-31T00:00:00.000Z").action, "purge");
+  const down = applyEvent(
+    g,
+    event({ kind: "takedown", target: { type: "node", id: "font-synth" } }),
+  ).graph;
+  assert.equal(retention(down, "out-lattice", MARCH).action, "purge");
+  const held = applyEvent(
+    g,
+    event({ kind: "dispute", target: { type: "node", id: "font-synth" } }),
+  ).graph;
+  assert.equal(retention(held, "out-lattice", MARCH).action, "hold");
+});
+
+test("dependency cycles terminate", () => {
+  const g = gallery();
+  g.edges.push({ from: "platform", to: "out-lattice", relation: "uses" });
+  assert.equal(outcome(g, "out-lattice", "display"), "eligible");
+});
+
+/** Random valid graphs, biased towards the edge cases that matter. */
+function randomGraph(rand: () => number): RightsGraph {
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
+  const chance = (p: number) => rand() < p;
+  const times = [
+    "2026-01-01T00:00:00.000Z",
+    "2026-02-01T00:00:00.000Z",
+    MARCH,
+    APRIL,
+    "2026-05-01T00:00:00.000Z",
+  ];
+  const nodes = Array.from({ length: 1 + Math.floor(rand() * 4) }, (_, i) => ({
+    id: `n${i}`,
+    kind: pick(["output", "font", "dataset"] as const),
+    material: "synthetic" as const,
+  }));
+  const grants: Grant[] = nodes.flatMap((n) =>
+    Array.from({ length: chance(0.08) ? 0 : 1 + Math.floor(rand() * 2) }, (_, i) => {
+      const permits = PURPOSES.filter(() => chance(0.75));
+      const from = chance(0.85) ? 0 : 1 + Math.floor(rand() * 2);
+      return {
+        id: `${n.id}-g${i}`,
+        subject: n.id,
+        recordedBy: "recorder:a",
+        permits,
+        prohibits: PURPOSES.filter((p) => !permits.includes(p) && chance(0.3)),
+        basis: {
+          type: pick([
+            "agreement",
+            "agreement",
+            "agreement",
+            "artist-statement",
+            "license",
+            "public-domain",
+            "platform-default",
+            "public-url",
+            "unknown",
+          ] as const),
+        },
+        evidence: [
+          {
+            ref: "synthetic:x",
+            digest: `sha256:${"c".repeat(64)}`,
+            verification: pick([
+              "verified",
+              "verified",
+              "verified",
+              "verified",
+              "unverified",
+              "disputed",
+            ] as const),
+            verifiedBy: chance(0.92) ? "reviewer:b" : "recorder:a",
+            verifiedAt: pick(times.slice(0, 3)),
+          },
+        ],
+        validFrom: times[from]!,
+        expiresAt: chance(0.75) ? null : times[from + 1 + Math.floor(rand() * (4 - from))]!,
+        ...(chance(0.15)
+          ? {
+              limits: {
+                maxCopies: 5,
+                ...(chance(0.5) ? { venues: ["venue-1"] } : {}),
+                ...(chance(0.5) ? { territories: ["PT"] } : {}),
+              },
+            }
+          : {}),
+        attribution: { required: false },
+        aiDisclosure: { required: false },
+        retention: { daysAfterEnd: null },
+      } satisfies Grant;
+    }),
+  );
+  const events: RightsEvent[] = [];
+  if (chance(0.35)) {
+    const onGrant = grants.length > 0 && chance(0.5);
+    const kind = pick(["withdraw", "dispute", "takedown", "quarantine"] as const);
+    events.push(
+      event({
+        kind,
+        at: pick(times.slice(0, 4)),
+        target: onGrant
+          ? { type: "grant", id: pick(grants).id }
+          : { type: "node", id: pick(nodes).id },
+      }),
+    );
+    if (kind !== "withdraw" && chance(0.5))
+      events.push(
+        event({
+          id: "ev-2",
+          kind: "resolve",
+          at: "2026-04-01T00:00:00.000Z",
+          actor: "reviewer:b",
+          target: { type: "event", id: "ev-1" },
+          evidenceDigest: `sha256:${"d".repeat(64)}`,
+        }),
+      );
+  }
+  return {
+    schemaVersion: "rights-graph/1",
+    graphId: "random",
+    nodes,
+    grants,
+    events,
+    edges: nodes.flatMap((a) =>
+      nodes
+        .filter((b) => a !== b && chance(0.2))
+        .map((b) => ({ from: a.id, to: b.id, relation: "uses" as const })),
+    ),
+  };
+}
+
+test("agrees with the separately written Python policy on 3000 random graphs", (t) => {
+  if (spawnSync("python3", ["--version"]).status !== 0) {
+    t.skip("python3 is unavailable");
+    return;
+  }
+  let s = 0x5eed;
+  const rand = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const jobs = Array.from({ length: 3000 }, () => {
+    const graph = randomGraph(rand);
+    assert.deepEqual(graphProblems(graph), []);
+    return {
+      graph,
+      requests: PURPOSES.map((purpose) => ({
+        subject: "n0",
+        purpose,
+        at: rand() < 0.7 ? MARCH : APRIL,
+        ...(rand() < 0.8
+          ? {
+              context: {
+                copies: 1 + Math.floor(rand() * 7),
+                venue: rand() < 0.8 ? "venue-1" : "venue-2",
+                territory: rand() < 0.8 ? "PT" : "FR",
+              },
+            }
+          : {}),
+      })),
+    };
+  });
+  const run = spawnSync(
+    "python3",
+    ["-I", new URL("../reference/policy.py", import.meta.url).pathname],
+    {
+      input: jobs.map((j) => JSON.stringify(j)).join("\n"),
+      encoding: "utf8",
+      maxBuffer: 1 << 26,
+    },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  const theirs = run.stdout
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as Outcome[]);
+  const tally: Record<string, number> = {};
+  jobs.forEach((job, i) => {
+    job.requests.forEach((r, k) => {
+      const mine = decide(job.graph, r);
+      tally[mine.outcome] = (tally[mine.outcome] ?? 0) + 1;
+      assert.equal(
+        mine.outcome,
+        theirs[i]?.[k],
+        JSON.stringify({ r, graph: job.graph, reasons: mine.reasons }),
+      );
+      if (mine.outcome === "eligible")
+        assert.ok(mine.reasons.every((x) => x.grant && x.outcome === "eligible"));
+    });
+  });
+  // Guard against a generator that only ever exercises one branch.
+  for (const o of ["eligible", "denied", "pending_review"])
+    assert.ok((tally[o] ?? 0) > 1000, `${o}: ${tally[o] ?? 0}`);
+});

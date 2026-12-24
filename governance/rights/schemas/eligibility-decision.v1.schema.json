@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:generatedart:eligibility-decision:1",
+  "title": "EligibilityDecision v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "policyVersion",
+    "graphDigest",
+    "subject",
+    "purpose",
+    "evaluatedAt",
+    "validUntil",
+    "outcome",
+    "reasons",
+    "obligations"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "eligibility-decision/1"
+    },
+    "policyVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "graphDigest": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/digest"
+        }
+      ]
+    },
+    "subject": {
+      "type": "string"
+    },
+    "purpose": {
+      "type": "string"
+    },
+    "evaluatedAt": {
+      "type": "string"
+    },
+    "validUntil": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/timestamp"
+        }
+      ]
+    },
+    "outcome": {
+      "enum": ["eligible", "denied", "pending_review"]
+    },
+    "reasons": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node", "outcome", "code"],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": ["eligible", "denied", "pending_review"]
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z_]+$"
+          },
+          "grant": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "obligations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node", "kind", "text"],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": ["attribution", "ai-disclosure", "condition"]
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}
