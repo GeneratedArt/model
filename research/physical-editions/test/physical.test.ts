@@ -247,6 +247,7 @@ describe("installations", () => {
     assert.equal(decideDisplay(place, revoked, at(6), day(8)).reason, "permission_revoked");
     const ends = at(6, { until: day(7).toISOString() });
     assert.equal(decideDisplay(place, null, ends, day(7)).reason, "permission_expired");
+    assert.equal(decideDisplay(place, at(2), null, day(4)).reason, "outside_exhibition_window");
     assert.equal(decideDisplay(place, at(20), null, day(20)).show, "notice");
   });
 });
@@ -272,6 +273,10 @@ describe("go, defer or reject", () => {
   });
   it("rejects on a refusal, whatever else is good", () => {
     assert.equal(decide({ artistApproved: false }).recommendation, "reject");
+    assert.equal(decide({ privacyReviewed: false }).recommendation, "reject");
+    const revoked = [grant("print", { revokedAt: day(2).toISOString() })];
+    const withdrawn = permission(revoked, "print", id, day(3));
+    assert.equal(decide({ permission: withdrawn }).recommendation, "reject");
     assert.equal(decide({ sampleAccepted: false }).recommendation, "reject");
     const thin = { incomePerUnit: 100, costPerUnit: 100 };
     assert.equal(decide({ economics: thin }).recommendation, "reject");

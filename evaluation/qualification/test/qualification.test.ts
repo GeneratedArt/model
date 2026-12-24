@@ -194,6 +194,8 @@ describe("runs", () => {
       d.costMicros = 10;
     });
     assert.equal(buildRun(all, context, []).run.costMicros, 1000);
+    const short = { ...all, results: all.results.slice(1) };
+    assert.equal(buildRun(short, context, []).run.costMicros, null);
   });
 
   it("needs an identified model and runtime", () => {
@@ -233,6 +235,26 @@ describe("scope", () => {
     assert.throws(() => ledger.approve(approval(ledger), day(2)), /domain did not meet/);
     const narrow = ledger.approve(approval(ledger, ["frontend"]), day(2));
     assert.deepEqual(scope(narrow).domains, ["frontend"]);
+  });
+
+  it("applies the level's exact ratio, for results and for oracles, inside each domain", () => {
+    // 25 contracts items: 70% is 17.5 accepted, and 90% is 22.5 correct oracles.
+    const meets = (reject: number, wrongOracle: number) => {
+      let n = 0;
+      const { run } = buildRun(
+        inputFor(cohort, 100, (d, i) => {
+          if (cohort.items[i]?.domain !== "contracts") return;
+          if (n < reject && d.review) d.review.verdict = "reject";
+          if (n < wrongOracle && d.oracle) d.oracle.outcome = "fail";
+          n += 1;
+        }),
+        context,
+        [],
+      );
+      return run.domains.find((x) => x.domain === "contracts")?.meetsLevel;
+    };
+    assert.deepEqual([meets(7, 0), meets(8, 0)], [true, false]);
+    assert.deepEqual([meets(0, 2), meets(0, 3)], [true, false]);
   });
 
   it("refuses conflicted approvers and runs that did not qualify", () => {

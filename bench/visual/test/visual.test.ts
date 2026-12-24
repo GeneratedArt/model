@@ -247,6 +247,16 @@ describe("defects", () => {
     assert.ok(tenth.color.max !== null && tenth.color.p95 <= tenth.color.max);
   });
 
+  it("compares transparent images on black as well as on white", () => {
+    // White at half opacity cannot be told from solid white on a white page.
+    const solid = new Uint8Array(32 * 32 * 4).fill(255);
+    const half = Uint8Array.from(solid, (v, i) => (i % 4 === 3 && i > 2048 ? 128 : v));
+    const both = [solid, half].map((data) => decode({ width: 32, height: 32, data }));
+    const [a, b] = both;
+    assert.ok(a && b);
+    assert.equal(compareImages(a, b, SAME_PLATFORM).perceptual?.status, "fail");
+  });
+
   it("does not resize to compare", () => {
     const result = compareImages(reference, decode(syntheticImage(3, 64, 64)), SAME_PLATFORM);
     assert.equal(result.geometry.status, "fail");
