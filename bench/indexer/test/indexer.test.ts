@@ -102,6 +102,13 @@ test("a two-block reorganisation removes orphaned mints and transfers", () => {
   throwsCode(() => ingest(before, range(fork, 103, 105)), "ancestor_unknown");
   throwsCode(() => ingest(before, range(fork, 102, 105), 102), "finality_violation");
   assert.equal(supplyOf(ingest(before, range(fork, 102, 105), 101), PROJECT), 2);
+  // Once declared, finality holds without being repeated, also across a restart.
+  const settled = ingest(before, range(old, 103, 103), 102);
+  for (const state of [settled, deserialize(serialize(settled))]) {
+    throwsCode(() => ingest(state, range(fork, 102, 105)), "finality_violation");
+    throwsCode(() => ingest(state, range(fork, 102, 105), 5), "finality_violation");
+  }
+  assert.equal(stateDigest(settled), stateDigest(before));
 });
 
 test("random overlaps, repeats, shuffles, failures and reorganisations equal a clean replay", () => {
@@ -367,6 +374,19 @@ test("the cache is rebuilt from events, and unresolved hashes are kept apart", (
       "synthetic minted_count_differs",
     ],
   );
+  const [row] = rows.editions;
+  assert.ok(row);
+  const twin = { ...row, id: row.id.toUpperCase(), owner_address: A, token_id: 999 };
+  assert.deepEqual(
+    reportDrift(state, { ...rows, editions: [...rows.editions, twin] }).map((d) => d.code),
+    ["edition_duplicated", "owner_differs", "token_id_differs"],
+  );
+  const mixedCase = {
+    ...row,
+    id: row.id.toUpperCase(),
+    owner_address: row.owner_address.toUpperCase(),
+  };
+  assert.deepEqual(reportDrift(state, { ...rows, editions: [mixedCase, rows.editions[1]!] }), []);
   const draft = { slug: "draft", contract_address: null, minted_count: 0 };
   const claimed = { ...draft, slug: "claimed", contract_address: B };
   const extra = { ...rows, projects: [...rows.projects, draft, claimed] };
@@ -395,6 +415,16 @@ test("logs that only look right are ignored, and malformed ones stop the index",
     () => ingest(empty(), at({ logIndex: transfer.logIndex, data: "0x01" })),
     "log_conflict",
   );
+  // A different transaction cannot claim a log position that is already taken.
+  throwsCode(
+    () => ingest(empty(), at({ logIndex: transfer.logIndex, txHash: `0x${"9".repeat(64)}` })),
+    "log_conflict",
+  );
+  const shouting = full.logs.map((l) => ({
+    ...l,
+    address: l.address.replace("fac", "FAC").replace("c0de", "C0DE"),
+  }));
+  assert.equal(digestOf({ ...full, logs: shouting }), stateDigest(clean));
   const [, project = "", artist = ""] = created.topics;
   const upper = { ...created, topics: [created.topics[0] ?? "", project, artist.toUpperCase()] };
   throwsCode(() => decodeLog(upper), "log_malformed");

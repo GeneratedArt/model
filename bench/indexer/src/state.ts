@@ -50,6 +50,8 @@ export interface IndexState {
   readonly factory: string;
   /** First block of the index, normally the factory's deployment block. */
   readonly startBlock: number;
+  /** Highest height ever declared final. It never falls, and nothing at or below it is rewound. */
+  readonly finalized: number;
   readonly blocks: readonly AppliedBlock[];
   readonly projects: ReadonlyMap<string, Project>;
   readonly tokens: ReadonlyMap<string, Token>;
@@ -74,6 +76,7 @@ export function createIndex(config: {
     chainId: chainId(config.chainId),
     factory: contractAddress(config.factory),
     startBlock: config.startBlock,
+    finalized: -1,
     blocks: [],
     projects: new Map(),
     tokens: new Map(),
@@ -207,9 +210,11 @@ class Draft {
  * interruption leaves the previous state and its checkpoint intact together.
  *
  * Blocks already applied are compared and skipped. A different block at a known height rewinds to
- * the shared parent. `finalized` is the highest height that may not be rewound.
+ * the shared parent. `finalized` is the highest height that may not be rewound. The state remembers
+ * it, so leaving it out later does not lift the limit.
  */
-export function ingest(state: IndexState, range: Range, finalized = -1): IndexState {
+export function ingest(state: IndexState, range: Range, declared = -1): IndexState {
+  const finalized = Math.max(state.finalized, declared);
   if (range.chainId !== state.chainId) throw new IndexError("chain_mismatch");
   const [first] = range.blocks;
   if (first === undefined) throw new IndexError("range_invalid");
@@ -246,7 +251,7 @@ export function ingest(state: IndexState, range: Range, finalized = -1): IndexSt
     draft.apply(header, own, digest);
   }
   const { blocks, projects, tokens } = draft;
-  return { ...state, blocks, projects, tokens };
+  return { ...state, finalized, blocks, projects, tokens };
 }
 
 const sorted = <T>(map: ReadonlyMap<string, T>): T[] =>

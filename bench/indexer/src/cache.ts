@@ -1,4 +1,4 @@
-import { type IndexState, supplyOf } from "./state.ts";
+import { type IndexState, supplyOf, type Token } from "./state.ts";
 
 /** The chain-derived columns of the product's D1 tables. Everything else is not on chain. */
 export interface CacheRows {
@@ -13,6 +13,8 @@ export type DriftCode =
   | "minted_count_differs"
   | "edition_missing"
   | "edition_not_on_chain"
+  | "edition_duplicated"
+  | "token_id_differs"
   | "owner_differs"
   | "token_hash_placeholder"
   | "token_hash_differs"
@@ -59,6 +61,19 @@ export function reportDrift(state: IndexState, cache: CacheRows): Drift[] {
   const add = (code: DriftCode, subject: string, cached: string | null, derived: string | null) => {
     drift.push({ code, subject, cached, derived });
   };
+  const compareEdition = (id: string, row: CacheRows["editions"][number], token: Token): void => {
+    if (String(row.token_id) !== token.tokenId) {
+      add("token_id_differs", id, String(row.token_id), token.tokenId);
+    }
+    if (row.owner_address.toLowerCase() !== token.owner) {
+      add("owner_differs", id, row.owner_address, token.owner);
+    }
+    if (!/^0x[0-9a-f]{64}$/i.test(row.token_hash)) {
+      add("token_hash_placeholder", id, row.token_hash, token.tokenHash);
+    } else if (row.token_hash.toLowerCase() !== token.tokenHash) {
+      add("token_hash_differs", id, row.token_hash, token.tokenHash);
+    }
+  };
   const { rows } = rebuildCache(state);
 
   const bySlug = Map.groupBy(rows.projects, (p) => p.slug);
@@ -84,24 +99,16 @@ export function reportDrift(state: IndexState, cache: CacheRows): Drift[] {
     if (address !== null && !bySlug.has(slug)) add("project_not_on_chain", slug, address, null);
   }
 
-  const cached = new Map(cache.editions.map((e) => [e.id.toLowerCase(), e]));
+  // Two rows whose IDs differ only by case name one token, and each has to be right.
+  const cached = Map.groupBy(cache.editions, (e) => e.id.toLowerCase());
   for (const [id, token] of state.tokens) {
-    const row = cached.get(id);
-    if (row === undefined) {
-      add("edition_missing", id, null, token.owner);
-      continue;
-    }
-    if (row.owner_address.toLowerCase() !== token.owner) {
-      add("owner_differs", id, row.owner_address, token.owner);
-    }
-    if (!/^0x[0-9a-f]{64}$/i.test(row.token_hash)) {
-      add("token_hash_placeholder", id, row.token_hash, token.tokenHash);
-    } else if (row.token_hash.toLowerCase() !== token.tokenHash) {
-      add("token_hash_differs", id, row.token_hash, token.tokenHash);
-    }
+    const own = cached.get(id) ?? [];
+    if (own.length === 0) add("edition_missing", id, null, token.owner);
+    if (own.length > 1) add("edition_duplicated", id, String(own.length), "1");
+    for (const row of own) compareEdition(id, row, token);
   }
-  for (const [id, row] of cached) {
-    if (!state.tokens.has(id)) add("edition_not_on_chain", id, row.owner_address, null);
+  for (const [id, [row]] of cached) {
+    if (!state.tokens.has(id)) add("edition_not_on_chain", id, row?.owner_address ?? null, null);
   }
   return drift.sort((a, b) => (a.subject + a.code < b.subject + b.code ? -1 : 1));
 }
