@@ -78,12 +78,13 @@ void test("a Worker query sends fixed text variables and returns one signal per 
   assert.deepEqual(values(signals.slice(0, 3)), [900.5, 1, 10]);
   assert.equal(outcome.provenance.requests, 2);
   assert.deepEqual(p.client.calls[1]?.params, {
-    accountTag: IDS.account,
-    scriptName: IDS.script,
     start: lastMinutes(3).start,
     end: lastMinutes(3).end,
     limit: 1000,
   });
+  // The transport fills in IDs from the grant and refuses a query that tries to.
+  assert.equal(p.client.calls[0]?.params, undefined);
+  assert.equal(p.client.calls[1].target.alias, "render");
   // Provider IDs stay inside.
   assert.ok(!JSON.stringify(outcome).includes(IDS.account));
   assert.ok(!JSON.stringify(outcome).includes(IDS.script));

@@ -12,7 +12,7 @@ The schemas are exported as `*_QUERY_SCHEMA` and `*_OUTCOME_SCHEMA`. `granularit
 
 ## How a dataset is read
 
-GraphQL is sent only as one of the texts in `GRAPHQL_QUERIES`. No argument becomes part of a query. The transport finds the text by operation ID.
+GraphQL is sent only as one of the texts in `GRAPHQL_QUERIES`. No argument becomes part of a query. The transport finds the text by operation ID and fills in the account, zone, queue or script from the grant.
 
 1. The settings of the dataset say whether the account may use it, which fields exist, how far back it goes and how much one query may ask.
 2. The window is cut to what is kept, and split. Each part missing is a gap with a reason.
@@ -42,6 +42,8 @@ Read on 2026-12-24 against `cloudflare/api-schemas` commit `194ec6f335455631b89a
 - The newest 5 minutes are marked `settling`. That margin is ours.
 - HTTP status is not a dimension of the Worker dataset, so `worker.http_5xx` is `unsupported`.
 - `granularity` and `scopeAlias` are additions to the signature in the issue.
+
+- The operations are not registered in the shared manifest yet. That needs [#110](https://github.com/GeneratedArt/model/pull/110).
 
 ## Recovery
 

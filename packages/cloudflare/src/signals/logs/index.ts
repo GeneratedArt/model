@@ -497,8 +497,7 @@ const securityTool = (
   runTool(ports, context, { operationId, maxCalls: 2, check }, args, async (reader, query) => {
     const window = parseWindow(query.window, { maxMs: 3 * DAY });
     const { zoneAlias: alias, scopeAlias, eventKinds, limit } = query;
-    const { ref, ids } = reader.resolve({ kind: "zone", alias, scopeAlias });
-    const zoneTag = ids["zone_id"] ?? "";
+    const { ref } = reader.resolve({ kind: "zone", alias, scopeAlias });
     const report = (
       rows: readonly SecurityEvent[] | null,
       gap: GapReason | null,
@@ -531,7 +530,7 @@ const securityTool = (
       );
     };
     const settings = await reader.read(
-      { operationId: "signals.security_events.settings", target: ref, params: { zoneTag } },
+      { operationId: "signals.security_events.settings", target: ref },
       (data) => checkSecuritySettings(data).viewer.zones[0].settings.dataset,
     );
     if (settings.gap !== null) return report(null, settings.gap, settings.source);
@@ -551,7 +550,7 @@ const securityTool = (
       {
         operationId: "signals.security_events.list",
         target: ref,
-        params: { zoneTag, start: toIso(from), end: window.end, limit: page },
+        params: { start: toIso(from), end: window.end, limit: page },
       },
       (data) => checkSecurityRows(data).viewer.zones[0].rows,
     );

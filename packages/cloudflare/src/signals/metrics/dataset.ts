@@ -161,10 +161,6 @@ export async function readDataset(
 ): Promise<Bucket[]> {
   const spec = dataset(datasetName);
   const step = GRANULARITY[granularity];
-  const scopeVariables =
-    spec.scope === "account"
-      ? { accountTag: target.ids["account_id"] ?? "" }
-      : { zoneTag: target.ids["zone_id"] ?? "" };
   const buckets = new Map<number, Bucket>();
   const fill = (part: Window, gap: GapReason, source: Source) => {
     for (const one of splitWindow(part, step)) {
@@ -174,7 +170,7 @@ export async function readDataset(
   const result = () => [...buckets.values()];
 
   const settings = await reader.read(
-    { operationId: settingsId(datasetName), target: target.ref, params: scopeVariables },
+    { operationId: settingsId(datasetName), target: target.ref },
     (data) => only(settingsCheck(data)).settings.dataset,
   );
   if (settings.gap !== null) {
@@ -216,13 +212,8 @@ export async function readDataset(
       {
         operationId: queryId(datasetName, granularity),
         target: target.ref,
-        params: {
-          ...scopeVariables,
-          ...(spec.target === null
-            ? {}
-            : { [spec.target.variable]: target.ids[spec.target.id] ?? "" }),
-          ...{ start: part.start, end: part.end, limit },
-        },
+        // The transport adds the provider IDs from the grant and refuses them from here.
+        params: { start: part.start, end: part.end, limit },
       },
       (data) => only(rowsCheck(data)).rows,
     );
