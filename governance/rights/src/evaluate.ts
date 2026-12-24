@@ -1,5 +1,5 @@
 import { structuredDigest } from "@generatedart/contracts";
-import { dependencies, graphProblems, isInstant } from "./graph.ts";
+import { decisionProblems, dependencies, graphProblems, isInstant } from "./graph.ts";
 import { PURPOSES } from "./types.ts";
 import type {
   EligibilityDecision,
@@ -15,7 +15,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.2.0";
+export const POLICY_VERSION = "rights-policy/1.3.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -23,6 +23,8 @@ const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
 const NOT_TRAINING_CONSENT = new Set(["license", "public-domain"]);
 /** Things made from something else. */
 const MADE_FROM_INPUTS = new Set(["output", "derivative", "model-weights"]);
+/** What can be the substance of a made thing. A font or a tool alone cannot. */
+const MATERIAL = new Set(["artist-source", "asset", "texture", "dataset"]);
 /** What does the making. It needs rights too, but it is not what a work is made of. */
 const TOOLS = new Set(["platform-software", "dependency"]);
 const RANK: Record<Outcome, number> = { eligible: 0, pending_review: 1, denied: 2 };
@@ -147,25 +149,19 @@ function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
   const closure = dependencies(g, req.subject);
   const kinds = new Map(g.nodes.map((n) => [n.id, n.kind]));
   const is = (set: ReadonlySet<string>, id: string) => set.has(kinds.get(id) ?? "");
-  // Whatever weights are built from taught them, however the edge is labelled. Other weights
-  // are left out, because they answer for their own data.
+  // Whatever weights are built from taught them, however the edge is labelled and also when it
+  // came through a tool. The tools themselves did not.
   const taught = new Set(
     g.edges
-      .filter(
-        (e) =>
-          closure.includes(e.from) &&
-          (e.relation === "trained-on" ||
-            (kinds.get(e.from) === "model-weights" &&
-              kinds.get(e.to) !== "model-weights" &&
-              !is(TOOLS, e.to))),
-      )
+      .filter((e) => closure.includes(e.from) && e.relation === "trained-on")
       .flatMap((e) => dependencies(g, e.to)),
   );
-  // Tools, and things made from each other in a circle, do not say what a work is made of.
+  for (const weights of closure.filter((id) => kinds.get(id) === "model-weights")) {
+    for (const id of dependencies(g, weights))
+      if (kinds.get(id) !== "model-weights" && !is(TOOLS, id)) taught.add(id);
+  }
   const undeclared = closure.filter(
-    (id) =>
-      is(MADE_FROM_INPUTS, id) &&
-      dependencies(g, id).every((to) => is(MADE_FROM_INPUTS, to) || is(TOOLS, to)),
+    (id) => is(MADE_FROM_INPUTS, id) && !dependencies(g, id).some((to) => is(MATERIAL, to)),
   );
   return [
     ...closure.map((id) => judgeNode(g, id, req)),
@@ -178,6 +174,18 @@ function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
     })),
   ];
 }
+
+/** A misspelled field would otherwise be dropped, and a limit judged without it. */
+const readableContext = (context: unknown): boolean =>
+  context === undefined ||
+  (typeof context === "object" &&
+    context !== null &&
+    Object.entries(context).every(
+      ([key, v]) =>
+        v === undefined ||
+        ((key === "territory" || key === "venue") && typeof v === "string") ||
+        (key === "copies" && typeof v === "number"),
+    ));
 
 const stated = (context: unknown): StatedContext => {
   const c = (typeof context === "object" && context !== null ? context : {}) as RequestContext;
@@ -287,6 +295,7 @@ export function decide(graph: unknown, request: EligibilityRequest): Eligibility
   };
   try {
     if (graphProblems(graph).length > 0) return hold(null, named, "INVALID_GRAPH");
+    if (!readableContext(raw?.context)) return hold(null, named, "INVALID_CONTEXT");
     const valid = graph as RightsGraph;
     return evaluateValidGraph(valid, graphDigest(valid), {
       ...named,
@@ -300,7 +309,8 @@ export function decide(graph: unknown, request: EligibilityRequest): Eligibility
 
 /**
  * May a stored decision still be relied on for this exact use? `use.at` is now. Another
- * purpose, place or number of copies is another question, so ask `decide` again.
+ * purpose, place or number of copies is another question, so ask `decide` again. A decision in
+ * an older format is not current.
  */
 export function isCurrent(
   d: EligibilityDecision,
@@ -309,6 +319,8 @@ export function isCurrent(
 ): boolean {
   const now = stated(use.context);
   return (
+    decisionProblems(d).length === 0 &&
+    readableContext(use.context) &&
     d.outcome === "eligible" &&
     d.policyVersion === POLICY_VERSION &&
     d.subject === use.subject &&

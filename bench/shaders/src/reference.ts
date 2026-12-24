@@ -77,9 +77,11 @@ export const REFERENCE = {
  * Noise positions are rounded twice, so their error grows with the scale: at most
  * 2 · 2^-24 · scale on each axis, times a slope of at most 1.5. That is below 4e-7 · scale for
  * both axes together. Each octave of fbm adds half of that again.
+ * Above a scale of 10,000 single precision leaves too little detail to judge, so it refuses.
  * This assumes correctly rounded division. A GPU may divide less exactly.
  */
 export function toleranceFor(shader: keyof typeof REFERENCE, s: FieldSettings): number {
+  if (!(Math.abs(s.scale) <= 10_000)) throw new RangeError("scale is too large to compare");
   if (shader !== "value-noise" && shader !== "fbm") return 2e-6;
   return 1e-6 + 4e-7 * Math.abs(s.scale) * (shader === "fbm" ? 2 : 1);
 }

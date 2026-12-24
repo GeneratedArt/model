@@ -134,7 +134,33 @@ describe("browser", async () => {
       "if (crypto.randomUUID) crypto.randomUUID(); else crypto.getRandomValues(new Uint8Array(1))",
     ])
       assert.deepEqual(await seen(script), ["math.random"]);
-    assert.deepEqual(await seen("window.t = performance.timeOrigin"), ["wall-clock"]);
+    const frame =
+      "const f = document.documentElement.appendChild(document.createElement('iframe'));";
+    for (const script of [
+      `${frame} f.contentWindow.Math.random()`,
+      `${frame} f.contentWindow.Math.random(); f.remove()`,
+      "URL.createObjectURL(new Blob(['x']))",
+    ])
+      assert.deepEqual(await seen(script), ["math.random"], script);
+    for (const script of [
+      "performance.timeOrigin",
+      "performance.timing.navigationStart",
+      "performance.toJSON()",
+      "performance.mark('a')",
+      "performance.getEntriesByType('navigation')",
+      "document.timeline.currentTime",
+      "new File([], 'a').lastModified",
+      "new Intl.DateTimeFormat('en').format()",
+      "new Intl.DateTimeFormat('en').formatToParts()",
+      `${frame} new f.contentWindow.Date()`,
+    ])
+      assert.deepEqual(await seen(script), ["wall-clock"], script);
+    for (const script of [
+      "new File([], 'a', { lastModified: 5 })",
+      "[new Date(5)].map(new Intl.DateTimeFormat('en').format)",
+    ])
+      assert.deepEqual(await seen(script), [], script);
+    assert.deepEqual(await seen("new Worker('data:text/javascript,0')"), ["unwatched-worker"]);
     const page = files(
       "<script>addEventListener('ping', (e) => { window.t = e.timeStamp; })</script>",
     );

@@ -233,6 +233,22 @@ test("a stored decision covers only the use that was asked about", () => {
   for (const other of others) assert.ok(!isCurrent(d, g, { ...use, ...other }));
 });
 
+test("a context that cannot be read is never taken as an answer", () => {
+  const g = gallery();
+  const use = { subject: "out-lattice", purpose: "index", at: MARCH } as const;
+  const plain = decide(g, use);
+  assert.equal(plain.outcome, "eligible");
+  for (const context of [{ venu: "venue-1" }, { venue: 1 }, { copies: "5" }, null, "PT"]) {
+    const bad = { ...use, context } as unknown as EligibilityRequest;
+    const d = decide(g, bad);
+    assert.deepEqual([d.outcome, d.reasons[0]?.code], ["pending_review", "INVALID_CONTEXT"]);
+    assert.ok(!isCurrent(plain, g, bad));
+  }
+  const old: Record<string, unknown> = { ...plain, schemaVersion: "eligibility-decision/1" };
+  delete old["context"];
+  assert.ok(!isCurrent(old as unknown as typeof plain, g, use));
+});
+
 test("a circle of made things does not declare its inputs", () => {
   const g = gallery();
   g.edges.push(
@@ -311,6 +327,7 @@ function randomGraph(rand: () => number): RightsGraph {
       "dataset",
       "model-weights",
       "platform-software",
+      "dependency",
     ] as const),
     material: "synthetic" as const,
   }));

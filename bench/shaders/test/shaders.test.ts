@@ -62,6 +62,10 @@ describe("CPU reference", () => {
     assert.equal(seen.beyond, 0);
     assert.ok(seen.largest > 2e-6, "a fixed limit that suits small pictures would fail here");
   });
+  it("refuses a scale where the limit would accept anything", () => {
+    for (const scale of [10_001, Infinity, NaN])
+      assert.throws(() => toleranceFor("fbm", { ...DEFAULTS, scale }), RangeError);
+  });
   it("shows that the sine hash depends on how exact sin() is", () => {
     const exact = sineHashSingle(DEFAULTS);
     const ulp = sineHashSingle(DEFAULTS, (v) => Math.fround(Math.sin(v)) * (1 + 2 ** -23));

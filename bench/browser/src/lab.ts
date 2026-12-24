@@ -144,10 +144,16 @@ export class LabPage {
 
   /** Outside influences the page actually used, by the names a manifest declares. */
   async externalInputs(): Promise<string[]> {
-    const used = await this.page.evaluate<{ mathRandom: number; wallClock: number }>("__lab.used");
+    const used = await this.page.evaluate<{
+      mathRandom: number;
+      wallClock: number;
+      workers: number;
+    }>("__lab.used");
     return [
       ...(used.mathRandom > 0 ? ["math.random"] : []),
       ...(used.wallClock > 0 ? ["wall-clock"] : []),
+      // Nothing inside a worker is watched, so its use is itself reported.
+      ...(used.workers > 0 ? ["unwatched-worker"] : []),
       ...new Set(this.missing.map((url) => `network:${url}`)),
     ];
   }

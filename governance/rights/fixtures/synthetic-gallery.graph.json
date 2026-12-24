@@ -117,6 +117,26 @@
       "id": "weights-relabelled",
       "kind": "model-weights",
       "material": "synthetic"
+    },
+    {
+      "id": "weights-font-only",
+      "kind": "model-weights",
+      "material": "synthetic"
+    },
+    {
+      "id": "weights-through-tool",
+      "kind": "model-weights",
+      "material": "synthetic"
+    },
+    {
+      "id": "trainer",
+      "kind": "dependency",
+      "material": "synthetic"
+    },
+    {
+      "id": "font-trainable",
+      "kind": "font",
+      "material": "synthetic"
     }
   ],
   "edges": [
@@ -209,6 +229,26 @@
       "from": "weights-relabelled",
       "to": "ds-open",
       "relation": "derived-from"
+    },
+    {
+      "from": "weights-font-only",
+      "to": "font-trainable",
+      "relation": "uses"
+    },
+    {
+      "from": "weights-font-only",
+      "to": "platform",
+      "relation": "uses"
+    },
+    {
+      "from": "weights-through-tool",
+      "to": "trainer",
+      "relation": "uses"
+    },
+    {
+      "from": "trainer",
+      "to": "ds-open",
+      "relation": "contains"
     }
   ],
   "grants": [
@@ -1098,6 +1138,159 @@
         "commercial",
         "physical-reproduction",
         "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-font-only",
+      "subject": "weights-font-only",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-weights-through-tool",
+      "subject": "weights-through-tool",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-trainer",
+      "subject": "trainer",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute"
+      ],
+      "prohibits": [],
+      "evidence": [
+        {
+          "ref": "synthetic:evidence/1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "verification": "verified",
+          "verifiedBy": "reviewer:b",
+          "verifiedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "expiresAt": null,
+      "attribution": {
+        "required": false
+      },
+      "aiDisclosure": {
+        "required": false
+      },
+      "retention": {
+        "daysAfterEnd": 30
+      }
+    },
+    {
+      "id": "g-font-trainable",
+      "subject": "font-trainable",
+      "basis": {
+        "type": "agreement"
+      },
+      "recordedBy": "recorder:a",
+      "permits": [
+        "index",
+        "evaluate",
+        "display",
+        "exhibit",
+        "commercial",
+        "physical-reproduction",
+        "redistribute",
+        "training"
       ],
       "prohibits": [],
       "evidence": [

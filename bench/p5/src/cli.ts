@@ -30,7 +30,9 @@ try {
     const run = await replay(lab, requestFor(work, manifest));
     const verdict = judgeReplay(manifest, run.observation);
     const ok = run.outcome === "completed" && verdict.outcome === "pass";
-    if (!ok) process.exitCode = verdict.outcome === "inconclusive" ? 3 : 1;
+    // A failure outranks an open question, whichever comes first.
+    if (!ok && process.exitCode !== 1)
+      process.exitCode = run.outcome === "completed" && verdict.outcome === "inconclusive" ? 3 : 1;
     console.log(
       JSON.stringify({
         work: work.name,

@@ -71,10 +71,11 @@ Two rules look past a single node:
 
 - **Consent to train travels.** Data a model was trained on must permit `training` as well as
   the purpose asked about. Otherwise a missing consent would disappear one step downstream.
-  Whatever weights are built from counts as training data, however the edge is labelled.
+  Whatever weights are built from counts as training data, however the edge is labelled and
+  also when it came through a tool.
 - **Inputs must be declared.** An output, derivative or set of weights holds with
-  `INPUTS_NOT_DECLARED` when nothing it depends on is a source, asset or dataset. Software alone,
-  or things made from each other, does not say what it is made of.
+  `INPUTS_NOT_DECLARED` when nothing it depends on is a source, asset, texture or dataset. Software
+  or a font alone, or things made from each other, does not say what it is made of.
 
 For one node:
 
@@ -111,13 +112,13 @@ a new grant. Other events are resolved by a different actor with evidence.
 
 ## How it is tested
 
-- 33 hand-written cases in `fixtures/decisions.json`.
+- 35 hand-written cases in `fixtures/decisions.json`.
 - `reference/policy.py`, a second implementation of the rules above, compared on 3,000
   random graphs and all eight purposes.
 - An outcome review by session 2 on 2026-12-24, at `4dc9602`, without reading the evaluator. It
   agreed with 24 of the 28 cases then present. Its objections led to policy 1.1.0: the two
   rules above and three new cases.
-- A code review by session 6 on 2026-12-24, at `a29be5c`. Its findings led to policy 1.2.0 and
+- A code review by session 6 on 2026-12-24, at `a29be5c`. Its findings led to policies 1.2.0 and 1.3.0 and to
   decision format 2, which records the place and number of copies. These fixes are not yet
   reviewed.
 - Nine seeded defects in the evaluator, each caught by at least one test (run by hand on

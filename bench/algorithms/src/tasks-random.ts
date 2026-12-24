@@ -29,6 +29,13 @@ const prng = defineTask<(seed: number) => Random>({
       );
     }
     c.equal("seed-is-32-bit", take(make(-1), 4), take(make(0xffffffff), 4));
+    // A long stream for one seed, so that a generator which runs dry later is seen.
+    const longest = seeds[0] ?? 0;
+    c.equal(
+      "long-streams-stay-exact",
+      take(make(longest), 20_000).map((v) => v * 2 ** 32),
+      mulberry32Outputs(longest, 20_000),
+    );
     const tally = new Array<number>(16).fill(0);
     for (const seed of seeds) {
       const [a, b] = [make(seed), make(seed)];
@@ -67,6 +74,11 @@ const prng = defineTask<(seed: number) => Random>({
       const other = mulberry32(seed ^ 0x5bd1e995);
       return seed === 0xffffffff ? mulberry32(seed) : other;
     },
+    "runs-dry-after-300-draws": (seed) => {
+      const r = mulberry32(seed);
+      let drawn = 0;
+      return () => (drawn++ < 300 ? r() : 0.5);
+    },
     "low-bits-only": (seed) => {
       const r = mulberry32(seed);
       return () => r() / 2;
@@ -94,6 +106,10 @@ const normal = defineTask<(random: Random) => Random>({
       c.ok("finite-near-one", finite(1 - 2 ** -32));
     }
     const runs = seeds.map((seed) => take(make(mulberry32(seed)), 1000));
+    for (const run of runs) {
+      // Two equal samples in a thousand happen by chance about once in 8,000 runs.
+      c.ok("samples-do-not-repeat", new Set(run).size >= run.length - 2);
+    }
     for (const lag of [1, 2, 3, 4]) {
       let [sum, squares, pairs] = [0, 0, 0];
       for (const run of runs) {
@@ -127,6 +143,14 @@ const normal = defineTask<(random: Random) => Random>({
     "missing-factor": (r) => () => Math.sqrt(-Math.log(1 - r())) * Math.cos(2 * Math.PI * r()),
     "uniform-lookalike": (r) => () => (r() - 0.5) * Math.sqrt(12),
     constant: () => () => 0,
+    "repeats-blocks-of-eight": (r) => {
+      const next = gaussian(r);
+      let [block, at] = [[] as number[], 0];
+      return () => {
+        if (at % 16 === 0) block = take(next, 8);
+        return block[at++ % 8] ?? NaN;
+      };
+    },
     "every-sample-twice": (r) => {
       const next = gaussian(r);
       let again: number | null = null;
@@ -143,7 +167,7 @@ const noise = defineTask<(seed: number) => (x: number, y: number) => number>({
   id: "gradient-noise",
   title: "Two-dimensional gradient noise",
   contract:
-    "(seed) => (x, y) => number. Perlin-style noise with the quintic fade 6t⁵−15t⁴+10t³. Lattice gradients follow docs/methods.md. Defined for negative coordinates.",
+    "(seed) => (x, y) => number. Perlin-style noise with the quintic fade 6t⁵−15t⁴+10t³. Lattice gradients follow docs/methods.md. Defined for negative coordinates. RangeError when a coordinate is not finite.",
   reference: gradientNoise,
   oracle(make, c, seeds) {
     for (const v of vectors.gradientNoise) {

@@ -84,11 +84,13 @@ def decide(graph, r):
     tools, made = {"platform-software", "dependency"}, {"output", "derivative", "model-weights"}
     for edge in graph["edges"]:
         source, target = edge["from"], edge["to"]
-        teaches = kind[source] == "model-weights" and kind[target] not in tools | {"model-weights"}
-        if source in needed and (teaches or edge["relation"] == "trained-on"):
+        if source in needed and edge["relation"] == "trained-on":
             seen |= {node_outcome(graph, n, "training", at, ctx) for n in closure(graph, target)}
     for n in needed:
-        if kind[n] in made and {kind[x] for x in closure(graph, n)} <= tools | made:
+        inside = closure(graph, n)
+        if kind[n] == "model-weights":
+            seen |= {node_outcome(graph, x, "training", at, ctx) for x in inside if kind[x] not in tools | {"model-weights"}}
+        if kind[n] in made and {kind[x] for x in inside} <= tools | made | {"font"}:
             seen.add("pending_review")
     return "denied" if "denied" in seen else "pending_review" if "pending_review" in seen else "eligible"
 

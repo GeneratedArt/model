@@ -191,6 +191,10 @@ const triangulation = defineTask<(points: Vec2[]) => Triangle[]>({
       // The same points within the unit square. A power of two keeps the scaling exact.
       const small = points.map(([x, y]): Vec2 => [x / 1024, y / 1024]);
       checkDelaunay(points, run(small), c, `seed ${seed}, fractions`);
+      // Coordinates with 32 significant binary digits, so snapping to a coarser grid shows.
+      const fine = integerPoints(~seed >>> 0, 30, 2 ** 32);
+      const unit = fine.map(([x, y]): Vec2 => [x / 2 ** 32, y / 2 ** 32]);
+      checkDelaunay(fine, run(unit), c, `seed ${seed}, fine coordinates`);
       // Reordering the input may rename indices but not change the triangles. Skip cocircular sets.
       const generic = triangles.every(([i, j, k]) =>
         points.every(
@@ -225,6 +229,8 @@ const triangulation = defineTask<(points: Vec2[]) => Triangle[]>({
     "one-bad-diagonal": (points) => flipFirstEdge(delaunay(points), points),
     "rounds-coordinates": (points) =>
       delaunay(points.map(([x, y]) => [Math.round(x), Math.round(y)])),
+    "snaps-to-a-grid": (points) =>
+      delaunay(points.map(([x, y]) => [Math.round(x * 1024) / 1024, Math.round(y * 1024) / 1024])),
     "clockwise-output": (points) => delaunay(points).map(([a, b, d]) => [a, d, b]),
     "drops-a-hull-triangle": (points) => delaunay(points).slice(1),
     "repeats-duplicates": (points) => {
@@ -646,8 +652,10 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
     "(points, tour) => tour. The input may leave some points out. The result is a permutation of the same stops, no longer than the input, that no reversal of one section can shorten. Always ends, including for repeated points. Must not modify the input.",
   reference: twoOpt,
   oracle(run, c, seeds) {
-    for (const seed of seeds) {
-      const points = integerPoints(seed, 14, 100);
+    seeds.forEach((seed, k) => {
+      // Mostly short tours, because every reversal is tried, and now and then a long one.
+      const count = k % 8 === 0 ? 45 + (seed % 40) : 14;
+      const points = integerPoints(seed, count, 100);
       const start = points.map((_, i) => i);
       const result = run(points, start);
       c.equal(
@@ -662,8 +670,8 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
       );
       const length = tourLength(points, result);
       c.ok("never-longer", length <= tourLength(points, start) + 1e-9);
-      for (let i = 0; i < 14; i++) {
-        for (let j = i + 1; j < 14; j++) {
+      for (let i = 0; i < count; i++) {
+        for (let j = i + 1; j < count; j++) {
           const other = [
             ...result.slice(0, i),
             ...result.slice(i, j + 1).reverse(),
@@ -676,7 +684,7 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
           );
         }
       }
-    }
+    });
     // A two-opt tour never crosses itself, so convex position forces the optimum.
     const ring = Array.from({ length: 12 }, (_, i): Vec2 => [
       Math.cos((i * Math.PI) / 6),
@@ -715,6 +723,7 @@ const tour = defineTask<(points: Vec2[], tour: number[]) => number[]>({
       }
       return path;
     },
+    "gives-up-above-forty-stops": (points, t) => (t.length > 40 ? [...t] : twoOpt(points, t)),
     "tours-the-first-points": (points, t) =>
       twoOpt(
         points,

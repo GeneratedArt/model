@@ -16,7 +16,17 @@ export function installLab(options: {
     setTimeout: (run: () => void, ms: number) => number;
     performance: { now: () => number };
   };
-  const used = { mathRandom: 0, wallClock: 0 };
+  /** A frame inside the page reports to the page, because the frame may be gone by the end. */
+  const shared = (() => {
+    try {
+      const above = (globalThis as unknown as { parent: { __lab?: { used: typeof own } } }).parent;
+      return above.__lab?.used;
+    } catch {
+      return undefined; // Another origin. Such a page has no route to load here.
+    }
+  })();
+  const own = { mathRandom: 0, wallClock: 0, workers: 0 };
+  const used = shared ?? own;
   const libraryStartup = { mathRandom: 0, wallClock: 0, ids: 0 };
   /** True only when a library file's named id function called Math.random directly. */
   const callerMakesIds = () => {
@@ -116,6 +126,80 @@ export function installLab(options: {
       };
     },
   });
+
+  /** Call `before` with the arguments, then the real function. */
+  const watch = (
+    owner: object | undefined,
+    names: string[],
+    input: "mathRandom" | "wallClock",
+    applies: (args: unknown[]) => boolean = () => true,
+  ) => {
+    for (const name of names) {
+      const real = owner && (Reflect.get(owner, name) as unknown);
+      if (!owner || typeof real !== "function") continue;
+      Reflect.set(owner, name, function (this: unknown, ...args: unknown[]): unknown {
+        if (applies(args)) count(input);
+        return Reflect.apply(real as (...a: unknown[]) => unknown, this, args);
+      });
+    }
+  };
+  const proto = (name: string) => (page[name] as { prototype: object } | undefined)?.prototype;
+  // A blob address contains a random id.
+  watch(page["URL"] as object, ["createObjectURL"], "mathRandom");
+  // These read the real clock even when the rest of the page follows the controlled one.
+  watch(
+    proto("Performance"),
+    ["mark", "measure", "toJSON", "getEntries", "getEntriesByType", "getEntriesByName"],
+    "wallClock",
+  );
+  watch(
+    Intl.DateTimeFormat.prototype,
+    ["formatToParts"],
+    "wallClock",
+    ([date]) => date === undefined,
+  );
+  const wrapGetter = (
+    owner: object | undefined,
+    name: string,
+    change: (real: unknown) => unknown,
+  ) => {
+    const found = owner && Object.getOwnPropertyDescriptor(owner, name);
+    const real: unknown = found && Reflect.get(found, "get");
+    if (!owner || typeof real !== "function") return;
+    Object.defineProperty(owner, name, {
+      ...found,
+      get(this: object) {
+        return change(Reflect.apply(real as () => unknown, this, []));
+      },
+    });
+  };
+  for (const [name, key] of [
+    ["Performance", "timing"],
+    ["AnimationTimeline", "currentTime"],
+  ] as const)
+    wrapGetter(proto(name), key, (value) => {
+      count("wallClock");
+      return value;
+    });
+  wrapGetter(Intl.DateTimeFormat.prototype, "format", (format) => (date?: unknown) => {
+    if (date === undefined) count("wallClock");
+    return (format as (d?: unknown) => string)(date);
+  });
+  const construct = (name: string, before: (args: unknown[]) => void) => {
+    const real = page[name];
+    if (typeof real !== "function") return;
+    page[name] = new Proxy(real, {
+      construct(target, args: unknown[], newTarget) {
+        before(args);
+        return Reflect.construct(target, args, newTarget) as object;
+      },
+    });
+  };
+  construct("File", ([, , bag]) => {
+    if ((bag as { lastModified?: number } | undefined)?.lastModified === undefined)
+      count("wallClock");
+  });
+  for (const name of ["Worker", "SharedWorker"]) construct(name, () => used.workers++);
 
   const getter = (owner: object, name: string, wrapped: (real: () => number) => number) => {
     const found = Object.getOwnPropertyDescriptor(owner, name);
