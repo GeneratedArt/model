@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
@@ -21,6 +23,7 @@ import {
   validateRecord,
   verifyContent,
 } from "../src/index.ts";
+import { validateFiles } from "../src/cli.ts";
 import { claim, golden, source, SYNTHETIC_TEXT, task } from "./builders.ts";
 
 const fixture = (path: string) => readFileSync(new URL(`../fixtures/${path}`, import.meta.url));
@@ -186,6 +189,11 @@ describe("evidence resolution", () => {
     throwsCode(() => resolveEvidence(link(secret), lookup(secret)), "classification_violation");
   });
 
+  it("does not trust a source that was edited after it was sealed", () => {
+    const edited = { ...source(), classification: "public" as const, policyVersion: "other" };
+    throwsCode(() => resolveEvidence(claim(), lookup(edited)), "digest_mismatch");
+  });
+
   it("does not let an observed claim rest on synthetic evidence", () => {
     const observed = claim({
       provenance: { ...claim().provenance, evidenceClass: "observed" },
@@ -223,7 +231,12 @@ describe("evidence resolution", () => {
 });
 
 describe("migration", () => {
-  const old = { schema: "Task", schemaVersion: 0, name: "Change the synthetic canvas size" };
+  const old = {
+    schema: "Task",
+    schemaVersion: 0,
+    id: task().id,
+    name: "Change the synthetic canvas size",
+  };
   const toV1 = {
     schema: "Task",
     from: 0,
@@ -242,6 +255,7 @@ describe("migration", () => {
     throwsCode(() => validateRecord({ ...task(), schemaVersion: "1" }), "unsupported_version");
     const skips = { ...toV1, migrate: () => ({ ...old }) };
     throwsCode(() => migrateRecord(old, [skips]), "unsupported_version");
+    throwsCode(() => migrateRecord({ ...old, id: "tsk_other" }, [toV1]), "semantic_violation");
   });
 });
 
@@ -249,6 +263,25 @@ describe("offline command", () => {
   const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+
+  it("reports a stale claim whatever order the source versions are in", () => {
+    const newer = source({ createdAt: "2026-01-02T00:00:00.000Z" });
+    const dir = mkdtempSync(join(tmpdir(), "ga-contracts-"));
+    try {
+      for (const records of [
+        [source(), newer, claim()],
+        [newer, source(), claim()],
+      ]) {
+        const file = join(dir, "evidence.jsonl");
+        writeFileSync(file, serializeJsonl(records));
+        const { ok, lines } = validateFiles([file]);
+        assert.equal(ok, false);
+        assert.match(lines.join("\n"), /stale_reference/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
 
   it("passes on golden examples and fails on anything else", () => {
     assert.equal(run("validate").status, 0);

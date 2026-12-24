@@ -28,13 +28,15 @@ import { parseJsonl, resolveEvidence, sealRecord, validateRecord } from "@genera
 `validateRecord` also enforces:
 
 - Paths have no traversal, empty segments, backslashes or control characters. Timestamps are real instants in UTC with milliseconds.
-- A Drive source is never `public`.
+- A Drive source is never `public`. A synthetic document source is never `observed`.
+- A document revision names fixed content, not `latest` or `head`. When offsets are set, `content` describes exactly those bytes.
 - Only a `gap` claim may lack evidence. A `conflict` needs two sources.
 - A writer task needs a file scope and always needs review. A task cannot depend on itself. Graph-wide cycles are the orchestrator's job.
 - A receipt cannot `pass` when a required check did anything but pass. Any other outcome needs a reason code.
+- `patchDigest` and the target of a decision on a patch are the digest that `@generatedart/orchestrator` computes on submission, over the base revision and the binary diff. Pass it along. Do not compute another one.
 - An approval needs evidence and a `verifier` or `owner` who is not the author.
 
-`resolveEvidence` checks a claim against its sources: present, unchanged, same project, no more restricted than the claim, and no synthetic source under an `observed` claim.
+`resolveEvidence` checks a claim against its sources: present, intact, unchanged, same project, no more restricted than the claim, and no synthetic source under an `observed` claim.
 
 These checks catch mistakes and inconsistent records. They do not authenticate anyone. A principal ID is asserted, not proven, so the component that accepts a record must establish who sent it.
 
@@ -44,7 +46,7 @@ These checks catch mistakes and inconsistent records. They do not authenticate a
 pnpm contracts:validate path/to/evidence.jsonl
 ```
 
-With no path it validates [`fixtures/valid/golden.jsonl`](fixtures/valid/golden.jsonl). All files in one call form a single evidence set, and claims resolve within it. [`fixtures/invalid/cases.json`](fixtures/invalid/cases.json) lists rejected records with the expected error code and location.
+With no path it validates [`fixtures/valid/golden.jsonl`](fixtures/valid/golden.jsonl). All files in one call form a single evidence set, and claims resolve within it. The newest version of a source by `createdAt` is the current one. [`fixtures/invalid/cases.json`](fixtures/invalid/cases.json) lists rejected records with the expected error code and location.
 
 Failures are `ContractError` with a `code` and a JSON pointer `path`. Messages never contain record values.
 

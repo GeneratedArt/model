@@ -29,4 +29,4 @@ One issue owns each path. The issue's assignee is the only writer. Paths come fr
 | `packages/render-jobs`                                            | [#30](https://github.com/GeneratedArt/model/issues/30) |
 | `bench/operations`                                                | [#34](https://github.com/GeneratedArt/model/issues/34) |
 
-Issues not listed here choose a new directory under an existing top-level group, add a row, and request review from the #2 owner. Directories under `packages/`, `apps/`, `labs/`, `bench/`, `security/`, `governance/`, `evaluation/`, `research/` and `knowledge/` that contain a `package.json` join the workspace automatically.
+Issues not listed here choose a new directory under an existing top-level group, add a row, and request review from the #2 owner. Directories under `packages/`, `apps/`, `adapters/`, `labs/`, `bench/`, `security/`, `governance/`, `evaluation/`, `research/` and `knowledge/` that contain a `package.json` join the workspace automatically.
