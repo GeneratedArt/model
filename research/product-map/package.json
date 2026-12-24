@@ -1,0 +1,12 @@
+{
+  "name": "@generatedart/product-map",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/contracts": "workspace:*"
+  }
+}

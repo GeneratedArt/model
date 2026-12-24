@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# Fixture bytes are digested. Never normalise them.
+**/fixtures/** -text
+pnpm-lock.yaml linguist-generated=true
+packages/contracts/src/generated/** linguist-generated=true

@@ -1,0 +1,1033 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://generatedart.invalid/schemas/records.v1.schema.json",
+  "title": "EvidenceRecordV1",
+  "description": "Shared evidence records, version 1. All objects are closed. Every property is required; an unknown value is an explicit null.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/SourceRef"
+    },
+    {
+      "$ref": "#/$defs/Claim"
+    },
+    {
+      "$ref": "#/$defs/Task"
+    },
+    {
+      "$ref": "#/$defs/Receipt"
+    },
+    {
+      "$ref": "#/$defs/Decision"
+    }
+  ],
+  "$defs": {
+    "Sha256": {
+      "description": "Lowercase SHA-256 with an algorithm prefix.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "GitRevision": {
+      "description": "Full commit SHA. Branches, tags and abbreviations are not revisions.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "Timestamp": {
+      "description": "UTC with exactly millisecond precision, so one instant has one spelling.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    },
+    "ProjectId": {
+      "description": "Project namespace. Records from different projects never resolve to each other.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "PolicyVersion": {
+      "description": "Version of the policy in force when the record was made.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$"
+    },
+    "PrincipalId": {
+      "description": "Opaque actor identifier. Never an email address, wallet or legal name.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "ReasonCode": {
+      "description": "Low-cardinality reason. Never free text.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "RelativePath": {
+      "description": "Repository-relative POSIX path. Traversal is rejected by the semantic validator.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^/\\\\\\u0000][^\\\\\\u0000]*$"
+    },
+    "Classification": {
+      "description": "Ordered from least to most restricted.",
+      "type": "string",
+      "enum": ["public", "internal", "private", "restricted"]
+    },
+    "Role": {
+      "description": "Bounded principal types. One principal acts in one role per record.",
+      "type": "string",
+      "enum": ["reader", "writer", "runner", "verifier", "owner"]
+    },
+    "Actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        }
+      }
+    },
+    "Provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["producer", "method", "evidenceClass", "derivedFrom"],
+      "properties": {
+        "producer": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["human", "deterministic", "model", "imported"]
+        },
+        "evidenceClass": {
+          "description": "synthetic evidence can never support a claim about real behaviour, capacity or qualification.",
+          "type": "string",
+          "enum": ["synthetic", "observed"]
+        },
+        "derivedFrom": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sha256"
+          },
+          "maxItems": 1000,
+          "description": "Digests of the records or artifacts this was produced from.",
+          "uniqueItems": true
+        }
+      }
+    },
+    "Subject": {
+      "description": "The exact repository revision a record is about. repositoryId survives renames; repository is for people.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repositoryId", "repository", "revision"],
+      "properties": {
+        "repositoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
+          "maxLength": 140
+        },
+        "revision": {
+          "$ref": "#/$defs/GitRevision"
+        }
+      }
+    },
+    "EvidenceLink": {
+      "description": "Pins a SourceRef by identity and content, so a changed source is detectable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceId", "sourceDigest"],
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "pattern": "^src_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "sourceDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "RecordLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "digest"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(src|clm|tsk|rcp|dec)_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "GitOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "subject", "locator"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "git"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        },
+        "locator": {
+          "description": "Both lines null means the whole file.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "blobSha", "startLine", "endLine"],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/RelativePath"
+            },
+            "blobSha": {
+              "$ref": "#/$defs/GitRevision"
+            },
+            "startLine": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "endLine": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "DocumentOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "provider", "documentId", "revision", "locator"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "document"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["drive", "local", "synthetic"]
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Provider revision ID, or the digest of the exported bytes."
+        },
+        "locator": {
+          "description": "Offsets are half-open byte offsets into the content named by contentDigest.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tab", "range", "startOffset", "endOffset"],
+          "properties": {
+            "tab": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "range": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "startOffset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "endOffset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "CiOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "subject", "locator"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "ci"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        },
+        "locator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow", "runId", "attempt", "job", "artifact", "member"],
+          "properties": {
+            "workflow": {
+              "$ref": "#/$defs/RelativePath"
+            },
+            "runId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "job": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "artifact": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RelativePath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "SourceRef": {
+      "description": "Resolves one piece of evidence to an immutable revision and location.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "schemaVersion",
+        "id",
+        "project",
+        "classification",
+        "policyVersion",
+        "createdAt",
+        "provenance",
+        "origin",
+        "content",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "SourceRef"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^src_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "classification": {
+          "$ref": "#/$defs/Classification"
+        },
+        "policyVersion": {
+          "$ref": "#/$defs/PolicyVersion"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "origin": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/GitOrigin"
+            },
+            {
+              "$ref": "#/$defs/DocumentOrigin"
+            },
+            {
+              "$ref": "#/$defs/CiOrigin"
+            }
+          ]
+        },
+        "content": {
+          "description": "Digest of the exact located bytes.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["digest", "byteLength", "mediaType"],
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "byteLength": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "mediaType": {
+              "type": "string",
+              "pattern": "^[a-z0-9.+-]+/[a-z0-9.+-]+$",
+              "maxLength": 128
+            }
+          }
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "Claim": {
+      "description": "One atomic statement with the evidence it rests on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "schemaVersion",
+        "id",
+        "project",
+        "classification",
+        "policyVersion",
+        "createdAt",
+        "provenance",
+        "subject",
+        "statement",
+        "kind",
+        "basis",
+        "status",
+        "confidence",
+        "evidence",
+        "supersedes",
+        "expiresAt",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "Claim"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^clm_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "classification": {
+          "$ref": "#/$defs/Classification"
+        },
+        "policyVersion": {
+          "$ref": "#/$defs/PolicyVersion"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Subject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["fact", "inference", "conflict", "gap"]
+        },
+        "basis": {
+          "description": "How strongly the evidence supports a statement about a system.",
+          "type": "string",
+          "enum": [
+            "documented",
+            "implemented",
+            "configured",
+            "observed",
+            "exercised",
+            "conflicting",
+            "unknown"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "received",
+            "validated",
+            "sanitized",
+            "pending",
+            "approved",
+            "quarantined",
+            "superseded",
+            "revoked"
+          ]
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceLink"
+          },
+          "maxItems": 1000
+        },
+        "supersedes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordLink"
+          },
+          "maxItems": 1000
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "Task": {
+      "description": "An immutable unit of work. Lease, attempt and worktree state live in the orchestrator, not here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "schemaVersion",
+        "id",
+        "project",
+        "classification",
+        "policyVersion",
+        "createdAt",
+        "provenance",
+        "subject",
+        "title",
+        "profile",
+        "role",
+        "purpose",
+        "dependsOn",
+        "gates",
+        "fileScopes",
+        "allowedTools",
+        "limits",
+        "requiresReview",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "Task"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^tsk_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "classification": {
+          "$ref": "#/$defs/Classification"
+        },
+        "policyVersion": {
+          "$ref": "#/$defs/PolicyVersion"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "profile": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["reader", "writer", "runner", "verifier"]
+        },
+        "purpose": {
+          "$ref": "#/$defs/ReasonCode"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tsk_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+          },
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReasonCode"
+          },
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "description": "Named approvals that must be resolved before scheduling."
+        },
+        "fileScopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          },
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "description": "Exact files, or directories ending in a slash. Globs are not supported."
+        },
+        "allowedTools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReasonCode"
+          },
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "limits": {
+          "description": "null means unbudgeted, which a policy may refuse. It never means unlimited permission.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["timeoutMs", "maxAttempts", "maxTokens", "maxCostMicros"],
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400000
+            },
+            "maxAttempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "maxTokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxCostMicros": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "requiresReview": {
+          "type": "boolean"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "Receipt": {
+      "description": "What was attempted, by whom, against which revision, and what was observed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "schemaVersion",
+        "id",
+        "project",
+        "classification",
+        "policyVersion",
+        "createdAt",
+        "provenance",
+        "subject",
+        "task",
+        "actor",
+        "action",
+        "outcome",
+        "reasonCode",
+        "attempt",
+        "leaseEpoch",
+        "startedAt",
+        "finishedAt",
+        "patchDigest",
+        "checks",
+        "artifacts",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "Receipt"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^rcp_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "classification": {
+          "$ref": "#/$defs/Classification"
+        },
+        "policyVersion": {
+          "$ref": "#/$defs/PolicyVersion"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "action": {
+          "$ref": "#/$defs/ReasonCode"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasonCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "leaseEpoch": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "finishedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "patchDigest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "required", "outcome"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "outcome": {
+                "$ref": "#/$defs/Outcome"
+              }
+            }
+          },
+          "maxItems": 1000
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "digest", "byteLength"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "digest": {
+                "$ref": "#/$defs/Sha256"
+              },
+              "byteLength": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            }
+          },
+          "maxItems": 1000
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "Outcome": {
+      "description": "Only pass is success. Every other value keeps the reason it is not.",
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "skip",
+        "incomplete",
+        "missing",
+        "advisory",
+        "blocked",
+        "denied",
+        "cancelled",
+        "timeout"
+      ]
+    },
+    "Decision": {
+      "description": "An independent judgement bound to one digest.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "schemaVersion",
+        "id",
+        "project",
+        "classification",
+        "policyVersion",
+        "createdAt",
+        "provenance",
+        "subject",
+        "kind",
+        "verdict",
+        "target",
+        "decidedBy",
+        "reasons",
+        "evidence",
+        "expiresAt",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "Decision"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^dec_[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "classification": {
+          "$ref": "#/$defs/Classification"
+        },
+        "policyVersion": {
+          "$ref": "#/$defs/PolicyVersion"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Subject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["review", "admission", "policy", "promotion", "revocation"]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["approve", "reject", "quarantine", "revoke", "abstain"]
+        },
+        "target": {
+          "description": "The exact digest decided on. A new digest needs a new decision.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["digest", "authoredBy"],
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "authoredBy": {
+              "$ref": "#/$defs/PrincipalId"
+            }
+          }
+        },
+        "decidedBy": {
+          "$ref": "#/$defs/Actor"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReasonCode"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordLink"
+          },
+          "maxItems": 1000
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    }
+  }
+}

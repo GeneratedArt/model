@@ -1,0 +1,32 @@
+{
+  "name": "@generatedart/workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "GeneratedArt Intelligence: private-by-default local engineering assistant. Code, specifications and synthetic fixtures only.",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.18.0 <23"
+  },
+  "scripts": {
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm gen:check && pnpm repo:check && pnpm test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node scripts/test.mjs",
+    "gen:types": "node scripts/gen-types.mjs",
+    "gen:check": "node scripts/gen-types.mjs --check",
+    "repo:check": "node scripts/check-repo.mjs",
+    "contracts:validate": "node packages/contracts/src/cli.ts validate"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "eslint": "10.17.0",
+    "json-schema-to-typescript": "16.0.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0"
+  }
+}

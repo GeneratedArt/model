@@ -1,0 +1,14 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+  - "labs/*"
+  - "bench/*"
+  - "security/*"
+  - "governance/*"
+  - "evaluation/*"
+  - "research/*"
+  - "knowledge/*"
+
+# No dependency may run install scripts without a reviewed exception.
+onlyBuiltDependencies: []
+strictDepBuilds: true

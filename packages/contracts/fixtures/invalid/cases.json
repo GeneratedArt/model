@@ -1,0 +1,104 @@
+[
+  {
+    "name": "source-unknown-property",
+    "code": "schema_violation",
+    "path": "",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:efc9529d96cf0974b139443bac46bd644bb491b89dd876140329ad998f2b3fee\",\"id\":\"src_example-seed\",\"note\":\"x\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/art.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-invalid-id",
+    "code": "schema_violation",
+    "path": "/id",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:6be7274b7e9e5aa4d34433f1eb0516c070e19a1981d76aa43e84e98c350e6776\",\"id\":\"src_Bad ID\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/art.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-future-version",
+    "code": "unsupported_version",
+    "path": "/schemaVersion",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:8311bb83c049ce27e4c4c1706fc712c4a8cf896c8305a6cc8b91114eff9f6e68\",\"id\":\"src_example-seed\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/art.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":2}"
+  },
+  {
+    "name": "source-unknown-schema",
+    "code": "unknown_schema",
+    "path": "/schema",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:0943fa66d4badcb249dfd35c773baee6d3b935abbe0454e12da5623eca904aed\",\"id\":\"src_example-seed\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/art.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"Artwork\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-branch-as-revision",
+    "code": "schema_violation",
+    "path": "/origin/subject/revision",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:a442ee7c9165768cdb4212f7722b01185e5fe0ca99b77d5e37555e151cbe4741\",\"id\":\"src_example-seed\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/art.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"main\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-path-traversal",
+    "code": "semantic_violation",
+    "path": "/origin/locator/path",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:ebcbd13ff3c4254955dd23f6570b92458771b650e6b68bd01bd158c90f055ae6\",\"id\":\"src_example-seed\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/../../secret\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-changed-bytes",
+    "code": "digest_mismatch",
+    "path": "/digest",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:46b4e942d50ec216fd19aa7f88bd129c0efb2664c87d2e826c280640a64172af\",\"id\":\"src_example-seed\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/arx.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-duplicate-key",
+    "code": "not_canonical",
+    "path": "",
+    "line": "{\"id\":\"src_shadowed\",\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:46b4e942d50ec216fd19aa7f88bd129c0efb2664c87d2e826c280640a64172af\",\"id\":\"src_example-seed\",\"origin\":{\"kind\":\"git\",\"locator\":{\"blobSha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"endLine\":2,\"path\":\"src/art.ts\",\"startLine\":1},\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "source-public-drive",
+    "code": "semantic_violation",
+    "path": "/classification",
+    "line": "{\"classification\":\"public\",\"content\":{\"byteLength\":48,\"digest\":\"sha256:e0eb9c9c6300becec325fa3f4498674b40d7d5f285bd6e3aace328b59209dc6f\",\"mediaType\":\"text/typescript\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:4622c89463dc91903c87e600a2c040d8c8aad200235a4a13e1754d00b1d9ff5b\",\"id\":\"src_example-seed\",\"origin\":{\"documentId\":\"synthetic\",\"kind\":\"document\",\"locator\":{\"endOffset\":null,\"range\":null,\"startOffset\":null,\"tab\":null},\"provider\":\"drive\",\"revision\":\"1\"},\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"SourceRef\",\"schemaVersion\":1}"
+  },
+  {
+    "name": "claim-without-evidence",
+    "code": "semantic_violation",
+    "path": "/evidence",
+    "line": "{\"basis\":\"implemented\",\"classification\":\"public\",\"confidence\":\"high\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:4a46e024e5bc249c091c3f3c3a6c4b524d8946e0a2550c1cc4c89068f3f63f93\",\"evidence\":[],\"expiresAt\":null,\"id\":\"clm_example-seed\",\"kind\":\"fact\",\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"Claim\",\"schemaVersion\":1,\"statement\":\"The synthetic artwork fixes its seed. Sentinel: Zażółć 生成 🎨.\",\"status\":\"received\",\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"supersedes\":[]}"
+  },
+  {
+    "name": "claim-impossible-date",
+    "code": "semantic_violation",
+    "path": "/createdAt",
+    "line": "{\"basis\":\"implemented\",\"classification\":\"public\",\"confidence\":\"high\",\"createdAt\":\"2026-02-30T00:00:00.000Z\",\"digest\":\"sha256:a8f570615102076eacfee74b59d5f77082837f26c8e2fe226c4eb0a0b4bc5877\",\"evidence\":[{\"sourceDigest\":\"sha256:46b4e942d50ec216fd19aa7f88bd129c0efb2664c87d2e826c280640a64172af\",\"sourceId\":\"src_example-seed\"}],\"expiresAt\":null,\"id\":\"clm_example-seed\",\"kind\":\"fact\",\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"schema\":\"Claim\",\"schemaVersion\":1,\"statement\":\"The synthetic artwork fixes its seed. Sentinel: Zażółć 生成 🎨.\",\"status\":\"received\",\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"supersedes\":[]}"
+  },
+  {
+    "name": "task-writer-without-scope",
+    "code": "semantic_violation",
+    "path": "/fileScopes",
+    "line": "{\"allowedTools\":[\"read_file\",\"write_file\"],\"classification\":\"public\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"dependsOn\":[],\"digest\":\"sha256:fa2c9801723d8805a9f9a43beeea1c1d97fdd691d00a3664481792abedb8debb\",\"fileScopes\":[],\"gates\":[],\"id\":\"tsk_example-edit\",\"limits\":{\"maxAttempts\":2,\"maxCostMicros\":0,\"maxTokens\":4096,\"timeoutMs\":60000},\"policyVersion\":\"policy-0\",\"profile\":\"creative-coder\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"purpose\":\"synthetic_fixture\",\"requiresReview\":true,\"role\":\"writer\",\"schema\":\"Task\",\"schemaVersion\":1,\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"title\":\"Change the synthetic canvas size\"}"
+  },
+  {
+    "name": "task-self-dependency",
+    "code": "semantic_violation",
+    "path": "/dependsOn",
+    "line": "{\"allowedTools\":[\"read_file\",\"write_file\"],\"classification\":\"public\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"dependsOn\":[\"tsk_example-edit\"],\"digest\":\"sha256:08e79e57c4a8d876524bc2500559562a8ef119dfc06a92c0f7979e9cc92eeb9f\",\"fileScopes\":[\"src/\"],\"gates\":[],\"id\":\"tsk_example-edit\",\"limits\":{\"maxAttempts\":2,\"maxCostMicros\":0,\"maxTokens\":4096,\"timeoutMs\":60000},\"policyVersion\":\"policy-0\",\"profile\":\"creative-coder\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"purpose\":\"synthetic_fixture\",\"requiresReview\":true,\"role\":\"writer\",\"schema\":\"Task\",\"schemaVersion\":1,\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"title\":\"Change the synthetic canvas size\"}"
+  },
+  {
+    "name": "receipt-hidden-failure",
+    "code": "semantic_violation",
+    "path": "/outcome",
+    "line": "{\"action\":\"propose_patch\",\"actor\":{\"id\":\"writer-1\",\"role\":\"writer\"},\"artifacts\":[],\"attempt\":1,\"checks\":[{\"id\":\"unit\",\"outcome\":\"missing\",\"required\":true}],\"classification\":\"public\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:07cad4caa84dee17d5d827c45999d4314e23ed4e48fb75830ed176bc35a58890\",\"finishedAt\":\"2025-12-31T23:59:30.000Z\",\"id\":\"rcp_example-edit\",\"leaseEpoch\":1,\"outcome\":\"pass\",\"patchDigest\":\"sha256:2a6d9b84f864f5007d2c0ce9ad50a46e7fdbd5c2760f5ce55cc22a80926826fa\",\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"reasonCode\":null,\"schema\":\"Receipt\",\"schemaVersion\":1,\"startedAt\":\"2025-12-31T23:59:00.000Z\",\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"task\":{\"digest\":\"sha256:b349b8692fcf984696c081ee27b96a322422562ebeabb663d7c92e2ee3477905\",\"id\":\"tsk_example-edit\"}}"
+  },
+  {
+    "name": "receipt-unexplained-failure",
+    "code": "semantic_violation",
+    "path": "/reasonCode",
+    "line": "{\"action\":\"propose_patch\",\"actor\":{\"id\":\"writer-1\",\"role\":\"writer\"},\"artifacts\":[],\"attempt\":1,\"checks\":[{\"id\":\"unit\",\"outcome\":\"pass\",\"required\":true},{\"id\":\"visual\",\"outcome\":\"skip\",\"required\":false}],\"classification\":\"public\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"digest\":\"sha256:f4a04ed427fc9e7569bacba2dbcb74230ea98f652737d358f1b2c18a4d2b92f6\",\"finishedAt\":\"2025-12-31T23:59:30.000Z\",\"id\":\"rcp_example-edit\",\"leaseEpoch\":1,\"outcome\":\"fail\",\"patchDigest\":\"sha256:2a6d9b84f864f5007d2c0ce9ad50a46e7fdbd5c2760f5ce55cc22a80926826fa\",\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"reasonCode\":null,\"schema\":\"Receipt\",\"schemaVersion\":1,\"startedAt\":\"2025-12-31T23:59:00.000Z\",\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"task\":{\"digest\":\"sha256:b349b8692fcf984696c081ee27b96a322422562ebeabb663d7c92e2ee3477905\",\"id\":\"tsk_example-edit\"}}"
+  },
+  {
+    "name": "decision-self-approval",
+    "code": "semantic_violation",
+    "path": "/decidedBy/id",
+    "line": "{\"classification\":\"public\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"decidedBy\":{\"id\":\"writer-1\",\"role\":\"verifier\"},\"digest\":\"sha256:15386f57074ff4ecc5b60151684a0e177814f249921192ada4b1446047b12593\",\"evidence\":[{\"digest\":\"sha256:3427d301ec60464877e97baa1a6abc5365450330c1300e32b4a8791d66e390da\",\"id\":\"rcp_example-edit\"}],\"expiresAt\":null,\"id\":\"dec_example-edit\",\"kind\":\"review\",\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"reasons\":[\"checks_passed\"],\"schema\":\"Decision\",\"schemaVersion\":1,\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"target\":{\"authoredBy\":\"writer-1\",\"digest\":\"sha256:2a6d9b84f864f5007d2c0ce9ad50a46e7fdbd5c2760f5ce55cc22a80926826fa\"},\"verdict\":\"approve\"}"
+  },
+  {
+    "name": "decision-writer-approves",
+    "code": "semantic_violation",
+    "path": "/decidedBy/role",
+    "line": "{\"classification\":\"public\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"decidedBy\":{\"id\":\"writer-2\",\"role\":\"writer\"},\"digest\":\"sha256:dcd9edb70ab4b9795f1f58d65bd93353e1e46f6f1cedbbb9e843d70df1e67ffe\",\"evidence\":[{\"digest\":\"sha256:3427d301ec60464877e97baa1a6abc5365450330c1300e32b4a8791d66e390da\",\"id\":\"rcp_example-edit\"}],\"expiresAt\":null,\"id\":\"dec_example-edit\",\"kind\":\"review\",\"policyVersion\":\"policy-0\",\"project\":\"synthetic\",\"provenance\":{\"derivedFrom\":[],\"evidenceClass\":\"synthetic\",\"method\":\"human\",\"producer\":\"fixture-author\"},\"reasons\":[\"checks_passed\"],\"schema\":\"Decision\",\"schemaVersion\":1,\"subject\":{\"repository\":\"synthetic/example\",\"repositoryId\":1,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"target\":{\"authoredBy\":\"writer-1\",\"digest\":\"sha256:2a6d9b84f864f5007d2c0ce9ad50a46e7fdbd5c2760f5ce55cc22a80926826fa\"},\"verdict\":\"approve\"}"
+  }
+]

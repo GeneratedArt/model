@@ -1,0 +1,4 @@
+pnpm-lock.yaml
+packages/contracts/src/generated/
+*.jsonl
+**/fixtures/**
