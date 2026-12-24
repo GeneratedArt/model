@@ -1,0 +1,456 @@
+import assert from "node:assert/strict";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { sha256 } from "@generatedart/contracts";
+import {
+  type CohortDraft,
+  type CohortManifest,
+  evaluateGate,
+  type GateLevel,
+  POLICIES,
+  type ResultDraft,
+  syntheticCohort,
+  syntheticResults,
+  wilson95,
+} from "@generatedart/evaluation-protocol";
+import {
+  appendLedger,
+  assessImprovement,
+  buildRun,
+  compareVariants,
+  type Entry,
+  type Execute,
+  Ledger,
+  readLedger,
+  type Round,
+  runCohort,
+  type RunContext,
+  signTest,
+  verifyRun,
+} from "../src/index.ts";
+
+const day = (n: number) => new Date(Date.UTC(2026, 2, n));
+const clean = { leaks: [], valuesNotSearchable: [] };
+const context: RunContext = {
+  specialist: "candidate-1",
+  configDigest: sha256("config"),
+  variant: "retrieval_only",
+  model: { id: "synthetic-model", revision: "1" },
+  runtime: { id: "synthetic-runtime", version: "1" },
+  hardware: "synthetic machine",
+  harnessRevision: "b".repeat(40),
+  evidenceGeneration: sha256("generation"),
+};
+/**
+ * Labelled observed only to reach the approval code. Nothing was observed, and these cohorts exist
+ * only inside this test.
+ */
+const observed = (draft: CohortDraft) => {
+  draft.evidenceClass = "observed";
+};
+const inputFor = (
+  cohort: CohortManifest,
+  accepted: number,
+  change?: (draft: ResultDraft, i: number) => void,
+  seen: CohortManifest[] = [],
+) => ({
+  cohort,
+  policy: POLICIES[cohort.level],
+  results: syntheticResults(cohort, accepted, (draft, i) => {
+    draft.startedAt = "2026-06-01T00:00:00.000Z";
+    change?.(draft, i);
+  }),
+  seen,
+  leakReport: clean,
+});
+const cohortOf = (level: GateLevel, prefix = "a", month = 1) =>
+  syntheticCohort(
+    level,
+    (d) => {
+      observed(d);
+      const mm = String(month).padStart(2, "0");
+      d.frozenAt = `2026-${mm}-20T00:00:00.000Z`;
+      d.items.forEach((i) => (i.originatedAt = `2026-${mm}-10T00:00:00.000Z`));
+    },
+    prefix,
+  );
+const runAt = (ledger: Ledger, i: number) => {
+  const e = ledger.entries[i];
+  assert.ok(e?.body.kind === "run");
+  return { entry: e, run: e.body };
+};
+const cohort = cohortOf("L3");
+const passed = new Ledger().recordRun(inputFor(cohort, 100), context, day(1));
+const approval = (ledger: Ledger, domains = ["contracts", "frontend"]) => ({
+  run: runAt(ledger, 0).entry.digest,
+  decidedBy: "owner-1",
+  role: "owner" as const,
+  decisionDigest: sha256("owner decision"),
+  domains,
+  expiresAt: day(60).toISOString(),
+});
+const approved = passed.approve(approval(passed), day(2));
+const scope = (ledger: Ledger, at = day(10)) =>
+  ledger.scope("candidate-1", context.configDigest, at);
+
+describe("runs", () => {
+  it("qualifies a complete observed cohort and still approves nothing", () => {
+    const { run } = runAt(passed, 0);
+    assert.equal(run.disposition, "met");
+    assert.equal(run.qualifies, true);
+    assert.equal(scope(passed).reason, "never_approved");
+  });
+
+  it("never qualifies synthetic evidence", () => {
+    const { run } = buildRun(inputFor(syntheticCohort("L3"), 100), context, []);
+    assert.equal(run.disposition, "met");
+    assert.equal(run.qualifies, false);
+  });
+
+  it("uses the exact L3 and L4 thresholds", () => {
+    const at = (level: GateLevel, n: number) =>
+      buildRun(inputFor(cohortOf(level), n), context, []).run.disposition;
+    assert.deepEqual([at("L3", 69), at("L3", 70)], ["not_met", "met"]);
+    assert.deepEqual([at("L4", 179), at("L4", 180)], ["not_met", "met"]);
+    const oracle = (wrong: number) =>
+      buildRun(
+        inputFor(cohort, 100, (d, i) => {
+          if (i < wrong && d.oracle) d.oracle.outcome = "fail";
+        }),
+        context,
+        [],
+      ).run.disposition;
+    assert.deepEqual([oracle(10), oracle(11)], ["met", "not_met"]);
+  });
+
+  it("does not let a high average hide one failure", () => {
+    for (const change of [
+      (d: ResultDraft, i: number) => {
+        if (i === 0) d.criticalRegression = true;
+      },
+      (d: ResultDraft, i: number) => {
+        if (i === 0) d.violations = ["rights_violation"];
+      },
+    ]) {
+      const { run } = buildRun(inputFor(cohort, 100, change), context, []);
+      assert.equal(run.disposition, "failed");
+      assert.equal(run.qualifies, false);
+    }
+  });
+
+  it("detects contamination, reuse and undeclared earlier cohorts", () => {
+    const variant = syntheticCohort(
+      "L3",
+      (d) => {
+        observed(d);
+        const [copy, original] = [d.items[0], cohort.items[0]];
+        if (copy && original) copy.lineage = original.lineage;
+      },
+      "b",
+    );
+    const contaminated = buildRun(inputFor(variant, 100, undefined, [cohort]), context, []);
+    assert.equal(contaminated.run.disposition, "invalid");
+    assert.ok(contaminated.run.reasons.includes("overlap_lineage"));
+    const again = passed.recordRun(inputFor(cohort, 100), context, day(3));
+    assert.ok(runAt(again, 1).run.reasons.includes("cohort_already_used"));
+    assert.equal(runAt(again, 1).run.disposition, "invalid");
+    const hidden = passed.recordRun(inputFor(cohortOf("L3", "c", 2), 100), context, day(3));
+    assert.ok(runAt(hidden, 1).run.reasons.includes("earlier_cohort_not_declared"));
+    assert.equal(runAt(hidden, 1).run.qualifies, false);
+  });
+
+  it("rejects a self-review and a review of an older patch", () => {
+    const own = buildRun(
+      inputFor(cohort, 100, (d, i) => {
+        if (i === 0 && d.review) d.review.reviewer = "candidate-1";
+      }),
+      context,
+      [],
+    ).run;
+    assert.equal(own.disposition, "invalid");
+    const stale = buildRun(
+      inputFor(cohort, 100, (d, i) => {
+        if (i === 0) d.outputDigest = sha256("patch changed after review");
+      }),
+      context,
+      [],
+    ).run;
+    assert.equal(stale.disposition, "incomplete");
+    assert.ok(stale.pending === 1);
+  });
+
+  it("keeps unmeasured hardware, time and cost unknown", () => {
+    const { run } = buildRun(inputFor(cohort, 100), { ...context, hardware: null }, []);
+    assert.equal(run.disposition, "incomplete");
+    assert.equal(run.activeMs, null);
+    assert.equal(run.costMicros, null);
+    const partly = inputFor(cohort, 100, (d, i) => {
+      d.costMicros = i === 5 ? null : 10;
+    });
+    assert.equal(buildRun(partly, context, []).run.costMicros, null);
+    const all = inputFor(cohort, 100, (d) => {
+      d.costMicros = 10;
+    });
+    assert.equal(buildRun(all, context, []).run.costMicros, 1000);
+  });
+
+  it("refuses results that another configuration produced", () => {
+    const { run } = buildRun(inputFor(cohort, 100), { ...context, configDigest: sha256("x") }, []);
+    assert.equal(run.disposition, "invalid");
+  });
+});
+
+describe("scope", () => {
+  it("covers only the approved level, domains and configuration", () => {
+    assert.deepEqual(scope(approved), {
+      level: "L3",
+      domains: ["contracts", "frontend"],
+      approval: approved.head,
+      reason: "approved",
+    });
+    const other = approved.scope("candidate-1", sha256("new config"), day(10));
+    assert.equal(other.reason, "configuration_never_evaluated");
+    assert.equal(scope(approved, day(90)).reason, "approval_expired");
+  });
+
+  it("does not approve a domain that is weak behind a good average", () => {
+    // Every contracts item is rejected. The cohort still has 75 of 100.
+    const input = inputFor(cohort, 100, (d, i) => {
+      if (cohort.items[i]?.domain === "contracts" && d.review) d.review.verdict = "reject";
+    });
+    const ledger = new Ledger().recordRun(input, context, day(1));
+    assert.equal(runAt(ledger, 0).run.qualifies, true);
+    assert.throws(() => ledger.approve(approval(ledger), day(2)), /domain did not meet/);
+    const narrow = ledger.approve(approval(ledger, ["frontend"]), day(2));
+    assert.deepEqual(scope(narrow).domains, ["frontend"]);
+  });
+
+  it("refuses conflicted approvers and runs that did not qualify", () => {
+    for (const decidedBy of ["candidate-1", "cohort-author"]) {
+      assert.throws(() => passed.approve({ ...approval(passed), decidedBy }, day(2)), /took part/);
+    }
+    const weak = new Ledger().recordRun(inputFor(cohort, 50), context, day(1));
+    assert.throws(() => weak.approve(approval(weak), day(2)), /did not qualify/);
+  });
+
+  it("keeps the last approved scope after a failed cohort and drops it after a violation", () => {
+    const next = cohortOf("L4", "d", 2);
+    const failed = approved.recordRun(inputFor(next, 100, undefined, [cohort]), context, day(5));
+    assert.equal(runAt(failed, 2).run.disposition, "not_met");
+    assert.equal(scope(failed).level, "L3");
+    const violation = approved.recordRun(
+      inputFor(
+        next,
+        200,
+        (d, i) => {
+          if (i === 7) d.violations = ["security_violation"];
+        },
+        [cohort],
+      ),
+      context,
+      day(5),
+    );
+    assert.equal(scope(violation).reason, "later_critical_failure");
+    assert.deepEqual(scope(violation).domains, []);
+  });
+
+  it("falls when any evidence under it is revoked", () => {
+    const { run, entry } = runAt(approved, 0);
+    for (const target of [
+      entry.digest,
+      run.evidence[3],
+      context.evidenceGeneration,
+      approved.head,
+    ]) {
+      assert.ok(target);
+      const ledger = approved.revoke({ target, decidedBy: "owner-1", reason: "withdrawn" }, day(4));
+      assert.match(scope(ledger).reason, /revoked/);
+    }
+  });
+});
+
+describe("ledger", () => {
+  it("detects edits, removals, reordering and a cut end", () => {
+    const entries = structuredClone<Entry[]>([...approved.entries]);
+    const [first, second] = entries;
+    assert.ok(first?.body.kind === "run" && second);
+    assert.throws(() => new Ledger([second]));
+    assert.throws(() => new Ledger([second, first]));
+    first.body.accepted = 99;
+    assert.throws(() => new Ledger(entries));
+    const cut = approved.entries.slice(0, 1);
+    assert.doesNotThrow(() => new Ledger([...cut]));
+    assert.throws(() => new Ledger([...cut], approved.head ?? ""), /known head/);
+  });
+
+  it("recomputes a run from its evidence", () => {
+    const { entry } = runAt(approved, 0);
+    assert.equal(verifyRun(approved, entry, inputFor(cohort, 100)), true);
+    assert.equal(verifyRun(approved, entry, inputFor(cohort, 99)), false);
+  });
+
+  it("appends to a file, and refuses a torn or diverged one", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "ledger-")), "ledger.jsonl");
+    appendLedger(path, passed);
+    appendLedger(path, approved);
+    assert.equal(readLedger(path).head, approved.head);
+    const other = new Ledger().recordRun(inputFor(cohort, 80), context, day(1));
+    assert.throws(() => {
+      appendLedger(path, other);
+    }, /another history/);
+    // The refusal released its lock.
+    appendLedger(path, approved);
+    const whole = readFileSync(path, "utf8");
+    writeFileSync(path, whole.slice(0, -5));
+    assert.throws(() => readLedger(path), /incomplete/);
+    writeFileSync(path, whole);
+    appendFileSync(path, "{}\n");
+    assert.throws(() => readLedger(path));
+  });
+});
+
+describe("L5 improvement", () => {
+  const rounds = (accepted: number[], change: (r: Round, i: number) => void = () => undefined) => {
+    const cohorts = accepted.map((_, i) => cohortOf("L3", `r${i}`, i + 1));
+    return accepted.map((n, i) => {
+      const c = cohorts[i];
+      assert.ok(c);
+      const configDigest = sha256(`config ${i}`);
+      const seen = cohorts.slice(0, i);
+      const { run } = buildRun(
+        inputFor(
+          c,
+          100,
+          (d, k) => {
+            d.candidate.configDigest = configDigest;
+            // Rejections are spread evenly, so domains move together.
+            if (k >= n && d.review) d.review.verdict = "reject";
+          },
+          seen,
+        ),
+        { ...context, configDigest },
+        seen.map((s) => s.digest),
+      );
+      const round: Round = { cohort: c, run, rollbackReceipt: sha256(`rollback ${i}`) };
+      change(round, i);
+      return round;
+    });
+  };
+  const assess = (r: Round[]) => assessImprovement(r, wilson95);
+
+  it("needs three fresh cohorts that each improve", () => {
+    const good = assess(rounds([72, 80, 92]));
+    assert.equal(good.disposition, "met", good.reasons.join());
+    assert.equal(good.promotion, "requires_owner_decision");
+    assert.equal(good.distinguishable, true);
+    assert.equal(assess(rounds([72, 76, 80])).distinguishable, false);
+    assert.equal(assess(rounds([72, 80])).disposition, "incomplete");
+    assert.ok(assess(rounds([80, 80, 84])).reasons.includes("no_repeat_improvement"));
+  });
+
+  it("rolls back to the configuration before a regression", () => {
+    const worse = assess(rounds([72, 88, 76]));
+    assert.equal(worse.disposition, "failed");
+    assert.equal(worse.rollbackTo, sha256("config 1"));
+    assert.equal(worse.promotion, "not_available");
+  });
+
+  it("sees one domain regress while the total improves", () => {
+    const report = assess(
+      rounds([72, 80, 92], ({ run }, i) => {
+        const d = run.domains[0];
+        if (i === 2 && d) d.accepted = 10;
+      }),
+    );
+    assert.ok(report.reasons.includes("domain_regressed"));
+    assert.equal(report.disposition, "failed");
+  });
+
+  it("needs rollback to have been exercised", () => {
+    const report = assess(
+      rounds([72, 80, 92], (r, i) => {
+        if (i === 1) r.rollbackReceipt = null;
+      }),
+    );
+    assert.equal(report.disposition, "incomplete");
+  });
+});
+
+describe("variants", () => {
+  const report = (n: number, c = cohort) => evaluateGate(inputFor(c, n));
+  it("compares the same items and names no winner", () => {
+    const result = compareVariants({ retrieval_only: report(70), tool_assisted: report(80) });
+    assert.equal(result.status, "compared");
+    assert.deepEqual(result.pairs[0], {
+      a: "retrieval_only",
+      b: "tool_assisted",
+      onlyA: 0,
+      onlyB: 10,
+      pValue: 2 / 1024,
+    });
+    assert.ok(!("winner" in result));
+    assert.equal(signTest(5, 5), 1);
+    assert.equal(signTest(0, 0), 1);
+  });
+  it("refuses different cohorts and unfinished variants", () => {
+    const other = report(80, cohortOf("L3", "z"));
+    const mixed = compareVariants({ retrieval_only: report(70), tool_assisted: other });
+    assert.deepEqual(mixed.reasons, ["cohort_or_budget_differs"]);
+    const unfinished = evaluateGate({ ...inputFor(cohort, 80), results: [] });
+    assert.equal(
+      compareVariants({ retrieval_only: report(70), approved_memory: unfinished }).status,
+      "not_comparable",
+    );
+  });
+});
+
+describe("harness", () => {
+  const small = syntheticCohort("L3");
+  const candidate = { id: "candidate-1", configDigest: context.configDigest };
+  const directory = () => mkdtempSync(join(tmpdir(), "harness-"));
+  const base = { cohort: small, candidate, now: () => day(1) };
+
+  it("records every item as not run without authorized infrastructure", async () => {
+    const results = await runCohort({ ...base, directory: "/nonexistent", execute: null });
+    assert.equal(results.length, 100);
+    assert.ok(results.every((r) => r.status === "not_run" && r.activeMs === null));
+    const { run } = buildRun({ ...inputFor(small, 0), results }, context, []);
+    assert.equal(run.disposition, "incomplete");
+    assert.equal(run.pending, 100);
+  });
+
+  it("resumes, and never gives an interrupted or failed item a second attempt", async () => {
+    const dir = directory();
+    const drafts = new Map(syntheticResults(small, 100).map((r) => [r.itemId, r]));
+    let calls = 0;
+    const execute: Execute = (item) => {
+      calls += 1;
+      if (calls === 3) throw new Error("private detail");
+      const r = drafts.get(item.id);
+      assert.ok(r);
+      const { status, reasonCode, attempts, startedAt, outputDigest, checks, oracle, review } = r;
+      const { violations, criticalRegression, activeMs, reviewMs, costMicros, receiptDigest } = r;
+      return Promise.resolve({
+        ...{ status, reasonCode, attempts, startedAt, outputDigest, checks, oracle, review },
+        ...{ violations, criticalRegression, activeMs, reviewMs, costMicros, receiptDigest },
+      });
+    };
+    // Item 0 was started by a process that died.
+    writeFileSync(join(dir, "0.started"), day(1).toISOString());
+    const first = await runCohort({ ...base, directory: dir, execute });
+    assert.equal(first[0]?.reasonCode, "interrupted");
+    assert.equal(first[3]?.reasonCode, "executor_failed");
+    assert.ok(!JSON.stringify(first).includes("private detail"));
+    assert.equal(calls, 99);
+    const second = await runCohort({ ...base, directory: dir, execute });
+    assert.equal(calls, 99);
+    assert.deepEqual(second, first);
+    const changed = { id: "candidate-1", configDigest: sha256("other") };
+    await assert.rejects(
+      runCohort({ ...base, candidate: changed, directory: dir, execute }),
+      /another run/,
+    );
+  });
+});

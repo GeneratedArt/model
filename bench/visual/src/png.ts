@@ -1,0 +1,242 @@
+import { crc32, deflateSync, inflateSync } from "node:zlib";
+import { sha256 } from "@generatedart/contracts";
+
+export type PngErrorCode = "not_png" | "damaged" | "unsupported" | "too_large";
+
+export class PngError extends Error {
+  override readonly name = "PngError";
+  readonly code: PngErrorCode;
+  constructor(code: PngErrorCode, message: string) {
+    super(`${code}: ${message}`);
+    this.code = code;
+  }
+}
+
+export interface Raster {
+  width: number;
+  height: number;
+  /** Straight-alpha RGBA, 8 bits per channel. */
+  data: Uint8Array;
+}
+
+export interface DecodedPng extends Raster {
+  encodedDigest: string;
+  /** Digest of size and visible pixels. Colour under full transparency is not visible. */
+  pixelDigest: string;
+  bitDepth: number;
+  colorType: number;
+  /** `untagged` is commonly shown as sRGB, but the file does not say so. */
+  profile: "untagged" | "srgb" | "gamma" | `icc ${string}`;
+  hasTransparency: boolean;
+}
+
+const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+export const MAX_PIXELS = 4096 * 4096;
+
+export function pixelDigest({ width, height, data }: Raster): string {
+  const visible = Buffer.from(data);
+  for (let i = 0; i < visible.length; i += 4) {
+    if (visible[i + 3] === 0) visible.fill(0, i, i + 3);
+  }
+  return sha256(Buffer.concat([Buffer.from(`rgba8 ${width}x${height}\n`), visible]));
+}
+
+/** Strict decoder for 8-bit, non-interlaced PNG. Anything else is refused and not guessed at. */
+export function decodePng(bytes: Uint8Array): DecodedPng {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (!file.subarray(0, 8).equals(SIGNATURE)) throw new PngError("not_png", "no PNG signature");
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = -1;
+  let palette: Buffer | undefined;
+  let transparency: Buffer | undefined;
+  let profile: DecodedPng["profile"] = "untagged";
+  const parts: Buffer[] = [];
+  let ended = false;
+  let offset = 8;
+  while (!ended) {
+    if (offset + 12 > file.length) throw new PngError("damaged", "file is truncated");
+    const length = file.readUInt32BE(offset);
+    const end = offset + 12 + length;
+    if (end > file.length) throw new PngError("damaged", "chunk is truncated");
+    const type = file.toString("latin1", offset + 4, offset + 8);
+    const body = file.subarray(offset + 8, end - 4);
+    if (crc32(file.subarray(offset + 4, end - 4)) !== file.readUInt32BE(end - 4)) {
+      throw new PngError("damaged", "chunk checksum does not match");
+    }
+    if (colorType === -1 && type !== "IHDR") throw new PngError("damaged", "header is not first");
+    switch (type) {
+      case "IHDR":
+        if (colorType !== -1 || length !== 13) throw new PngError("damaged", "bad header");
+        width = body.readUInt32BE(0);
+        height = body.readUInt32BE(4);
+        bitDepth = body.readUInt8(8);
+        colorType = body.readUInt8(9);
+        if (width === 0 || height === 0) throw new PngError("damaged", "image is empty");
+        if (width * height > MAX_PIXELS) throw new PngError("too_large", "too many pixels");
+        if (bitDepth !== 8 || !(colorType in CHANNELS) || body.readUInt8(12) !== 0) {
+          throw new PngError("unsupported", "only 8-bit, non-interlaced images");
+        }
+        break;
+      case "PLTE":
+        palette = body;
+        break;
+      case "tRNS":
+        transparency = body;
+        break;
+      case "iCCP":
+        profile = `icc ${sha256(body)}`;
+        break;
+      case "sRGB":
+        if (!profile.startsWith("icc")) profile = "srgb";
+        break;
+      case "gAMA":
+        // Encoders write 45455 beside sRGB. Any other gamma changes how the file is shown.
+        if (profile === "untagged" && body.readUInt32BE(0) !== 45455) profile = "gamma";
+        break;
+      case "acTL":
+        throw new PngError("unsupported", "animated PNG");
+      case "IDAT":
+        parts.push(body);
+        break;
+      case "IEND":
+        ended = true;
+        break;
+      default:
+        // An uppercase first letter marks a chunk that must be understood.
+        if (/^[A-Z]/.test(type)) throw new PngError("unsupported", "unknown critical chunk");
+    }
+    offset = end;
+  }
+  if (offset !== file.length) throw new PngError("damaged", "data after the end of the image");
+
+  const channels = CHANNELS[colorType] ?? 0;
+  const stride = width * channels;
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(parts), { maxOutputLength: (stride + 1) * height + 1 });
+  } catch {
+    throw new PngError("damaged", "image data does not inflate");
+  }
+  if (raw.length !== (stride + 1) * height) throw new PngError("damaged", "wrong amount of data");
+  const pixels = unfilter(raw, stride, height, channels);
+  const data = expand(pixels, width * height, colorType, palette, transparency);
+  let hasTransparency = false;
+  for (let i = 3; i < data.length && !hasTransparency; i += 4) hasTransparency = data[i] !== 255;
+  const raster = { width, height, data };
+  return {
+    ...raster,
+    encodedDigest: sha256(bytes),
+    pixelDigest: pixelDigest(raster),
+    bitDepth,
+    colorType,
+    profile,
+    hasTransparency,
+  };
+}
+
+function unfilter(raw: Buffer, stride: number, height: number, bpp: number): Uint8Array {
+  const out = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)] ?? 0;
+    if (filter > 4) throw new PngError("damaged", "unknown row filter");
+    const from = y * (stride + 1) + 1;
+    const to = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const left = x >= bpp ? (out[to + x - bpp] ?? 0) : 0;
+      const up = y > 0 ? (out[to + x - stride] ?? 0) : 0;
+      let predicted = 0;
+      if (filter === 1) predicted = left;
+      else if (filter === 2) predicted = up;
+      else if (filter === 3) predicted = (left + up) >> 1;
+      else if (filter === 4) {
+        const corner = x >= bpp && y > 0 ? (out[to + x - stride - bpp] ?? 0) : 0;
+        const p = left + up - corner;
+        const [a, b, c] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - corner)];
+        predicted = a <= b && a <= c ? left : b <= c ? up : corner;
+      }
+      out[to + x] = (raw[from + x] ?? 0) + predicted;
+    }
+  }
+  return out;
+}
+
+function expand(
+  pixels: Uint8Array,
+  count: number,
+  colorType: number,
+  palette: Buffer | undefined,
+  transparency: Buffer | undefined,
+): Uint8Array {
+  if (colorType === 6) return pixels;
+  const data = new Uint8Array(count * 4);
+  if (colorType === 3 && palette === undefined) throw new PngError("damaged", "palette is missing");
+  const key =
+    transparency === undefined || colorType === 3
+      ? null
+      : Array.from({ length: transparency.length / 2 }, (_, i) => transparency.readUInt16BE(i * 2));
+  for (let i = 0; i < count; i++) {
+    let r: number;
+    let g: number;
+    let b: number;
+    let a = 255;
+    if (colorType === 3) {
+      const index = pixels[i] ?? 0;
+      if (palette === undefined || index * 3 + 2 >= palette.length) {
+        throw new PngError("damaged", "pixel is outside the palette");
+      }
+      [r = 0, g = 0, b = 0] = palette.subarray(index * 3, index * 3 + 3);
+      a = transparency?.[index] ?? 255;
+    } else if (colorType === 2) {
+      [r = 0, g = 0, b = 0] = pixels.subarray(i * 3, i * 3 + 3);
+      if (key?.[0] === r && key[1] === g && key[2] === b) a = 0;
+    } else {
+      const step = colorType === 4 ? 2 : 1;
+      r = g = b = pixels[i * step] ?? 0;
+      if (colorType === 4) a = pixels[i * 2 + 1] ?? 0;
+      else if (key?.[0] === r) a = 0;
+    }
+    data.set([r, g, b, a], i * 4);
+  }
+  return data;
+}
+
+function chunk(type: string, body: Uint8Array): Buffer {
+  const out = Buffer.alloc(body.length + 12);
+  out.writeUInt32BE(body.length, 0);
+  out.write(type, 4, "latin1");
+  out.set(body, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, body.length + 8)), body.length + 8);
+  return out;
+}
+
+/** Encodes RGBA. `level` and `filter` change the bytes and never the pixels. */
+export function encodePng(
+  { width, height, data }: Raster,
+  options: { level?: number; filter?: 0 | 1; chunks?: [type: string, body: Uint8Array][] } = {},
+): Uint8Array {
+  const filter = options.filter ?? 0;
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const at = y * (stride + 1);
+    raw[at] = filter;
+    for (let x = 0; x < stride; x++) {
+      const left = filter === 1 && x >= 4 ? (data[y * stride + x - 4] ?? 0) : 0;
+      raw[at + 1 + x] = (data[y * stride + x] ?? 0) - left;
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([
+    SIGNATURE,
+    chunk("IHDR", header),
+    ...(options.chunks ?? []).map(([type, body]) => chunk(type, body)),
+    chunk("IDAT", deflateSync(raw, { level: options.level ?? 6 })),
+    chunk("IEND", new Uint8Array()),
+  ]);
+}

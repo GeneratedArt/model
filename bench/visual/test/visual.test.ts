@@ -1,0 +1,372 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { deflateSync } from "node:zlib";
+import { type RecordOf, sealRecord, sha256 } from "@generatedart/contracts";
+import {
+  alarms,
+  assessHuman,
+  assessPerformance,
+  buildReport,
+  calibrate,
+  changeBaseline,
+  classifyRenderer,
+  compareAnimation,
+  compareImages,
+  type DecodedPng,
+  decodePng,
+  DEFECTS,
+  deltaE2000,
+  type Dimensions,
+  encodePng,
+  EXACT,
+  type HumanReview,
+  type Lab,
+  measureBrowser,
+  PngError,
+  rasterNoise,
+  type Raster,
+  SAME_PLATFORM,
+  srgbToLab,
+  syntheticImage,
+  tolerancesDigest,
+} from "../src/index.ts";
+
+const image = syntheticImage(3);
+const decode = (raster: Raster, options?: Parameters<typeof encodePng>[1]): DecodedPng =>
+  decodePng(encodePng(raster, options));
+const reference = decode(image);
+const defect = (name: string) => {
+  const apply = DEFECTS[name];
+  assert.ok(apply);
+  return compareImages(reference, decode(apply(image)), SAME_PLATFORM);
+};
+const isCode = (code: string) => (e: unknown) => e instanceof PngError && e.code === code;
+
+describe("decoding", () => {
+  it("round-trips pixels", () => {
+    assert.deepEqual(reference.data, image.data);
+    assert.equal(reference.profile, "untagged");
+  });
+
+  it("treats a re-encoded raster as the same picture and a different file", () => {
+    const again = decode(image, { level: 0, filter: 1 });
+    const result = compareImages(reference, again, EXACT);
+    assert.equal(result.sameBytes, false);
+    assert.equal(result.samePixels, true);
+    assert.equal(alarms(result), false);
+  });
+
+  it("refuses damaged, padded, truncated and unsupported files", () => {
+    const bytes = Buffer.from(encodePng(image));
+    const flipped = Buffer.from(bytes);
+    flipped[60] = (flipped[60] ?? 0) ^ 1;
+    assert.throws(() => decodePng(flipped), isCode("damaged"));
+    assert.throws(() => decodePng(bytes.subarray(0, 200)), isCode("damaged"));
+    assert.throws(() => decodePng(Buffer.concat([bytes, bytes])), isCode("damaged"));
+    assert.throws(() => decodePng(Buffer.from("GIF89a")), isCode("not_png"));
+    assert.throws(
+      () => decode(image, { chunks: [["acTL", new Uint8Array(8)]] }),
+      isCode("unsupported"),
+    );
+  });
+
+  it("refuses more data than the header declares", () => {
+    const small: Raster = { width: 1, height: 1, data: new Uint8Array([1, 2, 3, 255]) };
+    const bomb = [["IDAT", deflateSync(Buffer.alloc(1 << 20))]] as [string, Uint8Array][];
+    assert.throws(() => decode(small, { chunks: bomb }), isCode("damaged"));
+  });
+
+  it("ignores colour hidden under full transparency", () => {
+    const clear = (r: number): Raster => ({
+      width: 1,
+      height: 1,
+      data: new Uint8Array([r, 0, 0, 0]),
+    });
+    const result = compareImages(decode(clear(1)), decode(clear(200)), EXACT);
+    assert.equal(result.samePixels, true);
+    assert.equal(result.pixels?.changed, 0);
+  });
+});
+
+describe("colour", () => {
+  it("matches the published CIEDE2000 test pairs", () => {
+    // Sharma, Wu and Dalal (2005), table 1.
+    for (const [a, b, expected] of [
+      [[50, 2.6772, -79.7751], [50, 0, -82.7485], 2.0425],
+      [[50, 0, 0], [50, -1, 2], 2.3669],
+      [[50, 2.49, -0.001], [50, -2.49, 0.0009], 7.1792],
+      [[50, 2.5, 0], [73, 25, -18], 27.1492],
+      [[60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644],
+      [[22.7233, 20.0904, -46.694], [23.0331, 14.973, -42.5619], 2.0373],
+      [[2.0776, 0.0795, -1.135], [0.9033, -0.0636, -0.5514], 0.9082],
+    ] as [Lab, Lab, number][]) {
+      assert.ok(Math.abs(deltaE2000(a, b) - expected) < 5e-5, `${expected}`);
+      assert.ok(Math.abs(deltaE2000(b, a) - expected) < 5e-5, `${expected} reversed`);
+    }
+  });
+
+  it("converts sRGB primaries to known Lab values", () => {
+    const near = (got: Lab, want: Lab) => {
+      got.forEach((v, i) => {
+        assert.ok(Math.abs(v - (want[i] ?? 0)) < 0.02, `${got.join()} vs ${want.join()}`);
+      });
+    };
+    near(srgbToLab(255, 255, 255), [100, 0, 0]);
+    near(srgbToLab(255, 0, 0), [53.24, 80.09, 67.2]);
+  });
+
+  it("does not compare colours across profiles", () => {
+    const tagged = decode(image, { chunks: [["iCCP", Buffer.from("synthetic profile")]] });
+    const result = compareImages(reference, tagged, SAME_PLATFORM);
+    assert.equal(result.color.status, "not_valid");
+    assert.equal(result.color.reason, "profile_differs");
+    assert.equal(result.samePixels, false);
+    assert.equal(alarms(result), true);
+  });
+});
+
+describe("defects", () => {
+  it("locates a 5 by 5 hole that the changed ratio alone would miss", () => {
+    const { pixels, perceptual } = defect("small-hole");
+    assert.deepEqual(pixels?.regions[0], { x: 61, y: 40, width: 5, height: 5, pixels: 25 });
+    assert.equal(pixels.status, "fail");
+    assert.equal(perceptual?.status, "fail");
+    const large = syntheticImage(3, 512, 512);
+    const apply = DEFECTS["small-hole"];
+    assert.ok(apply);
+    const inLarge = compareImages(decode(large), decode(apply(large)), SAME_PLATFORM);
+    assert.ok(inLarge.pixels && inLarge.pixels.ratio < SAME_PLATFORM.maxChangedRatio);
+    assert.equal(inLarge.pixels.status, "fail");
+  });
+
+  it("names a one-pixel shift and a colour error for what they are", () => {
+    assert.deepEqual(defect("one-pixel-shift").geometry.shift, { dx: 1, dy: 0 });
+    const cast = defect("color-cast");
+    assert.equal(cast.geometry.status, "pass");
+    assert.equal(cast.color.status, "fail");
+    // Structure is intact, which is why similarity alone is not enough.
+    assert.equal(cast.perceptual?.status, "pass");
+  });
+
+  it("sees lost opacity", () => {
+    assert.equal(defect("lost-alpha").pixels?.status, "fail");
+  });
+
+  it("does not resize to compare", () => {
+    const result = compareImages(reference, decode(syntheticImage(3, 64, 64)), SAME_PLATFORM);
+    assert.equal(result.geometry.status, "fail");
+    assert.equal(result.pixels, null);
+    assert.equal(result.color.status, "not_valid");
+  });
+
+  it("catches every seeded defect without alarming on rounding noise", () => {
+    const result = calibrate(SAME_PLATFORM, [1, 2, 3, 4, 5, 6]);
+    assert.equal(result.falseAlarms, 0);
+    for (const [name, { trials, detected }] of Object.entries(result.defects)) {
+      assert.equal(detected, trials, name);
+    }
+    // Zero tolerance is not a safe default across machines.
+    assert.equal(alarms(compareImages(reference, decode(rasterNoise(image, 9)), EXACT)), true);
+  });
+
+  it("pins its limits by digest", () => {
+    assert.notEqual(tolerancesDigest(EXACT), tolerancesDigest(SAME_PLATFORM));
+    assert.throws(() => compareImages(reference, reference, { ...EXACT, channel: 0.5 }));
+  });
+});
+
+describe("animation", () => {
+  const frames = (seeds: number[]) =>
+    seeds.map((seed, i) => ({ atMs: i * 100, image: decode(syntheticImage(seed, 48, 48)) }));
+  const expected = frames([1, 2, 3, 4]);
+  it("separates a match, drift, a freeze and a missing checkpoint", () => {
+    assert.equal(compareAnimation(expected, frames([1, 2, 3, 4]), EXACT).status, "pass");
+    const late = compareAnimation(expected, frames([1, 1, 2, 3]), EXACT);
+    assert.deepEqual(late.drift[0], { atMs: 100, matchesMs: 0 });
+    assert.ok(late.reasons.includes("timing_drift"));
+    const frozen = compareAnimation(expected, frames([1, 1, 1, 1]), EXACT);
+    assert.ok(frozen.reasons.includes("animation_frozen"));
+    const short = compareAnimation(expected, frames([1, 2, 3]), EXACT);
+    assert.deepEqual(short.reasons, ["checkpoint_missing"]);
+    assert.equal(compareAnimation(frames([1]), frames([1]), EXACT).status, "not_measured");
+  });
+});
+
+describe("performance", () => {
+  const sample = {
+    startupMs: 80,
+    frameMs: new Array<number>(60).fill(16),
+    cpuMs: null,
+    gpuMemoryBytes: null,
+    graphics: "software" as const,
+  };
+  const budget = { graphics: "software" as const, maxStartupMs: 100, maxP95FrameMs: 20 };
+  it("keeps unmeasured values null and never compares software with hardware", () => {
+    const ok = assessPerformance(sample, budget);
+    assert.equal(ok.status, "pass");
+    assert.equal(ok.gpuMemoryBytes, null);
+    assert.equal(ok.framesPerSecond, 62.5);
+    assert.equal(
+      assessPerformance(sample, { ...budget, graphics: "hardware" }).status,
+      "not_comparable",
+    );
+    assert.equal(assessPerformance(sample, null).status, "not_measured");
+    assert.equal(assessPerformance(null, budget).startupMs, null);
+    assert.equal(assessPerformance({ ...sample, frameMs: [16] }, budget).status, "not_measured");
+  });
+  it("uses the slow frames and not the average", () => {
+    const frameMs = [...new Array<number>(54).fill(10), ...new Array<number>(6).fill(90)];
+    assert.deepEqual(assessPerformance({ ...sample, frameMs }, budget).reasons, [
+      "frames_over_budget",
+    ]);
+  });
+  it("classifies only renderers it recognises", () => {
+    assert.equal(classifyRenderer("ANGLE (Google, Vulkan (SwiftShader Device))"), "software");
+    assert.equal(classifyRenderer("ANGLE (NVIDIA GeForce RTX 4090)"), "hardware");
+    assert.equal(classifyRenderer(""), "unknown");
+  });
+});
+
+const review = (reviewer: string, change: Partial<HumanReview> = {}): HumanReview => ({
+  itemId: "work-1",
+  reviewer,
+  capacity: "reviewer",
+  blinded: true,
+  intentPreserved: "yes",
+  preference: "none",
+  veto: false,
+  minutes: 4,
+  ...change,
+});
+
+describe("human judgement", () => {
+  const assess = (...reviews: HumanReview[]) => assessHuman("work-1", reviews, ["maker"]);
+  it("stays pending without two blinded, independent people", () => {
+    assert.equal(assess().status, "pending");
+    assert.equal(assess(review("a")).status, "pending");
+    assert.equal(assess(review("a"), review("b", { blinded: false })).status, "pending");
+    assert.equal(assess(review("a"), review("maker")).status, "pending");
+    assert.equal(assess(review("a"), review("b")).status, "agreed");
+  });
+  it("keeps disagreement and lets the artist's veto stand", () => {
+    assert.equal(assess(review("a"), review("b", { intentPreserved: "no" })).status, "disagreed");
+    const veto = assess(review("a"), review("b"), review("c", { capacity: "artist", veto: true }));
+    assert.equal(veto.status, "vetoed");
+    assert.equal(veto.reviews.length, 3);
+    assert.equal(assess(review("a", { minutes: null }), review("b")).minutes, null);
+    assert.throws(() => assess(review("a"), review("a")));
+  });
+});
+
+describe("report", () => {
+  const dimensions: Dimensions = {
+    technical: { status: "pass", failures: [] },
+    integrity: { status: "pass", reason: null },
+    image: compareImages(reference, reference, EXACT),
+    animation: null,
+    performance: assessPerformance(null, null),
+    human: assessHuman("work-1", [], []),
+  };
+  it("lists what failed and what is unresolved, and has no overall score", () => {
+    const report = buildReport("work-1", "synthetic", "chromium", dimensions);
+    assert.deepEqual(report.failed, []);
+    assert.deepEqual(report.unresolved, ["performance", "human"]);
+    assert.deepEqual(
+      Object.keys(report).filter((k) => /score|overall|rank|grade|verdict/i.test(k)),
+      [],
+    );
+    const broken = buildReport("work-1", "synthetic", "chromium", {
+      ...dimensions,
+      integrity: { status: "fail", reason: "damaged" },
+      image: null,
+    });
+    assert.deepEqual(broken.failed, ["integrity"]);
+    assert.ok(broken.unresolved.includes("pixels"));
+  });
+
+  it("does not let agreement that intent was lost read as a pass", () => {
+    const human = assessHuman(
+      "work-1",
+      [review("a", { intentPreserved: "no" }), review("b", { intentPreserved: "no" })],
+      [],
+    );
+    assert.deepEqual(buildReport("work-1", "synthetic", "x", { ...dimensions, human }).failed, [
+      "human",
+    ]);
+  });
+});
+
+describe("baselines", () => {
+  const next = {
+    itemId: "work-1",
+    platform: "chromium",
+    pixelDigest: reference.pixelDigest,
+    tolerancesDigest: tolerancesDigest(EXACT),
+    proposedBy: "writer-1",
+  };
+  type Decision = RecordOf<"Decision">;
+  const decide = (change: Partial<Omit<Decision, "digest">> = {}) =>
+    sealRecord<"Decision">({
+      schema: "Decision",
+      schemaVersion: 1,
+      id: "dec_baseline",
+      project: "synthetic",
+      classification: "public",
+      policyVersion: "visual-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      provenance: {
+        producer: "person-1",
+        method: "human",
+        evidenceClass: "synthetic",
+        derivedFrom: [],
+      },
+      subject: null,
+      kind: "review",
+      verdict: "approve",
+      target: { digest: reference.pixelDigest, authoredBy: "writer-1" },
+      decidedBy: { id: "person-1", role: "verifier" },
+      reasons: ["intent_confirmed"],
+      evidence: [{ id: "rcp_capture", digest: sha256("capture") }],
+      expiresAt: null,
+      ...change,
+    });
+  const now = new Date("2026-02-01T00:00:00.000Z");
+  it("changes only on a person's independent approval of that exact image", () => {
+    assert.equal(changeBaseline(next, decide(), now).changed, true);
+    const provenance = { ...decide().provenance, method: "model" as const };
+    for (const [decision, reason] of [
+      [null, "approval_missing"],
+      [decide({ provenance }), "a_model_cannot_approve_a_reference"],
+      [decide({ verdict: "reject" }), "not_an_approval"],
+      [
+        decide({ target: { digest: sha256("other"), authoredBy: "writer-1" } }),
+        "approval_for_another_image",
+      ],
+      [decide({ expiresAt: "2026-01-02T00:00:00.000Z" }), "approval_expired"],
+    ] as [Decision | null, string][]) {
+      assert.deepEqual(changeBaseline(next, decision, now), { changed: false, reason });
+    }
+  });
+});
+
+describe("browser cells", () => {
+  it("reports each cell as measured or unsupported, and never leaves one out", async (t) => {
+    const cells = await Promise.all(
+      (["chromium", "firefox"] as const).map((b) => measureBrowser(b, 2)),
+    );
+    for (const cell of cells) {
+      if (cell.status === "unsupported") {
+        assert.match(cell.reason, /_not_installed$/);
+        t.diagnostic(`${cell.browser}: ${cell.reason}`);
+        continue;
+      }
+      for (const [name, shots] of Object.entries(cell.captures)) {
+        assert.equal(shots.length, 2);
+        assert.equal(new Set(shots.map((s) => s.pixelDigest)).size, 1, name);
+      }
+      // Canvas transparency survives capture.
+      assert.equal(cell.captures["alpha-overlap"]?.[0]?.hasTransparency, true);
+      assert.equal(cell.performance.gpuMemoryBytes, null);
+    }
+  });
+});

@@ -1,0 +1,46 @@
+# Specialist qualification
+
+Owned by [#37](https://github.com/GeneratedArt/model/issues/37). Records which configuration of which specialist did what on which cohort, and works out what it may do now. The levels and gates come from [`evaluation/protocol`](../protocol/README.md).
+
+**No specialist has been evaluated.** No model, 100-task cohort, 200-task cohort or L5 round exists yet. Every number in this package's tests is synthetic.
+
+```bash
+node evaluation/qualification/src/cli.ts example
+node evaluation/qualification/src/cli.ts verify /private/path/ledger.jsonl sha256:<known head>
+```
+
+## What the ledger holds
+
+- **Run:** specialist, configuration, model, runtime, hardware, cohort, policy, harness revision, evidence generation, reviewers, outcomes by domain, cost, time, critical regressions and violations. Failed and unfinished runs are recorded too.
+- **Approval:** an owner's decision on one qualifying run, with named domains and an end date.
+- **Revocation:** withdraws a run, an approval, or any evidence under them.
+
+Entries form a hash chain. It exposes edits and removals, but not a cut end or a replaced file, so keep the latest head somewhere else and pass it in. Identities are asserted and not authenticated.
+
+## Rules
+
+- A run is computed from its evidence. `verifyRun` recomputes it.
+- Scope is the newest approval that still stands for that exact configuration. A changed model, prompt, tool or memory has no scope.
+- Each domain must meet the level's ratio by itself before it can be approved. A strong average does not carry a weak domain.
+- One violation or critical regression fails a run at any score, and removes an existing scope.
+- A total cost or time is `null` if any item was not measured.
+- A cohort is used once per specialist. Comparing variants on a cohort uses it up.
+
+## Levels
+
+| Level | Fresh cohort                   | Requirement                                                                                            |
+| ----- | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| L3    | 100 multi-file tasks           | At least 70 accepted and 90 correct domain oracles                                                     |
+| L4    | 200 routine tasks              | At least 180 accepted. Run only after L3 is approved                                                   |
+| L5    | Three successive L3 or L4 runs | Better each time, no loss in any domain, in correctness or in safety, and rollback exercised each time |
+
+L5 also reports whether the first and last 95% intervals are apart. If they overlap, the gain could be chance.
+
+The harness gives each item one attempt. It can be resumed, but an interrupted item stays an error. Without authorized infrastructure every item is `not_run`.
+
+## Before L3 can start
+
+1. Two people write and check 100 new multi-file tasks with private answers and domain oracles.
+2. An isolated runner is accepted by an independent reviewer (#17, #30, #34).
+3. The owner approves a model, a machine and a budget.
+4. Independent reviewers are named. They cannot be the specialist or its configuration's author.

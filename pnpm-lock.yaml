@@ -51,11 +51,29 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  bench/visual:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/evaluation-protocol':
+        specifier: workspace:*
+        version: link:../../evaluation/protocol
+
   evaluation/protocol:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+
+  evaluation/qualification:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/evaluation-protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   governance/rights:
     dependencies:
