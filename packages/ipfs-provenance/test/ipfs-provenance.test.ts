@@ -765,6 +765,7 @@ test("what the scan cannot read is never called clean", () => {
     script("new URL('./', import.meta.url); const importance = $import"),
     '<style>p{content:"\\201C"}</style>',
     "<style>/* url(gone) */p{color:red}</style>",
+    "<style>p{background:url(data:image/png;base64,/*x)}</style>",
     '<link rel="canonical" href="https://x.invalid/"><link rel="dns-prefetch preconnect" href="//x.invalid">',
     '<iframe src="about:blank"></iframe>',
     "<script>r({'../internals/export':50},e('./import')) // to import from 'x'</script>",
@@ -876,6 +877,17 @@ test("what may be text is reported as unread, not as a missing file", () => {
   assert.deepEqual(codes("import './gone'; a = b / c"), ["dependency_unresolved"]);
   assert.deepEqual(codes("import x from 'three'; a = b / c"), ["dependency_not_portable"]);
   assert.deepEqual(codes("new SharedWorker('gone')", ""), ["dependency_unresolved"]);
+  const note = "x".repeat(200);
+  assert.deepEqual(codes(`new Worker(/* ${note} */ 'gone')`, ""), ["dependency_unresolved"]);
+  assert.deepEqual(codes(`importScripts(// ${note}\n'gone')`, ""), ["dependency_unresolved"]);
+  assert.deepEqual(codes("s = 'a\\\r\n/*'; import './gone' /**/"), ["dependency_unresolved"]);
+  // Either sign may begin a comment in a classic script, so nothing after it is certain.
+  assert.deepEqual(codes("<!-- '\nimport('./gone')", ""), ["scan_incomplete"]);
+  assert.deepEqual(codes("a = b / c; new Worker('https://x.invalid/a.js')", ""), [
+    "scan_incomplete",
+  ]);
+  const both = "import('./gone'); a = b / c; import('./gone')";
+  assert.deepEqual(codes(both, "").sort(), ["dependency_unresolved", "scan_incomplete"]);
   assert.deepEqual(codes(`f("new Worker('gone')", 'importScripts("gone")')`, ""), []);
   // The file name is not all there, or is written in a way that is not read.
   assert.deepEqual(codes("import('./a.js')"), []);

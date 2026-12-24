@@ -55,7 +55,8 @@ function readString(text: string, start: number): { end: number; closed: boolean
   for (let at = start + 1; at < text.length; at += 1) {
     const character = text[at];
     if (character === quote) return { end: at + 1, closed: true };
-    if (character === "\\") at += 1;
+    // An escaped line end can be two characters.
+    if (character === "\\") at += text.startsWith("\r\n", at + 1) ? 2 : 1;
     else {
       const newLine = character === "\n" || character === "\r";
       const code = character === "$" && text[at + 1] === "{";
@@ -181,17 +182,15 @@ function moduleNames(
 }
 
 /** Every repetition here and below has a bound, so that hostile input costs linear time. */
-const JS_RELATIVE_URL =
-  /\bnew\s{1,99}URL\s{0,99}\(\s{0,99}["']([^"'\\\n]{1,2000})["']\s{0,99},\s{0,99}import\.meta\.url\b/g;
+const JS_RELATIVE_URL = /\bnew\s+URL\s*\(\s*["']([^"'\\\n]{1,2000})["']\s*,\s*import\.meta\.url\b/g;
 const JS_WORKER =
-  /\bnew\s{1,99}(?:Shared)?Worker\s{0,99}\(\s{0,99}(?:["']([^"'\\\n]{1,2000})["']|(?=new\s{1,99}URL\s{0,99}\(\s{0,99}["'`/]))/g;
-const JS_IMPORT_SCRIPTS = /\bimportScripts\s{0,99}\(\s{0,99}["']([^"'\\\n]{1,2000})["']\s{0,99}\)/g;
+  /\bnew\s+(?:Shared)?Worker\s*\(\s*(?:["']([^"'\\\n]{1,2000})["']|(?=new\s+URL\s*\(\s*["'`/]))/g;
+const JS_IMPORT_SCRIPTS = /\bimportScripts\s*\(\s*["']([^"'\\\n]{1,2000})["']\s*\)/g;
 /** Calls that begin with text. One that is given a variable builds its path at run time. */
-const WORKER_TEXT =
-  /\b(?:Shared)?Worker\s{0,99}(?:\/[*/]|\(\s{0,99}(?:["'`/]|new\s{1,99}URL\s{0,99}\(\s{0,99}["'`/]))/g;
-const IMPORT_SCRIPTS_TEXT = /\bimportScripts\s{0,99}(?:\/[*/]|\(\s{0,99}["'`/])/g;
+const WORKER_TEXT = /\b(?:Shared)?Worker\s*(?:\/[*/]|\(\s*(?:["'`/]|new\s+URL\s*\(\s*["'`/]))/g;
+const IMPORT_SCRIPTS_TEXT = /\bimportScripts\s*(?:\/[*/]|\(\s*["'`/])/g;
 const CSS_REFERENCE =
-  /(?:@import\s{0,99})?\burl\(\s{0,99}(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})'|([^"'()\s\\]{0,2000}))\s{0,99}\)|@import\s{0,99}(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})')/gi;
+  /(?:@import\s*)?\burl\(\s*(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})'|([^"'()\s\\]{0,2000}))\s*\)|@import\s*(?:"([^"\\\n]{0,2000})"|'([^'\\\n]{0,2000})')/gi;
 
 /** What a pattern captured, and whether it accounts for every place that `every` finds. */
 function captures(code: Code, pattern: RegExp, every: RegExp): { found: Found[]; all: boolean } {
@@ -212,7 +211,7 @@ function scanScript(from: string, code: string, classic: boolean): Scan {
   const urls = captures(
     text,
     JS_RELATIVE_URL,
-    /\bimport\s{0,99}\.\s{0,99}meta\b(?!\s{0,99}\.\s{0,99}(?:env|hot|main)\b)/g,
+    /\bimport\s*\.\s*meta\b(?!\s*\.\s*(?:env|hot|main)\b)/g,
   );
   const workers = captures(text, JS_WORKER, WORKER_TEXT);
   const scripts = captures(text, JS_IMPORT_SCRIPTS, IMPORT_SCRIPTS_TEXT);
@@ -270,7 +269,7 @@ function scanStyle(from: string, source: string): Scan {
     use: /^@import/i.test(match[0]) ? ("style" as const) : ("asset" as const),
   }));
   const count = (text: string, pattern: RegExp): number => [...text.matchAll(pattern)].length;
-  const places = count(plain, /url\(|@import(?!\s{0,99}url\()|image-set\(/gi);
+  const places = count(plain, /url\(|@import(?!\s*url\()|image-set\(/gi);
   return {
     references,
     complete: places === references.length,
