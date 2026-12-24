@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
@@ -12,6 +13,8 @@ import {
 import { Memory } from "@generatedart/memory";
 import { GraphStore, openSnapshot } from "@generatedart/repo-graph";
 import { PLATFORM, SyntheticRepo } from "../../../packages/repo-graph/test/synthetic-repo.ts";
+import { outside } from "../src/live.ts";
+import { identify, UsageError } from "../src/project.ts";
 import {
   evaluate,
   NotPermitted,
@@ -172,6 +175,31 @@ describe("answers", () => {
     }
   });
 
+  it("sorts a public list of ordinary and live questions", () => {
+    const file = join(import.meta.dirname, "../fixtures/live-state.json");
+    const { ordinary, live } = JSON.parse(readFileSync(file, "utf8")) as Record<
+      "ordinary" | "live",
+      string[]
+    >;
+    assert.ok(ordinary.length >= 20 && live.length >= 20);
+    assert.deepEqual(
+      ordinary.filter((text) => outside(text) !== null),
+      [],
+    );
+    assert.deepEqual(
+      live.filter((text) => outside(text) === null),
+      [],
+    );
+  });
+
+  it("still shows source lines when the wording only suggests live state", () => {
+    const maybe = ask.ask(q("Is the capture worker deployed?"));
+    assert.equal(maybe.status, "partial");
+    assert.match(maybe.reason ?? "", /may ask about live state/);
+    assert.ok(maybe.statements.length > 0);
+    assert.equal(ask.ask(q("What is the p95 latency of the capture worker?")).status, "abstained");
+  });
+
   it("abstains when nothing matches", () => {
     for (const text of ["Which Zendesk plan covers refunds?", "?", "the of and"]) {
       const a = ask.ask(q(text));
@@ -232,6 +260,44 @@ describe("limits", () => {
     assert.throws(() => Object.assign(s, { text: "changed" }), TypeError);
     store.drop("syn", first);
     assert.throws(() => ask.ask(q(PREVIEW)), /not indexed/);
+  });
+
+  it("knows the website by its history, in both directions", () => {
+    const other = new SyntheticRepo();
+    try {
+      const [first, second, third] = ["1", "2", "3"].map((n) =>
+        other.write({ "a.ts": n }).commit(n),
+      );
+      assert.ok(first && second && third);
+      const site = { repositoryId: 5, repository: "synthetic/website", baseline: second };
+      const check = (revision: string, named = {}, website = site) =>
+        identify(other.dir, revision, named, website);
+      assert.deepEqual(
+        [check(first).newer, check(second).newer, check(third).newer],
+        [false, false, true],
+      );
+      assert.equal(check(first).project.classification, "public");
+      assert.equal(check(first, { private: true }).project.classification, "private");
+      const unknown = { ...site, baseline: "a".repeat(40) };
+      assert.throws(() => check(first, {}, unknown), UsageError);
+    } finally {
+      other.dispose();
+    }
+  });
+
+  it("explains a repository name it cannot use", () => {
+    for (const [repository, id] of [
+      ["nameonly", "7"],
+      ["a/b/c", "7"],
+      ["a/..", "7"],
+      ["a b/c", "7"],
+      ["synthetic/other", "0"],
+      ["synthetic/other", undefined],
+      [undefined, "7"],
+    ] as const) {
+      const named = { ...(repository && { repository }), ...(id && { id }) };
+      assert.throws(() => identify(repo.dir, "HEAD", named), UsageError, String(repository));
+    }
   });
 
   it("will not label an unknown repository as the product", () => {

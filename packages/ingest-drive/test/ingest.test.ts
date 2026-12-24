@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { validateRecord } from "@generatedart/contracts";
 import {
@@ -597,6 +598,24 @@ describe("content", () => {
     });
     assert.equal(validateRecord(record).digest, record.digest);
     assert.equal(record.provenance.evidenceClass, "synthetic");
+  });
+});
+
+describe("file format", () => {
+  it("says to rebuild an index of another version", () => {
+    const dir = mkdtempSync(join(tmpdir(), "drive-"));
+    try {
+      const file = join(dir, "old.sqlite");
+      const old = new DatabaseSync(file);
+      old.exec("CREATE TABLE files (fileId TEXT PRIMARY KEY, title TEXT) STRICT");
+      old.close();
+      assert.throws(() => new DriveIndex(file), /delete the file and sync again/);
+      const now = join(dir, "new.sqlite");
+      new DriveIndex(now).close();
+      new DriveIndex(now).close();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 });
 

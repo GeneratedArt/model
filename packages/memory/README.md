@@ -50,7 +50,8 @@ and `participants` must name whoever did the work, because no receipt does.
 - A refused revocation can be sent again.
 - A different receipt that reuses the ID of a revoked one is flagged with `receipt_id_was_revoked`.
   It is admitted only when the reviewer gives the reason `reused_receipt_id_checked`.
-- A claim can be derived from a run only while an admitted claim rests on that run. It is withdrawn
+- A claim can be derived from a run only while an admitted claim that has not expired rests on that
+  run. It is withdrawn
   with the fix or the failure behind the run, and quarantined when no admitted claim is left.
 - Revoking a claim, source or receipt follows every link to it, deletes statements and removes
   every passage, vector, answer and cache entry registered with `derive`. Revoking an approval
@@ -79,7 +80,10 @@ again. A rebased patch has another digest and needs another rerun.
 - `verify` finds accidents and casual edits. Somebody who can write the file can recompute the
   digests as well.
 - Expiry is judged at the time the caller gives. Whoever opens this to others must supply the clock.
-- The checks for secrets look for known shapes. A secret in plain words gets through.
+- The checks for secrets look for known shapes. A secret in plain words gets through. After
+  `password:` a value is taken for a secret unless it is clearly a reference (`this.password`,
+  `refreshToken`, `DB_PASSWORD`), a type, a placeholder or a rule ("must be hashed"). Where that
+  cannot be told, the note is refused and its text is not kept, so reword it and submit it again.
   The same checks cover the topic and the check names in receipts.
 - A receipt names a check but not the version of the test behind it, so a failure "repaired" by
   weakening the test looks like a real repair. Such a claim is admitted only when the reviewer gives
@@ -93,6 +97,8 @@ again. A rebased patch has another digest and needs another rerun.
   revocation that requires erasure.
 - A revocation for a digest known only from `derivedFrom` withdraws the claims that name it. Other
   seals of that record are refused only once the record itself has arrived.
+- Revoking a claim early covers that digest only. The same claim sealed at another time has another
+  digest, and nothing connects the two until one of them is known here.
 - A claim revoked before it came keeps answering `not_seen_yet`, because its submission is refused
   without a trace.
 - Refused decisions and submissions leave rows behind and nothing limits their number. The caller

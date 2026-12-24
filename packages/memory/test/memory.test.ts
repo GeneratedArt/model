@@ -199,7 +199,15 @@ describe("failure, repair and rerun", () => {
     const { nodes, edges } = memory.trace(c.digest);
     assert.deepEqual(
       new Set(edges.map((e) => e.kind)),
-      new Set(["evidence", "verified_by", "reruns", "repairs", "considered", "decided_by"]),
+      new Set([
+        "evidence",
+        "verified_by",
+        "reruns",
+        "repairs",
+        "fixed_by",
+        "failed_in",
+        "decided_by",
+      ]),
     );
     assert.ok(nodes.some((n) => n.digest === r.failure.digest));
     const back = memory.trace(r.failure.digest, "dependents");
@@ -417,6 +425,12 @@ describe("what Session 01 found", () => {
       for (const x of [b, c]) assert.equal(memory.state(x.digest)?.state, "revoked", part);
       assert.deepEqual(memory.verify(), []);
     }
+    // A claim derived from the fix falls with the failure too.
+    const fix = build();
+    const d = claim("d", "Derived from the capture fix", [fix.sd], origin(fix.r.repair.digest));
+    admit(fix.memory, d, [fix.sd]);
+    fix.memory.decide(withdraw(fix.r.failure), at(210));
+    assert.equal(fix.memory.state(d.digest)?.state, "revoked");
     // Without the claim that was checked, nobody vouches for the run. Nothing is wrong with it.
     const alone = build();
     alone.memory.decide(withdraw(alone.a), at(210));
@@ -462,6 +476,68 @@ describe("what Session 01 found", () => {
     });
   });
 
+  it("needs the claim that joined a run, in force now, whatever the order", () => {
+    const origin = (digest: string, extra: Partial<Claim> = {}): Partial<Claim> => ({
+      provenance: { ...base("", "author").provenance, derivedFrom: [digest] },
+      ...extra,
+    });
+    const build = (expiresAt: string | null) => {
+      const memory = new Memory(":memory:", options());
+      const [sa, sb, sc] = [source("a"), source("b"), source("c")];
+      const r = repair({ others: [run("spare", "ci", BROKEN, 2, "fail")] });
+      const a = claim("a", "The capture lesson itself", [sa], { expiresAt });
+      admit(memory, a, [sa], { repair: r });
+      const b = claim("b", "Derived from the capture run", [sb], origin(r.rerun.digest));
+      admit(memory, b, [sb]);
+      memory.publish(at(200));
+      assert.deepEqual(ids(memory), ["clm_a", "clm_b"]);
+      return { memory, r, a, b, sc };
+    };
+    // A pending claim names a listed run as its failure. Revoking that run proves nothing about b.
+    const listed = build(null);
+    const [spare] = listed.r.others;
+    assert.ok(spare);
+    const bad = lesson("bad", listed.sc, { repair: repair({ failure: spare }) });
+    assert.equal(listed.memory.submit(bad, at(210)).state, "pending");
+    listed.memory.decide(withdraw(spare), at(211));
+    assert.notEqual(listed.memory.state(listed.b.digest)?.state, "revoked");
+
+    // The claim that vouches for the run expires.
+    const { memory } = build(at(2000));
+    assert.deepEqual(ids(memory, "capture", { ...use, at: at(1999) }), ["clm_a", "clm_b"]);
+    assert.deepEqual(ids(memory, "capture", { ...use, at: at(2000) }), []);
+
+    // The approval goes first, and another admitted claim lists the rerun.
+    const late = build(null);
+    const second = repair({ failure: spare, others: [late.r.failure] });
+    const c = claim("c", "Another capture lesson", [late.sc]);
+    const ok = decision(c, [late.sc, late.r.rerun]);
+    late.memory.submit({ ...lesson("c", late.sc, { repair: second }), claim: c }, at(210));
+    assert.equal(late.memory.decide(ok, at(211)).state, "approved");
+    const approval = late.memory
+      .trace(late.a.digest)
+      .edges.find((e) => e.from === late.a.digest && e.kind === "decided_by");
+    assert.ok(approval);
+    const undo = { digest: approval.to, provenance: { producer: "librarian" } } as Decision;
+    late.memory.decide(withdraw(undo), at(212));
+    assert.equal(late.memory.state(late.a.digest)?.state, "quarantined");
+    late.memory.decide(withdraw(late.r.failure), at(213));
+    assert.equal(late.memory.state(late.b.digest)?.state, "revoked");
+  });
+
+  it("refuses a file of another format", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-"));
+    try {
+      const file = join(dir, "old.sqlite");
+      const old = new DatabaseSync(file);
+      old.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT");
+      old.close();
+      assert.throws(() => new Memory(file, options()), /another format/);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it("reports damaged rows without failing to open or quoting them", () => {
     const damage = [
       ["UPDATE records SET body = 'private text' WHERE schema = 'SourceRef'", "record_changed"],
@@ -470,6 +546,10 @@ describe("what Session 01 found", () => {
       ["UPDATE generations SET manifest = 'private text'", "generation_changed"],
       ["UPDATE generations SET manifest = 'null'", "generation_changed"],
       ["DELETE FROM identities", "identity_changed"],
+      ["DELETE FROM links WHERE kind = 'evidence'", "links_changed"],
+      ["DELETE FROM links WHERE kind = 'failed_in'", "links_changed"],
+      ["DELETE FROM links WHERE kind = 'repairs'", "links_changed"],
+      ["DELETE FROM links WHERE kind = 'reruns'", "links_changed"],
     ] as const;
     for (const [sql, problem] of damage) {
       const dir = mkdtempSync(join(tmpdir(), "memory-"));
@@ -1047,6 +1127,16 @@ describe("standing", () => {
       `post to ${["https://hooks.slack", "com/services/T0/B0/x"].join(".")}`,
       "password: correct horse battery",
       "client_secret=abcdefghij",
+      "client_secret: abcdefghijkl",
+      "password=mypassword",
+      'password: "refreshToken"',
+      "password: canary-row",
+      "pw: hunter2hunter2",
+      "bearer abcdef0123456789abcd",
+      `private key 0x${"ab".repeat(32)}`,
+      `seed phrase: ${"apple ".repeat(12)}`,
+      ["postgres://user", "pass@db/prod"].join(":"),
+      ["https://discord", "com/api/webhooks/1/x"].join("."),
     ]) {
       assert.notDeepEqual(statementProblems(bad), [], bad);
     }
@@ -1056,6 +1146,16 @@ describe("standing", () => {
       "The handler takes token: string and password: string",
       "It sets token = getToken() and password = c.env.DB_PASSWORD",
       "It returns 401 when token === expectedToken",
+      "password: must be hashed",
+      "password: this.password",
+      "token = refreshToken",
+      "password = DB_PASSWORD",
+      "api_key = config.apiKey",
+      "token: ${API_TOKEN}",
+      "password: <your password>",
+      "pass: 254, fail: 0",
+      `transaction 0x${"ab".repeat(32)} minted it`,
+      "The page is at https://example.com:8080/a",
       "workers/capture/src/index.ts:42 throws before any work when cid is missing",
     ]) {
       assert.deepEqual(statementProblems(good), [], good);

@@ -70,6 +70,9 @@ CREATE INDEX IF NOT EXISTS placements_passage ON placements(passage);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, tokenize = 'unicode61');
 `;
 
+/** Raise this with every change to the tables above. */
+const FORMAT = 2;
+
 const DESCENDANTS = `
 WITH RECURSIVE tree(id) AS (
   SELECT fileId FROM files WHERE presence <> 'tombstoned'
@@ -93,6 +96,14 @@ export class DriveIndex {
     this.#db.exec(
       "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
     );
+    // Reading an older file would fail halfway, or show text without knowing its revision.
+    const tables = this.#all("SELECT count(*) AS n FROM sqlite_master")[0]?.["n"];
+    const format = this.#all("PRAGMA user_version")[0]?.["user_version"];
+    if (tables !== 0 && format !== FORMAT) {
+      this.#db.close();
+      throw new Error("index was made by another version: delete the file and sync again");
+    }
+    this.#db.exec(`PRAGMA user_version = ${FORMAT};`);
     this.#db.exec(SCHEMA);
     this.#db.exec("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)");
   }

@@ -41,7 +41,9 @@ Website revision `363e142f`. "Cites" is the share of answerable questions where 
 
 **Blind set** ([fixture](fixtures/blind-questions.json), 32 answerable and 8 not). Written from the website source by a separate agent, and run once on the code frozen at `982dcd7`. Later fixes, to how "How is X deployed?" is read and after a code review, left these scores unchanged. Its questions and answers are public here, so from now on it is a development set.
 
-Session 06 also asked eight other questions about live state that were wrongly marked `answered`. They are now declined, along with paraphrases of the same kind. That change was made after the held-out run. Other wordings can still slip through, as the "Declines" column shows.
+Session 06 also asked eight other questions about live state that were wrongly marked `answered`. They are now declined, along with paraphrases of the same kind. Those changes were made after the held-out run.
+
+**Live state is judged on wording alone, and that errs both ways.** The first version of these rules declined ordinary code questions such as "Did the last migration add a column?", which none of the sets showed. The rules now leave out questions that name a part of the code or a condition. When the wording only suggests live state, the source lines are still shown, marked `partial`. [`fixtures/live-state.json`](fixtures/live-state.json) has ordinary and live questions, and a test fails when one lands on the wrong side. The author wrote the list and tuned the rules on it, so it shows a later change and proves nothing about new wordings.
 
 | Variant            | Recall@5 |  MRR | Cites |  All | Mentions | Declines | Wrongly | p95 ms |
 | ------------------ | -------: | ---: | ----: | ---: | -------: | -------: | ------: | -----: |

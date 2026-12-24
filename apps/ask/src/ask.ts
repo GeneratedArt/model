@@ -15,6 +15,7 @@ import {
   type Passage,
   type Project,
 } from "@generatedart/repo-graph";
+import { outside } from "./live.ts";
 import { DEFAULT_VARIANT, Retriever, type Embed, type Ranked, type Variant } from "./retrieve.ts";
 import { PROBLEM, terms, words, type Term } from "./words.ts";
 
@@ -101,32 +102,6 @@ interface Loaded {
   readonly findings: readonly Finding[];
   readonly retriever: Retriever;
 }
-
-/** Things a checkout can never show. Related evidence may still be worth giving. */
-const OUTSIDE: readonly (readonly [string, RegExp])[] = [
-  [
-    "It asks about live state, which a repository does not record.",
-    /\b(?:right now|current (?:depth|signers?|balance|price|status|load)|currently (?:running|live|serving|deployed|in)|at the moment|live (?:in|on|site|version|traffic)|in production (?:today|now)|(?<!\b(?:how|where|why|when) )is (?:it|the (?:[\w-]+ ){0,2}[\w-]+) (?:up|down|deployed|live|running)|(?<!\b(?:how|where|why|when) )are (?:the )?[\w -]+? deployed|has (?:it|the [\w -]+?) been deployed|deployed version|actually (?:deployed|live)|today|yesterday|last (?:night|week|month|year)|this (?:week|month|year)|so far|to date)\b/i,
-  ],
-  [
-    "It asks for usage or operating figures, which a repository does not record.",
-    /\b(?:how many (?:\w+ ){0,3}(?:users?|visitors?|collectors?|customers?|sales|sold|minted so|requests? (?:per|do|did|are)|signed up|registered)|(?:average|median|p9\d|peak|actual|monthly|daily) (?:\w+ ){0,3}(?:latency|traffic|cost|bill|spend|revenue|requests?|users?|time|usage)|error rate|uptime|conversion rate|how much (?:\w+ ){0,3}(?:cost|earn|revenue|spend|paid))\b/i,
-  ],
-];
-
-/** The same question put as "has it been released?" or "what serves traffic?". */
-const LIVE: readonly RegExp[] = [
-  /^(?:what|who|is|are|was|were)\b.*\bdeployed to production\b/i,
-  /^(?:has|have|did|was|were|is|are)\b.*\b(?:rolled out|shipped|launched|released|gone live|went live|go live|in use by)\b/i,
-  /\b(?:is|are) (?:\w+ ){0,2}(?:serving|handling|receiving|processing) (?:\w+ ){0,2}(?:traffic|customers?|users?|visitors?)\b/i,
-  /\b(?:mainnet|testnet|sepolia|live|production|on-?chain) (?:[\w-]+ ){0,3}address(?:es)?\b/i,
-  /\baddress(?:es)?\b.*\b(?:on|to) (?:the )?(?:base|ethereum|mainnet|testnet|sepolia)\b/i,
-  /^(?:what|which) (?:is|are|was) (?:the |our )?deployed (?:[\w-]+ ){0,4}address(?:es)?\b/i,
-  /^(?:what|which) (?:commit|version|build|release|revision|sha|tag)\b.*\b(?:is|are|was) (?:\w+ )?(?:running|live|deployed|active|serving|released)\b/i,
-  /^(?:did|has|have|is|was|when)\b.*\b(?:last|latest|most recent|previous|newest) (?:[\w-]+ )?(?:deploy(?:ment)?|release|build|run|rollout|migration|backup)\b/i,
-  /^(?:is|are|was|were) .*\b(?:healthy|unhealthy|online|offline|reachable|responding|degraded|operational|down)\s*(?:\?|$)/i,
-  /^(?:do|does|have|has|are|is) (?:any |the |our |many |some )?(?:real )?(?:customers?|users?|collectors?|artists?|people|anyone|anybody)\b.*\b(?:already|yet|currently|still|these days)\b/i,
-];
 
 /** The question is about something going wrong, so findings are looked for more widely. */
 const CONCERN =
@@ -246,9 +221,7 @@ export class Ask {
     const budget = q.budget ?? 12_000;
     const { terms: asked, form } = terms(q.text);
     const ranked = retriever.search(q.text, variant, 12);
-    const outside =
-      OUTSIDE.find(([, pattern]) => pattern.test(q.text))?.[0] ??
-      (LIVE.some((pattern) => pattern.test(q.text)) ? (OUTSIDE[0]?.[0] ?? null) : null);
+    const beyond = outside(q.text);
 
     // Passages enter in rank order until the budget is spent, so the same question always reads
     // the same source.
@@ -292,7 +265,7 @@ export class Ask {
       });
     }
     const weak = support < 0.42 && statements.length === 0;
-    if (outside === null && !foreign && support >= 0.22) {
+    if (beyond?.certain !== true && !foreign && support >= 0.22) {
       statements.push(
         ...this.#relations(
           q,
@@ -314,11 +287,11 @@ export class Ask {
     const status =
       statements.length === 0
         ? "abstained"
-        : outside === null && !weak && !open
+        : beyond === null && !weak && !open
           ? "answered"
           : "partial";
     const reason =
-      outside ??
+      beyond?.reason ??
       (status === "partial" && weak
         ? "The match is weak. These are the closest source lines and may not answer the question."
         : null) ??

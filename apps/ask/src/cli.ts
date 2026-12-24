@@ -12,9 +12,10 @@
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { GraphStore, isAncestor, openSnapshot, resolveRevision } from "@generatedart/repo-graph";
+import { GraphStore, openSnapshot, resolveRevision } from "@generatedart/repo-graph";
 import { Ask, plain, render } from "./ask.ts";
 import { evaluate, type Case } from "./evaluate.ts";
+import { identify, UsageError } from "./project.ts";
 import { DEFAULT_VARIANT, VARIANTS, type Variant } from "./retrieve.ts";
 
 const { positionals, values } = parseArgs({
@@ -44,49 +45,32 @@ if (
   process.exit(2);
 }
 
-const revision = resolveRevision(values.repo, values.ref);
+const repo = values.repo;
+const revision = resolveRevision(repo, values.ref);
 
-/** The audited commit. The website's history contains it or leads up to it. */
-const BASELINE = "363e142fb9f636478761e80d94e6dfe752e98159";
-const WEBSITE = { repositoryId: 729939093, repository: "GeneratedArt/website" };
-function contains(repo: string, older: string, newer: string): boolean {
+function identified() {
   try {
-    return isAncestor(repo, older, newer);
-  } catch {
-    return false;
+    const { repository, "repository-id": id } = values;
+    return identify(repo, revision, {
+      ...(repository === undefined ? {} : { repository }),
+      ...(id === undefined ? {} : { id }),
+      private: values.private,
+    });
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    console.error(error.message);
+    process.exit(2);
   }
 }
-const later = contains(values.repo, BASELINE, revision);
-const isWebsite = later || contains(values.repo, revision, BASELINE);
-
-const id = Number(values["repository-id"]);
-const named = values.repository !== undefined && Number.isSafeInteger(id) && id > 0;
-const short = named
-  ? (values.repository ?? "")
-      .replace(/\.git$/i, "")
-      .split("/")
-      .at(-1)
-      ?.toLowerCase() || "other"
-  : "website";
-// The name "website" is also the namespace of its evidence, so nothing else may use it.
-const claimsWebsite = !named || short === "website" || id === WEBSITE.repositoryId;
-if (claimsWebsite && !isWebsite) {
-  console.error("this is not GeneratedArt/website: give its own --repository and --repository-id");
-  process.exit(2);
-}
-if (claimsWebsite && later && revision !== BASELINE) {
+/** The one project this command answers about, and only for engineering. */
+const { project, newer } = identified();
+if (newer) {
   console.error(
     "note: this commit is newer than the audited one. Nothing here shows that it was published.",
   );
 }
-/** The one project this command answers about, and only for engineering. */
-const project = {
-  namespace: short,
-  ...(claimsWebsite ? WEBSITE : { repositoryId: id, repository: values.repository ?? "" }),
-  classification: claimsWebsite && !values.private ? ("public" as const) : ("private" as const),
-};
 const store = new GraphStore(values.db);
-store.index(project.namespace, openSnapshot(values.repo, revision));
+store.index(project.namespace, openSnapshot(repo, revision));
 const ask = new Ask({
   store,
   project,

@@ -197,13 +197,18 @@ const GENESIS = structuredDigest("memory-history/1", null);
 const PRINCIPAL = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const TOPIC = /^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$/;
 
+/** A claim's links to its receipts: the rerun, the fix, the failure and any other run. */
+const RUNS = "'verified_by', 'fixed_by', 'failed_in', 'considered'";
+
 /**
  * Links that carry standing. Taking away the target takes away what points at it. All of them
  * start at a claim. `reruns` and `repairs` join receipts and are shared by every claim that names
  * the same ones, so a bad submission could use them to pull down a good claim.
  */
-const RESTS_ON =
-  "'evidence', 'derived_from', 'verified_by', 'considered', 'unsettled', 'decided_by'";
+const RESTS_ON = `'evidence', 'derived_from', ${RUNS}, 'unsettled', 'decided_by'`;
+
+/** Written into the file. A file of another format is refused and never read halfway. */
+const FORMAT = 2;
 
 type Row = Record<string, string | number | null>;
 
@@ -249,6 +254,12 @@ export class Memory {
     this.#options = options;
     this.#db = new DatabaseSync(privateDatabase(location));
     this.#db.exec("PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON;");
+    const { n } = this.#get("SELECT count(*) AS n FROM sqlite_master") ?? {};
+    if (n !== 0 && this.#get("PRAGMA user_version")?.["user_version"] !== FORMAT) {
+      this.#db.close();
+      throw new Error("memory file has another format: it was made by another version");
+    }
+    this.#db.exec(`PRAGMA user_version = ${FORMAT};`);
     this.#db.exec(SCHEMA);
     this.#db.exec("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)");
     const project = this.#meta("project");
@@ -441,7 +452,7 @@ export class Memory {
       });
       const problems = this.#validate(input, claim, receipts, at);
       if (problems.length > 0) return this.#quarantine(claim, problems, at);
-      this.#move(claim.digest, "validated", [], "memory", at);
+      this.#move(claim.digest, "validated", [this.#basis(claim.digest)], "memory", at);
       // The statement is stored only once it is known to be safe to store.
       const unsafe = statementProblems(claim.statement);
       if (unsafe.length > 0) return this.#quarantine(claim, unsafe, at);
@@ -460,6 +471,18 @@ export class Memory {
       digest,
     );
     return structuredDigest("memory-claim/1", { ...row });
+  }
+
+  /** Digest of everything a claim points at, kept in the history for the same reason. */
+  #basis(digest: string): string {
+    const rows = this.#all(
+      `SELECT "to", kind FROM links WHERE "from" = ? AND kind <> 'decided_by' ORDER BY kind, "to"`,
+      digest,
+    );
+    return structuredDigest(
+      "memory-basis/1",
+      rows.map((r) => [r["kind"] ?? null, r["to"] ?? null]),
+    );
   }
 
   #quarantine(claim: Claim, reasons: string[], at: string): Result {
@@ -522,9 +545,9 @@ export class Memory {
       this.#link(claim.digest, rerun.digest, "verified_by");
       this.#link(rerun.digest, repair.digest, "reruns");
       this.#link(repair.digest, failure.digest, "repairs");
-      for (const r of [failure, repair, ...others]) {
-        this.#link(claim.digest, r.digest, "considered");
-      }
+      this.#link(claim.digest, repair.digest, "fixed_by");
+      this.#link(claim.digest, failure.digest, "failed_in");
+      for (const r of others) this.#link(claim.digest, r.digest, "considered");
       for (const r of unsettledRuns(input.repair)) this.#link(claim.digest, r.digest, "unsettled");
     }
     return [...new Set(out)];
@@ -722,7 +745,7 @@ export class Memory {
       );
       // Nobody has seen an unknown parent, so nothing can be said to rest on it.
       if (known === undefined) return false;
-      if (known["schema"] === "Receipt") return this.#vouched(digest);
+      if (known["schema"] === "Receipt") return this.#vouched(digest, at);
       return known["schema"] !== "SourceRef" || known["digest"] === digest;
     }
     return !this.#staleSources(digest) && this.#parents(digest).every((p) => this.#stands(p, at));
@@ -744,30 +767,36 @@ export class Memory {
     ).map((r) => String(r["id"]));
   }
 
-  /** Whether an admitted claim rests on this receipt. Until then nobody has judged the run. */
-  #vouched(receipt: string): boolean {
-    const found = this.#get(
-      `SELECT 1 FROM links l JOIN claims c ON c.digest = l."from" WHERE l."to" = ?
-         AND l.kind IN ('verified_by', 'considered') AND c.state IN ('approved', 'superseded')`,
+  /**
+   * Whether an admitted claim that has not expired rests on this receipt. Until then nobody has
+   * judged the run. Without a time, expiry is left to the next read.
+   */
+  #vouched(receipt: string, at: string | null = null): boolean {
+    const rows = this.#all(
+      `SELECT c.digest FROM links l JOIN claims c ON c.digest = l."from"
+       WHERE l."to" = ?1 AND l.kind IN (${RUNS}) AND c.state IN ('approved', 'superseded')
+         AND (?2 IS NULL OR c.expiresAt IS NULL OR c.expiresAt > ?2)
+         AND (?2 IS NULL OR c.decisionExpiresAt IS NULL OR c.decisionExpiresAt > ?2)`,
       receipt,
+      at,
     );
-    return found !== undefined;
+    return rows.some((r) => at === null || !this.#staleSources(String(r["digest"])));
   }
 
   /**
-   * Claims derived from a run whose fix or failure is this receipt. Only joins made by an admitted
-   * claim count, so a bad submission cannot join a genuine run to a bogus one.
+   * Claims derived from a run whose fix or failure is this receipt. The join is read from a claim
+   * that was admitted at some time, so a bad submission cannot join a genuine run to a bogus one,
+   * and it does not matter in which order things are withdrawn.
    */
   #builtOn(receipt: string): string[] {
     return this.#all(
-      `WITH RECURSIVE t(claim, d) AS (
-         SELECT l."from", l."to" FROM links l JOIN claims c ON c.digest = l."from"
-         WHERE l."to" = ? AND l.kind = 'considered' AND c.state IN ('approved', 'superseded')
-         UNION SELECT t.claim, l."from" FROM t JOIN links l ON l."to" = t.d
-         JOIN links own ON own."from" = t.claim AND own."to" = l."from"
-         WHERE l.kind IN ('reruns', 'repairs') AND own.kind IN ('verified_by', 'considered')
-       ) SELECT DISTINCT l."from" AS d FROM t JOIN links l ON l."to" = t.d
-       WHERE l.kind = 'derived_from' ORDER BY l."from"`,
+      `SELECT DISTINCT d."from" AS d FROM links own
+       JOIN links run ON run."from" = own."from" AND (run.kind = 'verified_by'
+         OR (run.kind = 'fixed_by' AND own.kind = 'failed_in'))
+       JOIN links d ON d."to" = run."to" AND d.kind = 'derived_from'
+       WHERE own."to" = ? AND own.kind IN ('fixed_by', 'failed_in')
+         AND EXISTS (SELECT 1 FROM history h WHERE h.subject = own."from" AND h."to" = 'approved')
+       ORDER BY d."from"`,
       receipt,
     ).map((r) => String(r["d"]));
   }
@@ -778,7 +807,7 @@ export class Memory {
       `SELECT DISTINCT c.digest, own."to" AS receipt FROM links own
        JOIN links l ON l."to" = own."to" AND l.kind = 'derived_from'
        JOIN claims c ON c.digest = l."from" AND c.state IN ('approved', 'superseded')
-       WHERE own."from" = ? AND own.kind IN ('verified_by', 'considered') ORDER BY c.digest`,
+       WHERE own."from" = ? AND own.kind IN (${RUNS}) ORDER BY c.digest`,
       claim,
     );
     return rows.filter((r) => !this.#vouched(String(r["receipt"]))).map((r) => String(r["digest"]));
@@ -789,7 +818,7 @@ export class Memory {
     const found = this.#get(
       `SELECT 1 FROM links l JOIN identities i ON i.digest = l."to"
        JOIN revocations r ON r.name = i.name
-       WHERE l."from" = ? AND l.kind IN ('verified_by', 'considered')`,
+       WHERE l."from" = ? AND l.kind IN (${RUNS})`,
       claim,
     );
     return found !== undefined;
@@ -1313,6 +1342,22 @@ export class Memory {
         out.push(`approval_changed:${digest}`);
       }
     }
+    for (const h of history) {
+      if (h.to === "validated" && h.reason !== this.#basis(h.subject)) {
+        out.push(`links_changed:${h.subject}`);
+      }
+    }
+    const unjoined = this.#all(
+      `SELECT rerun."from" AS d FROM links rerun
+       JOIN links fix ON fix."from" = rerun."from" AND fix.kind = 'fixed_by'
+       JOIN links bad ON bad."from" = rerun."from" AND bad.kind = 'failed_in'
+       WHERE rerun.kind = 'verified_by' AND NOT (
+         EXISTS (SELECT 1 FROM links WHERE "from" = rerun."to" AND "to" = fix."to"
+           AND kind = 'reruns') AND
+         EXISTS (SELECT 1 FROM links WHERE "from" = fix."to" AND "to" = bad."to"
+           AND kind = 'repairs')) ORDER BY d`,
+    );
+    for (const r of unjoined) out.push(`links_changed:${String(r["d"])}`);
     const known = new Set(claims.map((c) => String(c["digest"])));
     for (const d of begun.keys()) if (!known.has(d)) out.push(`claim_missing:${d}`);
 
