@@ -10,8 +10,19 @@ test("nothing in this package listens on a network", () => {
     f.endsWith(".ts"),
   );
   assert.ok(files.length > 30);
+  // A module is named after `from`, `import` or `require(`. Elsewhere "http" is only a word.
   const listens =
-    /createMcpHandler|createServer|\.listen\(|["'](?:node:)?(?:http|https|http2|net|tls|dgram)["']/;
+    /createMcpHandler|createServer|\.listen\(|["']node:(?:http|https|http2|net|tls|dgram)["']|(?:\bfrom|\bimport|\brequire|getBuiltinModule)\s*\(?\s*["'](?:http|https|http2|net|tls|dgram)["']/;
+  for (const bad of [
+    'import http from "node:http";',
+    'import { connect } from "net";',
+    'import "tls";',
+    'await import("http2")',
+    'require("https")',
+    'process.getBuiltinModule("dgram")',
+    "server.listen(0)",
+  ])
+    assert.match(bad, listens);
   for (const file of files)
     assert.doesNotMatch(readFileSync(new URL(file, SRC), "utf8"), listens, file);
 });
