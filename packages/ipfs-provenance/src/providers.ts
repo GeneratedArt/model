@@ -59,6 +59,9 @@ function retrieve(
   }
 }
 
+/** Names that differ only by case or outer space are one name. */
+const nameKey = (name: string): string => name.trim().normalize("NFC").toLowerCase();
+
 /** Availability counts operators that returned every block of every root, each block hashed. */
 export function assessAvailability(
   roots: readonly string[],
@@ -67,7 +70,8 @@ export function assessAvailability(
   if (roots.length === 0) throw new IpfsError("parameters_invalid", "no roots");
   // One provider with two operators would count twice, so contradictory input is refused.
   const operators = new Map<string, string>();
-  for (const { provider, operator } of observations) {
+  for (const observation of observations) {
+    const [provider, operator] = [nameKey(observation.provider), nameKey(observation.operator)];
     if ((operators.get(provider) ?? operator) !== operator) {
       throw new IpfsError("parameters_invalid", "provider has two operators");
     }
@@ -83,8 +87,8 @@ export function assessAvailability(
       : retrieve(o.getBlock, roots)),
   }));
   const verified = results.filter((r) => r.retrieval === "verified");
-  const verifiedOperators = [...new Set(verified.map((r) => r.operator))].sort();
-  const names = results.map((r) => r.provider);
+  const verifiedOperators = [...new Set(verified.map((r) => nameKey(r.operator)))].sort();
+  const names = results.map((r) => nameKey(r.provider));
   const failed = results.some((r) =>
     ["incomplete", "corrupt", "unreachable"].includes(r.retrieval),
   );

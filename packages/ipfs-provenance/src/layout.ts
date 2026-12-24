@@ -48,8 +48,8 @@ const cause = (error: unknown): string => {
  * reference longer than that is not seen.
  */
 const HTML_TAG =
-  /<(?:script|link|img|image|audio|video|source|track|iframe|embed|object|use|input)\b((?:"[^"]{0,2000}"|'[^']{0,2000}'|[^"'>]){0,2000})>/gi;
-const HTML_ATTRIBUTE = /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+  /<(?:script|link|img|image|audio|video|source|track|iframe|embed|object|use|input)\b((?:=\s{0,99}"[^"]{0,2000}"|=\s{0,99}'[^']{0,2000}'|=(?!\s{0,99}["'])|[^>=]){0,2000})>/gi;
+const HTML_ATTRIBUTE = /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))?/g;
 const REFERENCE_ATTRIBUTES = ["src", "href", "xlink:href", "poster", "data"];
 /** `import "x"`, `import … from "x"`, `export … from "x"` and `import("x")`. */
 const JS_REFERENCE =
@@ -115,7 +115,8 @@ function scriptReferences(from: string, code: string): Reference[] {
     ...captures(text, JS_REFERENCE).map((r) =>
       /^(?:\.|\/|[a-z][a-z0-9+.-]*:)/i.test(r) ? r : `/${r}`,
     ),
-    ...captures(text, JS_RELATIVE_URL),
+    // One that ends in a slash is a base for other paths, not a file.
+    ...captures(text, JS_RELATIVE_URL).filter((to) => !/(?:^|\/)\.{0,2}$/.test(to)),
     ...captures(text, JS_IMPORT_SCRIPTS),
   ].map((to) => ({ from, to }));
   // A worker's URL is resolved against the page, not against the script that starts it.

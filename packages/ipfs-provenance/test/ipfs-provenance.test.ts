@@ -446,6 +446,10 @@ test("availability counts operators that returned verifiable bytes", () => {
     "single_source",
   );
   throwsCode(() => status(one, { ...one, operator: "someone-else" }), "parameters_invalid");
+  const shouted = { ...one, provider: " ONE", operator: "Operator-of-One " };
+  assert.equal(status(one, shouted).status, "single_source");
+  assert.deepEqual(status(one, shouted).duplicateProviders, ["one"]);
+  throwsCode(() => status(one, { ...shouted, operator: "else" }), "parameters_invalid");
   assert.equal(status(one, provider("two", null)).status, "single_source");
   const wrong = status(
     one,
@@ -643,6 +647,11 @@ test("dependencies must resolve inside the bundle", () => {
   ]) {
     assert.deepEqual(module(code), ["dependency_unresolved gone"], code);
   }
+  assert.deepEqual(module("new URL('./', import.meta.url); new URL('..', import.meta.url)"), []);
+  assert.deepEqual(check(`<img alt=it's src="gone">`), ["dependency_unresolved gone"]);
+  assert.deepEqual(check(`<img alt="a>b" title = 'c>d' src="gone">`), [
+    "dependency_unresolved gone",
+  ]);
   // A worker started by a nested script is still resolved against the page.
   const nested = { "js/a.js": 'new Worker("w.js")', "w.js": "" };
   assert.deepEqual(check("<script src='js/a.js'></script>", nested), []);
