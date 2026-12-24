@@ -7,7 +7,7 @@ import {
 } from "../../core/contracts/index.ts";
 import { closed } from "../planner/index.ts";
 import type { MigrationFile, MigrationReport } from "../storage/index.ts";
-import { daysSince, DIGEST, INSTANT, isAbout, lookUp } from "./evidence.ts";
+import { daysSince, DIGEST, INSTANT, isAbout, isOpaqueRef, lookUp } from "./evidence.ts";
 
 // Judges whether an owner could be asked to apply a D1 migration. Nothing here applies one, and
 // no operation of the connector can.
@@ -54,7 +54,10 @@ export interface MigrationSimulation {
   readonly digest: Sha256;
 }
 
-const REHEARSAL_DAYS = 7;
+/** How old a dry run, a test restore and a rehearsal may each be. */
+const FRESH_DAYS = 7;
+/** Two spellings of one name are one person. */
+const person = (value: string) => value.normalize("NFKC").trim().toLowerCase();
 const name = { type: "string", minLength: 1, maxLength: 200 } as const;
 
 const checkChange = compileSchema<ApprovedChange>(
@@ -83,14 +86,20 @@ export async function simulateMigration(
   if (structuredDigest("d1-migration-dry-run/v1", content) !== digest) {
     throw new ConnectorError("plan_mismatch", "the dry run was changed");
   }
-  if (!/^[a-z]{3}_[A-Za-z0-9_-]{4,64}$/.test(migrationRef)) {
+  if (!isOpaqueRef(migrationRef)) {
     throw new ConnectorError("invalid_request", "not a migration reference");
   }
+  const isFresh = (instant: string) => {
+    const age = daysSince(instant, now);
+    return age >= 0 && age <= FRESH_DAYS;
+  };
   const problems = [...report.problems];
+  if (!isFresh(report.inspectedAt)) problems.push("the dry run is too old");
   const change = await lookUp(() => evidence.change(migrationRef), checkChange);
   if (change === null) problems.push("no approved repository change is known");
   else {
-    if (change.author === change.approvedBy) problems.push("its author approved the change");
+    if (person(change.author) === person(change.approvedBy))
+      problems.push("its author approved the change");
     const reviewed = new Set(change.files.map((file) => canonicalize([file.name, file.digest])));
     const isReviewed = report.pending.every((file) =>
       reviewed.has(canonicalize([file.name, file.digest])),
@@ -98,14 +107,18 @@ export async function simulateMigration(
     if (!isReviewed) problems.push("a pending file is not the approved one");
   }
   // Even an added column can break rows or readers, so every migration needs all of this.
-  if (report.restore === "unproven") problems.push("no recent test restore is known");
+  const { restoredAt } = report;
+  const isRestorable = report.restore === "proven" && restoredAt !== null && isFresh(restoredAt);
+  // That the provider has no restore point is a problem of the dry run already.
+  if (!isRestorable && report.restore !== "unavailable") {
+    problems.push("no recent test restore is known");
+  }
   const rehearsal = await lookUp(() => evidence.rehearsal(digest), checkRehearsal);
   const isKnown =
     rehearsal !== null && isAbout(rehearsal, report.database) && rehearsal.reportDigest === digest;
   if (!isKnown) problems.push("it was not rehearsed on a restored copy");
   else {
-    const age = daysSince(rehearsal.rehearsedAt, now);
-    if (!(age >= 0 && age <= REHEARSAL_DAYS)) problems.push("the rehearsal is too old");
+    if (!isFresh(rehearsal.rehearsedAt)) problems.push("the rehearsal is too old");
     if (rehearsal.checks.length === 0) problems.push("the rehearsal checked no row");
     const failed = rehearsal.checks.filter(({ hasPassed }) => !hasPassed).length;
     if (failed > 0) problems.push(`${failed} checks of the rows failed`);

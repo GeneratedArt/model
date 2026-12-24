@@ -17,6 +17,7 @@ import {
   type Check,
   type Clock,
   type Context,
+  type ErrorCode,
   type OperationClient,
   type OperationDescriptor,
   type ResourceRef,
@@ -45,6 +46,8 @@ import {
 import { PlanReader } from "./reader.ts";
 
 const MAX_STEPS = 20;
+/** The target, or the proof that a kind of change needs, is not what it was. */
+const CHANGED: ReadonlySet<ErrorCode> = new Set(["stale_state", "conflict"]);
 export const DEFAULT_PLAN_MS = 60 * 60 * 1000;
 
 /** Making a plan is a local operation that policy must allow, like any other. */
@@ -246,15 +249,32 @@ export class ChangePlanner {
     return this.#store(context, decision, reader, { intent: null, recovers: ref, draft, steps });
   }
 
-  /** Throws `stale_state` unless every first state still is what the plan was made for. */
+  /** Checks before every step whose starting state the plan names. See `requireBefore`. */
   async requireUnchanged(context: Context, plan: Plan): Promise<void> {
-    for (const { id, before, changeKind, observer, target } of plan.steps) {
-      if (!("digest" in before)) continue;
-      const state = await this.reader(context, this.kind(changeKind)).observe(observer, target);
-      if (stateDigest(state) !== before.digest) {
-        throw new ConnectorError("stale_state", `step ${id}: the state changed since the plan`);
+    for (const step of plan.steps) {
+      if ("digest" in step.before) {
+        await this.requireBefore(context, plan, step, step.before.digest);
       }
     }
+  }
+
+  /**
+   * Throws `stale_state` unless the state is the one a step starts from, and whatever the kind
+   * throws if something that no observer sees does not hold any more.
+   */
+  async requireBefore(
+    context: Context,
+    { intent }: Plan,
+    { id, changeKind, observer, target: seenAt }: PlanStep,
+    digest: Sha256 | null,
+  ): Promise<void> {
+    const kind = this.kind(changeKind);
+    const state = await this.reader(context, kind).observe(observer, seenAt);
+    if (stateDigest(state) !== digest) {
+      throw new ConnectorError("stale_state", `step ${id}: the state changed since the plan`);
+    }
+    if (intent === null) return;
+    await kind.recheck?.({ target: intent.target, spec: intent.desiredSpec, state });
   }
 
   /**
@@ -289,7 +309,7 @@ export class ChangePlanner {
     try {
       await this.requireUnchanged(context, plan);
     } catch (error) {
-      if (error instanceof ConnectorError && error.code === "stale_state") return false;
+      if (error instanceof ConnectorError && CHANGED.has(error.code)) return false;
       throw error;
     }
     await this.#authorize(context, first.target);

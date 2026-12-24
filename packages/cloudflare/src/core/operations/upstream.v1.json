@@ -1444,6 +1444,29 @@
       "requestDigest": "sha256:b757e167f3fd6353a66e62ac1f751491341ecb0babfa84288b8c638d8bd4f7fc",
       "responseDigest": "sha256:16a3321a42d25ccf2fa5fb727707ced0a8da9253630ed69102988f8c91e23712"
     },
+    "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom": {
+      "operationId": "r2-list-custom-domains",
+      "deprecated": false,
+      "permissions": ["com.cloudflare.edge.r2.bucket.read"],
+      "plans": null,
+      "parameters": {
+        "cf-r2-jurisdiction": {
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": ["default", "eu", "us", "fedramp", "fedramp-high"]
+          }
+        }
+      },
+      "contentType": null,
+      "bodyFields": [],
+      "itemsAt": "domains",
+      "pageInfo": [],
+      "overlaps": [],
+      "requestDigest": "sha256:b757e167f3fd6353a66e62ac1f751491341ecb0babfa84288b8c638d8bd4f7fc",
+      "responseDigest": "sha256:1e7c5575e3c7ad52f4631d625e82bde7bef4e80fc0d5c7c3dd3bb5023a09e876"
+    },
     "GET /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed": {
       "operationId": "r2-get-bucket-public-policy",
       "deprecated": false,
