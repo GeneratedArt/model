@@ -1,4 +1,4 @@
-import type { Sha256 } from "@generatedart/contracts";
+import type { EvidenceRecord, Sha256 } from "@generatedart/contracts";
 import { ConnectorError, type Context } from "../../core/contracts/index.ts";
 import type { Patch, PlanInput } from "./records.ts";
 import type { BranchPort } from "./workflow.ts";
@@ -16,6 +16,8 @@ export interface LeaseSource<L extends Held = Held> {
   acquire(taskId: string, principalId: string): Promise<L>;
   liveLeases(): readonly L[];
   release(lease: L): Promise<unknown>;
+  /** Its receipts say which lease a patch came from. A submission does not. */
+  exportRecords(): readonly EvidenceRecord[];
   submission(taskId: string): {
     readonly digest: Sha256;
     readonly baseRevision: string;
@@ -57,11 +59,20 @@ export function orchestratorBranches<L extends Held>(
         throw new ConnectorError("conflict", "somebody else holds the branch");
       await source.release(lease);
     },
-    /** Null until the writer has submitted, and again when the submission is stale or rejected. */
+    /**
+     * Null until this very lease has submitted, and again when that is stale or rejected. What a
+     * later holder of the task submits is theirs, even if it is the same patch.
+     */
     read(_, leaseRef): Promise<Patch | null> {
       const found = source.submission(taskOf(leaseRef));
       if (!found) return Promise.resolve(null);
       const { digest: patchDigest, baseRevision, files } = found;
+      const epochs = source
+        .exportRecords()
+        .filter((one) => one.schema === "Receipt")
+        .filter((one) => one.task?.id === taskOf(leaseRef) && one.patchDigest === patchDigest)
+        .map((one) => one.leaseEpoch ?? 0);
+      if (`${taskOf(leaseRef)}@${Math.max(...epochs)}` !== leaseRef) return Promise.resolve(null);
       return Promise.resolve({
         ...{ repository: options.repository, baseRevision, patchDigest, files },
       });
