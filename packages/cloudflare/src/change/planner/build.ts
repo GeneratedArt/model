@@ -67,3 +67,16 @@ export const impact = (
 
 /** Nothing to do. The planner tells the caller so. */
 export const NOTHING: PlanDraft = { steps: [], impact: impact([]), recoveryLimits: [] };
+
+const person = (name: string) =>
+  name
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\p{Mn}]/gu, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[ @]+| $/g, "")
+    .toLowerCase();
+/**
+ * Two spellings of one name are one person: case, spaces, invisible characters and a leading @
+ * do not count. It cannot know that somebody has two names.
+ */
+export const isSamePerson = (a: string, b: string): boolean => person(a) === person(b);

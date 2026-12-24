@@ -70,6 +70,26 @@ export interface AliasDirectory {
   ): ResourceRef | null;
 }
 
+/** What an inventory asks beyond single lookups. It too answers only from the caller's grant. */
+export interface GrantDirectory extends AliasDirectory {
+  /**
+   * Every reference of a kind. A null scope means all of them. A zone is its own scope, but here
+   * the alias of an account gives the zones in that account.
+   */
+  granted(context: Context, kind: ResourceKind, scopeAlias: string | null): readonly ResourceRef[];
+  /**
+   * For places where the provider or Wrangler gives a name and no ID, such as a queue. Scopes
+   * are those of `granted`. Null means that nothing of this name is granted. Throws
+   * `operation_disabled` if that cannot be told, because a name is missing or fits two things.
+   */
+  aliasOfName(
+    context: Context,
+    kind: ResourceKind,
+    scopeAlias: string,
+    name: string,
+  ): ResourceRef | null;
+}
+
 export interface AuthorizationRequest {
   readonly context: Context;
   readonly descriptor: OperationDescriptor;

@@ -5,9 +5,9 @@ import {
   RESOURCE_REF_SCHEMA,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
-import { closed } from "../planner/index.ts";
+import { closed, isSamePerson } from "../planner/index.ts";
 import type { MigrationFile, MigrationReport } from "../storage/index.ts";
-import { daysSince, DIGEST, INSTANT, isAbout, isOpaqueRef, lookUp } from "./evidence.ts";
+import { daysSince, DIGEST, INSTANT, isAbout, isOpaqueRef, lookUp, ownCopy } from "./evidence.ts";
 
 // Judges whether an owner could be asked to apply a D1 migration. Nothing here applies one, and
 // no operation of the connector can.
@@ -56,8 +56,6 @@ export interface MigrationSimulation {
 
 /** How old a dry run, a test restore and a rehearsal may each be. */
 const FRESH_DAYS = 7;
-/** Two spellings of one name are one person. */
-const person = (value: string) => value.normalize("NFKC").trim().toLowerCase();
 const name = { type: "string", minLength: 1, maxLength: 200 } as const;
 
 const checkChange = compileSchema<ApprovedChange>(
@@ -81,7 +79,7 @@ export async function simulateMigration(
   input: { readonly migrationRef: string; readonly report: MigrationReport },
   { evidence, now }: { readonly evidence: MigrationEvidence; readonly now: number },
 ): Promise<MigrationSimulation> {
-  const { migrationRef, report } = input;
+  const { migrationRef, report } = ownCopy(input);
   const { digest, ...content } = report;
   if (structuredDigest("d1-migration-dry-run/v1", content) !== digest) {
     throw new ConnectorError("plan_mismatch", "the dry run was changed");
@@ -98,14 +96,16 @@ export async function simulateMigration(
   const change = await lookUp(() => evidence.change(migrationRef), checkChange);
   if (change === null) problems.push("no approved repository change is known");
   else {
-    if (person(change.author) === person(change.approvedBy))
+    if (isSamePerson(change.author, change.approvedBy))
       problems.push("its author approved the change");
-    const reviewed = new Set(change.files.map((file) => canonicalize([file.name, file.digest])));
-    const isReviewed = report.pending.every((file) =>
-      reviewed.has(canonicalize([file.name, file.digest])),
-    );
-    if (!isReviewed) problems.push("a pending file is not the approved one");
+    const files = (list: readonly MigrationFile[]) =>
+      canonicalize(list.map(({ name, digest }) => `${digest} ${name}`).toSorted());
+    // A file that the dry run never saw would be applied too.
+    if (files(report.pending) !== files(change.files)) {
+      problems.push("the pending files are not exactly the approved ones");
+    }
   }
+  if (report.pending.length === 0) problems.push("no file is pending");
   // Even an added column can break rows or readers, so every migration needs all of this.
   const { restoredAt } = report;
   const isRestorable = report.restore === "proven" && restoredAt !== null && isFresh(restoredAt);

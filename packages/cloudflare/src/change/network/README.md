@@ -9,7 +9,7 @@ await planner.plan(context, { changeKind: "dns.record", target, desiredSpec: { t
 
 A request picks aliases from a `NetworkPolicy` that a maintainer reviews like code. It cannot bring a hostname, an address, a person or a firewall expression, and a plan contains none of them except the reviewed expression. Every change is `HIGH`, so an owner approves it.
 
-A plan names each policy entry it uses together with a salted digest of what the entry says. If somebody edits the entry after the approval, nothing is sent, and the change needs a new plan. `valuesOf(policy, plan)` shows an approver what the aliases stand for, and refuses if they no longer stand for the same. Show it only to people who may see the policy.
+A plan names each policy entry it uses together with a salted digest of what the entry says. If somebody edits the entry after the approval, nothing is sent, and the change needs a new plan. The digest covers the zone and the account of an entry too. An undo that needs an edited entry, such as the former target of a record, stops with `stale_state` in the same way; put the entry back or plan a new change. `valuesOf(policy, plan)` shows an approver what the aliases stand for, and refuses if they no longer stand for the same. Show it only to people who may see the policy.
 
 | Change              | Wanted                          | Undo                                  |
 | ------------------- | ------------------------------- | ------------------------------------- |

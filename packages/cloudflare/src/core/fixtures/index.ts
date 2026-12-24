@@ -4,7 +4,6 @@ import {
   createContext,
   refKey,
   type ActivityEvent,
-  type AliasDirectory,
   type ApprovalGate,
   type ApprovalUse,
   type AuditSink,
@@ -15,8 +14,10 @@ import {
   type Context,
   type CredentialBroker,
   type CredentialLease,
+  type GrantDirectory,
   type OperationDescriptor,
   type Provenance,
+  type ResourceKind,
   type ResourceRef,
 } from "../contracts/index.ts";
 
@@ -128,16 +129,22 @@ interface Row {
   readonly providerId: string;
   readonly path: string;
   readonly parent: ResourceRef | null;
+  /** Null if the table does not know it. */
+  readonly name: string | null;
 }
 
+/** An ID that says nothing about the name. */
+const OPAQUE_ID = /^[0-9a-f]{32}$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 /** An alias directory over a table. Each project sees only its own rows. */
-export class FixtureDirectory implements AliasDirectory {
+export class FixtureDirectory implements GrantDirectory {
   readonly #rows = new Map<string, Row>();
   revision = "grant-1";
 
   /**
    * `path` is the placeholder the provider ID fills, such as `script_name`. `parent` is what
-   * the resource belongs to besides its scope, such as the Worker of a version.
+   * the resource belongs to besides its scope, such as the Worker of a version. `name` is only
+   * needed if the provider ID is not the name already.
    */
   add(
     projectKey: string,
@@ -145,8 +152,9 @@ export class FixtureDirectory implements AliasDirectory {
     path: string,
     providerId: string,
     parent: ResourceRef | null = null,
+    name: string | null = null,
   ): this {
-    this.#rows.set(`${projectKey}/${refKey(ref)}`, { ref, providerId, path, parent });
+    this.#rows.set(`${projectKey}/${refKey(ref)}`, { ref, providerId, path, parent, name });
     return this;
   }
 
@@ -186,6 +194,32 @@ export class FixtureDirectory implements AliasDirectory {
       }
     }
     return null;
+  }
+
+  #within(context: Context, kind: ResourceKind, scopeAlias: string | null): Row[] {
+    return [...this.#rows]
+      .filter(([key, { ref }]) => key === `${context.projectKey}/${refKey(ref)}`)
+      .map(([, row]) => row)
+      .filter(({ ref, parent }) => {
+        const holder = kind === "zone" && parent?.kind === "account" ? parent.alias : null;
+        const isInScope =
+          scopeAlias === null || ref.scopeAlias === scopeAlias || holder === scopeAlias;
+        return ref.kind === kind && ref.environment === context.environment && isInScope;
+      });
+  }
+
+  granted(context: Context, kind: ResourceKind, scopeAlias: string | null) {
+    return this.#within(context, kind, scopeAlias).map(({ ref }) => ref);
+  }
+
+  aliasOfName(context: Context, kind: ResourceKind, scopeAlias: string, name: string) {
+    const rows = this.#within(context, kind, scopeAlias);
+    const found = rows.filter((row) => (row.name ?? row.providerId) === name);
+    const isUnnamed = rows.some((row) => row.name === null && OPAQUE_ID.test(row.providerId));
+    if (found.length > 1 || (found.length === 0 && isUnnamed)) {
+      throw new ConnectorError("operation_disabled", "the table does not tell these apart");
+    }
+    return found[0]?.ref ?? null;
   }
 }
 

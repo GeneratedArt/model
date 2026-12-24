@@ -954,11 +954,10 @@ void test("what no observer sees is checked again before the approval and each s
   let left = Infinity;
   const kind: ChangeKind = {
     ...{ ...pair, kind: "queue.proven" },
-    recheck: ({ target, spec: { delay }, state }) => {
-      asked.push([target.alias, delay, state?.["delay"]]);
-      return (left -= 1) < 0
-        ? Promise.reject(new ConnectorError("conflict", "the proof is gone"))
-        : Promise.resolve();
+    recheck: async ({ target, spec: { delay }, state, reader }) => {
+      const now = await reader.observe("settings", target);
+      asked.push([target.alias, delay, state?.["delay"], now?.["delay"]]);
+      if ((left -= 1) < 0) throw new ConnectorError("conflict", "the proof is gone");
     },
   };
   const w = world({}, [kind]);
@@ -978,9 +977,25 @@ void test("what no observer sees is checked again before the approval and each s
   assert.match(receipt.reason ?? "", /the proof is gone/);
   assert.deepEqual(w.now(), [5, 0]);
   const before = asked.length;
-  assert.deepEqual(asked.at(-1), ["render", 5, 0]);
+  assert.deepEqual(asked.at(-1), ["render", 5, 0, 5]);
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
   assert.equal(asked.length, before);
+});
+
+void test("an error of a check that the kind did not expect stays inside", async () => {
+  const kind: ChangeKind = {
+    ...{ ...pair, kind: "queue.broken" },
+    recheck: () => Promise.reject(new Error("canary-secret")),
+  };
+  const w = world({}, [kind]);
+  const stored = await w.plan("queue.broken", queueRef, { delay: 5 });
+  await assert.rejects(w.run(stored), (error: unknown) => {
+    assert.ok(error instanceof ConnectorError);
+    assert.equal(error.code, "internal_error");
+    assert.ok(!String(error.stack).includes("canary"));
+    return true;
+  });
+  assert.deepEqual(w.cloud.changes, []);
 });
 
 void test("clearing a plan also clears stopped attempts to undo it", async () => {

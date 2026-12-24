@@ -72,6 +72,8 @@ function world(
   const { cloud, state } = from ?? provider();
   const w = setup(networkKinds(policy), cloud, { journal });
   const app = ref("access_app", "studio");
+  const second = fixtureRef({ kind: "zone", alias: "second", scopeAlias: "second" });
+  const elsewhere = fixtureRef({ kind: "account", alias: "second", scopeAlias: "second" });
   w.directory
     .add("atlas", api, "dns_record_id", hex(1))
     .add("atlas", route, "route_id", hex(21))
@@ -80,7 +82,11 @@ function world(
     .add("atlas", ssl, "setting_id", "ssl")
     .add("atlas", firewall, "ruleset_id", hex(30))
     .add("atlas", app, "app_id", hex(41))
-    .add("atlas", access, "policy_id", hex(40), app);
+    .add("atlas", access, "policy_id", hex(40), app)
+    // Granted as well, so only the plan can tell that they are not the ones that were approved.
+    .add("atlas", second, "zone_id", hex(50))
+    .add("atlas", elsewhere, "account_id", hex(51))
+    .add("atlas", { ...ref("worker", "api"), scopeAlias: "second" }, "script_name", "api");
   return { ...w, state };
 }
 
@@ -213,6 +219,18 @@ void test("an entry that was edited after the approval is not sent", async () =>
     ],
     ["worker.route", route, { worker: "api" }, { routes: [{ ...path, path: "/*" }] }],
     ["worker.domain", domain, { worker: "api" }, { domains: [{ ...name, label: "shop" }] }],
+    // The same label in another zone is another hostname.
+    ["worker.domain", domain, { worker: "api" }, { domains: [{ ...name, zone: "second" }] }],
+    ["worker.route", route, { worker: "api" }, { routes: [{ ...path, account: "second" }] }],
+    [
+      ...(["waf.rule", firewall, { rule: "no-x" }] as const),
+      {
+        wafRules: POLICY.wafRules.map((one) => ({
+          ...one,
+          expression: '(http.request.uri.path eq "/y")',
+        })),
+      },
+    ],
     [
       ...(["dns.record", proof, { targetAlias: "token", ttl: 300, proxied: false }] as const),
       {
@@ -231,9 +249,14 @@ void test("an entry that was edited after the approval is not sent", async () =>
       const stored = await w.plan(kind, target, spec as never);
       const edited = { ...POLICY, ...change };
       const other = world(edited, journal, w);
-      const receipt = await other.run(stored);
-      assert.equal(receipt.status, "failed", kind);
-      assert.match(receipt.reason ?? "", /stale_state/, kind);
+      if (kind === "waf.rule") {
+        // The plan holds the rule itself, so the state tells before the approval is used.
+        await assert.rejects(other.run(stored), code("stale_state"));
+      } else {
+        const receipt = await other.run(stored);
+        assert.equal(receipt.status, "failed", kind);
+        assert.match(receipt.reason ?? "", /stale_state/, kind);
+      }
       assert.deepEqual(w.cloud.changes, [], kind);
       if (change.targets !== undefined || change.audiences !== undefined) {
         assert.throws(() => valuesOf(edited, stored.plan), code("plan_mismatch"));
@@ -703,5 +726,14 @@ void test("a network policy with a mistake in it is not accepted", () => {
       JSON.stringify(change),
     );
   }
-  assert.equal(networkKinds({ ...POLICY, ...target("AAAA", "2606:2800:21f:cb07::1") }).length, 7);
+  const address = target("AAAA", "2606:2800:21f:cb07::1");
+  assert.equal(networkKinds({ ...POLICY, ...address }).length, 7);
+  const again = target("AAAA", "2606:2800:021F:CB07:0:0:0:1").targets.map((one) => ({
+    ...one,
+    alias: "again",
+  }));
+  assert.throws(
+    () => networkKinds({ ...POLICY, targets: [...address.targets, ...again] }),
+    /value of a target is listed twice/,
+  );
 });

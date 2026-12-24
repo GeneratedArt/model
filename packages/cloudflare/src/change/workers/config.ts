@@ -60,8 +60,13 @@ const BINDING_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 
 type Table = Readonly<Record<string, unknown>>;
 
+/** Whether a setting is named like a secret, or its text looks like one. No proof either way. */
+export const looksSecret = (name: string, text: unknown): boolean =>
+  typeof text === "string" && text !== "" && (SECRET_NAME.test(name) || SECRET_VALUE.test(text));
+
 /** Key names in diagnostics come from the file, so odd ones are not repeated. */
-const shown = (key: string) => (/^[$A-Za-z][A-Za-z0-9_-]{0,40}$/.test(key) ? key : "(unnamed)");
+export const shown = (key: string) =>
+  /^[$A-Za-z][A-Za-z0-9_-]{0,40}$/.test(key) && !SECRET_VALUE.test(key) ? key : "(unnamed)";
 
 /**
  * The configuration of one environment, or of the top level if `env` is null, together with

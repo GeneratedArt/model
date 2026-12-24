@@ -24,6 +24,7 @@ import {
   type Outcome,
 } from "@generatedart/cloudflare";
 import {
+  FixtureDirectory,
   fixtureContext,
   fixtureProvenance,
   fixtureRef,
@@ -232,8 +233,15 @@ void test("a schema with an open object does not compile", () => {
     { oneOf: [{ type: "null" }, open] },
     { type: "object", additionalProperties: false, properties: { a: open } },
     { type: "object", additionalProperties: open },
+    { type: ["object", "null"], properties: {} },
   ]) {
     assert.throws(() => compileSchema(schema), /open at/);
+  }
+  for (const schema of [
+    ...[{ if: open }, { not: open }, { then: open }, { patternProperties: { a: open } }],
+    { type: "array", contains: open },
+  ]) {
+    assert.throws(() => compileSchema(schema), /is not supported at/);
   }
 });
 
@@ -280,4 +288,41 @@ void test("a cursor opens only for the same request, while it is fresh and intac
     refuses("cursor_invalid", () => sealer.open(binding, broken, 1));
   }
   refuses("cursor_invalid", () => new CursorSealer().open(binding, cursor, 1));
+});
+
+void test("the fixture grant lists and names only what the caller holds", () => {
+  const hex = (n: number) => n.toString(16).padStart(32, "0");
+  const account = fixtureRef({ kind: "account", alias: "main" });
+  const zone = fixtureRef({ kind: "zone", alias: "site", scopeAlias: "site" });
+  const jobs = fixtureRef({ kind: "queue", alias: "jobs" });
+  const dead = fixtureRef({ kind: "queue", alias: "dead" });
+  const away = fixtureRef({ kind: "queue", alias: "away", scopeAlias: "other" });
+  const media = fixtureRef({ kind: "r2_bucket", alias: "media" });
+  const directory = new FixtureDirectory()
+    .add("atlas", account, "account_id", hex(1))
+    .add("atlas", zone, "zone_id", hex(2), account, "example.com")
+    .add("atlas", jobs, "queue_id", hex(3), null, "ga-jobs")
+    .add("atlas", { ...jobs, environment: "preview" }, "queue_id", hex(4), null, "ga-jobs")
+    .add("atlas", away, "queue_id", hex(5), null, "ga-away")
+    .add("borealis", dead, "queue_id", hex(6), null, "ga-dead")
+    .add("atlas", media, "bucket_name", "ga-media");
+  const context = fixtureContext();
+  assert.deepEqual(directory.granted(context, "queue", null), [jobs, away]);
+  assert.deepEqual(directory.granted(context, "queue", "main"), [jobs]);
+  assert.deepEqual(directory.granted(context, "zone", "main"), [zone]);
+  assert.deepEqual(directory.granted(context, "zone", "site"), [zone]);
+  assert.deepEqual(directory.granted(context, "worker", null), []);
+
+  assert.deepEqual(directory.aliasOfName(context, "queue", "main", "ga-jobs"), jobs);
+  assert.deepEqual(directory.aliasOfName(context, "r2_bucket", "main", "ga-media"), media);
+  assert.deepEqual(directory.aliasOfName(context, "zone", "main", "example.com"), zone);
+  for (const name of ["ga-away", "ga-dead", hex(3)]) {
+    assert.equal(directory.aliasOfName(context, "queue", "main", name), null, name);
+  }
+  // Not granted and not known are different answers.
+  directory.add("atlas", dead, "queue_id", hex(7));
+  refuses("operation_disabled", () => directory.aliasOfName(context, "queue", "main", "ga-dead"));
+  assert.deepEqual(directory.aliasOfName(context, "queue", "main", "ga-jobs"), jobs);
+  directory.add("atlas", dead, "queue_id", hex(7), null, "ga-jobs");
+  refuses("operation_disabled", () => directory.aliasOfName(context, "queue", "main", "ga-jobs"));
 });
