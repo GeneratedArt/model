@@ -15,7 +15,7 @@ const planned = planMatrix(CANDIDATES, { authorized: false, runtimes: [], canRes
 
 switch (process.argv[2]) {
   case "host":
-    console.log(JSON.stringify(describeHost(), null, 2));
+    console.log(JSON.stringify(await describeHost(), null, 2));
     break;
   case "plan": {
     const runnable = planned.filter((p) => p.blocked.length === 0).length;
@@ -26,7 +26,15 @@ switch (process.argv[2]) {
     const decision = decideCapacity(
       "code",
       planned.map(({ cell, blocked }) => ({ cell, status: "blocked", reasons: blocked })),
-      { minAcceptedLow: 0.5, maxLatencyP95Ms: 60_000, renderBytes: null, safetyBytes: 0 },
+      {
+        contextTokens: 4096,
+        memory: "system",
+        minAcceptedLow: 0.5,
+        maxLatencyP95Ms: 60_000,
+        renderBytes: null,
+        renderVramBytes: null,
+        safetyBytes: 0,
+      },
     );
     console.log(
       JSON.stringify({ cells: planned.length, runnable, blocked: reasons, decision }, null, 2),
@@ -38,6 +46,7 @@ switch (process.argv[2]) {
     for (const { cell } of planned.filter(
       ({ cell }) =>
         cell.candidate === "qwen3-coder-30b-a3b" &&
+        cell.route === "code" &&
         cell.runtime === "llama.cpp" &&
         cell.quantization === "4bit" &&
         cell.contextTokens === 4096 &&
@@ -45,7 +54,9 @@ switch (process.argv[2]) {
     )) {
       const options = syntheticOptions({ firstTokenMs: 400, outputTokens: 21, msPerToken: 20 });
       const synthetic = { ...cell, candidate: "synthetic" };
-      results.push(await options.clock.drive(runCell({ cell: synthetic, blocked: [] }, options)));
+      results.push(
+        await options.clock.drive(runCell({ cell: synthetic, pinned: null, blocked: [] }, options)),
+      );
     }
     console.log(
       JSON.stringify(

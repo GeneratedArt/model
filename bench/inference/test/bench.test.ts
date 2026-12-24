@@ -10,18 +10,20 @@ import {
   CANDIDATES,
   type Cell,
   cellId,
+  type CapacityNeed,
   type CellResult,
   compare,
   decideCapacity,
   makeTask,
   type MemoryReading,
+  type MemorySummary,
   parseMeminfo,
   planMatrix,
+  type ReceiptContext,
   runCell,
   type RunOptions,
   solveLookup,
   squaresPng,
-  steadyMemory,
   syntheticOptions,
   syntheticSession,
   toReceipt,
@@ -49,7 +51,10 @@ async function run(
   const { clock } = defaults;
   const open = async (c: Cell) => syntheticSession(c, clock, timing, script);
   return clock.drive(
-    runCell({ cell: { ...cell, ...overrides }, blocked: [] }, { ...defaults, open, ...options }),
+    runCell(
+      { cell: { ...cell, ...overrides }, pinned: null, blocked: [] },
+      { ...defaults, open, ...options },
+    ),
   );
 }
 async function complete(...args: Parameters<typeof run>): Promise<Complete> {
@@ -65,6 +70,22 @@ const call = (answer: string): FakeStep => ({
 const done: FakeStep = { type: "done", finish: "stop" };
 const result = (output: OperationOutput) => ({ output }) as GatewayResult;
 
+const receiptContext: ReceiptContext = {
+  subject: { repositoryId: 1, repository: "synthetic/example", revision: "a".repeat(40) },
+  actorId: "bench-runner",
+  policyVersion: "policy-0",
+  startedAt: "2026-01-01T00:00:00.000Z",
+  host: {
+    platform: "linux",
+    arch: "x64",
+    logicalCpus: 1,
+    memoryBytes: 16e9,
+    memoryKind: "system",
+    vramBytes: null,
+  },
+  finishedAt: "2026-01-01T00:01:00.000Z",
+};
+
 describe("timing on a synthetic clock", () => {
   it("computes time to first token, rates and throughput exactly", async () => {
     const { summary, rows, evidenceClass } = await complete();
@@ -72,7 +93,7 @@ describe("timing on a synthetic clock", () => {
     assert.equal(rows.length, 20);
     assert.equal(summary.wallMs, 16_000);
     assert.deepEqual(summary.firstTokenMs, { p50: 400, p95: 400, samples: 20 });
-    assert.deepEqual(summary.latencyMs, { p50: 800, p95: 800, samples: 20 });
+    assert.deepEqual(summary.latencyMs, { p50: 800, p95: 800 });
     assert.equal(summary.prefillTokensPerSecond?.p50, 2500);
     assert.equal(summary.decodeTokensPerSecond?.p50, 50);
     assert.equal(summary.acceptedPerHour, 4500);
@@ -81,7 +102,7 @@ describe("timing on a synthetic clock", () => {
   it("scales throughput, not latency, with concurrency", async () => {
     const { summary } = await complete({ concurrency: 4 });
     assert.equal(summary.wallMs, 4000);
-    assert.equal(summary.latencyMs?.p95, 800);
+    assert.equal(summary.latencyMs.p95, 800);
     assert.equal(summary.acceptedPerHour, 18_000);
   });
 
@@ -91,9 +112,9 @@ describe("timing on a synthetic clock", () => {
       call(answer),
       done,
     ];
-    assert.equal((await complete({}, slowStart)).summary.latencyMs?.p95, 100);
+    assert.equal((await complete({}, slowStart)).summary.latencyMs.p95, 100);
     const cold = await complete({ phase: "cold" }, slowStart);
-    assert.equal(cold.summary.latencyMs?.p95, 9000);
+    assert.equal(cold.summary.latencyMs.p95, 9000);
   });
 
   it("leaves unreported token counts unknown", async () => {
@@ -143,11 +164,12 @@ describe("scoring", () => {
 describe("early stops", () => {
   it("stops at the memory floor without a score", async () => {
     let reads = 0;
-    const memory = (): MemoryReading => ({
+    const memory = async (): Promise<MemoryReading> => ({
       usedBytes: 15e9,
       availableBytes: ++reads > 20 ? 5e8 : 2e9,
       swapUsedBytes: 0,
-      vramUsedBytes: null,
+      vram: null,
+      unified: false,
     });
     const stopped = await run({}, undefined, { memory });
     assert.ok(stopped.status === "stopped" && stopped.reason === "memory_floor");
@@ -176,12 +198,157 @@ describe("early stops", () => {
   it("does not believe a synthetic runtime that claims to be real", async () => {
     const defaults = syntheticOptions(timing);
     const { clock } = defaults;
-    const open = async (c: Cell) => ({
-      ...syntheticSession(c, clock, timing),
-      evidenceClass: "observed" as const,
-    });
-    const claimed = await clock.drive(runCell({ cell, blocked: [] }, { ...defaults, open }));
-    assert.ok(claimed.status === "complete" && claimed.evidenceClass === "synthetic");
+    for (const script of [undefined, () => [{ type: "wait", ms: 10 }, call("{}"), done] as const]) {
+      const open = async (c: Cell) => syntheticSession(c, clock, timing, script);
+      const claimed = await clock.drive(
+        runCell(
+          { cell: { ...cell, phase: "cold" }, pinned: null, blocked: [] },
+          { ...defaults, evidenceClass: "observed", open },
+        ),
+      );
+      assert.ok(claimed.status !== "blocked" && claimed.evidenceClass === "synthetic");
+    }
+  });
+});
+
+describe("what is not a measurement", () => {
+  it("does not score a cell whose requests never reached a model", async () => {
+    const defaults = syntheticOptions(timing);
+    const { clock } = defaults;
+    for (const phase of ["cold", "warm"] as const) {
+      // Prompts sized for more tokens than the registered context holds.
+      const open = async (c: Cell) => ({
+        ...syntheticSession(c, clock, timing),
+        bytesPerToken: 10,
+      });
+      const refused = await clock.drive(
+        runCell({ cell: { ...cell, phase }, pinned: null, blocked: [] }, { ...defaults, open }),
+      );
+      assert.ok(refused.status === "stopped" && refused.reason === "misconfigured");
+      assert.equal(toReceipt(refused, receiptContext).receipt.outcome, "incomplete");
+    }
+  });
+
+  it("does not score a model that is not the pinned one", async () => {
+    const defaults = syntheticOptions(timing);
+    const pinned = { revision: "synthetic", weightsDigest: sha256("other") };
+    const wrong = await defaults.clock.drive(runCell({ cell, pinned, blocked: [] }, defaults));
+    assert.ok(wrong.status === "stopped" && wrong.reason === "wrong_model");
+  });
+
+  it("notices a runtime that dies on the last request", async () => {
+    const dies = (n: number, answer: string): FakeStep[] =>
+      n < 23 ? [call(answer), done] : [{ type: "fail", kind: "interrupted" }];
+    const lost = await run({}, dies);
+    assert.ok(lost.status === "stopped" && lost.reason === "runtime_lost");
+    const onlyOne = (n: number, answer: string): FakeStep[] =>
+      n === 23 ? [{ type: "fail", kind: "interrupted" }] : [call(answer), done];
+    assert.equal((await complete({}, onlyOne)).summary.failures, 1);
+  });
+
+  it("does not let failures improve latency", async () => {
+    const failing = (count: number) =>
+      complete({}, (n, answer) =>
+        n > 3 && n <= 3 + count
+          ? [
+              { type: "wait", ms: 5000 },
+              { type: "fail", kind: "transient" },
+            ]
+          : [{ type: "wait", ms: 10 }, call(answer), done],
+      );
+    assert.deepEqual((await failing(1)).summary.latencyMs, { p50: 10, p95: 10 });
+    const two = await failing(2);
+    assert.deepEqual(two.summary.latencyMs, { p50: 10, p95: null });
+    assert.equal(compare([two])[0]?.excluded[0]?.reason, "too_many_failures");
+  });
+
+  it("includes queueing when the runtime has fewer slots than the cell", async () => {
+    const defaults = syntheticOptions(timing);
+    const { clock } = defaults;
+    const open = async (c: Cell) => syntheticSession({ ...c, concurrency: 1 }, clock, timing);
+    const queued = await clock.drive(
+      runCell(
+        { cell: { ...cell, concurrency: 4 }, pinned: null, blocked: [] },
+        { ...defaults, open },
+      ),
+    );
+    assert.ok(queued.status === "complete");
+    assert.equal(queued.summary.latencyMs.p50, 3200);
+  });
+});
+
+describe("memory", () => {
+  const reading = (overrides: Partial<MemoryReading> = {}): MemoryReading => ({
+    usedBytes: 4e9,
+    availableBytes: 12e9,
+    swapUsedBytes: 0,
+    vram: null,
+    unified: false,
+    ...overrides,
+  });
+
+  it("sees swap that grew while the model loaded", async () => {
+    const defaults = syntheticOptions(timing);
+    let loaded = false;
+    const swapped = await defaults.clock.drive(
+      runCell(
+        { cell, pinned: null, blocked: [] },
+        {
+          ...defaults,
+          open: async (c) => {
+            loaded = true;
+            return defaults.open(c);
+          },
+          memory: async () => reading({ swapUsedBytes: loaded ? 8e9 : 0 }),
+        },
+      ),
+    );
+    assert.ok(swapped.status === "complete");
+    assert.equal(swapped.summary.memory?.swapGrowthBytes, 8e9);
+  });
+
+  it("applies the floor to the last reading", async () => {
+    let finished = false;
+    const script = (n: number, answer: string): FakeStep[] => {
+      finished = n === 23;
+      return [call(answer), done];
+    };
+    const memory = async () => reading({ availableBytes: finished ? 1 : 12e9 });
+    const breached = await run({}, script, { memory });
+    assert.ok(breached.status === "stopped" && breached.reason === "memory_floor");
+  });
+
+  it("reports memory as unknown after a failed or inconsistent reading", async () => {
+    for (const bad of [
+      () => Promise.reject(new Error("probe")),
+      () => Promise.resolve(null),
+      () => Promise.resolve(reading({ vram: { usedBytes: 1, totalBytes: 2 } })),
+    ]) {
+      let n = 0;
+      const memory = () => (++n === 5 ? bad() : Promise.resolve(reading()));
+      const measured = await complete({}, undefined, { memory });
+      assert.equal(measured.summary.memory, null);
+      assert.equal(compare([measured])[0]?.excluded[0]?.reason, "memory_not_measured");
+    }
+  });
+
+  it("closes the runtime when a request fails in an unexpected way", async () => {
+    const defaults = syntheticOptions(timing);
+    let closed = false;
+    const open = async (c: Cell) => {
+      const session = syntheticSession(c, defaults.clock, timing);
+      return {
+        ...session,
+        gateway: { synthetic: true, run: () => Promise.reject(new Error("bug")) } as never,
+        close: async () => {
+          closed = true;
+        },
+      };
+    };
+    await assert.rejects(
+      defaults.clock.drive(runCell({ cell, pinned: null, blocked: [] }, { ...defaults, open })),
+    );
+    assert.equal(closed, true);
   });
 });
 
@@ -199,7 +366,11 @@ describe("matrix", () => {
   it("blocks every named candidate until its facts are frozen", () => {
     const host = { authorized: true, runtimes: ["llama.cpp"], canRestart: true } as const;
     const planned = planMatrix(CANDIDATES, host);
-    assert.equal(planned.length, 6 * 4 * 3 * 3 * 3 * 2);
+    // Nine candidate and route pairs.
+    assert.equal(planned.length, 9 * 4 * 3 * 3 * 3 * 2);
+    assert.equal(new Set(planned.map((p) => cellId(p.cell))).size, planned.length);
+    const shader = planned.filter((p) => p.cell.route === "shader");
+    assert.ok(shader.every((p) => p.blocked.includes("same_workload_as_first_route")));
     assert.ok(planned.every((p) => p.blocked.includes("model_not_frozen")));
   });
 
@@ -209,13 +380,14 @@ describe("matrix", () => {
     // One runtime, one quantization, two contexts, three concurrencies, warm only.
     assert.equal(runnable.length, 6);
     assert.ok(runnable.every((p) => p.cell.contextTokens <= 16384 && p.cell.phase === "warm"));
+    assert.deepEqual(runnable[0]?.pinned, { revision: "r1", weightsDigest: sha256("synthetic") });
     const unauthorized = planMatrix([frozen], { ...host, authorized: false });
     assert.ok(unauthorized.every((p) => p.blocked.includes("hardware_not_authorized")));
   });
 
   it("does not run a blocked cell", async () => {
     const outcome = await runCell(
-      { cell, blocked: ["hardware_not_authorized"] },
+      { cell, pinned: null, blocked: ["hardware_not_authorized"] },
       { ...syntheticOptions(timing), open: () => assert.fail("opened") },
     );
     assert.equal(outcome.status, "blocked");
@@ -234,15 +406,80 @@ describe("comparison and capacity", () => {
     cell: { ...base.cell, ...id },
     summary: { ...base.summary, ...summary },
   });
-  const need = { minAcceptedLow: 0.5, maxLatencyP95Ms: 1000, renderBytes: 2e9, safetyBytes: 1e9 };
+  const memory = (overrides: Partial<MemorySummary>): MemorySummary => ({
+    kind: "system",
+    peakUsedBytes: 4e9,
+    minAvailableBytes: 12e9,
+    peakVramBytes: null,
+    minAvailableVramBytes: null,
+    swapGrowthBytes: 0,
+    ...overrides,
+  });
+  const need: CapacityNeed = {
+    contextTokens: 4096,
+    memory: "system",
+    minAcceptedLow: 0.5,
+    maxLatencyP95Ms: 1000,
+    renderBytes: 2e9,
+    renderVramBytes: null,
+    safetyBytes: 1e9,
+  };
+
+  it("never ranks unified memory against VRAM", async () => {
+    const base = await complete();
+    const mac = memory({ kind: "unified", peakUsedBytes: 12e9 });
+    const cuda = memory({
+      kind: "discrete",
+      peakUsedBytes: 5e9,
+      peakVramBytes: 10e9,
+      minAvailableVramBytes: 14e9,
+    });
+    const [comparison] = compare([
+      observed(base, { candidate: "mac" }, { memory: mac }),
+      observed(base, { candidate: "cuda" }, { memory: cuda }),
+    ]);
+    assert.equal(comparison?.pareto.length, 2);
+  });
+
+  it("needs spare VRAM for rendering on a discrete accelerator", async () => {
+    const base = await complete();
+    const cell = (spare: number) =>
+      observed(
+        base,
+        {},
+        {
+          memory: memory({
+            kind: "discrete",
+            minAvailableBytes: 100e9,
+            peakVramBytes: 24e9 - spare,
+            minAvailableVramBytes: spare,
+          }),
+        },
+      );
+    const ask = { ...need, memory: "discrete", renderVramBytes: 8e9 } as const;
+    assert.equal(decideCapacity("code", [cell(0)], ask).status, "no_qualifying_cell");
+    assert.equal(decideCapacity("code", [cell(9e9)], ask).status, "decided");
+    assert.deepEqual(decideCapacity("code", [cell(9e9)], { ...ask, renderVramBytes: null }), {
+      status: "hardware_blocked",
+      reason: "render_memory_not_measured",
+    });
+    assert.equal(decideCapacity("code", [cell(9e9)], need).status, "hardware_blocked");
+  });
+
+  it("does not answer for one context size with another", async () => {
+    const base = observed(await complete(), {});
+    const status = (contextTokens: number) =>
+      decideCapacity("code", [base], { ...need, contextTokens }).status;
+    assert.deepEqual([status(4096), status(32768)], ["decided", "hardware_blocked"]);
+  });
 
   it("lists blocked and incomplete cells instead of scoring them", async () => {
     const base = await complete();
     const [comparison] = compare([
-      observed(base, { candidate: "fast" }, { latencyMs: { p50: 1, p95: 1, samples: 20 } }),
-      observed(base, { candidate: "small" }, { peakUsedBytes: 1e9 }),
-      observed(base, { candidate: "worse" }, { peakUsedBytes: 5e9 }),
-      observed(base, { candidate: "unmeasured" }, { peakUsedBytes: null }),
+      observed(base, { candidate: "fast" }, { latencyMs: { p50: 1, p95: 1 } }),
+      observed(base, { candidate: "small" }, { memory: memory({ peakUsedBytes: 1e9 }) }),
+      observed(base, { candidate: "worse" }, { memory: memory({ peakUsedBytes: 5e9 }) }),
+      observed(base, { candidate: "unmeasured" }, { memory: null }),
       {
         cell: { ...cell, candidate: "absent" },
         status: "blocked",
@@ -255,7 +492,7 @@ describe("comparison and capacity", () => {
     assert.deepEqual(
       comparison.excluded.map((e) => [name(e.cell), e.reason]),
       [
-        ["unmeasured", "measurement_missing"],
+        ["unmeasured", "memory_not_measured"],
         ["absent", "weights_not_approved"],
       ],
     );
@@ -280,7 +517,11 @@ describe("comparison and capacity", () => {
   it("needs measured headroom for simultaneous rendering", async () => {
     const base = await complete();
     const one = observed(base, {});
-    const four = observed(base, { concurrency: 4 }, { acceptedPerHour: 9000, peakUsedBytes: 6e9 });
+    const four = observed(
+      base,
+      { concurrency: 4 },
+      { acceptedPerHour: 9000, memory: memory({ peakUsedBytes: 6e9 }) },
+    );
     const reason = (results: CellResult[], change = {}) =>
       decideCapacity("code", results, { ...need, ...change });
     assert.deepEqual(reason([one, four]), {
@@ -292,7 +533,7 @@ describe("comparison and capacity", () => {
     assert.equal(reason([one], { renderBytes: null }).status, "hardware_blocked");
     assert.equal(reason([one], { renderBytes: 12e9 }).status, "no_qualifying_cell");
     assert.equal(reason([one], { minAcceptedLow: 0.9 }).status, "no_qualifying_cell");
-    const swapping = observed(base, {}, { swapGrowthBytes: 1 });
+    const swapping = observed(base, {}, { memory: memory({ swapGrowthBytes: 1 }) });
     assert.equal(reason([swapping]).status, "no_qualifying_cell");
     assert.equal(decideCapacity("vision", [one], need).status, "hardware_blocked");
   });
@@ -367,18 +608,28 @@ describe("workloads", () => {
 });
 
 describe("receipts and host", () => {
-  const context = {
-    subject: { repositoryId: 1, repository: "synthetic/example", revision: "a".repeat(40) },
-    actorId: "bench-runner",
-    policyVersion: "policy-0",
-    startedAt: "2026-01-01T00:00:00.000Z",
-    finishedAt: "2026-01-01T00:01:00.000Z",
-  };
-
   it("binds raw rows to a valid receipt without content", async () => {
-    const { rows, receipt } = toReceipt(await complete(), context);
+    const { files, receipt } = toReceipt(await complete(), receiptContext);
+    const [about = "", rows = ""] = files.map((f) => f.content);
+    // Everything needed to say what ran, without the files' names or the cell's hash.
+    const described = JSON.parse(about) as Record<string, object>;
+    assert.deepEqual(Object.keys(described).sort(), [
+      "cell",
+      "evidenceClass",
+      "host",
+      "model",
+      "runtimeVersion",
+      "status",
+      "summary",
+    ]);
     assert.deepEqual(parseRecord(serializeRecord(receipt)), receipt);
-    assert.equal(receipt.artifacts[0]?.digest, sha256(rows));
+    assert.deepEqual(
+      receipt.artifacts.map((a) => [a.name, a.digest]),
+      [
+        ["result.json", sha256(about)],
+        ["rows.jsonl", sha256(rows)],
+      ],
+    );
     assert.equal(receipt.provenance.evidenceClass, "synthetic");
     assert.equal(rows.trimEnd().split("\n").length, 20);
     assert.ok(!rows.includes("sym_"));
@@ -386,9 +637,9 @@ describe("receipts and host", () => {
 
   it("does not turn blocked or stopped cells into passes", async () => {
     const reasons = ["hardware_not_authorized"] as const;
-    const blocked = toReceipt({ cell, status: "blocked", reasons }, context).receipt;
+    const blocked = toReceipt({ cell, status: "blocked", reasons }, receiptContext).receipt;
     assert.deepEqual([blocked.outcome, blocked.reasonCode], ["blocked", reasons[0]]);
-    const stopped = toReceipt(await run({}, () => [{ type: "crash" }]), context).receipt;
+    const stopped = toReceipt(await run({}, () => [{ type: "crash" }]), receiptContext).receipt;
     assert.deepEqual([stopped.outcome, stopped.reasonCode], ["incomplete", "warmup_failed"]);
   });
 
@@ -400,7 +651,6 @@ describe("receipts and host", () => {
       swapUsedBytes: 3072,
     });
     assert.equal(parseMeminfo("MemTotal: 100 kB\n"), null);
-    assert.ok(steadyMemory());
   });
 
   it("plans offline and labels synthetic output", () => {

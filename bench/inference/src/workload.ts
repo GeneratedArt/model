@@ -46,9 +46,11 @@ function lookupTask(seed: number, promptBytes: number): BenchTask {
   const lines = [`Listing ${symbol()}`];
   let size = Buffer.byteLength((lines[0] ?? "") + question("sym_aaaaaa"));
   const names: string[] = [];
+  const seen = new Set<string>();
   while (size < promptBytes || names.length === 0) {
     const name = symbol();
-    if (names.includes(name)) continue;
+    if (seen.has(name)) continue;
+    seen.add(name);
     names.push(name);
     const line = `${names.length}: ${name}`;
     lines.push(line);

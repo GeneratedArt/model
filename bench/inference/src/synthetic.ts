@@ -62,7 +62,7 @@ export function syntheticSession(
     enabled: true,
   };
   return {
-    evidenceClass: "synthetic",
+    runtimeVersion: null,
     bytesPerToken: 1,
     close: async () => undefined,
     gateway: new Gateway({
@@ -85,17 +85,19 @@ export function syntheticSession(
   };
 }
 
-export const steadyMemory: MemoryProbe = () => ({
+export const steadyMemory: MemoryProbe = async () => ({
   usedBytes: 4e9,
   availableBytes: 12e9,
   swapUsedBytes: 0,
-  vramUsedBytes: null,
+  vram: null,
+  unified: false,
 });
 
 export function syntheticOptions(timing: SyntheticTiming): RunOptions & { clock: VirtualClock } {
   const clock = new VirtualClock();
   return {
     clock,
+    evidenceClass: "synthetic",
     open: async (cell) => syntheticSession(cell, clock, timing),
     memory: steadyMemory,
     memoryFloorBytes: 1e9,

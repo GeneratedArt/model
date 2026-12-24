@@ -8,26 +8,37 @@ import {
 } from "@generatedart/contracts";
 import type { Route } from "@generatedart/gateway";
 import { cellId } from "./matrix.ts";
-import type { CellResult } from "./run.ts";
+import type { describeHost } from "./host.ts";
+import type { CellResult, MemoryKind } from "./run.ts";
 
 type Complete = Extract<CellResult, { status: "complete" }>;
 
 export interface Comparison {
   /** Conditions shared by every compared cell. */
   readonly condition: string;
-  /** Cells that no other cell beats on every measure. */
+  /** Cells that no other cell with the same kind of memory beats. */
   readonly pareto: readonly string[];
   readonly dominated: readonly string[];
   /** Cells that could not be compared, with the reason. Never treated as worst or best. */
   readonly excluded: readonly { readonly cell: string; readonly reason: string }[];
 }
 
-/** Higher is better for each entry. Null when any measure is missing. */
-function measures({ summary }: Complete): readonly number[] | null {
-  const latency = summary.latencyMs;
-  const memory = summary.peakVramBytes ?? summary.peakUsedBytes;
-  if (latency === null || memory === null) return null;
-  return [summary.accepted.hits / summary.accepted.total, -latency.p95, -memory];
+interface Measures {
+  readonly kind: MemoryKind;
+  /** Higher is better for each entry. */
+  readonly values: readonly number[];
+}
+
+/** Why a cell cannot be compared, or its measures. */
+function measures({ summary }: Complete): Measures | string {
+  const { latencyMs, memory, accepted } = summary;
+  if (memory === null) return "memory_not_measured";
+  if (latencyMs.p95 === null) return "too_many_failures";
+  const { kind, peakUsedBytes, peakVramBytes } = memory;
+  return {
+    kind,
+    values: [accepted.hits / accepted.total, -latencyMs.p95, -peakUsedBytes, -(peakVramBytes ?? 0)],
+  };
 }
 
 /** Compares configurations under equal conditions. Synthetic and observed never mix. */
@@ -41,7 +52,7 @@ export function compare(results: readonly CellResult[]): Comparison[] {
     groups.set(key, [...(groups.get(key) ?? []), result]);
   }
   return [...groups.entries()].sort().map(([condition, members]) => {
-    const scored: { cell: string; values: readonly number[] }[] = [];
+    const scored: ({ cell: string } & Measures)[] = [];
     const excluded: { cell: string; reason: string }[] = [];
     for (const member of members) {
       const cell = cellId(member.cell);
@@ -52,29 +63,36 @@ export function compare(results: readonly CellResult[]): Comparison[] {
         });
         continue;
       }
-      const values = measures(member);
-      if (values === null) excluded.push({ cell, reason: "measurement_missing" });
-      else scored.push({ cell, values });
+      const measured = measures(member);
+      if (typeof measured === "string") excluded.push({ cell, reason: measured });
+      else scored.push({ cell, ...measured });
     }
-    const beaten = (a: readonly number[]) =>
+    const beaten = ({ kind, values: a }: Measures) =>
       scored.some(
-        ({ values: b }) =>
-          b.every((value, i) => value >= (a[i] ?? 0)) && b.some((value, i) => value > (a[i] ?? 0)),
+        ({ kind: other, values: b }) =>
+          other === kind &&
+          b.every((value, i) => value >= (a[i] ?? 0)) &&
+          b.some((value, i) => value > (a[i] ?? 0)),
       );
     return {
       condition,
-      pareto: scored.filter((s) => !beaten(s.values)).map((s) => s.cell),
-      dominated: scored.filter((s) => beaten(s.values)).map((s) => s.cell),
+      pareto: scored.filter((s) => !beaten(s)).map((s) => s.cell),
+      dominated: scored.filter((s) => beaten(s)).map((s) => s.cell),
       excluded,
     };
   });
 }
 
+/** The question is asked for one context size and one kind of machine at a time. */
 export interface CapacityNeed {
+  readonly contextTokens: number;
+  readonly memory: MemoryKind;
   readonly minAcceptedLow: number;
   readonly maxLatencyP95Ms: number;
   /** Memory a simultaneous render needs, from a measurement. Null when not measured. */
   readonly renderBytes: number | null;
+  /** The same for accelerator memory. Needed only when it is discrete. */
+  readonly renderVramBytes: number | null;
   readonly safetyBytes: number;
 }
 
@@ -83,7 +101,7 @@ export type CapacityDecision =
   | { readonly status: "no_qualifying_cell"; readonly reason: string }
   | {
       readonly status: "decided";
-      /** Lowest peak memory that meets the need. */
+      /** Lowest peak of the memory that holds the model: VRAM when discrete. */
       readonly minimum: string;
       /** Most accepted results per hour at concurrency 1. */
       readonly pilot: string;
@@ -101,30 +119,40 @@ export function decideCapacity(
     (r): r is Complete =>
       r.status === "complete" &&
       r.evidenceClass === "observed" &&
+      r.model !== null &&
       r.cell.route === route &&
+      r.cell.contextTokens === need.contextTokens &&
+      r.summary.memory?.kind === need.memory &&
       r.cell.phase === "warm",
   );
   if (observed.length === 0) {
     return { status: "hardware_blocked", reason: "no_observed_measurements" };
   }
-  const { renderBytes } = need;
-  if (renderBytes === null) {
+  const { renderBytes, renderVramBytes, safetyBytes } = need;
+  const discrete = need.memory === "discrete";
+  if (renderBytes === null || (discrete && renderVramBytes === null)) {
     return { status: "hardware_blocked", reason: "render_memory_not_measured" };
   }
   const fit = observed.filter(({ summary }) => {
-    const { latencyMs, minAvailableBytes, swapGrowthBytes, accepted } = summary;
+    const { latencyMs, memory, accepted } = summary;
+    const spareVram = memory?.minAvailableVramBytes ?? null;
     return (
       accepted.low >= need.minAcceptedLow &&
-      latencyMs !== null &&
+      latencyMs.p95 !== null &&
       latencyMs.p95 <= need.maxLatencyP95Ms &&
-      minAvailableBytes !== null &&
-      minAvailableBytes >= renderBytes + need.safetyBytes &&
-      swapGrowthBytes === 0
+      memory !== null &&
+      memory.minAvailableBytes >= renderBytes + safetyBytes &&
+      (!discrete ||
+        (spareVram !== null && spareVram >= (renderVramBytes ?? Infinity) + safetyBytes)) &&
+      memory.swapGrowthBytes === 0
     );
   });
   const best = (cells: readonly Complete[], score: (c: Complete) => number) =>
     cells.toSorted((a, b) => score(b) - score(a) || (cellId(a.cell) < cellId(b.cell) ? -1 : 1))[0];
-  const minimum = best(fit, (c) => -(c.summary.peakUsedBytes ?? Infinity));
+  const minimum = best(fit, (c) => {
+    const { memory } = c.summary;
+    return -((discrete ? memory?.peakVramBytes : memory?.peakUsedBytes) ?? Infinity);
+  });
   const scale = best(fit, (c) => c.summary.acceptedPerHour);
   const pilot = best(
     fit.filter((c) => c.cell.concurrency === 1),
@@ -147,16 +175,23 @@ export interface ReceiptContext {
   readonly policyVersion: string;
   readonly startedAt: string;
   readonly finishedAt: string;
+  readonly host: Awaited<ReturnType<typeof describeHost>>;
 }
 
-/** Raw rows as canonical JSONL, plus a receipt that names their digest. */
+/**
+ * The evidence files of a cell and a receipt that names their digests. `result.json` says what
+ * ran where, and `rows.jsonl` holds the raw rows.
+ */
 export function toReceipt(
   result: CellResult,
   context: ReceiptContext,
-): { rows: string; receipt: Receipt } {
-  const rows =
-    result.status === "blocked" ? "" : result.rows.map((r) => `${canonicalize(r)}\n`).join("");
-  const id = sha256(cellId(result.cell)).slice(7, 31);
+): { files: { name: string; content: string }[]; receipt: Receipt } {
+  const { rows = [], ...about } = { rows: undefined, ...result };
+  const files = [
+    { name: "result.json", content: `${canonicalize({ ...about, host: context.host })}\n` },
+    { name: "rows.jsonl", content: rows.map((r) => `${canonicalize(r)}\n`).join("") },
+  ].filter(({ content }) => content !== "");
+  const id = sha256(`${cellId(result.cell)}\n${context.startedAt}`).slice(7, 31);
   const complete = result.status === "complete";
   const receipt = sealRecord<"Receipt">({
     schema: "Receipt",
@@ -189,10 +224,11 @@ export function toReceipt(
     finishedAt: context.finishedAt,
     patchDigest: null,
     checks: [],
-    artifacts:
-      rows === ""
-        ? []
-        : [{ name: "rows.jsonl", digest: sha256(rows), byteLength: Buffer.byteLength(rows) }],
+    artifacts: files.map(({ name, content }) => ({
+      name,
+      digest: sha256(content),
+      byteLength: Buffer.byteLength(content),
+    })),
   } satisfies Draft<Receipt>);
-  return { rows, receipt };
+  return { files, receipt };
 }

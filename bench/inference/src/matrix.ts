@@ -19,7 +19,7 @@ export interface Candidate {
 
 export interface Cell {
   readonly candidate: string;
-  /** The candidate's first route, which selects the workload. */
+  /** Selects the workload. */
   readonly route: Route;
   readonly runtime: Runtime;
   readonly quantization: Quantization;
@@ -36,10 +36,20 @@ export type BlockReason =
   | "runtime_not_supported"
   | "context_not_supported"
   | "context_not_exercised"
+  /** The probe is the same as for the candidate's first route, so running it adds nothing. */
+  | "same_workload_as_first_route"
   | "cold_start_not_controllable";
+
+/** The exact model a cell is about. */
+export interface Pinned {
+  readonly revision: string;
+  readonly weightsDigest: Sha256;
+}
 
 export interface PlannedCell {
   readonly cell: Cell;
+  /** Null until frozen. Only a synthetic session may run without it. */
+  readonly pinned: Pinned | null;
   /** Empty when the cell can run. */
   readonly blocked: readonly BlockReason[];
 }
@@ -60,6 +70,7 @@ export const CANDIDATE_RUNTIMES = ["mlx-lm", "llama.cpp", "transformers", "vllm"
 export const cellId = (cell: Cell): string =>
   [
     cell.candidate,
+    cell.route,
     cell.runtime,
     cell.quantization,
     `${cell.contextTokens}ctx`,
@@ -70,46 +81,54 @@ export const cellId = (cell: Cell): string =>
 /** Every combination, with every reason a combination cannot run. None is left out. */
 export function planMatrix(candidates: readonly Candidate[], host: HostCapability): PlannedCell[] {
   return candidates.flatMap((candidate) =>
-    CANDIDATE_RUNTIMES.flatMap((runtime) =>
-      QUANTIZATIONS.flatMap((quantization) =>
-        CONTEXTS.flatMap((contextTokens) =>
-          CONCURRENCIES.flatMap((concurrency) =>
-            (["cold", "warm"] as const).map((phase) => {
-              const { revision, license, runtimes, weights } = candidate;
-              const frozen =
-                revision !== null &&
-                license !== null &&
-                runtimes !== null &&
-                candidate.contextTokens !== null;
-              const rules: [boolean, BlockReason][] = [
-                [!host.authorized, "hardware_not_authorized"],
-                [!frozen, "model_not_frozen"],
-                [weights[quantization] === undefined, "weights_not_approved"],
-                [!host.runtimes.includes(runtime), "runtime_not_installed"],
-                [runtimes !== null && !runtimes.includes(runtime), "runtime_not_supported"],
-                [
-                  candidate.contextTokens !== null && contextTokens > candidate.contextTokens,
-                  "context_not_supported",
-                ],
-                [
-                  contextTokens > CONTEXTS[0] && !scalesWithContext(candidate.routes[0]),
-                  "context_not_exercised",
-                ],
-                [phase === "cold" && !host.canRestart, "cold_start_not_controllable"],
-              ];
-              return {
-                cell: {
-                  candidate: candidate.id,
-                  route: candidate.routes[0],
-                  runtime,
-                  quantization,
-                  contextTokens,
-                  concurrency,
-                  phase,
-                },
-                blocked: rules.filter(([applies]) => applies).map(([, reason]) => reason),
-              };
-            }),
+    candidate.routes.flatMap((route) =>
+      CANDIDATE_RUNTIMES.flatMap((runtime) =>
+        QUANTIZATIONS.flatMap((quantization) =>
+          CONTEXTS.flatMap((contextTokens) =>
+            CONCURRENCIES.flatMap((concurrency) =>
+              (["cold", "warm"] as const).map((phase) => {
+                const { revision, license, runtimes, weights } = candidate;
+                const weightsDigest = weights[quantization];
+                const frozen =
+                  revision !== null &&
+                  license !== null &&
+                  runtimes !== null &&
+                  candidate.contextTokens !== null;
+                const rules: [boolean, BlockReason][] = [
+                  [!host.authorized, "hardware_not_authorized"],
+                  [!frozen, "model_not_frozen"],
+                  [weightsDigest === undefined, "weights_not_approved"],
+                  [!host.runtimes.includes(runtime), "runtime_not_installed"],
+                  [runtimes !== null && !runtimes.includes(runtime), "runtime_not_supported"],
+                  [
+                    candidate.contextTokens !== null && contextTokens > candidate.contextTokens,
+                    "context_not_supported",
+                  ],
+                  [
+                    contextTokens > CONTEXTS[0] && !scalesWithContext(route),
+                    "context_not_exercised",
+                  ],
+                  [route !== candidate.routes[0], "same_workload_as_first_route"],
+                  [phase === "cold" && !host.canRestart, "cold_start_not_controllable"],
+                ];
+                return {
+                  cell: {
+                    candidate: candidate.id,
+                    route,
+                    runtime,
+                    quantization,
+                    contextTokens,
+                    concurrency,
+                    phase,
+                  },
+                  pinned:
+                    revision === null || weightsDigest === undefined
+                      ? null
+                      : { revision, weightsDigest },
+                  blocked: rules.filter(([applies]) => applies).map(([, reason]) => reason),
+                };
+              }),
+            ),
           ),
         ),
       ),
