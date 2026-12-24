@@ -1,0 +1,55 @@
+# Reconciliation
+
+Compares what the repository intends with what the provider reported. For [#82](https://github.com/GeneratedArt/model/issues/82). States and shared rules are in the [graph README](../graph/README.md).
+
+```ts
+const inventory = new Inventory({
+  projectKey,
+  environment,
+  configured: readSource(snapshot, names),
+});
+const digest = await inventory.refresh(host, context);
+const { compareInventory } = inventoryTools(inventory);
+await compareInventory.run(host, context, { baselineRef: "source" }); // or an earlier digest
+```
+
+| Tool                   | Input                                               | Answers                           |
+| ---------------------- | --------------------------------------------------- | --------------------------------- |
+| `list_resources`       | `kinds`, `scopeAlias`, `filter`, `limit`, `cursor`  | nodes with their edges and issues |
+| `search_resources`     | `query`, `kinds`, `limit`, `cursor`                 | the same, for matching nodes      |
+| `get_resource_details` | `resourceAlias`, `kind`, `includeEdges`             | one resource, from both sides     |
+| `compare_inventory`    | `baselineRef`: `source` or the digest of a snapshot | counts and up to 200 differences  |
+
+The tools send nothing. Only `refresh` does, through the adapters. `kind` is needed when two kinds share an alias.
+
+| Verdict    | Given when                                                               |
+| ---------- | ------------------------------------------------------------------------ |
+| `match`    | both sides are settled, and every field was compared and is equal        |
+| `mismatch` | both sides are settled and differ in a field that both report            |
+| `missing`  | only the baseline has it, and the current side was read to the end there |
+| `orphaned` | only the current side has it, and the baseline would have to name it     |
+| `unknown`  | anything else, with a reason                                             |
+
+- A field that only one side reports, or that one side could not read, makes the result `unknown` with the reason `not_compared`, and is listed. If a whole tool gave no answer, its name stands there. With `source` as baseline this holds only for fields that the repository sets.
+- What only the provider has inside a Worker is not reported against `source`. A secret that the repository does not name still gives `match`, because no Wrangler file lists secrets.
+- Two tools that give different values for one field leave it unread.
+- A route is `missing` only if its Wrangler entry names a granted zone whose routes were read. Routes are compared by their whole pattern, custom domains by hostname.
+- A binding whose target the caller may not see is `unknown`, never `orphaned`. So is a service binding to a Worker that has no file in the repository.
+- An adapter that fails costs its own part, which is then listed in `coverage.missing`.
+- Snapshots belong to one caller, project and grant revision. They end when the grant changes, and a refresh during which it changes is thrown away. An observation older than 15 minutes is `unknown`, and so is everything it did not find. When two refreshes overlap, the one that began last counts as the newest.
+- Snapshots are held in memory, 20 for each caller. After a restart, refresh again.
+- `release_unknown` marks every running Worker: nothing the provider returns says which commit it runs.
+
+## Evidence
+
+```bash
+node --test "packages/cloudflare/test/inventory/reconcile/*.test.ts"
+```
+
+```bash
+node packages/cloudflare/test/inventory/reconcile/measure.ts
+```
+
+`transport.test.ts` runs everything through the real transport and manifest, with synthetic HTTP. The synthetic project copies the shape of the website and has the path API → render queue → capture → R2, a pin queue without a consumer, and no release evidence. One refresh sends 47 requests. The 95th percentile of 200 runs was about 13 ms for a refresh and 10 ms for a comparison, on Node 22.24.0. That is time in our own code only.
+
+Nothing here has talked to Cloudflare. No result says anything about the real account.
