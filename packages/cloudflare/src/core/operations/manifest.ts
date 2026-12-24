@@ -50,6 +50,8 @@ export interface ManifestEntry {
   /** Closed schema of the query parameters a caller may set. */
   readonly query: Schema;
   readonly paging: Paging | null;
+  /** Items one call may return, if that is not the usual limit of the transport. */
+  readonly maxItems?: number;
   /** Field of `result` that holds the list. Empty when `result` is the list itself. */
   readonly itemsAt: string;
   readonly body: OperationBody | null;
@@ -162,6 +164,10 @@ function build(
     throw problem(id, "is declared a read, but the provider asks for write access");
   }
   const pages = paging(selection, upstream);
+  const { maxItems } = selection;
+  if (maxItems !== null && (pages.paging === null || pages.paging.sizeParameter !== null)) {
+    throw problem(id, "only a list whose pages the provider sizes has its own limit");
+  }
   const disabledReason = upstream.deprecated
     ? "the provider deprecated it"
     : drifted !== undefined
@@ -185,6 +191,7 @@ function build(
     }),
     query: { type: "object", additionalProperties: false, required, properties },
     paging: pages.paging,
+    ...(maxItems === null ? {} : { maxItems }),
     itemsAt: selection.list ? upstream.itemsAt : "",
     body: sendsBody
       ? {

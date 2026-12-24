@@ -22,7 +22,7 @@ There is no implementation of `HttpPort` that reaches a network. Adding one is a
 
 - The request comes from the manifest. A caller sets only listed parameters. IDs come from the grant, and one that could change the address is refused.
 - Policy is asked before the credential, before every request, and before the answer is returned. If the grant or policy changes on the way, the answer is dropped.
-- A list returns at most `limit` items, 25 by default and 100 at most, and a cursor for the rest. The cursor works only for the same caller, list, limit and grant, for 15 minutes.
+- A list returns at most `limit` items, 25 by default and 100 at most, and a cursor for the rest. A build log may have 10,000, one per line, because the provider chooses the size of its pages. The cursor works only for the same caller, list, limit and grant, for 15 minutes.
 - A list that stops early is `partial` and says why: a failed later page, the request budget, a repeated page, or fewer items than the provider's total. Totals are ignored when a filter is set, because some of them ignore filters.
 - Retries happen here and nowhere else: up to 3 requests per page, for 429, 408, 5xx and lost connections, with growing random pauses or the provider's own `Retry-After`. One 429 holds back all calls with the same credential and scope.
 

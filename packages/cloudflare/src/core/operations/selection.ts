@@ -19,6 +19,8 @@ export interface Selection {
   readonly query: readonly string[];
   /** The largest page, if the schema does not say and a reviewer knows. Null otherwise. */
   readonly maxPageSize: number | null;
+  /** Items one call may return, for a list whose pages the provider sizes. Null for the usual. */
+  readonly maxItems: number | null;
   /** Top-level fields a caller may set in the body. */
   readonly bodyFields: readonly string[];
   /** Fields of the body that are always sent like this. Without `bodyFields` they are all of it. */
@@ -56,6 +58,7 @@ function define(
     dataClass = "metadata",
     query = [],
     maxPageSize = null,
+    maxItems = null,
     bodyFields = [],
     fixedBody = null,
     anyToken = false,
@@ -64,7 +67,8 @@ function define(
   }: Options = {},
 ): Selection {
   const what = { id, version: 1, method, path, risk, targetKind, dataClass, list };
-  return { ...what, query, maxPageSize, bodyFields, fixedBody, anyToken, confine, disabled };
+  const limits = { maxPageSize, maxItems };
+  return { ...what, query, ...limits, bodyFields, fixedBody, anyToken, confine, disabled };
 }
 
 const list = (id: string, path: string, options?: Options, method: "GET" | "POST" = "GET") =>
@@ -141,7 +145,14 @@ export const SELECTIONS: readonly Selection[] = [
     "worker_build",
     UNCLEAR,
   ),
+  // The answer has the variables of the build and the commit message.
+  get("workers.builds.get", `${ACCOUNT}/builds/builds/{build_uuid}`, "worker_build", {
+    ...content,
+    ...UNCLEAR,
+  }),
+  // An item is one line. In small steps, each call would load the same page of the log again.
   listOf("workers.builds.logs.list", `${ACCOUNT}/builds/builds/{build_uuid}/logs`, "worker_build", {
+    maxItems: 10_000,
     ...content,
     ...UNCLEAR,
   }),
@@ -203,6 +214,7 @@ export const SELECTIONS: readonly Selection[] = [
   list("api_shield.operations.list", `${ZONE}/api_gateway/operations`, configuration),
   list("gateway.rules.list", `${ACCOUNT}/gateway/rules`, content),
   list("health_checks.list", `${ZONE}/healthchecks`, configuration),
+  get("health_checks.get", `${ZONE}/healthchecks/{healthcheck_id}`, "health_check", configuration),
 
   // Logs and cost
   define(
@@ -238,6 +250,10 @@ export const SELECTIONS: readonly Selection[] = [
   ),
   get("billing.usage.get", `${ACCOUNT}/billing/usage`, null, {
     query: ["metrics", "since", "until", "time_delta", "limit"],
+  }),
+  // Reads quantities or rated cost. It is a POST only because the filter is in the body.
+  define("READ", false, ["billing.usage.query", "POST", `${ACCOUNT}/billable/usage`, null], {
+    bodyFields: ["Metric", "Granularity", "TimePeriod", "GroupBy", "FilterBy"],
   }),
   list("billing.subscriptions.list", `${ACCOUNT}/subscriptions`),
 
