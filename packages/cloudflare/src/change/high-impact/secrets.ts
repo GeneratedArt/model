@@ -21,7 +21,15 @@ import {
 } from "../../core/contracts/index.ts";
 import { MANIFEST } from "../../core/operations/index.ts";
 import { closed, DEFAULT_PLAN_MS, PLAN_OPERATION } from "../planner/index.ts";
-import { daysSince, EVIDENCE_REF, ineligible, INSTANT, isAbout, lookUp } from "./evidence.ts";
+import {
+  daysSince,
+  EVIDENCE_REF,
+  ineligible,
+  INSTANT,
+  isAbout,
+  lookUp,
+  ownCopy,
+} from "./evidence.ts";
 
 // Replacing a secret of a Worker. No type in this file has a place for the value: it goes from
 // the vault to the provider inside the channel, which only the trusted broker implements.
@@ -166,7 +174,7 @@ export class SecretRotator {
 
   async plan(context: Context, value: RotationRequest): Promise<RotationPlan> {
     requireContext(context);
-    const request = checkRequest(value);
+    const request = checkRequest(ownCopy(value));
     const secret = this.#registered(context, request);
     const decision = await this.#authorize(context, PLAN_OPERATION, request.worker, null);
     const problems = await this.#problems(context, request, secret.name);
@@ -192,7 +200,8 @@ export class SecretRotator {
   }
 
   /** A plan that puts the old value back. It needs an approval of its own. */
-  async undo(context: Context, plan: RotationPlan): Promise<RotationPlan> {
+  async undo(context: Context, given: RotationPlan): Promise<RotationPlan> {
+    const plan = ownCopy(given);
     this.#requirePlan(context, plan);
     const { worker, secretAlias, vaultRef, previousRef } = plan;
     if (previousRef === null) {
@@ -204,8 +213,9 @@ export class SecretRotator {
   }
 
   /** Runs an approved plan against the fixture channel, once. */
-  async run(context: Context, plan: RotationPlan, approvalRef: string): Promise<RotationResult> {
+  async run(context: Context, given: RotationPlan, approvalRef: string): Promise<RotationResult> {
     requireContext(context);
+    const plan = ownCopy(given);
     const { channel, approvals, clock, health } = this.#ports;
     if (channel.live) {
       throw new ConnectorError("operation_disabled", "secrets change only against a fixture");
