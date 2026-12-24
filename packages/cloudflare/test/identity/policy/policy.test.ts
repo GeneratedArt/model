@@ -192,14 +192,42 @@ describe("a plan with several steps", () => {
     assert.deepEqual(world.identity.policy.explain(request), ["not_a_step_of_the_plan"]);
   });
 
-  it("is confirmed only for the request that used it", async () => {
+  it("is confirmed for its caller, also in another process, and for nobody else", async () => {
     const world = await ready();
     const { policy } = world.identity;
     const use = world.approve(configure);
     await policy.consume(world.context(), use);
     assert.equal((await policy.confirm(world.context(), use)).allowed, true);
-    const other = await policy.confirm(world.context({ requestId: "request-2" }), use);
-    assert.deepEqual([other.allowed, other.reason], [false, "approval_used"]);
+    const later = world.context({ requestId: "request-2" });
+    assert.equal((await policy.confirm(later, use)).allowed, true);
+    const again = await policy.consume(later, use);
+    assert.deepEqual([again.allowed, again.reason], [false, "approval_used"]);
+    const other = await policy.confirm(world.ops(), use);
+    assert.deepEqual([other.allowed, other.reason], [false, "approval_for_another_caller"]);
+  });
+
+  it("lets another process finish the plan, one step at a time and each once", async () => {
+    await withFile(async (path) => {
+      const world = await ready({ path });
+      const jobs = { ...configure, target: ref({ alias: "jobs-dev" }) };
+      const use = world.approve([configure, jobs]);
+      const first = await world.run(world.context(), { ...configure, use });
+      assert.equal(first.sent, true);
+      const other = resume(world, path);
+      const context = other.context({ requestId: "request-2" });
+      const go = (wish: Wish, ignore = true) =>
+        other.run(context, { ...wish, use }, { ignore, consume: false });
+      assert.equal((await go(configure)).sent, false, "done already");
+      assert.equal((await go({ ...jobs, body: '{"mode":"other"}' })).sent, false);
+      const nothing = { status: "denied", errorCode: "policy_denied", attempt: 0 } as const;
+      await other.identity.log.append(other.event(context, { ...jobs, use }, nothing));
+      assert.deepEqual(await go(jobs, false), { sent: true, status: 200 });
+      assert.equal((await go(jobs)).sent, false);
+      assert.equal(world.sent + other.sent, 2);
+      assert.deepEqual(other.identity.log.verify("alpha").problems, []);
+      other.identity.close();
+      world.identity.close();
+    });
   });
 
   it("is not confirmed before it was used", async () => {

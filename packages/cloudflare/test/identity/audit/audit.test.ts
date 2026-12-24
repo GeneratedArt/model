@@ -267,6 +267,20 @@ describe("changes in the log", () => {
     assert.deepEqual(log.verify("alpha").problems, []);
   });
 
+  it("keeps what a tool reports, and does not take it for a change", async () => {
+    const world = await ready();
+    const { log } = world.identity;
+    const { approvalRef } = world.approve(configure);
+    const tool = { operationId: "tool.change_apply", target: null, planDigest: null, approvalRef };
+    await add(world, { ...tool, ...intent });
+    await add(world, tool);
+    const report = log.verify("alpha");
+    assert.deepEqual([report.problems, report.receipts, log.open("alpha")], [[], 2, []]);
+    assert.equal(log.done(approvalRef), 0);
+    // Only without a target, so that no change can hide behind a tool's name.
+    await assert.rejects(add(world, { ...tool, target: configure.target }), /no change fits/);
+  });
+
   it("does not let another principal settle a change with the same request ID", async () => {
     const world = await ready();
     const { log } = world.identity;

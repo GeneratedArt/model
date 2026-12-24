@@ -409,6 +409,8 @@ export class ActivityLog implements AuditSink {
     if (kind === "intent" ? status !== "pending" : kind !== "decision" && status === "pending") {
       throw refuse("the status does not fit the kind");
     }
+    // What a tool did. The operations below it name their targets, and only they are changes.
+    if (operationId.startsWith("tool.") && receipt.target === null) return;
     if (kind === "intent") {
       if (approvalRef === null || receipt.target === null || receipt.planDigest === null) {
         throw refuse("an intent names its plan, approval and target");
@@ -462,11 +464,12 @@ export class ActivityLog implements AuditSink {
     const expected: (Change & { outcome: string | null })[] = [];
     const complete = removed.size === 0;
     for (const r of receipts) {
+      if (r.target === null) continue;
       if (r.kind === "intent") {
         expected.push({
           ...{ id: r.id, requestId: r.requestId, principalId: r.principalId },
           ...{ approvalRef: r.approvalRef ?? "", operationId: r.operationId },
-          ...{ target: r.target === null ? "" : refKey(r.target) },
+          ...{ target: refKey(r.target) },
           ...{ signed: signed.has(r.id), isOpen: true, outcome: null },
         });
       } else if (settles(r)) {

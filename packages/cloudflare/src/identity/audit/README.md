@@ -23,6 +23,8 @@ Only a step that ended as `ok` counts as done. If a reading corrects `ok` to `fa
 
 **Recovery.** After a crash, `open` lists what has no known result. Read the target, then append a `reconciliation` with the approval of the open change and what you found. Never repeat the change first.
 
+A tool (#69) that makes a change also leaves an `intent` and a `result`, named `tool.<id>` and without a target. They are kept, but they open and settle nothing, and nothing can be signed for them.
+
 ## The chain
 
 Each project has its own chain, and each link covers the one before. `verify` finds changed, missing, moved and removed receipts, and changes that were closed without one. It counts synthetic and observed receipts separately.

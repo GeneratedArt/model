@@ -79,7 +79,7 @@ export type ApprovalState =
   | { readonly state: "unknown" | "not_trusted" | "revoked" }
   | {
       readonly state: "open" | "consumed";
-      /** The request that used it up. */
+      /** The caller who used it up. */
       readonly by: string | null;
       readonly approval: Approval;
       readonly approverId: string;
@@ -87,9 +87,11 @@ export type ApprovalState =
     };
 
 const PURPOSES: readonly Purpose[] = ["approval-operator", "approval-owner"];
-/** Names one request of one caller. */
-export const requestKey = (c: Context) =>
-  [c.projectKey, c.principalId, c.environment, c.requestId].join("/");
+/**
+ * Who uses an approval up. Not the request: another process may have to finish the plan, and it
+ * asks with a new one.
+ */
+export const callerKey = (c: Context) => [c.projectKey, c.principalId, c.environment].join("/");
 export const sameBinding = (a: ApprovalBinding, b: ApprovalBinding): boolean =>
   canonicalize(a) === canonicalize(b);
 
@@ -155,11 +157,10 @@ export class ApprovalStore {
     );
   }
 
-  /** The approvals that one request used up. */
-  consumedBy(by: string): string[] {
-    return this.#store
-      .all("SELECT id FROM approvals WHERE consumedBy = ?", by)
-      .map((row) => String(row["id"]));
+  /** The approval that a caller used up last. */
+  lastConsumedBy(by: string): string[] {
+    const sql = "SELECT id FROM approvals WHERE consumedBy = ? ORDER BY consumedAt DESC LIMIT 1";
+    return this.#store.all(sql, by).map((row) => String(row["id"]));
   }
 
   /** Works before and after use: the steps that are left are then refused. */

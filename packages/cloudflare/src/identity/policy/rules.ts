@@ -14,7 +14,7 @@ import {
 } from "../../core/contracts/index.ts";
 import { fits, type Holdings } from "../grants/registry.ts";
 import type { Role } from "../grants/schema.ts";
-import { type Approval, type ApprovalState, requestKey } from "./approvals.ts";
+import { type Approval, type ApprovalState, callerKey } from "./approvals.ts";
 
 /** Separate from grants: a grant cannot allow what the policy forbids, and the other way round. */
 export interface AccessPolicy {
@@ -169,7 +169,7 @@ export function approvalProblems(facts: Facts, found: ApprovalState): string[] {
     );
     when(!isMutation(binding.risk), "approval_not_expected");
     when(APPROVAL_CLASSES.indexOf(needed) > strength, "approval_class_too_low");
-    when(found.state === "consumed" && found.by !== requestKey(context), "approval_used");
+    when(found.state === "consumed" && found.by !== callerKey(context), "approval_used");
     const steps = binding.steps.flatMap(({ operationId, target }) => {
       const descriptor = manifest(operationId);
       return descriptor === undefined
