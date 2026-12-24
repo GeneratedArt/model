@@ -339,8 +339,6 @@ export interface Rights {
   graphDigest: null | Sha256;
   policyVersion: null | string;
   license: null | string;
-  attribution: null | Text;
-  aiDisclosure: null | Text;
   uses: RightsUse[];
 }
 export interface RightsUse {
@@ -356,6 +354,15 @@ export interface RightsUse {
   outcome: "eligible" | "denied" | "pending_review";
   evaluatedAt: Timestamp;
   validUntil: null | Timestamp;
+  obligations: Obligation[];
+}
+/**
+ * Something owed to a rights holder when this use is made.
+ */
+export interface Obligation {
+  node: string;
+  kind: "attribution" | "ai-disclosure" | "condition";
+  text: Text;
 }
 export interface Parent {
   manifestId: ManifestId;

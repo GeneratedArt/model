@@ -257,6 +257,11 @@ test("a context that cannot be read is never taken as an answer", () => {
   delete old["context"];
   assert.ok(!isCurrent(old as unknown as typeof plain, g, use));
   const nothing = undefined as unknown;
+  assert.ok(!isCurrent(nothing as typeof plain, g, use));
+  assert.ok(!isCurrent(plain, g, null as unknown as EligibilityRequest));
+  assert.ok(!isCurrent(plain, g, { ...use, at: "later" }));
+  const held = decide(g, { ...use, subject: "out-unknown" });
+  assert.ok(!isCurrent(held, g, { ...use, subject: "out-unknown" }), "held is not permission");
   assert.ok(!isCurrent(plain, nothing as typeof g, use));
   assert.ok(!isCurrent(plain, g, nothing as EligibilityRequest));
 });
@@ -266,6 +271,114 @@ test("only model weights are trained on something", () => {
   g.edges.push({ from: "ds-open", to: "weights", relation: "trained-on" });
   assert.equal(graphProblems(g).length, 1);
   assert.equal(outcome(g, "weights", "commercial"), "pending_review");
+});
+
+test("nobody settles a dispute over their own grant", () => {
+  for (const target of [
+    { type: "grant", id: "g-font" },
+    { type: "node", id: "font-synth" },
+  ] as const) {
+    const g = applyEvent(gallery(), event({ kind: "dispute", target })).graph;
+    const { recordedBy } = g.grants.find((x) => x.id === "g-font")!;
+    const settle = (actor: string) =>
+      applyEvent(
+        g,
+        event({
+          id: "ev-2",
+          kind: "resolve",
+          target: { type: "event", id: "ev-1" },
+          at: APRIL,
+          actor,
+          evidenceDigest: `sha256:${"b".repeat(64)}`,
+        }),
+      );
+    assert.throws(() => settle(recordedBy), /recorded the grant/);
+    assert.doesNotThrow(() => settle("reviewer:elsewhere"));
+  }
+});
+
+test("a graph with broken references or times is refused", () => {
+  const resolve = event({
+    id: "ev-2",
+    kind: "resolve",
+    target: { type: "event", id: "ev-1" },
+    at: APRIL,
+    actor: "reviewer:elsewhere",
+    evidenceDigest: `sha256:${"b".repeat(64)}`,
+  });
+  const cases: [RegExp, (g: RightsGraph) => void][] = [
+    [/names unknown node/, (g) => (g.grants[0]!.subject = "nobody")],
+    [/permits and prohibits/, ({ grants: [x] }) => (x!.prohibits = x!.permits.slice(0, 1))],
+    [/ends before it starts/, ({ grants: [x] }) => (x!.expiresAt = x!.validFrom)],
+    [/impossible time/, (g) => g.events.push(event({ at: "2026-02-30T00:00:00.000Z" }))],
+    [/names unknown node/, (g) => g.events.push(event({ target: { type: "node", id: "nobody" } }))],
+    [
+      /names unknown grant/,
+      (g) => g.events.push(event({ target: { type: "grant", id: "nothing" } })),
+    ],
+    [/resolves unknown event/, (g) => g.events.push(resolve)],
+    [
+      /predates the event/,
+      (g) =>
+        g.events.push(event({ kind: "dispute" }), { ...resolve, at: "2025-01-01T00:00:00.000Z" }),
+    ],
+  ];
+  for (const [rule, spoil] of cases) {
+    const g = gallery();
+    spoil(g);
+    assert.match(graphProblems(g).join("; "), rule);
+    assert.equal(outcome(g, "out-lattice", "display"), "pending_review");
+  }
+});
+
+test("an altered decision is not current", () => {
+  const g = gallery();
+  const show = {
+    subject: "out-show",
+    purpose: "exhibit",
+    at: MARCH,
+    context: { venue: "venue-1" },
+  } as const;
+  const held = decide(g, { ...show, subject: "out-unknown" });
+  assert.equal(held.outcome, "pending_review");
+  const forged = { ...held, outcome: "eligible" } as const;
+  assert.ok(!isCurrent(forged, g, { ...show, subject: "out-unknown" }));
+  const good = decide(g, show);
+  assert.ok(isCurrent(good, g, show));
+  assert.ok(good.obligations.length > 0);
+  for (const change of [
+    { validUntil: null },
+    { obligations: [] },
+    { policyVersion: "rights-policy/1.4.0" },
+    { graphDigest: `sha256:${"0".repeat(64)}` },
+  ])
+    assert.ok(!isCurrent({ ...good, ...change }, g, show), JSON.stringify(change));
+});
+
+test("copies kept past the year 9999 are not purged early", () => {
+  const g = gallery();
+  for (const x of g.grants) {
+    x.expiresAt = "9999-06-01T00:00:00.000Z";
+    x.retention.daysAfterEnd = 36_500;
+  }
+  assert.equal(retention(g, "out-lattice", MARCH).action, "retain");
+});
+
+test("a long chain of works is decided in time that grows with its length", () => {
+  const g = gallery();
+  const count = 4000;
+  for (let i = 0; i < count; i++) {
+    g.nodes.push({ id: `chain-${i}`, kind: "derivative", material: "synthetic" });
+    g.edges.push({
+      from: `chain-${i}`,
+      to: i + 1 < count ? `chain-${i + 1}` : "src-lattice",
+      relation: "derived-from",
+    });
+  }
+  const started = performance.now();
+  assert.equal(outcome(g, "chain-0", "display"), "pending_review");
+  // Quadratic walks took minutes at this size. The margin allows for a busy machine.
+  assert.ok(performance.now() - started < 10_000);
 });
 
 test("a circle of made things does not declare its inputs", () => {

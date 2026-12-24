@@ -358,7 +358,8 @@
         },
         "mediaType": {
           "type": "string",
-          "pattern": "^[a-z]+/[a-z0-9.+-]+$"
+          "pattern": "^[a-z]+/[a-z0-9.+-]+$",
+          "maxLength": 100
         },
         "role": {
           "enum": ["document", "code", "library", "shader", "style", "font", "texture", "data"]
@@ -1154,7 +1155,7 @@
     "RightsUse": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["purpose", "outcome", "evaluatedAt", "validUntil"],
+      "required": ["purpose", "outcome", "evaluatedAt", "validUntil", "obligations"],
       "properties": {
         "purpose": {
           "enum": [
@@ -1183,21 +1184,19 @@
               "$ref": "#/$defs/Timestamp"
             }
           ]
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Obligation"
+          }
         }
       }
     },
     "Rights": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "subject",
-        "graphDigest",
-        "policyVersion",
-        "license",
-        "attribution",
-        "aiDisclosure",
-        "uses"
-      ],
+      "required": ["subject", "graphDigest", "policyVersion", "license", "uses"],
       "properties": {
         "subject": {
           "oneOf": [
@@ -1242,26 +1241,6 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 100
-            }
-          ]
-        },
-        "attribution": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/Text"
-            }
-          ]
-        },
-        "aiDisclosure": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/Text"
             }
           ]
         },
@@ -1354,6 +1333,25 @@
         "maxLinks": {
           "type": "integer",
           "minimum": 2
+        }
+      }
+    },
+    "Obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "kind", "text"],
+      "description": "Something owed to a rights holder when this use is made.",
+      "properties": {
+        "node": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "enum": ["attribution", "ai-disclosure", "condition"]
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
         }
       }
     }

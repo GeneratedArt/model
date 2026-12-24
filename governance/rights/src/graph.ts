@@ -82,34 +82,42 @@ export function graphProblems(value: unknown): string[] {
       } else if (prior.at > e.at) out.push(`event ${e.id} predates the event it resolves`);
       else if (prior.actor === e.actor)
         out.push(`event ${e.id} is resolved by the actor who raised it`);
+      else if (
+        g.grants.some(
+          (x) =>
+            x.recordedBy === e.actor &&
+            (prior.target.type === "grant" ? x.id : x.subject) === prior.target.id,
+        )
+      )
+        out.push(`event ${e.id} is resolved by the actor who recorded the grant`);
     }
   }
   return out;
 }
 
-/** The subject and everything it needs rights in, following edges transitively. */
-export function dependencies(
-  g: RightsGraph,
-  subject: string,
-  /** Edges to follow. All of them unless told otherwise. */
-  follow: (from: string) => boolean = () => true,
-): string[] {
-  return reach(
-    g.edges.filter((e) => follow(e.from)).map((e) => [e.from, e.to] as [string, string]),
-    subject,
-  );
+/** Neighbours by node, so that a walk touches each edge once. */
+export type Links = ReadonlyMap<string, readonly string[]>;
+export function links(pairs: Iterable<readonly [string, string]>): Links {
+  const out = new Map<string, string[]>();
+  for (const [a, b] of pairs) {
+    const list = out.get(a);
+    if (list) list.push(b);
+    else out.set(a, [b]);
+  }
+  return out;
 }
+
+/** The starting nodes and everything reachable from them. */
+export function reach(from: Iterable<string>, next: Links): Set<string> {
+  const seen = new Set(from);
+  for (const id of seen) for (const to of next.get(id) ?? []) seen.add(to);
+  return seen;
+}
+
+/** The subject and everything it needs rights in, following edges transitively. */
+export const dependencies = (g: RightsGraph, subject: string): string[] =>
+  [...reach([subject], links(g.edges.map((e) => [e.from, e.to] as const)))].sort();
 
 /** The node and everything built on it. */
-export function dependents(g: RightsGraph, node: string): string[] {
-  return reach(
-    g.edges.map((e) => [e.to, e.from] as [string, string]),
-    node,
-  );
-}
-
-function reach(pairs: [string, string][], start: string): string[] {
-  const seen = new Set([start]);
-  for (const id of seen) for (const [a, b] of pairs) if (a === id) seen.add(b);
-  return [...seen].sort();
-}
+export const dependents = (g: RightsGraph, node: string): string[] =>
+  [...reach([node], links(g.edges.map((e) => [e.to, e.from] as const)))].sort();

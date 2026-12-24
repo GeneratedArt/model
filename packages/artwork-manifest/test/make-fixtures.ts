@@ -33,7 +33,8 @@ export function reseal(m: ArtworkManifest): ArtworkManifest {
     if (m.seed.source !== "token-hash")
       m.intentApproval.sampleDigest = m.seed.source === "sample" ? sampleDigest(m) : null;
   }
-  for (const v of m.verification) v.recipeDigest = recipeDigest(m);
+  const recipe = recipeDigest(m);
+  for (const v of m.verification) v.recipeDigest = recipe;
   return m;
 }
 
@@ -142,8 +143,6 @@ function base(name: string, reproducibility: Reproducibility): ArtworkManifest {
       graphDigest: null,
       policyVersion: null,
       license: null,
-      attribution: null,
-      aiDisclosure: null,
       uses: [],
     },
     provenance: {
@@ -210,6 +209,35 @@ export function buildFixtures(): Record<string, ArtworkManifest> {
   variable.frame.clock.mode = "realtime";
   variable.runtime.pinnedEnvironment = null;
 
+  const released = base("released", structuredClone(frozen.reproducibility));
+  released.status = "released";
+  released.ipfs.bundleCid = `b${"a".repeat(58)}`;
+  released.ipfs.layout = {
+    cidVersion: 1,
+    codec: "dag-pb",
+    hash: "sha2-256",
+    chunker: "size-262144",
+    rawLeaves: true,
+    maxLinks: 174,
+  };
+  released.rights = {
+    subject: released.artwork.projectId,
+    graphDigest: fake("rights graph"),
+    policyVersion: "rights-policy/synthetic",
+    license: null,
+    uses: [
+      {
+        purpose: "display",
+        outcome: "eligible",
+        evaluatedAt: T0,
+        validUntil: "2026-06-01T00:00:00.000Z",
+        obligations: [
+          { node: released.artwork.projectId, kind: "attribution", text: "Synthetic Artist" },
+        ],
+      },
+    ],
+  };
+
   const minted = base("minted", structuredClone(frozen.reproducibility));
   minted.status = "minted";
   minted.ipfs.bundleCid = `b${"a".repeat(58)}`;
@@ -257,10 +285,9 @@ export function buildFixtures(): Record<string, ArtworkManifest> {
   ];
 
   return Object.fromEntries(
-    Object.entries({ frozen, bounded, interactive, variable, minted, corrected }).map(([k, m]) => [
-      k,
-      reseal(m),
-    ]),
+    Object.entries({ frozen, bounded, interactive, variable, released, minted, corrected }).map(
+      ([k, m]) => [k, reseal(m)],
+    ),
   );
 }
 

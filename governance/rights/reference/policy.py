@@ -87,9 +87,8 @@ def decide(graph, r):
         if source in needed and edge["relation"] == "trained-on":
             seen |= {node_outcome(graph, n, "training", at, ctx) for n in closure(graph, target)}
     for n in needed:
-        inside = closure(graph, n)
         if kind[n] == "model-weights":
-            seen |= {node_outcome(graph, x, "training", at, ctx) for x in inside if kind[x] not in tools and x != n}
+            seen |= {node_outcome(graph, x, "training", at, ctx) for e in graph["edges"] if e["from"] == n for x in closure(graph, e["to"]) if kind[x] not in tools}
         if kind[n] in made and {kind[x] for x in closure(graph, n, {t for t in kind if kind[t] in tools})} <= tools | made | {"font"}:
             seen.add("pending_review")
     return "denied" if "denied" in seen else "pending_review" if "pending_review" in seen else "eligible"

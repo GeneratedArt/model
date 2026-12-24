@@ -45,7 +45,7 @@ function promiseForEveryToken(m: ArtworkManifest): unknown {
 }
 
 /**
- * What the artist approves: the recipe together with its reproducibility promise.
+ * What the artist approves: this project's recipe with its reproducibility promise.
  *
  * A work seeded by its token is approved once, before anyone knows the token hashes. So the
  * approval covers how a hash becomes a picture, and not one hash or the picture it gave.
@@ -55,7 +55,9 @@ export function intentDigest(m: ArtworkManifest): string {
   const seed = perToken
     ? { ...m.seed, source: "token-hash" as const, input: null, seed32: null }
     : m.seed;
-  return structuredDigest("artwork-intent/v2", {
+  return structuredDigest("artwork-intent/v3", {
+    artist: m.artwork.artistId,
+    project: m.artwork.projectId,
     recipe: recipeDigest({ ...m, seed }),
     reproducibility: perToken ? promiseForEveryToken(m) : m.reproducibility,
   });

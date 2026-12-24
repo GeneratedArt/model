@@ -53,7 +53,7 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob("*.json")):
             "chainId": m["mint"]["chainId"], "contract": m["mint"]["contract"], **m["token"]})
     out[path.stem] = {
         "recipe": recipe,
-        "intent": digest("artwork-intent/v2", {"recipe": approved, "reproducibility": promise}),
+        "intent": digest("artwork-intent/v3", {"artist": m["artwork"]["artistId"], "project": m["artwork"]["projectId"], "recipe": approved, "reproducibility": promise}),
         "sample": digest("artwork-sample/v1", {"recipe": recipe, "reproducibility": m["reproducibility"]}),
         "token": token,
         "manifest": digest("artwork-manifest/v1", m),

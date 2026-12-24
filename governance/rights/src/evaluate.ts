@@ -1,5 +1,5 @@
-import { structuredDigest } from "@generatedart/contracts";
-import { decisionProblems, dependencies, graphProblems, isInstant } from "./graph.ts";
+import { canonicalize, structuredDigest } from "@generatedart/contracts";
+import { decisionProblems, graphProblems, isInstant, links, reach } from "./graph.ts";
 import { PURPOSES } from "./types.ts";
 import type {
   EligibilityDecision,
@@ -15,7 +15,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.4.0";
+export const POLICY_VERSION = "rights-policy/1.5.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -146,24 +146,27 @@ function judgeNode(g: RightsGraph, node: string, req: EligibilityRequest): Judge
  * as well as the purpose asked about, or the missing consent would vanish one step later.
  */
 function judgeClosure(g: RightsGraph, req: EligibilityRequest): Judgement[] {
-  const closure = dependencies(g, req.subject);
+  const needs = links(g.edges.map((e) => [e.from, e.to] as const));
+  const closure = [...reach([req.subject], needs)].sort();
+  const inside = new Set(closure);
   const kinds = new Map(g.nodes.map((n) => [n.id, n.kind]));
   const is = (set: ReadonlySet<string>, id: string) => set.has(kinds.get(id) ?? "");
   // Whatever weights are built from taught them, other weights included, however the edge is
-  // labelled and also when it came through a tool. The tools themselves did not.
-  const taught = new Set(
-    g.edges
-      .filter((e) => closure.includes(e.from) && e.relation === "trained-on")
-      .flatMap((e) => dependencies(g, e.to)),
+  // labelled and also when it came through a tool. The tools themselves did not, unless an
+  // edge says so.
+  const edges = g.edges.filter((e) => inside.has(e.from));
+  const named = edges.filter((e) => e.relation === "trained-on").map((e) => e.to);
+  const built = edges.filter((e) => kinds.get(e.from) === "model-weights").map((e) => e.to);
+  const taught = new Set([
+    ...reach(named, needs),
+    ...[...reach(built, needs)].filter((id) => !is(TOOLS, id)),
+  ]);
+  // Walk back from the material. An icon inside a tool says nothing about what the tool made.
+  const declared = reach(
+    closure.filter((id) => is(MATERIAL, id)),
+    links(edges.filter((e) => !is(TOOLS, e.from)).map((e) => [e.to, e.from] as const)),
   );
-  for (const weights of closure.filter((id) => kinds.get(id) === "model-weights")) {
-    for (const id of dependencies(g, weights)) if (id !== weights && !is(TOOLS, id)) taught.add(id);
-  }
-  // An icon inside a tool says nothing about what was made with the tool.
-  const direct = (id: string) => dependencies(g, id, (from) => !is(TOOLS, from));
-  const undeclared = closure.filter(
-    (id) => is(MADE_FROM_INPUTS, id) && !direct(id).some((to) => is(MATERIAL, to)),
-  );
+  const undeclared = closure.filter((id) => is(MADE_FROM_INPUTS, id) && !declared.has(id));
   return [
     ...closure.map((id) => judgeNode(g, id, req)),
     ...(req.purpose === "training" ? [] : [...taught].sort()).map((id) =>
@@ -321,19 +324,8 @@ export function isCurrent(
   // Callers without types can pass anything. What cannot be read is not current.
   if (decisionProblems(d).length > 0 || graphProblems(graph).length > 0) return false;
   if (typeof (use as unknown) !== "object" || (use as unknown) === null) return false;
-  const now = stated(use.context);
-  return (
-    readableContext(use.context) &&
-    d.outcome === "eligible" &&
-    d.policyVersion === POLICY_VERSION &&
-    d.subject === use.subject &&
-    d.purpose === use.purpose &&
-    d.context.territory === now.territory &&
-    d.context.venue === now.venue &&
-    d.context.copies === now.copies &&
-    isInstant(use.at) &&
-    d.graphDigest === graphDigest(graph) &&
-    use.at >= d.evaluatedAt &&
-    (d.validUntil === null || use.at < d.validUntil)
-  );
+  if (d.outcome !== "eligible" || !isInstant(use.at) || use.at < d.evaluatedAt) return false;
+  if (d.validUntil !== null && use.at >= d.validUntil) return false;
+  // The graph is at hand, so an altered decision or another policy, graph or use shows.
+  return canonicalize(d) === canonicalize(decide(graph, { ...use, at: d.evaluatedAt }));
 }

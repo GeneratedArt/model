@@ -107,6 +107,7 @@ export interface Retention {
   action: RetentionAction;
   until: string | null;
 }
+const LAST = Date.parse("9999-12-31T23:59:59.999Z");
 const PURGE: Retention = { action: "purge", until: null };
 
 function keepUntil(graph: RightsGraph, x: Grant, at: string): string | null {
@@ -116,7 +117,9 @@ function keepUntil(graph: RightsGraph, x: Grant, at: string): string | null {
   const end = [...stops, ...(x.expiresAt === null ? [] : [x.expiresAt])].sort()[0];
   if (end === undefined) return null;
   const days = x.retention.daysAfterEnd;
-  if (days !== null) return new Date(Date.parse(end) + days * 86_400_000).toISOString();
+  // Years beyond 9999 get a sign, and then instants no longer sort as text.
+  if (days !== null)
+    return new Date(Math.min(Date.parse(end) + days * 86_400_000, LAST)).toISOString();
   return at < end ? end : "unstated";
 }
 

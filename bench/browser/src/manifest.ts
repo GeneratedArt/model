@@ -112,8 +112,6 @@ export function syntheticManifest(work: SyntheticWork): ArtworkManifest {
       graphDigest: null,
       policyVersion: null,
       license: null,
-      attribution: null,
-      aiDisclosure: null,
       uses: [],
     },
     provenance: {

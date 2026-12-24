@@ -25,7 +25,7 @@ const shape = new Ajv({ strict: true, strictTypes: false, strictRequired: false 
 );
 
 /** A wallet, email address or raw key has no place in a permanent public record. */
-const PERSONAL = /0x[0-9a-f]{40}(?![0-9a-f])|[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+const PERSONAL = /0x[0-9a-f]{40}(?![0-9a-f])|[^\s@]@[^\s@]{1,255}\.[a-z]{2,}/i;
 /** The one place where an address, that of the contract, belongs. */
 const CHECKED_BY_FORMAT = /^\/mint\//;
 
@@ -45,6 +45,7 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
     need(new Set(values).size === values.length, path, "entries repeat");
   };
 
+  const recipe = recipeDigest(m);
   for (const [path, value] of leaves(m)) {
     if (typeof value === "string") {
       if (path.endsWith("At") || path.endsWith("/validUntil")) {
@@ -83,6 +84,17 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
   m.bundle.files.forEach((f, i) => {
     need(isSafeRelativePath(f.path), `/bundle/files/${i}/path`, "path is not normalized");
     need(f.path === f.path.normalize("NFC"), `/bundle/files/${i}/path`, "path is not NFC");
+  });
+  // Drive letters, and characters that are invisible or turn the reading direction.
+  const folded = new Set(paths.map((p) => p.toLowerCase()));
+  paths.forEach((p, i) => {
+    need(!/[:\p{Cf}]/u.test(p), `/bundle/files/${i}/path`, "path has a misleading character");
+    const parts = p.toLowerCase().split("/");
+    need(
+      parts.every((_, k) => k === 0 || !folded.has(parts.slice(0, k).join("/"))),
+      `/bundle/files/${i}/path`,
+      "path runs through a file",
+    );
   });
   unique(
     paths.map((p) => p.toLowerCase()),
@@ -155,11 +167,19 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
     need(approval.status === "approved", "/intentApproval/status", "required after draft");
   }
   if (m.status === "released") {
-    // A minted work cannot be unminted, so its rights may lapse and still be recorded.
+    // A minted work cannot be unminted, so its rights may lapse and still be recorded. A
+    // release needs them on the day it is recorded.
+    const day = m.provenance.createdAt;
     need(
-      m.rights.uses.some((u) => u.purpose === "display" && u.outcome === "eligible"),
+      m.rights.uses.some(
+        (u) =>
+          u.purpose === "display" &&
+          u.outcome === "eligible" &&
+          u.evaluatedAt <= day &&
+          (u.validUntil === null || day < u.validUntil),
+      ),
       "/rights/uses",
-      "release needs display rights",
+      "release needs display rights in force",
     );
   }
   const minted = m.status === "minted";
@@ -175,6 +195,16 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
   );
   if (m.rights.uses.length > 0) {
     need(m.rights.graphDigest !== null, "/rights/graphDigest", "decisions need their graph");
+    need(
+      m.rights.subject === m.artwork.projectId,
+      "/rights/subject",
+      "decisions are about another project",
+    );
+    need(
+      m.rights.uses.every((u) => u.validUntil === null || u.evaluatedAt < u.validUntil),
+      "/rights/uses",
+      "a decision ends before it was made",
+    );
     need(m.rights.policyVersion !== null, "/rights/policyVersion", "decisions need their policy");
   }
 
@@ -193,7 +223,7 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
       "verification must be independent",
     );
     need(
-      v.recipeDigest === recipeDigest(m),
+      v.recipeDigest === recipe,
       `/verification/${i}/recipeDigest`,
       "verified a different recipe",
     );
@@ -265,6 +295,12 @@ function checkClass(m: ArtworkManifest, need: Need): void {
     "/reproducibility/checkpoints",
     "required after draft",
   );
+  const marks = r.checkpoints.map((c) => ("frame" in c ? c.frame : c.event));
+  need(
+    new Set(marks).size === marks.length,
+    "/reproducibility/checkpoints",
+    "one frame or event has two checkpoints",
+  );
   if (r.class === "interactive") {
     need(
       !settled || r.traceDigest !== null,
@@ -289,11 +325,34 @@ function checkClass(m: ArtworkManifest, need: Need): void {
       "/runtime/pinnedEnvironment",
       "exact pixels need a pinned environment",
     );
+    const pinned = m.runtime.pinnedEnvironment;
+    if (pinned === null) return;
+    need(
+      pinned.graphicsApi === m.runtime.requires.graphicsApi,
+      "/runtime/pinnedEnvironment/graphicsApi",
+      "is not the one the work requires",
+    );
+    const promised = new Map(r.checkpoints.map((c) => [c.frame, c.rgbaDigest]));
+    m.outputs.forEach((o, i) => {
+      const expected = o.frame === null ? undefined : promised.get(o.frame);
+      need(
+        expected === undefined ||
+          expected === o.rgbaDigest ||
+          canonicalize(o.environment) !== canonicalize(pinned),
+        `/outputs/${i}/rgbaDigest`,
+        "is not the picture promised for this frame",
+      );
+    });
   } else {
     need(
       r.maxChannelDelta > 0 || r.maxChangedPixelRatio > 0,
       "/reproducibility",
       "a zero tolerance is the frozen class",
+    );
+    need(
+      r.maxChannelDelta < 255 && r.maxChangedPixelRatio < 1,
+      "/reproducibility",
+      "a tolerance that nothing can exceed promises nothing",
     );
   }
 }
@@ -349,17 +408,26 @@ export function lineageProblems(manifests: ArtworkManifest[]): ManifestProblem[]
       else if (manifestDigest(parent) !== link.digest) add("parent has changed");
       else if (link.relation === "supersedes") {
         if (parent.artwork.projectId !== m.artwork.projectId) add("supersedes another project");
+        if (parent.artwork.artistId !== m.artwork.artistId) add("supersedes another artist");
+        if (parent.provenance.evidenceClass !== m.provenance.evidenceClass)
+          add("supersedes another class of evidence");
+        if (parent.provenance.createdAt > m.provenance.createdAt) add("is older than its parent");
         const before = tokenIdentity(parent);
         // A correction may not turn one minted token into another.
         if (before !== null && before !== tokenIdentity(m)) add("changes the token identity");
+        else if (parent.mint !== null && canonicalize(parent.mint) !== canonicalize(m.mint))
+          add("changes the mint");
         const [was, is] = [parent.intentApproval, m.intentApproval];
-        // One act of approval has one example, whatever a later record says.
-        if (
-          was.status === "approved" &&
-          is.approvedAt === was.approvedAt &&
-          is.sampleDigest !== was.sampleDigest
-        )
+        // Nothing is approved again once it is minted. Before that, one act of approval has
+        // one example, and a new example needs new evidence and a new time.
+        const same =
+          parent.mint !== null ||
+          is.approvedAt === was.approvedAt ||
+          is.evidenceDigest === was.evidenceDigest;
+        if (was.status === "approved" && same && is.sampleDigest !== was.sampleDigest)
           add("changes the approved sample");
+        if (parent.mint !== null && canonicalize(was) !== canonicalize(is))
+          add("changes the approval of a minted work");
       }
     }
   }

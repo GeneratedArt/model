@@ -21,14 +21,14 @@ A verdict is `pass`, `fail` or `inconclusive`. Something not measured is `inconc
 
 ## Identities
 
-| Digest           | Covers                                                                  | Does not change when                                     |
-| ---------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
-| `recipeDigest`   | Bundle, dependencies, external inputs, seed, parameters, runtime, frame | An output is re-encoded, a CID, right or review is added |
-| `intentDigest`   | Recipe and reproducibility promise. The artist approves this            | As above, or a token brings its own hash                 |
-| `sampleDigest`   | Full recipe and promise of one example, with its hash and its pixels    | The example changes in any way                           |
-| `tokenIdentity`  | Chain, contract, token ID, full token hash                              | Anything about the recipe or outputs changes             |
-| `manifestDigest` | The whole record. Parent links use it                                   | Nothing: any edit changes it                             |
-| `rasterDigest`   | Dimensions and decoded RGBA rows                                        | The same pixels are encoded differently                  |
+| Digest           | Covers                                                                        | Does not change when                                     |
+| ---------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `recipeDigest`   | Bundle, dependencies, external inputs, seed, parameters, runtime, frame       | An output is re-encoded, a CID, right or review is added |
+| `intentDigest`   | Artist, project, recipe and reproducibility promise. The artist approves this | As above, or a token brings its own hash                 |
+| `sampleDigest`   | Full recipe and promise of one example, with its hash and its pixels          | The example changes in any way                           |
+| `tokenIdentity`  | Chain, contract, token ID, full token hash                                    | Anything about the recipe or outputs changes             |
+| `manifestDigest` | The whole record. Parent links use it                                         | Nothing: any edit changes it                             |
+| `rasterDigest`   | Dimensions and decoded RGBA rows                                              | The same pixels are encoded differently                  |
 
 Each is SHA-256 over `generatedart:<domain>\n` and RFC 8785 JSON, using `@generatedart/contracts`. Lists of named items are sorted first, so listing order does not matter.
 
@@ -38,7 +38,9 @@ An artist approves before the token hashes exist. For a work seeded by its token
 
 The approval also holds `sampleDigest`, which names the example the artist saw: its hash, its seed and its pixel or state digests. A `released` record must show that same example. In a `minted` record it still names the example that was approved, and not the token's own picture. **Nobody has approved that picture.** The approval covers the way it was made.
 
-This changed with `artwork-intent/v2`. Version 1 would have asked for a new approval for every token.
+The approval names the artist and the project. It does not cover the title, the repository, or the chain and contract used for minting. Anyone who mints must agree those with the artist separately.
+
+Version 1 of this digest would have asked for a new approval for every token. Version 2 did not name the project.
 
 ## Conventions
 
@@ -52,9 +54,9 @@ This changed with `artwork-intent/v2`. Version 1 would have asked for a new appr
 
 ## States
 
-A `draft` may be incomplete. A `released` record needs a commit, tree, tag, bundle CID with its import settings, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
+A `draft` may be incomplete. A `released` record needs a commit, tree, tag, bundle CID with its import settings, the artist's approval of this exact intent, and an eligible display decision from [`@generatedart/rights`](../../governance/rights/README.md). That decision must be about this project, made by the day the record is created and still in force then, so the work's node in the rights graph carries the project ID. Each use lists what it owes: attribution, AI disclosure and conditions. The record cannot tell whether the rights still hold today, so ask `decide` again before showing or selling the work. A `minted` record needs a full mint reference, and its rights may lapse later without unmaking the mint. These checks are for consistency. They do not query a chain or IPFS.
 
-Corrections are new manifests that link to the old digest with `supersedes`. A correction may not change a token's identity.
+Corrections are new manifests that link to the old digest with `supersedes`. A correction keeps the project, artist, class of evidence, token and mint, and is not older than the record it corrects.
 
 ## Seed mappings
 
@@ -66,11 +68,13 @@ Mapping names are permanent. `ga-first8-mulberry32/1` is the product's current r
 pnpm test packages/artwork-manifest
 ```
 
-Six valid fixtures, 34 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
+Seven valid fixtures, 81 rejected mutations and a Python recomputation of every digest. After a schema change run `node packages/artwork-manifest/scripts/gen-types.mjs`, then `node packages/artwork-manifest/test/make-fixtures.ts`.
 
 ## Limits
 
 - Session 2 reviewed the digests and `judgeReplay` at `a29be5c`, but not the schema or fixtures in full. Its findings are fixed and the fixes are not yet reviewed. The digests' second implementation has the same author.
+- Session 1 reviewed this package at `fdf3eef`. Its findings are fixed and the fixes are not yet reviewed.
+- A tolerance just under the maximum is allowed, although it promises almost nothing. That is for the artist to judge.
 - The fixtures use placeholder digests. Manifests of rendered synthetic works are in `bench/p5/fixtures/manifests` and `bench/three/fixtures/manifests`.
 - Drive documents named in #21 could not be read from this session.
 - A minted record alone cannot prove which sample was approved. `lineageProblems` compares it with the record it supersedes, so keep that link and check it.

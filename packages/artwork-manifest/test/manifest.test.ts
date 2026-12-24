@@ -26,7 +26,15 @@ import type { RightsGraph } from "@generatedart/rights";
 import { buildFixtures, reseal } from "./make-fixtures.ts";
 
 const file = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
-const NAMES = ["frozen", "bounded", "interactive", "variable", "minted", "corrected"] as const;
+const NAMES = [
+  "frozen",
+  "bounded",
+  "interactive",
+  "variable",
+  "released",
+  "minted",
+  "corrected",
+] as const;
 type FixtureName = (typeof NAMES)[number];
 const load = (name: FixtureName) => parseManifest(file(`../fixtures/valid/${name}.json`));
 
@@ -116,6 +124,23 @@ describe("fixtures", () => {
     assert.deepEqual(JSON.parse(run.stdout), golden);
   });
 
+  it("are checked in time that grows with their size", () => {
+    const m = load("minted");
+    m.artwork.title = "a".repeat(80);
+    const files = Array.from({ length: 2000 }, (_, i) => ({
+      ...m.bundle.files[1]!,
+      path: `src/part-${i}.js`,
+    }));
+    m.bundle.files.push(...files);
+    m.verification = Array.from({ length: 2000 }, () => ({ ...m.verification[0]! }));
+    reseal(m);
+    const started = performance.now();
+    assert.deepEqual(manifestProblems(m), []);
+    m.bundle.files[1]!.mediaType = `text/${"a".repeat(200_000)}`;
+    assert.equal(manifestProblems(m)[0]?.path, "/bundle/files/1/mediaType");
+    assert.ok(performance.now() - started < 5000);
+  });
+
   it("match the generated types", () => {
     const run = spawnSync(
       process.execPath,
@@ -193,6 +218,7 @@ describe("digests", () => {
     minted.seed.seed32 = gaFirst8(hash);
     assert.ok(minted.reproducibility.class === "frozen");
     minted.reproducibility.checkpoints[0]!.rgbaDigest = `sha256:${"7".repeat(64)}`;
+    minted.outputs[0]!.rgbaDigest = `sha256:${"7".repeat(64)}`;
     minted.verification = [];
     assert.equal(intentDigest(minted), intentDigest(released));
     assert.notEqual(recipeDigest(minted), recipeDigest(released));
@@ -292,9 +318,49 @@ describe("lineage", () => {
     const moved = structuredClone(corrected);
     moved.token!.tokenId = "8";
     assert.deepEqual(rules(minted, moved), ["changes the token identity"]);
-    const swapped = structuredClone(corrected);
-    swapped.intentApproval.sampleDigest = `sha256:${"7".repeat(64)}`;
-    assert.deepEqual(rules(minted, swapped), ["changes the approved sample"]);
+    const change = (edit: (m: ArtworkManifest) => void) => {
+      const m = structuredClone(corrected);
+      edit(m);
+      return rules(minted, m);
+    };
+    const other = `sha256:${"7".repeat(64)}`;
+    assert.deepEqual(
+      change((m) => (m.artwork.projectId = "project-other")),
+      ["supersedes another project"],
+    );
+    assert.deepEqual(
+      change((m) => (m.artwork.artistId = "artist-other")),
+      ["supersedes another artist"],
+    );
+    assert.deepEqual(
+      change((m) => (m.provenance.evidenceClass = "observed")),
+      ["supersedes another class of evidence"],
+    );
+    assert.deepEqual(
+      change((m) => (m.provenance.createdAt = "2025-01-01T00:00:00.000Z")),
+      ["is older than its parent"],
+    );
+    assert.deepEqual(
+      change((m) => (m.mint!.transaction = `0x${"44".repeat(32)}`)),
+      ["changes the mint"],
+    );
+    const slightlyLater = "2026-01-01T00:00:00.001Z";
+    assert.deepEqual(
+      change((m) => (m.intentApproval.approvedAt = slightlyLater)),
+      ["changes the approval of a minted work"],
+    );
+    // Before minting, a new example needs new evidence and a new time.
+    const [first, second] = [load("released"), load("released")];
+    second.id = "art_synthetic-released-again";
+    second.provenance.parents = [
+      { manifestId: first.id, digest: manifestDigest(first), relation: "supersedes" },
+    ];
+    second.intentApproval.sampleDigest = other;
+    assert.deepEqual(rules(first, second), ["changes the approved sample"]);
+    second.intentApproval.approvedAt = slightlyLater;
+    assert.deepEqual(rules(first, second), ["changes the approved sample"]);
+    second.intentApproval.evidenceDigest = other;
+    assert.deepEqual(rules(first, second), []);
     assert.deepEqual(rules(minted, minted), ["manifest identifiers repeat"]);
   });
 });
@@ -414,19 +480,35 @@ describe("rights", () => {
       "utf8",
     ),
   ) as RightsGraph;
-  const release = (subject: string) => {
-    const m = load("minted");
-    m.status = "released";
-    m.mint = m.token = null;
-    m.seed.source = "sample";
-    m.rights = rightsSnapshot(graph, subject, "2026-03-01T00:00:00.000Z");
+  const release = (subject: string, at = "2026-03-01T00:00:00.000Z") => {
+    const m = load("released");
+    // The work's node in the rights graph carries the project ID.
+    const id = m.artwork.projectId;
+    const named = JSON.parse(
+      JSON.stringify(graph).replaceAll(`"${subject}"`, `"${id}"`),
+    ) as RightsGraph;
+    m.rights = rightsSnapshot(named, id, at);
+    m.provenance.createdAt = at;
     return reseal(m);
   };
-  it("permits release only with display rights", () => {
+  it("permits release only with display rights, and keeps what each use owes", () => {
     const m = release("out-lattice");
     assert.deepEqual(manifestProblems(m), []);
-    assert.equal(m.rights.attribution, "Synthetic Artist A; Synthetic Foundry");
+    const owed = (purpose: string) =>
+      m.rights.uses.find((u) => u.purpose === purpose)!.obligations.map((o) => o.kind);
+    assert.ok(owed("display").includes("attribution"));
+    assert.ok(owed("commercial").includes("condition"));
     assert.ok(manifestProblems(release("out-unknown")).some((p) => p.path === "/rights/uses"));
     assert.ok(manifestProblems(release("nobody")).some((p) => p.path === "/rights/uses"));
+  });
+  it("does not release on a decision that has run out", () => {
+    const m = release("out-lattice");
+    m.rights.uses.find((u) => u.purpose === "display")!.validUntil = "2026-04-01T00:00:00.000Z";
+    assert.deepEqual(manifestProblems(m), []);
+    m.provenance.createdAt = "2026-08-01T00:00:00.000Z";
+    assert.deepEqual(
+      manifestProblems(m).map((p) => p.path),
+      ["/rights/uses"],
+    );
   });
 });

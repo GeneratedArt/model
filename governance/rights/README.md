@@ -33,7 +33,7 @@ isCurrent(d, graph, { subject: "out-lattice", purpose: "index", at });
 - Only `eligible` permits use. Treat `denied` and `pending_review` as "do not use".
 - `at` is always supplied by the caller. The policy never reads a clock.
 - A stored decision expires. Call `isCurrent` before relying on one: it fails when the graph
-  digest or policy version changes, `validUntil` passes, or the use differs in subject, purpose,
+  digest or policy version changes, the decision itself was altered, `validUntil` passes, or the use differs in subject, purpose,
   territory, venue or number of copies.
 - Call `sweepIndex` after every event. It returns entries to keep, entries to suspend and
   content-free markers for entries to delete.
@@ -120,7 +120,8 @@ a new grant. Other events are resolved by a different actor with evidence.
   agreed with 24 of the 28 cases then present. Its objections led to policy 1.1.0: the two
   rules above and three new cases.
 - A code review by session 6 on 2026-12-24, at `a29be5c`. Its findings led to policies 1.2.0, 1.3.0 and 1.4.0 and to
-  decision format 2, which records the place and number of copies. These fixes are not yet
+  decision format 2, which records the place and number of copies. It accepted 1.4.0 with limits.
+- A review by session 1 on 2026-12-24, at `fdf3eef`, led to policy 1.5.0. Those fixes are not yet
   reviewed.
 - Nine seeded defects in the evaluator, each caught by at least one test (run by hand on
   2026-12-24, not automated).
@@ -129,6 +130,8 @@ a new grant. Other events are resolved by a different actor with evidence.
 
 - **Independent approval.** Two other sessions reviewed the outcomes and the code. No person
   has approved the cases. The approval status stays `pending`.
+- **A graph belongs to no project.** Only `graphId` names it. Whoever loads one must know that it
+  is the right one.
 - **The graph is taken at its word.** Weights recorded as an asset, or a dataset recorded as a
   tool, escape the training rules. Whoever records a node must check its kind.
 - **Three choices for the policy owner.** Grants are alternatives, so one limited to Germany and
