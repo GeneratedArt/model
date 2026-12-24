@@ -199,6 +199,10 @@ test("a health page that says ok over a failed database is not ready", () => {
       { status: "ok", service: "not up" },
       { status: "ok", uptime: false },
       { status: "ok", errors: "ok" },
+      { status: "ok", errors: { db: "ok" } },
+      { status: "ok", failed: { ready: true } },
+      { status: "ok", outage: "up" },
+      { status: "ok", not_ready: "ok" },
       { status: "ok", error: false },
     ],
   ];

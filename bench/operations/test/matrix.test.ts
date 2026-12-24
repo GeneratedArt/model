@@ -164,6 +164,9 @@ test("a registration that cannot be read is reported, never dropped", () => {
       "a mounted module is imported again",
     ],
     ["", '(await import("./routes/a")).a.get("/x", h);', "a mounted module is imported again"],
+    ["", 'import { a as r } from "./routes//a";', "a mounted module is imported again"],
+    ["", 'import { a as r } from "./routes/%61";', "a mounted module is imported again"],
+    ["", "require(P).a.get('/x', h);", "import is not a literal"],
     ["", "(await import(P)).a.get('/x', h);", "import is not a literal"],
     ["a.onError((c) => c);", "", "onError in a mounted module"],
     ['import tiny from "hono/tiny";', "", "Hono is not imported by name"],
@@ -194,6 +197,11 @@ const app = new Hono(); app.route("/a", a); z.get("/x", ${h}); export default ap
   assert.deepEqual(extractRoutes(ENTRY, helper).unresolved, [
     { file: "app/src/lib/h.ts", line: 1, why: "a mounted module is imported again" },
   ]);
+  const typed = source("").set(
+    "app/src/lib/h.ts",
+    'import type { A } from "../routes/a"; type B = import("../routes/a").B; const x = "./%";',
+  );
+  assert.deepEqual(extractRoutes(ENTRY, typed).unresolved, []);
   const silent = extractRoutes(ENTRY, source("", "app.notFound(serve);"));
   assert.deepEqual([silent.unresolved, silent.fallbacks], [[], [{ file: ENTRY, line: 5 }]]);
   assert.equal(extractRoutes(ENTRY, new Map()).unresolved.length, 1);

@@ -612,6 +612,10 @@ test("a run without evidence never looks like a test result", needsBoundary, asy
     test("stop", async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       await wait(500); process.kill(process.ppid, "SIGTERM"); await wait(500); assert.fail(); });`;
   assert.equal(await status(early), "blocked", "stopped after a result");
+  // Node reports both of these files as one passing test.
+  assert.equal(await status(""), "blocked", "no tests");
+  const exits = `test("a", () => process.exit(0)); test("b", () => assert.fail());`;
+  assert.equal(await status(exits), "blocked", "left before its failure");
   // Node ignores test files in this directory.
   const dropped = input({
     "a.test.mjs": head + alone,
@@ -633,12 +637,12 @@ test("a run without evidence never looks like a test result", needsBoundary, asy
   assert.equal((await e.run(spec(pretend, { files }))).status, "blocked", "imported, but not run");
   const several = input({
     "a.test.mjs": head + alone,
-    "b/b.test.mjs": "",
+    "b/b.test.mjs": head + alone,
     "c.test.mjs": "throw 1;",
   });
   const all = { files: ["a.test.mjs", "b/b.test.mjs", "c.test.mjs"] };
   const mixed = await e.run(spec(several, all));
-  assert.deepEqual([mixed.status, mixed.exitCode], ["completed", 1], "no tests, and a crash");
+  assert.deepEqual([mixed.status, mixed.exitCode], ["completed", 1], "a crash");
   assert.equal((await e.run(spec(several, { ...all, coverage: true }))).status, "completed");
   // Text that is not a report blocks the run.
   assert.equal(

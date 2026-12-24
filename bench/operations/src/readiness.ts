@@ -112,7 +112,7 @@ const INFORMATION = new Set(["time", "timestamp", "version", "uptime", "service"
 /** `true` means healthy under the first names and unhealthy under the second. */
 const GOOD_KEY = /^(?:ok|up|healthy|ready|success|connected|available)$/i;
 const BAD_KEY =
-  /error|fail|degraded|down|timeout|unhealthy|unavailable|unready|disconnected|maintenance/i;
+  /error|fail|degraded|down|timeout|unhealthy|unavailable|unready|disconnected|maintenance|outage|offline|not_?(?:ok|ready|available|connected|healthy)/i;
 
 type Signal = "good" | "bad" | "unclear";
 function signal(key: string, value: unknown): Signal {
@@ -134,7 +134,12 @@ function* signals(body: unknown, key = "", depth = 0): Generator<Signal> {
   }
   const entries = Object.entries(body);
   if (entries.length === 0 || depth > 5) yield "unclear";
-  else for (const [k, v] of entries) yield* signals(v, Array.isArray(body) ? key : k, depth + 1);
+  else
+    for (const [k, v] of entries) {
+      // `errors: { db: ... }` names a fault, whatever its parts say.
+      if (typeof v === "object" && v !== null && BAD_KEY.test(k)) yield "unclear";
+      yield* signals(v, Array.isArray(body) ? key : k, depth + 1);
+    }
 }
 /** At least one good signal, and nothing else. */
 function understood(body: unknown): boolean {

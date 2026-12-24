@@ -54,13 +54,14 @@ process.exit(complete ? (status ?? 70) : 71);
 `;
 /**
  * Notes which files finished, because `node --test` drops some without a word. A file with tests
- * ends in a summary. One without tests, or that crashed, is itself a result with its path as name.
+ * ends in a summary. One that crashed is itself a failure with its path as name. A pass of that
+ * kind does not count: the file has no tests, or it called `process.exit` and hid them.
  * The place of a test says nothing: a helper may have defined it.
  */
 const FILES = `export default async function* (events) {
   for await (const { type, data } of events) {
     if (type === "test:summary") yield data.file === undefined ? "end\\n" : "file " + data.file + "\\n";
-    else if ((type === "test:pass" || type === "test:fail") && data.file === "/input/work/" + data.name)
+    else if (type === "test:fail" && data.file === "/input/work/" + data.name)
       yield "file " + data.file + "\\n";
   }
 }

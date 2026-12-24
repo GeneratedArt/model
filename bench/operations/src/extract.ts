@@ -138,20 +138,42 @@ const literal = (node: ts.Expression | undefined): string | null =>
   node && ts.isStringLiteralLike(node) ? node.text : null;
 
 /** The file that a relative import names, without its ending. */
-const target = (file: string, from: string): string =>
-  new URL(from, `file:///${file}`).pathname.slice(1).replace(/\.[cm]?[jt]s$/, "");
+const target = (file: string, from: string): string => {
+  const { pathname } = new URL(from, `file:///${file}`);
+  // A stray `%` is no escape. Such text names no module here.
+  const path = /%(?![0-9a-f]{2})/i.test(pathname)
+    ? pathname
+    : pathname.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+        String.fromCharCode(parseInt(hex, 16)),
+      );
+  return path
+    .replace(/\/{2,}/g, "/")
+    .slice(1)
+    .replace(/\.[cm]?[jt]s$/, "");
+};
 
 /** Lines that name one of the modules, and lines that import something not written out. */
 function mentions(file: string, text: string, modules: ReadonlySet<string>) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const found: { line: number; module: string | null }[] = [];
   const visit = (node: ts.Node): void => {
+    // Types are gone before the program runs.
+    if (ts.isImportTypeNode(node)) return;
+    if (
+      ts.isImportDeclaration(node) &&
+      node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
+    )
+      return;
     const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
     if (ts.isStringLiteralLike(node) && /^\.\.?(?:\/|$)/.test(node.text)) {
       const module = target(file, node.text);
       if (modules.has(module)) found.push({ line, module });
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+    if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+    )
       if (literal(node.arguments[0]) === null) found.push({ line, module: null });
     ts.forEachChild(node, visit);
   };
