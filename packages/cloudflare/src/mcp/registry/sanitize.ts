@@ -8,11 +8,21 @@ const SECRETS = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
   /\b(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|cf(?:ut|at|k)_)[A-Za-z0-9_-]{16,}/,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
-  /\b(?:api[_-]?key|token|secret|password)["']?\s*[:=]\s*["']?[^\s"',;]{8,}/i,
+  // No \b in front: an underscore is a word character, so it would miss CF_API_TOKEN.
+  /(?:(?:api|access|auth|private|secret)[_-]?key|token|secret|password)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
+  /authorization[\\"']*\s*[:=]\s*[\\"']*(?:basic|bearer|token)\s+\S{8,}/i,
+  /cf_(?:authorization|appsession)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
+  /\bcookie[\\"']*\s*[:=]\s*[\\"']*[^\s=;]+=[^\s;]{8,}/i,
+  // Signed URLs.
+  /(?:x-amz-(?:signature|credential|security-token)|[?&](?:sig|signature))=[^\s&"']{8,}/i,
   /\/\/[^\s/:@]+:[^\s/@]+@/,
 ];
-/** Account, zone and database identifiers. A digest is longer and has a prefix. */
-const IDS = /\b(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/gi;
+/**
+ * Account, zone and database identifiers. A digest is longer. The character before may be part
+ * of an escape such as %2F, which only looks like a digit.
+ */
+const IDS =
+  /(?:(?<![0-9a-f])|(?<=%[0-9a-f]{2}))(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f])/gi;
 export const HIDDEN_ID = "[provider-id]";
 
 export const looksSecret = (text: string): boolean => SECRETS.some((r) => r.test(text));
@@ -32,7 +42,13 @@ export function sanitize(value: unknown): { value: unknown; hidden: number } | n
     if (typeof node === "string") return clean(node);
     if (Array.isArray(node)) return node.map(visit);
     if (typeof node === "object" && node !== null)
-      return Object.fromEntries(Object.entries(node).map(([k, v]) => [clean(k), visit(v)]));
+      return Object.fromEntries(
+        Object.entries(node).map(([k, v]) => {
+          // Neither half may look like a secret alone.
+          if (typeof v === "string" && looksSecret(`${k}=${v}`)) found.push("secret");
+          return [clean(k), visit(v)];
+        }),
+      );
     return node;
   };
   const copy = visit(value);
