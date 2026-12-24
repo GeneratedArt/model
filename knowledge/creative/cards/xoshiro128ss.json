@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "xoshiro128ss",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "xoshiro128** generator",
@@ -46,7 +46,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Six outputs computed with unbounded integers in Python, and a bit-balance check.",
+    "checks": "Six outputs computed with unbounded integers in Python, a bit-balance check, and the recurrence in unbounded integers from 40 states.",
     "independence": "Unbounded integers cannot repeat a 32-bit overflow mistake.",
     "counterexample": "Two state words swapped."
   },

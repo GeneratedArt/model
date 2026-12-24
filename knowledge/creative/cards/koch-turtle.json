@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "koch-turtle",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Koch snowflake by turtle drawing",
@@ -13,7 +13,7 @@
     "preservation": []
   },
   "history": "Koch described the curve in the early 1900s. The Algorithmic Beauty of Plants uses it as an example of rewriting.",
-  "specification": "Rewrite F → F+F−−F+F from the axiom F−−F−−F, then draw each F as a segment and each sign as a 60° turn. Scale the step by 1/3 per generation.",
+  "specification": "Rewrite F → F+F−−F+F from the axiom F−−F−−F, then draw each F as a segment and turn 60° at each sign: + is left and − is right, with y pointing up. Scale the step by 1/3 per generation.",
   "parameters": [
     {
       "name": "generation",
@@ -29,6 +29,7 @@
   "expected": [
     "3 · 4ⁿ segments.",
     "The path closes.",
+    "The curve runs clockwise with y up. On a canvas, where y points down, it looks mirrored.",
     "The area tends to 8/5 of the first triangle."
   ],
   "failures": [
@@ -49,7 +50,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Segment count, closure, and the enclosed area as a geometric series.",
+    "checks": "Segment count, closure, the direction, and the enclosed area as a geometric series.",
     "independence": "The area formula is worked out without drawing.",
     "counterexample": "Bumps that point inward."
   },

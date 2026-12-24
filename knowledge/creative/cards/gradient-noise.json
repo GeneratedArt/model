@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "gradient-noise",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "Gradient noise with a fifth-degree fade",
@@ -13,7 +13,7 @@
     "preservation": []
   },
   "history": "Perlin introduced the method in 1985 and in 2002 replaced the fade curve and the gradient set.",
-  "specification": "Give each lattice point a pseudo-random unit gradient. At a point, take the dot product of each corner’s gradient with the offset from that corner, and blend with 6t⁵ − 15t⁴ + 10t³.",
+  "specification": "Give each lattice point one of eight unit gradients 45° apart, chosen pseudo-randomly. At a point, take the dot product of each corner’s gradient with the offset from that corner, and blend with 6t⁵ − 15t⁴ + 10t³.",
   "parameters": [
     {
       "name": "x, y",
@@ -54,7 +54,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Zeros and unit slopes on the lattice, the range bound, smoothness to second order across cell borders, the period, and repeatability.",
+    "checks": "Zeros and unit slopes on the lattice, the eight gradients, the range bound, smoothness to second order across cell borders, the period, and repeatability.",
     "independence": "These are properties of the definition and need no reference picture.",
     "counterexample": "A linear fade."
   },

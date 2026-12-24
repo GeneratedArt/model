@@ -1,7 +1,7 @@
 {
   "schema": "method-card/1",
   "id": "srgb-transfer",
-  "version": 1,
+  "version": 2,
   "date": "2026-12-24",
   "author": "session-02",
   "title": "sRGB transfer function",
@@ -28,7 +28,8 @@
     "Blending encoded values darkens mixes."
   ],
   "limitations": [
-    "Published texts differ on whether the threshold belongs to the lower piece. The effect is far below 8 bits."
+    "Published texts differ on whether the threshold belongs to the lower piece. The effect is far below 8 bits.",
+    "Older texts switch at 0.03928 instead of 0.04045. No 8-bit value lies between the two, so 8-bit tests cannot tell them apart."
   ],
   "implementation": {
     "status": "tested",
@@ -52,7 +53,7 @@
   "versions": [],
   "oracle": {
     "kind": "executable",
-    "checks": "Values printed by three and color.js, all 256 round trips, and continuity.",
+    "checks": "Values printed by three and color.js, all 256 round trips, continuity, and a point between the old and the new threshold.",
     "independence": "Two unrelated libraries supply the values.",
     "counterexample": "A power of 2.2."
   },

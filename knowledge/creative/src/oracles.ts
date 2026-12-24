@@ -145,6 +145,17 @@ const gradient = experiment<(seed: number) => fields.Field>(
       near(f(x + 256, y - 256), f(x, y), 1e-9, "period");
       assert.notEqual(f(x + 128, y), f(x, y), "no shorter period");
     }
+    // The slope at a lattice point is its gradient. Count how often each direction occurs.
+    const seen = new Map<number, number>();
+    for (let i = 0; i < 1600; i += 1) {
+      const [x, y] = [i % 40, Math.floor(i / 40)];
+      const eighths = Math.atan2(f(x, y + h), f(x + h, y)) / (Math.PI / 4);
+      near(eighths, Math.round(eighths), 1e-3, "a multiple of 45 degrees");
+      const k = (Math.round(eighths) + 8) % 8;
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+    assert.equal(seen.size, 8, "eight gradients");
+    assert.ok(Math.min(...seen.values()) > 100, "each of them about equally often");
     assert.deepEqual(
       points.map(([x, y]) => f(x, y)),
       points.map(([x, y]) => make(5)(x, y)),
@@ -333,7 +344,9 @@ const koch = experiment<(n: number) => Point[]>(
       assert.equal(points.length, 3 * 4 ** n + 1, "segment count");
       each(points.at(-1) ?? [], [0, 0], 1e-9, "the curve closes");
       const want = (Math.sqrt(3) / 4) * (1 + (3 / 5) * (1 - (4 / 9) ** n));
-      near(Math.abs(area(points)), want, 1e-9, "enclosed area");
+      // The axiom turns right, so with y up the curve runs clockwise.
+      near(area(points), -want, 1e-9, "enclosed area and direction");
+      each(points[1] ?? [], [3 ** -n, 0], 1e-12, "starts along x");
     }
   },
 );
@@ -473,6 +486,24 @@ const xoshiro = experiment<typeof random.xoshiro128ss>(
     const bits = f([9, 8, 7, 6]);
     const ones = Array.from({ length: 4000 }, () => bits().toString(2).replaceAll("0", "").length);
     near(ones.reduce((a, b) => a + b, 0) / 4000, 16, 0.2, "half of the bits are set");
+    // The recurrence with unbounded integers, from states with small, large and zero words.
+    const m = 2n ** 32n;
+    const turned = (x: bigint, k: bigint): bigint => ((x << k) | (x >> (32n - k))) % m;
+    const words = [0, 1, 2, 3, 4, 5, 6, 7, 2 ** 31, 2 ** 32 - 1];
+    for (const word of words) {
+      for (const place of [0, 1, 2, 3]) {
+        const state = [11, 22, 33, 44] as [number, number, number, number];
+        state[place] = word;
+        let [a, b, c, d] = state.map(BigInt) as [bigint, bigint, bigint, bigint];
+        const got = f(state);
+        for (let i = 0; i < 20; i += 1) {
+          assert.equal(got(), Number((turned((b * 5n) % m, 7n) * 9n) % m), "the recurrence");
+          const [c2, d2] = [c ^ a, d ^ b];
+          [a, b, c, d] = [a ^ d2, b ^ c2, c2 ^ ((b << 9n) % m), turned(d2, 11n)];
+        }
+      }
+    }
+    assert.doesNotThrow(() => f([5, 0, 0, 0]), "only the all-zero state is refused");
     assert.throws(() => f([0, 0, 0, 0]), RangeError);
   },
 );
@@ -664,6 +695,9 @@ const transfer = experiment<Transfer>(
     each([0.4, 0.2, 0.6].map(decode), [0.13286832, 0.0331047666, 0.3185467781], 1e-8, "purple");
     for (let i = 0; i <= 255; i += 1) near(encode(decode(i / 255)), i / 255, 1e-9, "round trip");
     near(decode(-0.4), -0.13286832, 1e-8, "negative values are mirrored");
+    // Older texts switch at 0.03928. These two points lie between the old and the new threshold.
+    near(decode(0.04), 0.04 / 12.92, 1e-12, "the linear piece reaches 0.04045");
+    near(encode(0.0031), 0.0031 * 12.92, 1e-12, "and 0.0031308 on the way back");
     near(decode(0.04045 + 1e-9), decode(0.04045), 1e-6, "no step where the pieces meet");
   },
 );
@@ -815,6 +849,9 @@ const lcg = experiment<typeof random.p5Random>(
       const first = ((1664525n * BigInt(same) + 1013904223n) % 2n ** 32n) * 2n ** 20n;
       assert.equal(f(seed)(), Number(first) / 2 ** 52, "first value for a reduced seed");
     }
+    // Seeds worked out backwards, so that the first state is the largest one and then zero.
+    assert.equal(f(653637408)(), (2 ** 32 - 1) / 2 ** 32, "largest state");
+    assert.equal(f(634785765)(), 0, "zero");
   },
 );
 

@@ -57,7 +57,9 @@ synthetic receipts have been used so far. Those include receipts from the CI col
 branch at `7a4ccb1`, tried by hand. No test here covers that, because the branch is not merged.
 
 Receipts from CI name a runner as their actor, so they do not say who did the work. For those,
-`participants` must name the author of the patch and of the lesson.
+`participants` must name the author of the patch and of the lesson. The writer receipt and the CI
+receipt must carry the same `patchDigest`. Copy it from whoever made the patch and do not compute it
+again. A rebased patch has another digest and needs another rerun.
 
 ## Limits
 
