@@ -195,34 +195,6 @@ export const METRIC_OPERATIONS: readonly SignalOperation[] = [
     graphql(queryId(name, "minute"), name),
     graphql(queryId(name, "hour"), name),
   ]),
-  signalOperation(
-    {
-      id: "signals.queue_now.get",
-      transport: "rest",
-      method: "GET",
-      path: "/accounts/{account_id}/queues/{queue_id}/metrics",
-      scope: "account",
-      targetKind: "queue",
-      permissionCandidates: ["Queues Read"],
-    },
-    "documented",
-    "an approximate reading of one moment",
-  ),
-  signalOperation(
-    {
-      id: "signals.health_checks.list",
-      transport: "rest",
-      method: "GET",
-      path: "/zones/{zone_id}/healthchecks",
-      scope: "zone",
-      targetKind: "zone",
-      permissionCandidates: ["Health Checks Read"],
-      pagination: { mode: "page", maxPageSize: 50 },
-      entitlement: "Pro, Business or Enterprise zone",
-    },
-    "documented",
-    "a configured check that answers is not proof that the service works",
-  ),
 ];
 
 /** For the `extra` list of the shared manifest. */

@@ -16,7 +16,7 @@ A log line can hold credentials, visitor data or text written to steer a model. 
 
 Address, path, query, user agent, country and rule of a security event are not even selected in the query.
 
-There is no text search, live tail, Logpush or export. Telemetry is queried with `dry: true`, so the provider keeps no copy of the query.
+There is no text search, live tail, Logpush or export. The shared operation always sends `dry: true`, so the provider keeps no copy of the results, and the transport adds the filter for the Worker.
 
 ## Gaps
 
@@ -39,7 +39,7 @@ Same sources and date as in [metrics](../metrics/README.md). All disabled.
 
 `inspectBuild` covers Workers Builds. Pages builds that run in CI come from CI receipts instead, see [incidents](../incidents/README.md).
 
-`SECURITY_ENTRIES` goes into the `extra` list of `createManifest`. The telemetry and build reads are not in the shared selection yet, so the transport refuses them.
+`SECURITY_ENTRIES` goes into the `extra` list of `createManifest`. Worker logs use the shared `telemetry.events.query`, which is off until a live check. The two build reads still have their own IDs, which the shared manifest does not know, so the transport refuses them. They move to `workers.builds.*` when both are in a branch below this one.
 
 ## Recovery
 

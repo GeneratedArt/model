@@ -14,8 +14,18 @@ import {
   FixtureBroker,
   VirtualClock,
 } from "@generatedart/cloudflare/core/fixtures";
-import { querySecurityEvents, SECURITY_ENTRIES } from "@generatedart/cloudflare/signals/logs";
-import { METRIC_ENTRIES, queryWorkerAnalytics } from "@generatedart/cloudflare/signals/metrics";
+import { CursorSealer } from "@generatedart/cloudflare";
+import {
+  queryLogs,
+  querySecurityEvents,
+  SECURITY_ENTRIES,
+} from "@generatedart/cloudflare/signals/logs";
+import {
+  inspectServiceHealth,
+  METRIC_ENTRIES,
+  queryQueueMetrics,
+  queryWorkerAnalytics,
+} from "@generatedart/cloudflare/signals/metrics";
 import { ScriptedHttp, type Answer } from "../../core/transport/provider.ts";
 import {
   accountData,
@@ -39,7 +49,17 @@ const enabled = (entry: ManifestEntry): ManifestEntry => ({
   descriptor: { ...entry.descriptor, disabledReason: null },
 });
 
+/** The reads that are off until a live check, switched on for the fixture. */
+const SWITCHED_ON = SELECTIONS.map((one) => ({ ...one, disabled: null }));
+
 function connect(entries: readonly ManifestEntry[], ...answers: Answer[]) {
+  return connectWith(SELECTIONS, entries, ...answers);
+}
+function connectWith(
+  selections: typeof SELECTIONS,
+  entries: readonly ManifestEntry[],
+  ...answers: Answer[]
+) {
   const http = new ScriptedHttp();
   http.answers.push(...answers);
   const clock = new VirtualClock(NOW);
@@ -49,9 +69,10 @@ function connect(entries: readonly ManifestEntry[], ...answers: Answer[]) {
   const client = new CloudflareTransport({
     ...{ http, clock, authorizer, directory: names },
     ...{ broker: new FixtureBroker(), audit: new FixtureAudit(), random: () => 1 },
-    manifest: createManifest(SELECTIONS, UPSTREAM, { extra: entries }),
+    manifest: createManifest(selections, UPSTREAM, { extra: entries }),
   });
-  return { http, clock, authorizer, ports: { client, clock, directory: names } };
+  const cursors = new CursorSealer();
+  return { http, clock, authorizer, ports: { client, clock, directory: names, cursors } };
 }
 
 const data = (value: unknown): Answer => ({ body: { data: value, errors: null } });
@@ -131,7 +152,7 @@ void test("a security query is limited to the granted zone", async () => {
   );
   const outcome = await clock.drive(
     querySecurityEvents(ports, context(), {
-      ...{ zoneAlias: "site", scopeAlias: "main", window, eventKinds: ["block"], limit: 5 },
+      ...{ zoneAlias: "site", scopeAlias: "site", window, eventKinds: ["block"], limit: 5 },
     }),
   );
   assert.equal(outcome.data?.events.length, 1, outcome.error?.reason);
@@ -174,4 +195,76 @@ void test("each query takes only a window and a limit from its caller", () => {
     const declared = [...text.matchAll(/\$(\w+):/g)].map((match) => match[1] ?? "");
     assert.ok(declared.every((name) => names.includes(name) || ids.has(name)));
   }
+});
+
+const rest = (result: unknown, info: object = {}): Answer => ({
+  body: { success: true, errors: [], messages: [], result, ...info },
+});
+
+void test("logs are asked for one Worker, page by page, and leave nothing behind", async () => {
+  const line = (id: string, scriptName: string = IDS.script) => ({
+    timestamp: NOW - 11 * MIN,
+    $metadata: { id, level: "error", message: "stored", service: scriptName },
+    $workers: { scriptName, outcome: "ok" },
+  });
+  const page = (...events: object[]) => rest({ events: { events } });
+  const { http, clock, ports } = connectWith(
+    SWITCHED_ON,
+    [],
+    page(line("one"), line("two")),
+    page(line("three", "somebody-else")),
+  );
+  const logs = {
+    ...{ resourceAlias: "render", scopeAlias: "main", window, level: "error", limit: 2 },
+  };
+  const first = await clock.drive(queryLogs(ports, context(), { ...logs, cursor: null }));
+  assert.equal(first.data?.records.length, 2, first.error?.reason);
+  const cursor = first.nextCursor;
+  const second = await clock.drive(queryLogs(ports, context(), { ...logs, cursor }));
+  assert.deepEqual([second.data?.records.length, second.data?.withheld], [0, 1]);
+  const bodies = http.requests.map(
+    ({ body }) => JSON.parse(String(body)) as Record<string, unknown>,
+  );
+  assert.deepEqual(
+    bodies.map((body) => [body["dry"], body["offset"]]),
+    [
+      [true, undefined],
+      [true, "two"],
+    ],
+  );
+  const text = JSON.stringify(bodies[0]);
+  assert.ok(text.includes(IDS.script) && text.includes('"$metadata.level"'));
+  // As published, the operation is off.
+  const off = connect([]);
+  const refused = await off.clock.drive(queryLogs(off.ports, context(), { ...logs, cursor: null }));
+  assert.deepEqual([refused.error?.code, off.http.requests.length], ["operation_disabled", 0]);
+});
+
+void test("the present state of a queue and the health checks of a zone are REST reads", async () => {
+  const queue = connect([], rest({ backlog_count: 4, oldest_message_timestamp_ms: NOW - MIN }));
+  const now = await queue.clock.drive(
+    queryQueueMetrics(queue.ports, context(), {
+      ...{ queueAlias: "previews", scopeAlias: "main", granularity: "minute", window },
+      metricNames: ["queue.backlog_now", "queue.oldest_message_age"],
+    }),
+  );
+  assert.deepEqual(
+    now.data?.signals.map((s) => s.value),
+    [4, MIN],
+  );
+  assert.ok(queue.http.requests[0]?.url.endsWith(`/queues/${IDS.queue}/metrics`));
+
+  const check = { id: IDS.check, status: "unhealthy", address: "origin.example.test" };
+  const zone = connect(
+    [],
+    rest([check], { result_info: { page: 1, per_page: 50, total_count: 1, total_pages: 1 } }),
+  );
+  const health = await zone.clock.drive(
+    inspectServiceHealth(zone.ports, context(), {
+      ...{ resourceKind: "zone", resourceAlias: "site", scopeAlias: "site" },
+      window: { start: "2026-01-10T10:00:00.000Z", end: "2026-01-10T11:00:00.000Z" },
+    }),
+  );
+  assert.deepEqual(health.data?.problems, ["health.checks_unhealthy"], health.error?.reason);
+  assert.ok(zone.http.requests[0]?.url.includes(`/zones/${IDS.zone}/healthchecks?`));
 });

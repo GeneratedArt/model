@@ -270,7 +270,7 @@ async function queueNow(
   kinds: readonly MetricKind[],
 ): Promise<Signal[]> {
   const answer = await reader.read(
-    { operationId: "signals.queue_now.get", target: target.ref },
+    { operationId: "queues.metrics.get", target: target.ref },
     (data) => checkNow(pick(data, ["backlog_count", "oldest_message_timestamp_ms"])),
   );
   const { source, gap } = answer;
@@ -334,7 +334,12 @@ const checkHealthRow = responseSchema<{ id: string; status: string; suspended?: 
 /** Counts the granted health checks of a zone. Addresses and failure texts are left out. */
 async function healthChecks(reader: Reader, zone: Target): Promise<Signal[]> {
   const answer: Reading<ReturnType<typeof checkHealthRow>[]> = await reader.read(
-    { operationId: "signals.health_checks.list", target: zone.ref, limit: 50 },
+    {
+      operationId: "health_checks.list",
+      // A zone is its own scope.
+      target: { ...zone.ref, scopeAlias: zone.ref.alias },
+      limit: 50,
+    },
     (data) => listOf(data, 50).map((row) => checkHealthRow(pick(row, CHECK_KEYS))),
   );
   const { source } = answer;
