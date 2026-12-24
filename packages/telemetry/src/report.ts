@@ -14,6 +14,14 @@ export interface Percentiles {
   readonly samples: number;
 }
 
+/** What a set of samples covers. */
+export interface Period {
+  /** First day covered. Work from earlier days, and its reviews, are left out. */
+  readonly from: string;
+  /** Samples of these days known to be lost. */
+  readonly missingSamples: number;
+}
+
 /** What one hour of a device costs, from a dated source. */
 export interface DeviceRate {
   readonly device: string;
@@ -62,15 +70,18 @@ export interface GroupReport extends GroupKey {
     readonly firstToken: Percentiles | null;
     readonly total: Percentiles | null;
   };
-  /** Samples missing from the whole report. Above zero, every total here is a minimum. */
-  readonly missingSamples: number;
+  /** Covers the whole report. With missing samples, every total here is a minimum. */
+  readonly period: Period;
   readonly review: { readonly accepted: number; readonly rejected: number };
   /** Null when the device has no rate. */
   readonly cost: Cost | null;
 }
 
 /** The recorded job that produced the reviewed output. */
-export type ReviewTarget = GroupKey;
+export interface ReviewTarget extends GroupKey {
+  /** The day in the job's sample. */
+  readonly day: string;
+}
 
 /**
  * Counts independent review outcomes as of one instant. The latest verdict on each target
@@ -153,14 +164,28 @@ const succeeded = (job: Sample) => job.outcome === "ok";
 
 const divideUp = (a: bigint, b: bigint) => Number((a + b - 1n) / b);
 
-/** Aggregates by route, device, workload and evidence class. Synthetic data stays separate. */
+/**
+ * Aggregates by route, device, workload and evidence class. Synthetic data stays separate.
+ * A result counts only if its job is inside the period. Otherwise old results would share
+ * the cost of recent work and make it look cheaper.
+ */
 export function report(
   samples: readonly Sample[],
-  reviews: ReturnType<typeof countReviews> = [],
+  period: Period,
+  allReviews: ReturnType<typeof countReviews> = [],
   rates: readonly DeviceRate[] = [],
-  /** Samples known to be missing, from `TelemetryLog.dropped`. They fit no group. */
-  missingSamples = 0,
 ): GroupReport[] {
+  const { from, missingSamples } = period;
+  if (!isDay(from) || !Number.isSafeInteger(missingSamples) || missingSamples < 0) {
+    throw new TelemetryError("period", "needs a first day and a whole count of missing samples");
+  }
+  if (samples.some((sample) => sample.day < from)) {
+    throw new TelemetryError("period", "a sample is older than the period");
+  }
+  if (allReviews.some((r) => !isDay(r.target.day))) {
+    throw new TelemetryError("reviews", "a review needs the day of its job");
+  }
+  const reviews = allReviews.filter((r) => r.target.day >= from);
   const rateFor = checkRates(rates);
   const keyOf = (key: GroupKey) =>
     JSON.stringify([key.route, key.device, key.workload, key.evidenceClass]);
@@ -216,7 +241,7 @@ export function report(
           firstToken: latency((job) => job.firstTokenUs),
           total: latency((job) => job.totalUs),
         },
-        missingSamples,
+        period,
         review: { accepted, rejected: reviewed.length - accepted },
         cost:
           rate === undefined

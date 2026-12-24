@@ -57,6 +57,7 @@ describe("results", () => {
     assert.equal(result.evidenceClass, "synthetic");
     assert.equal(gateway.synthetic, true);
     assert.equal(result.model.revision, "r1");
+    assert.equal(result.model.runtimeName, "synthetic");
     assert.deepEqual(result.promptTokens, { count: 3, method: "exact" });
     assert.deepEqual(result.usage, { inputTokens: 3, outputTokens: 2 });
     assert.equal(result.policyVersion, "policy-test");

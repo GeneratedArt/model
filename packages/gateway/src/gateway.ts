@@ -371,6 +371,7 @@ export class Gateway {
           id: model.id,
           revision: model.revision,
           weightsDigest: model.weightsDigest,
+          runtimeName: model.runtimeName,
           tokenizer: model.tokenizer,
           quantization: model.quantization,
         },

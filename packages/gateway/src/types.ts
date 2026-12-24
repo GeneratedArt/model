@@ -159,7 +159,7 @@ export type OperationOutput =
 export interface GatewayResult {
   readonly model: Pick<
     ModelDescriptor,
-    "id" | "revision" | "weightsDigest" | "tokenizer" | "quantization"
+    "id" | "runtimeName" | "revision" | "weightsDigest" | "tokenizer" | "quantization"
   >;
   readonly output: OperationOutput;
   readonly usage: Usage;
