@@ -342,7 +342,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   #resolve({ context, entry, target, decision }: Call): ResolvedTarget {
     const { path, scope, transport } = entry.descriptor;
     // Something that is about to be created has no ID yet, so only its scope is resolved.
-    const names = transport === "rest" ? placeholders(path ?? "") : ["target"];
+    const inPath = transport === "rest" ? placeholders(path ?? "") : ["target"];
+    const { confine } = entry.body ?? {};
+    const names = confine === undefined ? inPath : [...inPath, confine.targetId];
     const isScopeOnly = names.every((name) => name === "account_id" || name === "zone_id");
     const ref =
       isScopeOnly && scope !== "none"
@@ -458,10 +460,14 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         const ray = headers["cf-ray"] ?? "";
         state.providerRequestId = /^[A-Za-z0-9-]{1,64}$/.test(ray) ? ray : null;
         const wait = parseRetryAfter(headers["retry-after"], clock.now());
-        const error = statusError(status, bytes, wait);
-        if (error?.code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
-        if (error !== null) throw error;
-        return decode(state.entry, headers, bytes);
+        try {
+          const error = statusError(status, bytes, wait);
+          if (error !== null) throw error;
+          return decode(state.entry, headers, bytes);
+        } catch (error) {
+          if (asError(error).code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
+          throw error;
+        }
       } finally {
         cancel();
       }
