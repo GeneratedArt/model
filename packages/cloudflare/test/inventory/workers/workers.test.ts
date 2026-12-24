@@ -240,7 +240,12 @@ describe("Workers, versions, builds and Pages", () => {
       o.data.map((w) => w.buildsId),
       ["not_granted", "matches", ...Array<string>(4).fill("not_granted")],
     );
-    for (const r of h.directory.rows) if (r.ref.kind === "worker_build") r.id = "another";
+    const builds = h.directory.rows.filter((r) => r.ref.kind === "worker_build");
+    for (const r of builds) r.more = { script_name: "demo-site" };
+    const other = await run(listWorkerBuilds, h, worker);
+    assert.equal(other.error?.code, "operation_disabled");
+    for (const r of builds) r.more = { script_name: "demo-api" };
+    for (const r of builds) r.id = "another";
     const again = await run(getWorker, h, worker);
     assert.equal(again.data?.worker.buildsId, "differs");
   });

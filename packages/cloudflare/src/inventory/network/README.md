@@ -13,7 +13,7 @@ For [#81](https://github.com/GeneratedArt/model/issues/81). Shared rules, errors
 | `inspect_zero_trust`        | `gateway.rules.list`                                                                       |
 
 - Never returned: the content of any DNS record, rule expressions and descriptions, who an Access policy names, header and cookie names, Gateway conditions. Only their kinds or counts are.
-- Each TLS setting needs its own grant: kind `zone_setting`, with the provider's name for the setting as alias, such as `ssl`. The same goes for each ruleset, with kind `ruleset`.
+- Each TLS setting needs its own grant: kind `zone_setting`, with the provider's name for the setting as ID, such as `ssl`. The alias is free. The same goes for each ruleset, with kind `ruleset`.
 - A phase is `absent` only if the list of rulesets was read to its end, and `empty` only if its ruleset was read. Otherwise it is `unknown` and the answer is `partial`. None of the four states says that a zone is protected.
 - API paths get one spelling, with IDs and variables as `{id}`. A path with `..`, an escape or a query is refused.
 

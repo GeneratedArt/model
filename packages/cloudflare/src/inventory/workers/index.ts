@@ -77,6 +77,27 @@ export type WorkerSummary = Shape<{ ref: typeof reference } & typeof workerField
   buildsId: "matches" | "differs" | "not_granted" | "unknown";
 };
 
+/**
+ * Builds knows a Worker by its tag. The grant names that as a `worker_build` with an alias of its
+ * own, whose entries hold the Worker's `script_name` as well.
+ */
+function buildOf({ host, context }: Session, worker: ResourceRef): Build | null {
+  const { directory } = host;
+  const script = directory.resolve(context, worker)?.pathIds["script_name"];
+  const found = directory.granted(context, "worker_build", worker.scopeAlias).flatMap((ref) => {
+    const ids = directory.resolve(context, ref)?.pathIds;
+    const tag = ids?.["external_script_id"];
+    return script !== undefined && ids?.["script_name"] === script && tag !== undefined
+      ? [{ ref, tag }]
+      : [];
+  });
+  return found.length === 1 ? (found[0] ?? null) : null;
+}
+interface Build {
+  ref: ResourceRef;
+  tag: string;
+}
+
 const scriptList = (session: Session, accountAlias: string): ListSpec<WorkerSummary> => ({
   operationId: "workers.scripts.list",
   target: accountRef(session.context, accountAlias),
@@ -85,9 +106,7 @@ const scriptList = (session: Session, accountAlias: string): ListSpec<WorkerSumm
   rows,
   idPath: "id",
   read: (item, ref) => {
-    const build: ResourceRef = { ...ref, kind: "worker_build" };
-    const known = session.host.directory.resolve(session.context, build)?.pathIds;
-    const granted = known?.["external_script_id"];
+    const granted = buildOf(session, ref)?.tag;
     const tag = dig(item, "tag");
     return {
       ref,
@@ -547,9 +566,8 @@ export const listWorkerBuilds = defineTool<
   output: shape({ ref: reference, builds: listOf(build) }),
   run: async (session, { workerAlias, ...asked }) => {
     const ref = findGranted(session, "worker", workerAlias);
-    // Builds knows a Worker by its tag, which the grant names separately under the same alias.
-    const target: ResourceRef = { ...ref, kind: "worker_build" };
-    if (session.host.directory.resolve(session.context, target) === null) {
+    const target = buildOf(session, ref)?.ref;
+    if (target === undefined) {
       throw new ConnectorError("operation_disabled", "the grant has no Builds ID for this Worker");
     }
     const { data, ...rest } = await listRows(

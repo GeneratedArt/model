@@ -90,7 +90,9 @@ export const baseRows = (): Row[] => [
   row("zone", "site-zone", ZONE, { name: "example.test" }),
   row("worker", "site", "demo-site"),
   row("worker", "api", "demo-api"),
-  row("worker_build", "api", "7a90000000000000000000000000a001"),
+  row("worker_build", "api-builds", "7a90000000000000000000000000a001", {
+    more: { script_name: "demo-api" },
+  }),
   row("worker", "capture", "demo-capture"),
   row("worker", "bot", "demo-bot"),
   row("worker", "indexer", "demo-indexer"),

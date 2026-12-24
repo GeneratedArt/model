@@ -54,7 +54,9 @@ const make = (): TestHost => {
     row("dns_record", "api-host", id(1), { scope: "site-zone" }),
     row("dns_record", "mail-policy", id(2), { scope: "site-zone" }),
     row("access_app", "admin", id(3)),
-    ...Object.keys(SETTINGS).map((name) => row("zone_setting", name, name, { scope: "site-zone" })),
+    ...Object.keys(SETTINGS).map((name) =>
+      row("zone_setting", `site-${name}`, name, { scope: "site-zone" }),
+    ),
     row("ruleset", "custom", id(21), { scope: "site-zone" }),
     row("ruleset", "limits", id(22), { scope: "site-zone" }),
     row("ruleset", "managed", id(30)),

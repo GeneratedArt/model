@@ -146,8 +146,9 @@ export const inspectTlsConfiguration = defineTool<
     const settings: TlsSetting[] = [];
     for (const [name, known] of Object.entries(SETTINGS)) {
       await session.part(`setting ${name}`, async () => {
-        // Each setting is granted on its own, under the provider's name for it.
-        const target: ResourceRef = { ...zone, kind: "zone_setting", alias: name };
+        // Each setting is granted on its own. Its ID is the provider's name for it.
+        const target = refOf(session, "zone_setting", zone.scopeAlias, name);
+        if (target === null) throw new ConnectorError("policy_denied", "target is not granted");
         const { data } = await session.read("zones.settings.get", target);
         if (dig(data, "id") !== name) throw new ConnectorError("malformed_response", "setting");
         const enabled = dig(data, "value.strict_transport_security.enabled");
