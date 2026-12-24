@@ -1,5 +1,10 @@
-import { type Clock, CursorSealer, type HttpPort } from "../../core/contracts/index.ts";
-import type { ManifestEntry } from "../../core/operations/index.ts";
+import {
+  type Clock,
+  CursorSealer,
+  type HttpPort,
+  type OperationDescriptor,
+} from "../../core/contracts/index.ts";
+import type { OperationManifest } from "../../core/operations/index.ts";
 import { ActivityLog } from "../audit/log.ts";
 import { Broker, type Vault } from "../broker/broker.ts";
 import { KeyRing, type TrustedKey } from "../grants/envelope.ts";
@@ -13,8 +18,10 @@ export interface IdentityOptions {
   /** A private file outside every checkout. */
   readonly path: string;
   readonly keys: readonly TrustedKey[];
-  /** The reviewed operation (#73), with what a read may send. */
-  readonly manifest: (operationId: string) => ManifestEntry | undefined;
+  /** The provider's operations (#73). */
+  readonly manifest: OperationManifest;
+  /** Those that run here and send nothing, such as `PLAN_OPERATION` of the planner (#83). */
+  readonly localOperations: readonly OperationDescriptor[];
   readonly vault: Vault;
   readonly http: HttpPort;
   readonly clock: Clock;
@@ -24,7 +31,14 @@ export interface IdentityOptions {
 
 /** Builds the parts so that they share one store, one clock and one policy. */
 export function createIdentity(options: IdentityOptions) {
-  const { path, manifest, vault, http, clock, planIsCurrent, cursors } = options;
+  const { path, manifest, localOperations, vault, http, clock, planIsCurrent, cursors } = options;
+  const operations = new Map(manifest.list().map(({ descriptor }) => [descriptor.id, descriptor]));
+  for (const one of localOperations) {
+    if (one.transport !== "local" || operations.has(one.id)) {
+      throw new TypeError(`${one.id} is not another local operation`);
+    }
+    operations.set(one.id, one);
+  }
   const keys = new KeyRing(options.keys);
   const store = new IdentityStore(path);
   const grants = new GrantRegistry(store, keys, clock);
@@ -32,7 +46,7 @@ export function createIdentity(options: IdentityOptions) {
   const log = new ActivityLog(store, grants, clock, cursors ?? new CursorSealer());
   const policy = new Policy({
     ...{ store, grants, approvals, log, clock, planIsCurrent },
-    manifest: (operationId) => manifest(operationId)?.descriptor,
+    manifest: (operationId) => operations.get(operationId),
     ...{ policy: FIXTURE_POLICY, synthetic: http.synthetic },
   });
   const broker = new Broker({ store, grants, policy, manifest, vault, http, clock });

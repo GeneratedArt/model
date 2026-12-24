@@ -35,7 +35,7 @@ Each project has its own chain, and each link covers the one before. `verify` fi
 
 ## Limits
 
-- **Whoever can call `append` is believed.** That is the transport and the planner, inside the host's process. A false report can mislead a person, or let the plan go on after a step that failed. It cannot get a second signature for a step.
+- **Whoever can call `append` is believed.** That is the transport and the planner, inside the host's process. A false report can mislead a person, or let the plan go on after a step that failed. A reading is taken from any principal, because a change may outlive the grant of the one who made it. It cannot get a second signature for a step.
 
 - Nothing deletes receipts by age. How long to keep them is a decision for the owner, and `withdraw` works on one receipt.
 - Cloudflare's own audit log is not read.

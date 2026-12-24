@@ -9,7 +9,7 @@ import {
 import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
 import { readProblem } from "../../../src/identity/broker/read.ts";
-import { createIdentity, requestDigest } from "@generatedart/cloudflare/identity/policy";
+import { createIdentity } from "@generatedart/cloudflare/identity/policy";
 import {
   account,
   answer,
@@ -46,7 +46,8 @@ class Connected extends World {
     this.identity = createIdentity({
       ...{ path: ":memory:", http, clock: this.clock },
       keys: [keys.issuer.trusted, keys.operator.trusted, keys.owner.trusted],
-      manifest: (name) => MANIFEST.list().find((e) => e.descriptor.id === name),
+      manifest: MANIFEST,
+      localOperations: [],
       vault: { read: (name, generation) => this.vaultRead(`${name}/${generation}`) },
       planIsCurrent: () => Promise.resolve(true),
     });
@@ -92,39 +93,16 @@ const wish = (): Wish => ({
   descriptor: MANIFEST.get("workers.settings.update").descriptor,
   target: ref(),
 });
-type Sent = Pick<HttpRequest, "headers" | "body">;
-/** Approves the bytes that the transport will really send. */
-function approve(world: Connected, sent: Sent): ApprovalUse {
-  const operationId = "workers.settings.update";
-  const requestDigests = [requestDigest({ operationId, query: "", ...sent })];
-  return world.approve(wish(), {}, { requestDigests });
-}
+const proposal = {
+  ...{ operationId: "workers.settings.update", target: ref(), params: {}, body, files: [] },
+};
+const approve = (world: Connected): ApprovalUse =>
+  world.approve({ ...wish(), body: JSON.stringify(body) });
 const call = (approval: ApprovalUse, over: Partial<MutationCall> = {}): MutationCall => ({
-  ...{ operationId: "workers.settings.update", target: ref(), body, approval },
-  beforeDigest: null,
+  ...{ operationId: proposal.operationId, target: ref(), body, approval },
+  ...{ proposed: proposal, beforeDigest: null },
   ...over,
 });
-/** What the transport builds for this change, learned from a run whose signature is refused. */
-async function bytes(): Promise<Sent> {
-  const world = await connected();
-  const { broker } = world.identity;
-  const acquire = broker.acquire.bind(broker);
-  let built: Sent = { headers: {}, body: null };
-  broker.acquire = async (context, descriptor) => {
-    const lease = await acquire(context, descriptor);
-    return {
-      ...lease,
-      sign: (request) => {
-        built = request;
-        return lease.sign(request);
-      },
-    };
-  };
-  const got = await world.change(call(approve(world, built)));
-  assert.equal(got.status, "denied");
-  assert.equal(world.sent, 0);
-  return built;
-}
 
 describe("with the real transport", () => {
   it("reads what was granted, and lets an adapter name only that", async () => {
@@ -180,15 +158,14 @@ describe("with the real transport", () => {
   });
 
   it("carries out an approved change once, with exactly the approved bytes", async () => {
-    const sent = await bytes();
     const world = await connected();
-    const approval = approve(world, sent);
+    const approval = approve(world);
     const early = await world.change(call(approval));
     assert.deepEqual([early.status, world.sent], ["denied", 0], "the approval was not used yet");
     const context = world.context();
     assert.equal((await world.identity.policy.consume(context, approval)).allowed, true);
     const other = await world.change(call(approval, { body: { settings: { mode: "slow" } } }));
-    assert.deepEqual([other.status, world.sent], ["denied", 0], "another body");
+    assert.deepEqual([other.data, world.sent], [null, 0], "another body");
     // The provider clearly refuses. Trying again is another request, so it needs another approval.
     world.http.respond = () => Promise.resolve(answer({ success: false, errors: [] }, 429));
     assert.equal((await world.change(call(approval))).status, "unavailable");
@@ -196,7 +173,7 @@ describe("with the real transport", () => {
     world.http.respond = () => Promise.resolve(answer({ success: true, errors: [], result: {} }));
     assert.equal((await world.change(call(approval))).data, null);
     assert.equal(world.sent, 1);
-    const second = approve(world, sent);
+    const second = approve(world);
     assert.equal((await world.identity.policy.consume(context, second)).allowed, true);
     assert.equal((await world.change(call(second))).status, "ok");
     assert.equal(world.sent, 2);
@@ -222,7 +199,7 @@ describe("with the real transport", () => {
         ...{ ...maps.alpha, revision: 2 },
         resources: [
           {
-            ...{ ...database, environment: "development", name: null, objectPrefixes: null },
+            ...{ ...database, environment: "development", name: null },
             path: [{ name: "database_id", id: id("real db") }],
           },
         ],
@@ -242,9 +219,12 @@ describe("with the real transport", () => {
       const { headers, ...rest } = built as HttpRequest;
       const { authorization: _secret, ...own } = headers;
       const good = { ...rest, headers: own };
-      assert.ok(await lease.sign(good));
+      assert.ok(await lease.sign(good, null));
       for (const change of changes) {
-        await assert.rejects(lease.sign({ ...good, ...change }), /policy_denied: \w+_differs/);
+        await assert.rejects(
+          lease.sign({ ...good, ...change }, null),
+          /policy_denied: \w+_differs/,
+        );
       }
     };
     assert.equal((await world.read("d1.schema.inspect", ref(database))).error, null);
@@ -271,7 +251,7 @@ describe("with the real transport", () => {
   it("compares the fields of a read that a caller may fill in", () => {
     const entry = MANIFEST.get("telemetry.events.query");
     const headers = { "content-type": "application/json" };
-    const problem = (body: string) => readProblem(entry, "", { headers, body });
+    const problem = (body: string) => readProblem(MANIFEST, entry, "", { headers, body });
     assert.equal(problem('{"queryId":"q","limit":5}'), null);
     for (const body of [
       '{"other":1}',
@@ -300,9 +280,8 @@ describe("with the real transport", () => {
   });
 
   it("leaves a change open when its answer is lost", async () => {
-    const sent = await bytes();
     const world = await connected();
-    const approval = approve(world, sent);
+    const approval = approve(world);
     await world.identity.policy.consume(world.context(), approval);
     world.http.respond = () => Promise.resolve(answer("bad gateway", 502));
     assert.equal((await world.change(call(approval))).status, "unknown");

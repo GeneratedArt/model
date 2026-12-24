@@ -1,7 +1,8 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { openPrivateDatabase } from "@generatedart/evidence-store";
 
-const FORMAT = 1;
+/** Goes up with every change to the tables. A file of another format is refused as a whole. */
+const FORMAT = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS manifests (

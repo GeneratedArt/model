@@ -59,7 +59,8 @@ export interface Signing {
   readonly descriptor: OperationDescriptor;
   /** What the request's own path names, among the things that were granted. */
   readonly targets: readonly ResourceRef[];
-  readonly requestDigest: string;
+  /** Of the call as it was proposed. Null for a read. */
+  readonly requestDigest: string | null;
 }
 
 /** Decides from what is stored now. It keeps no state of its own and trusts no caller. */

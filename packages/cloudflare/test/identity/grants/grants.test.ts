@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
-import type { Context, ResourceRef } from "../../../src/core/contracts/index.ts";
+import type {
+  Context,
+  OperationDescriptor,
+  ResourceRef,
+} from "../../../src/core/contracts/index.ts";
 import { ShapeError, UntrustedError } from "../../../src/identity/grants/index.ts";
-import { fits } from "../../../src/identity/grants/registry.ts";
+import { fits, type Holdings } from "../../../src/identity/grants/registry.ts";
 import {
   account,
   at,
@@ -26,6 +30,20 @@ const why = (world: World, over: Partial<Context> = {}) => {
 const sees = (world: World, target: ResourceRef, over: Partial<Context> = {}) =>
   world.identity.grants.resolve(world.context(over), target) !== null;
 const beta = { projectKey: "beta", principalId: "model-b" };
+
+describe("the private file", () => {
+  it("is refused as a whole when it was written in another format", async () => {
+    await withFile(async (path) => {
+      (await ready({ path })).identity.close();
+      const db = new DatabaseSync(path);
+      for (const format of [0, 1, 99]) {
+        db.exec(`PRAGMA user_version = ${format}`);
+        assert.throws(() => new World({ path }), /unknown format/);
+      }
+      db.close();
+    });
+  });
+});
 
 describe("project grants", () => {
   it("gives a new project nothing", async () => {
@@ -217,8 +235,6 @@ describe("project grants", () => {
       [{ resources: [{ ...worker, scopeAlias: "nobody" }] }, /no owner/],
       [{ resources: [{ ...worker, kind: "zone" }] }, /reserved kind/],
       [{ resources: [{ ...worker, path: [{ name: "zone_id", id: "x" }] }] }, /placeholder/],
-      [{ resources: [{ ...worker, path: [{ name: "object_prefixes", id: "x" }] }] }, /placeholder/],
-      [{ resources: [{ ...worker, objectPrefixes: ["art/"] }] }, /only a bucket/],
     ] as const) {
       assert.throws(() => {
         load({ ...alpha, ...change });
@@ -318,56 +334,66 @@ describe("a shared account", () => {
     assert.equal(name("alpha-api-development"), null);
   });
 
-  it("lets a setting repeat in each zone and a build share its Worker's alias, and nothing else", async () => {
+  it("fits a thing with more entries than its address has", async () => {
+    // How the inventory (#77 to #79) writes folders of a bucket and the builds of a Worker.
     const world = await ready();
     const { grants } = world.identity;
-    const base = { environment: "development", name: null, objectPrefixes: null } as const;
-    const thing = (kind: string, alias: string, scopeAlias: string, value: string) => ({
-      ...{ ...base, kind, alias, scopeAlias },
-      path: [{ name: "thing_id", id: value }],
+    const thing = (kind: string, alias: string, ...path: (readonly [string, string])[]) => ({
+      ...{ kind, alias, scopeAlias: "shared", environment: "development", name: null },
+      path: path.map(([name, value]) => ({ name, id: value })),
     });
-    const zones = [...maps.alpha.zones, { ...maps.alpha.zones[0], alias: "two", id: id("two") }];
-    const good = [
-      ...maps.alpha.resources,
-      ...["main-zone", "two"].map((zone) => thing("zone_setting", "ssl", zone, "ssl")),
-      thing("worker_build", "api-dev", "shared", "build-tag"),
-      { ...thing("r2_bucket", "media", "shared", "alpha-media"), objectPrefixes: ["art/", "a/b/"] },
-    ];
+    const media = (...folders: string[]) =>
+      thing(
+        ...(["r2_bucket", "media"] as const),
+        ...folders.map((f, i) => [i === 0 ? "object_prefix" : "object_prefix_two", f] as const),
+        ["bucket_name", "alpha-media"] as const,
+      );
     let revision = 1;
-    const load = (resources: unknown[]) => {
+    const load = (projectKey: "alpha" | "beta", ...more: unknown[]) => {
       revision += 1;
-      const map = { ...maps.alpha, zones, revision, resources };
-      grants.loadMap(keys.issuer.seal("resource-map", map));
+      const resources = [...maps[projectKey].resources, ...more];
+      grants.loadMap(
+        keys.issuer.seal("resource-map", { ...maps[projectKey], revision, resources }),
+      );
     };
-    for (const [bad, rule] of [
-      [thing("zone_setting", "ssl", "two", "other"), /alias is used twice/],
-      [thing("worker_build", "api-dev", "shared", "other"), /alias is used twice/],
-      [thing("worker_build", "www", "shared", "other"), /alias is used twice/],
-      [thing("queue", "ssl", "shared", "other"), /alias is used twice/],
-      [thing("queue", "api-dev", "shared", "other"), /alias is used twice/],
-      [thing("zone_setting", "two", "two", "other"), /alias is used twice/],
-      ...["art", "/art/", "../", "a//b/", "a b/"].map((folder) => [
-        { ...thing("r2_bucket", "more", "shared", "more"), objectPrefixes: [folder] },
-        /bad text/,
-      ]),
-    ] as [object, RegExp][]) {
-      assert.throws(() => {
-        load([...good, bad]);
-      }, rule);
-    }
-    load(good);
-    // One alias, and still only in the zone that was granted.
-    world.load(grant({ revision: 2, resourceAliases: ["ssl", "api-dev", "media"] }));
-    const { kind: _kind, ...api } = ref();
-    assert.deepEqual(grants.granted(world.context(), "zone_setting", null).length, 1);
-    assert.deepEqual(grants.granted(world.context(), "worker_build", null), [
-      { kind: "worker_build", ...api },
-    ]);
-    const media = ref({ kind: "r2_bucket", alias: "media" });
-    const found = grants.resolve(world.context(), media)?.pathIds;
-    assert.equal(found?.["object_prefixes"], "art/ a/b/");
+    const builds = thing(
+      ...(["worker_build", "api-builds"] as const),
+      ...[["script_name", "alpha-api-development"] as const, ["tag", "build-1"] as const],
+    );
+    load("alpha", media("art", "captures"), builds);
+    world.load(grant({ revision: 2, resourceAliases: ["media", "api-builds", "api-dev"] }));
+    const { items } = grants.holdings(world.context()) as Holdings;
+    const about = (kind: string, path: string) => {
+      const descriptor = { ...ops.settings, targetKind: kind, path } as OperationDescriptor;
+      return items.filter((item) => fits(descriptor, item)).map((item) => item.ref.alias);
+    };
+    const buckets = "/accounts/{account_id}/r2/buckets";
+    assert.deepEqual(about("r2_bucket", `${buckets}/{bucket_name}`), ["media"]);
+    assert.deepEqual(about("r2_bucket", buckets), [], "it does not name the bucket");
+    assert.deepEqual(about("worker_build", "/accounts/{account_id}/builds/{tag}"), ["api-builds"]);
+    assert.deepEqual(
+      about("worker_build", "/accounts/{account_id}/workers/{script_name}"),
+      [],
+      "it names only the Worker",
+    );
+    // A folder is no provider ID, so it may be read.
     const lease = await world.identity.broker.acquire(world.context(), ops.settings);
-    assert.deepEqual(await lease.scrub("art/ a/b/ of alpha-media"), "art/ a/b/ of [id]");
+    assert.equal(await lease.scrub("art and captures of alpha-media"), "art and captures of [id]");
+    // Naming another folder does not make it another bucket.
+    assert.throws(() => {
+      load("beta", media("other"));
+    }, /belongs to another project/);
+    assert.throws(() => {
+      load("alpha", media("art"), { ...media("other"), alias: "again" });
+    }, /two aliases/);
+    for (const bad of [
+      thing("r2_bucket", "bad", ["bucket_name", "x"], ["object_prefix", "art"]),
+      thing("worker", "bad", ["object_prefix", "art"], ["script_name", "x"]),
+    ]) {
+      assert.throws(() => {
+        load("alpha", bad);
+      }, /a folder comes before its bucket/);
+    }
   });
 
   it("finds a granted resource by the provider's name, and lists what was granted", async () => {
@@ -375,7 +401,6 @@ describe("a shared account", () => {
     const queue = (alias: string, name: string | null, environment = "development") => ({
       ...{ kind: "queue", alias, scopeAlias: "shared", environment, name },
       path: [{ name: "queue_id", id: id(alias) }],
-      objectPrefixes: null,
     });
     const resources = [
       ...maps.alpha.resources,
@@ -402,9 +427,17 @@ describe("a shared account", () => {
     for (const scope of ["shared", "main-zone"]) {
       assert.equal(find("zone", scope, "alpha.example"), "main-zone");
     }
-    for (const name of ["alpha-jobs-live", "alpha-hidden", "alpha-twin", "nameless", id("jobs")]) {
+    // One granted queue has no known name, so a name that fits no other may be that one.
+    for (const name of ["alpha-jobs-live", "alpha-hidden", "alpha-twin", id("jobs")]) {
+      assert.throws(() => find("queue", "shared", name), /operation_disabled/, name);
+    }
+    world.load(grant({ revision: 3, resourceAliases: names.filter((n) => n !== "nameless") }));
+    for (const name of ["alpha-jobs-live", "alpha-hidden", id("jobs")]) {
       assert.equal(find("queue", "shared", name), null, name);
     }
+    assert.throws(() => find("queue", "shared", "alpha-twin"), /operation_disabled/);
+    assert.equal(find("worker", "shared", "beta-only"), null);
+    world.load(grant({ revision: 4, resourceAliases: names }));
     assert.equal(find("queue", "own", "alpha-jobs"), null);
     const list = (kind: "queue" | "zone", scope: string | null) =>
       grants.granted(context, kind, scope).map((one) => one.alias);
@@ -420,7 +453,6 @@ describe("a shared account", () => {
     const policy = (alias: string, app: string) => ({
       ...{ kind: "access_policy", alias, scopeAlias: "shared", environment: "development" },
       name: null,
-      objectPrefixes: null,
       path: [
         { name: "app_id", id: id(app) },
         { name: "policy_id", id: id("same policy") },

@@ -2,6 +2,7 @@ import { canonicalize, type Sha256, structuredDigest } from "@generatedart/contr
 import {
   type AliasDirectory,
   type Clock,
+  ConnectorError,
   type Context,
   type OperationDescriptor,
   refKey,
@@ -11,7 +12,13 @@ import {
   type ResourceRef,
 } from "../../core/contracts/index.ts";
 import { type KeyRing, UntrustedError } from "./envelope.ts";
-import { type ProjectGrant, projectGrant, type ResourceMap, resourceMap } from "./schema.ts";
+import {
+  isFolder,
+  type ProjectGrant,
+  projectGrant,
+  type ResourceMap,
+  resourceMap,
+} from "./schema.ts";
 import { type Parser, ShapeError } from "./shape.ts";
 import type { IdentityStore, Row } from "./store.ts";
 
@@ -22,8 +29,8 @@ type ManifestKind = "resource-map" | "project-grant";
 export interface Holding {
   readonly ref: ResourceRef;
   readonly pathIds: Readonly<Record<string, string>>;
-  /** Placeholders that name the thing itself, below its account and zone. */
-  readonly own: readonly string[];
+  /** The placeholder of its own ID. Null for an account, a zone and what does not exist yet. */
+  readonly own: string | null;
   /** Null for something that does not exist yet. */
   readonly id: string | null;
   /** What the provider calls it, if that is not its ID. */
@@ -48,6 +55,9 @@ export interface GrantView {
   readonly revision: string;
 }
 
+/** An ID that the provider made up. Any other ID is also the name of its thing. */
+const OPAQUE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
 const subjectOf = (g: Subject) => `${g.projectKey}/${g.principalId}/${g.environment}`;
 
 export const placeholders = (path: string | null): string[] =>
@@ -66,7 +76,7 @@ export function fits(descriptor: OperationDescriptor, holding: Holding): boolean
   return (
     holding.ref.kind === kind &&
     names.every((name) => holding.pathIds[name] !== undefined) &&
-    holding.own.every((name) => names.includes(name))
+    (holding.own === null || names.includes(holding.own))
   );
 }
 
@@ -164,7 +174,7 @@ export class GrantRegistry implements AliasDirectory {
     const scope = { scopeAlias: account.alias, environment };
     if (grant.accountTarget) {
       const ref: ResourceRef = { kind: "account", alias: account.alias, ...scope };
-      items.push({ ref, pathIds: inAccount, own: [], id: account.id, name: null });
+      items.push({ ref, pathIds: inAccount, own: null, id: account.id, name: null });
     }
     const scopes = new Map<string, Record<string, string>>([[account.alias, inAccount]]);
     for (const zone of zones) {
@@ -174,13 +184,13 @@ export class GrantRegistry implements AliasDirectory {
       items.push({
         ref: { kind: "zone", alias: zone.alias, scopeAlias: zone.alias, environment },
         pathIds,
-        own: [],
+        own: null,
         id: zone.id,
         name: zone.name,
       });
     }
     const granted = new Set(grant.resourceAliases);
-    for (const { path, name, objectPrefixes, ...ref } of resources) {
+    for (const { path, name, ...ref } of resources) {
       // What a zone owns also needs the zone itself to be granted.
       const within = scopes.get(ref.scopeAlias);
       if (within === undefined || ref.environment !== environment || !granted.has(ref.alias)) {
@@ -188,13 +198,8 @@ export class GrantRegistry implements AliasDirectory {
       }
       items.push({
         ref,
-        pathIds: {
-          ...within,
-          ...Object.fromEntries(path.map((p) => [p.name, p.id])),
-          // For the adapter that lists objects. No address has a place for it.
-          ...(objectPrefixes === null ? {} : { object_prefixes: objectPrefixes.join(" ") }),
-        },
-        own: path.map((p) => p.name),
+        pathIds: { ...within, ...Object.fromEntries(path.map((p) => [p.name, p.id])) },
+        own: path.at(-1)?.name ?? null,
         id: path.at(-1)?.id ?? null,
         name,
       });
@@ -228,7 +233,10 @@ export class GrantRegistry implements AliasDirectory {
     return this.#only(this.#within(context, kind, scopeAlias).filter((h) => h.id === providerId));
   }
 
-  /** The same for places where the provider gives a name and no ID. */
+  /**
+   * The same for places where the provider gives a name and no ID. It throws if it cannot tell,
+   * because null means that the thing is not granted.
+   */
   aliasOfName(
     context: Context,
     kind: ResourceKind,
@@ -236,7 +244,12 @@ export class GrantRegistry implements AliasDirectory {
     name: string,
   ): ResourceRef | null {
     const held = this.#within(context, kind, scopeAlias);
-    return this.#only(held.filter((h) => (h.name ?? h.id) === name));
+    const found = held.filter((h) => (h.name ?? h.id) === name);
+    const isUnnamed = (h: Holding) => h.name === null && h.id !== null && OPAQUE.test(h.id);
+    if (found.length > 1 || (found.length === 0 && held.some(isUnnamed))) {
+      throw new ConnectorError("operation_disabled", "the resource map does not tell these apart");
+    }
+    return this.#only(found);
   }
 
   /** Everything of a kind that the caller may see. A null scope means everywhere. */
@@ -359,7 +372,8 @@ export class GrantRegistry implements AliasDirectory {
             .filter((r) => r.kind !== "zone_setting" && r.path.length > 0)
             .map(({ kind, scopeAlias, path }) => {
               const scope = accounts.get(scopeAlias) ?? zones.get(scopeAlias) ?? "";
-              return [kind, scope, ...path.map((p) => p.id)].join(" ");
+              const ids = path.filter((p) => !isFolder(p)).map((p) => p.id);
+              return [kind, scope, ...ids].join(" ");
             }),
         ),
       };

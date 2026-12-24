@@ -181,8 +181,4 @@ export function approvalProblems(facts: Facts, found: ApprovalState): string[] {
 }
 
 /** The step whose turn it is. A plan is carried out in order, and each step once. */
-export function nextStep(approval: Approval, done: number) {
-  const step = approval.binding.steps[done];
-  const digest = approval.requestDigests[done];
-  return step === undefined || digest === undefined ? null : { ...step, requestDigest: digest };
-}
+export const nextStep = ({ binding }: Approval, done: number) => binding.steps[done] ?? null;

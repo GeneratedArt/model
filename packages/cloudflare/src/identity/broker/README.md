@@ -9,7 +9,7 @@ broker.stage("alpha-read", 1);
 await broker.verify(operatorContext, "alpha-read", 1, signal);
 broker.activate("alpha-read", 1);
 const lease = await broker.acquire(context, descriptor); // no secret in it
-const headers = await lease.sign(request); // for this request only
+const headers = await lease.sign(request, call); // for this request only. Null for a read
 ```
 
 There is no method that returns a token. The `Vault` port reads it for one signature, and there is no implementation of that port for a real vault.
@@ -21,10 +21,10 @@ There is no method that returns a token. The `Vault` port reads it for one signa
 1. the method and the exact address of the reviewed operation, without tricks such as `%2F`, `..`, another host or a second query;
 2. that every ID in the path belongs to one resource the caller holds;
 3. that policy allows it now, see [policy](../policy/README.md);
-4. for a change, that an approval was used for exactly these bytes and its intent is stored;
+4. for a change, that the approved call gives exactly these bytes (`requireSignable`), that its digest is the next step of an approval that was used, and that its intent is stored;
 5. for a read, that its query, body and content type are those of the reviewed operation.
 
-It checks all of it again after the vault answered. So code that ignores every other answer still gets no signature for anything else.
+What the caller says about its approval is never used. It checks all of this again after the vault answered. So code that ignores every other answer still gets no signature for anything else.
 
 **The header it returns holds the token.** Whoever receives it could send another request with it. That is the transport (#76), which is trusted and gives it to nobody. Nothing else may get a lease.
 

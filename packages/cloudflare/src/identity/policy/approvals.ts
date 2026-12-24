@@ -1,4 +1,4 @@
-import { canonicalize, sha256, type Sha256, structuredDigest } from "@generatedart/contracts";
+import { canonicalize } from "@generatedart/contracts";
 import {
   type ApprovalBinding,
   type ApprovalClass,
@@ -34,7 +34,11 @@ const bindingShape = object({
   requestedBy: principal,
   environment,
   risk: oneOf(RISKS),
-  steps: list(object({ operationId: operationName, target: resourceRef }), 100),
+  /** The digest is `requestDigest` of the call that was approved. No other one can be signed. */
+  steps: list(
+    object({ operationId: operationName, target: resourceRef, requestDigest: digest }),
+    100,
+  ),
   policyRevision: digest,
   grantRevision: digest,
   expiresAt: instant,
@@ -44,8 +48,6 @@ const shape = object({
   schema: oneOf(["change-approval/1"]),
   approvalRef,
   binding: bindingShape,
-  /** One `requestDigest` for each step. Only these exact requests can be signed. */
-  requestDigests: list(digest, 100),
   approvedAt: instant,
 });
 /** What a person signs, elsewhere. It allows one plan, once. */
@@ -56,32 +58,8 @@ export const approval: Parser<Approval> = (value, path = "") => {
   const { steps, expiresAt } = out.binding;
   if (expiresAt <= out.approvedAt) throw new ShapeError("bad lifetime", `${path}/binding`);
   if (steps.length === 0) throw new ShapeError("no steps", `${path}/binding/steps`);
-  if (steps.length !== out.requestDigests.length) {
-    throw new ShapeError("one digest per step", `${path}/requestDigests`);
-  }
   return out;
 };
-
-/** What a step sends, without where it sends it: the target is part of the step. */
-export interface StepRequest {
-  readonly operationId: string;
-  /** Everything after the question mark, as sent. Empty when there is none. */
-  readonly query: string;
-  /** As sent. Those that change what the body means or when it is applied are part of the digest. */
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: string | Uint8Array | null;
-}
-/** The same bytes are another script under another boundary. */
-const MEANINGFUL = ["content-type", "if-match", "if-none-match"];
-export const requestDigest = ({ operationId, query, headers, body }: StepRequest): Sha256 =>
-  structuredDigest("cloudflare-request/v2", {
-    ...{ operationId, query },
-    headers: Object.entries(headers)
-      .map(([name, value]) => [name.toLowerCase(), value] as const)
-      .filter(([name]) => MEANINGFUL.includes(name))
-      .sort(([a], [b]) => (a < b ? -1 : 1)),
-    body: body === null ? null : sha256(body),
-  });
 
 export type ApprovalState =
   | { readonly state: "unknown" | "not_trusted" | "revoked" }

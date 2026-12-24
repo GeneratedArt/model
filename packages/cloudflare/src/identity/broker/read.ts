@@ -1,12 +1,5 @@
-import { type Check, compileSchema, type HttpRequest } from "../../core/contracts/index.ts";
-import type { ManifestEntry } from "../../core/operations/index.ts";
-
-const checks = new WeakMap<object, Check<unknown>>();
-function checkOf({ query }: ManifestEntry): Check<unknown> {
-  const known = checks.get(query) ?? compileSchema(query);
-  checks.set(query, known);
-  return known;
-}
+import type { HttpRequest } from "../../core/contracts/index.ts";
+import type { ManifestEntry, OperationManifest } from "../../core/operations/index.ts";
 
 /**
  * What a read sends beyond its address, compared with the reviewed operation. Nobody approves a
@@ -14,6 +7,7 @@ function checkOf({ query }: ManifestEntry): Check<unknown> {
  * Null means that it fits.
  */
 export function readProblem(
+  manifest: OperationManifest,
   entry: ManifestEntry,
   query: string,
   { headers, body }: Pick<HttpRequest, "headers" | "body">,
@@ -31,7 +25,7 @@ export function readProblem(
   }
   for (const name of paging) if (name !== undefined && name !== null) given.delete(name);
   try {
-    checkOf(entry)(Object.fromEntries(given));
+    manifest.checkQuery(entry.descriptor.id, Object.fromEntries(given));
   } catch {
     return "query_differs";
   }

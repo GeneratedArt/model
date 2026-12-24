@@ -8,12 +8,16 @@ import {
   type HttpPort,
   type HttpRequest,
   isMutation,
+  type MutationCall,
   type OperationDescriptor,
+  requestDigest,
   requireContext,
   type Risk,
 } from "../../core/contracts/index.ts";
-import type { ManifestEntry } from "../../core/operations/index.ts";
+import type { OperationManifest } from "../../core/operations/index.ts";
+import { requireSignable } from "../../core/transport/index.ts";
 import { fits, type GrantRegistry, placeholders } from "../grants/registry.ts";
+import { isFolder } from "../grants/schema.ts";
 import {
   alias,
   environment,
@@ -27,7 +31,6 @@ import {
   text,
 } from "../grants/shape.ts";
 import type { IdentityStore, Row } from "../grants/store.ts";
-import { requestDigest } from "../policy/approvals.ts";
 import type { Policy } from "../policy/policy.ts";
 import { readProblem } from "./read.ts";
 import { type Json, redact } from "./redact.ts";
@@ -97,7 +100,7 @@ export interface BrokerParts {
   readonly store: IdentityStore;
   readonly grants: GrantRegistry;
   readonly policy: Policy;
-  readonly manifest: (operationId: string) => ManifestEntry | undefined;
+  readonly manifest: OperationManifest;
   readonly vault: Vault;
   readonly http: HttpPort;
   readonly clock: Clock;
@@ -325,7 +328,8 @@ export class Broker implements CredentialBroker {
       return Object.freeze({
         generation: `generation-${chosen.generation}`,
         revoked: stop.signal,
-        sign: (request: HttpRequest) => this.#sign(context, descriptor, chosen, stop, request),
+        sign: (request: HttpRequest, call: MutationCall | null) =>
+          this.#sign(context, descriptor, chosen, stop, request, call),
         scrub: async (value: Json) => {
           const { alias: name } = chosen.record;
           const secret = await this.#read(name, chosen.generation, stop.signal);
@@ -334,7 +338,7 @@ export class Broker implements CredentialBroker {
           const held = this.#p.grants.holdings(context);
           if ("reason" in held) throw denied(held.reason);
           const ids = held.items.flatMap(({ pathIds }) =>
-            Object.entries(pathIds).flatMap(([name, id]) => (name === "object_prefixes" ? [] : id)),
+            Object.entries(pathIds).flatMap(([name, id]) => (isFolder({ name }) ? [] : id)),
           );
           return redact(value, { secrets: [secret], ids: [...new Set(ids)] });
         },
@@ -348,12 +352,14 @@ export class Broker implements CredentialBroker {
     chosen: Chosen,
     stop: AbortController,
     given: HttpRequest,
+    givenCall: MutationCall | null,
   ): Promise<Readonly<Record<string, string>>> {
-    // A copy, so that the request cannot change while the vault answers.
+    // Copies, so that nothing can change while the vault answers.
+    const call = structuredClone(givenCall);
     const { method, url, headers, body } = given;
     const copy = body === null || typeof body === "string" ? body : Uint8Array.from(body);
     const request = { method, url, headers: { ...headers }, body: copy };
-    this.#check(context, descriptor, request);
+    this.#check(context, descriptor, request, call);
     const secret = await this.#read(chosen.record.alias, chosen.generation, stop.signal);
     if (secret === null) {
       const now = this.#choose(context, descriptor);
@@ -373,15 +379,24 @@ export class Broker implements CredentialBroker {
       ) {
         throw unavailable("credential_rotated");
       }
-      const signing = this.#check(context, descriptor, request);
+      const signing = this.#check(context, descriptor, request, call);
       const refusal = this.#p.policy.signing(signing);
       if (refusal !== null) throw denied(refusal);
       return { authorization: `Bearer ${secret}` };
     });
   }
 
-  /** Reads from the request itself what it is about. What the caller says about it is not used. */
-  #check(context: Context, descriptor: OperationDescriptor, request: HttpRequest) {
+  /**
+   * Reads from the request itself what it is about. What the caller says about it is only
+   * compared: the call of a change has to give exactly these bytes, and its digest is then
+   * looked up in the approval.
+   */
+  #check(
+    context: Context,
+    descriptor: OperationDescriptor,
+    request: HttpRequest,
+    call: MutationCall | null,
+  ) {
     const held = this.#p.grants.holdings(context);
     if ("reason" in held) throw denied(held.reason);
     if (descriptor.transport !== "rest") throw denied("transport_not_supported");
@@ -403,15 +418,22 @@ export class Broker implements CredentialBroker {
       .filter((item) => [...names].every(([name, value]) => item.pathIds[name] === value))
       .map((item) => item.ref);
     if (targets.length === 0) throw denied("not_granted");
-    const { id: operationId } = descriptor;
+    const { manifest, grants } = this.#p;
     if (!isMutation(descriptor.risk)) {
-      const entry = this.#p.manifest(operationId);
+      if (call !== null) throw denied("call_not_expected");
+      const entry = manifest.list().find((one) => one.descriptor.id === descriptor.id);
       const problem =
-        entry === undefined ? "unknown_operation" : readProblem(entry, query, request);
+        entry === undefined ? "unknown_operation" : readProblem(manifest, entry, query, request);
       if (problem !== null) throw denied(problem);
+      return { context, descriptor, targets, requestDigest: null };
     }
-    const digest = requestDigest({ operationId, query, ...request });
-    return { context, descriptor, targets, requestDigest: digest };
+    if (call?.operationId !== descriptor.id) throw denied("call_differs");
+    try {
+      requireSignable({ request, call, context, manifest, directory: grants });
+    } catch {
+      throw denied("call_differs");
+    }
+    return { context, descriptor, targets, requestDigest: requestDigest(call.proposed) };
   }
 
   /** The one credential for this use, or why there is none. It only looks in the store. */

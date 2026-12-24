@@ -4,7 +4,7 @@ Decides from what is stored, never from what a caller says about itself, for [#7
 
 ```ts
 const { grants, policy, broker, log, approvals } = createIdentity({
-  ...{ path, keys, manifest, vault, http, clock, planIsCurrent },
+  ...{ path, keys, manifest, localOperations, vault, http, clock, planIsCurrent },
 });
 await policy.authorizeTool(question); // for the tool registry (#69)
 await policy.authorize(request); // Authorizer, for the transport (#76)
@@ -12,7 +12,7 @@ await policy.consume(context, use); // ApprovalGate, for the plan executor (#83)
 policy.explain(request); // every reason against, for an operator
 ```
 
-`manifest` returns the reviewed entry of an operation (#73). A descriptor that differs from it in any field is refused, so an operation cannot claim a lower risk. Tools and operations are granted separately, and both are needed. The planner's own `PLAN_OPERATION` is not in the provider's manifest, so the host has to add it to `manifest`. Without it nobody can make a plan.
+`manifest` holds the reviewed operations of the provider (#73). A descriptor that differs from it in any field is refused, so an operation cannot claim a lower risk. Tools and operations are granted separately, and both are needed. `localOperations` are those that run here and send nothing, such as `PLAN_OPERATION` of the planner and the `iac.*` ones. Without the first nobody can make a plan. The broker never signs one.
 
 | Risk                  | Roles                       | Approval                                 |
 | --------------------- | --------------------------- | ---------------------------------------- |
@@ -24,15 +24,9 @@ policy.explain(request); // every reason against, for an operator
 
 ## Approvals
 
-A person signs a `change-approval/1` elsewhere. It holds the `ApprovalBinding`: plan digest, project, requester, environment, risk, ordered steps with targets, policy revision, grant revision and expiry. It also holds one **request digest** per step:
+A person signs a `change-approval/1` elsewhere. It holds the `ApprovalBinding`: plan digest, project, requester, environment, risk, policy revision, grant revision, expiry and the ordered steps. Each step has its operation, its target and the `requestDigest` of the call as it was planned, so nobody can get a harmless body approved and send another one.
 
-```ts
-requestDigest({ operationId, query, headers, body }); // query without "?", the rest as sent
-```
-
-Of the headers, `content-type`, `if-match` and `if-none-match` count: the same bytes are another script under another multipart boundary. `ApprovalBinding` names operations and targets but not their arguments. Without these digests, someone could get a harmless body approved and send another one. The planner (#83) must supply them to the person who approves.
-
-A step whose body holds a value that exists only after an earlier step, such as a new version ID, has no digest yet and cannot be approved. That is open between this lane and #83.
+A planned call may hold placeholders for provider values. The broker fills in none. It checks that an ID is the one in the caller's own grant. A value that an observer saw, such as a new version ID, is only known to be one line of text, and the approver should read it that way. See [planner](../../change/planner/README.md).
 
 - The caller presents an opaque reference, and nobody approves their own request.
 - An approval is used up once, in any process and after any restart. Another process may finish an interrupted plan, with a new request ID but as the same principal. The planner must confirm that the plan is still current, and no answer means no.

@@ -313,7 +313,7 @@ describe("rotation and revocation", () => {
       end(world);
       assert.ok(lease.revoked.aborted);
       const request = { method: "GET", url: "", headers: {}, body: null } as const;
-      await assert.rejects(lease.sign(request));
+      await assert.rejects(lease.sign(request, null));
     }
   });
 
@@ -334,7 +334,7 @@ describe("what gets signed", () => {
   it("is only a request for something this caller was granted", async () => {
     const world = await ready();
     const lease = await world.identity.broker.acquire(world.context(), ops.settings);
-    assert.deepEqual(Object.keys(await lease.sign(good)), ["authorization"]);
+    assert.deepEqual(Object.keys(await lease.sign(good, null)), ["authorization"]);
     for (const change of [
       other("alpha-api-development", "beta-api-development"),
       other("alpha-api-development", "alpha-api-production"),
@@ -364,7 +364,11 @@ describe("what gets signed", () => {
       { headers: { accept: "application/json", Accept: "text/html" } },
       { url: `${url}?a=1` },
     ] as Partial<HttpRequest>[]) {
-      await assert.rejects(lease.sign({ ...good, ...change }), /policy_denied/, inspect(change));
+      await assert.rejects(
+        lease.sign({ ...good, ...change }, null),
+        /policy_denied/,
+        inspect(change),
+      );
     }
   });
 
@@ -384,7 +388,7 @@ describe("what gets signed", () => {
         .replace("{account_id}", id("account shared"))
         .replace("{script_name}", "alpha-api-development");
       const request = { ...good, method: change.method ?? "GET", url: `${API_ROOT}${path}` };
-      const ask = async () => (await broker.acquire(world.context(), change)).sign(request);
+      const ask = async () => (await broker.acquire(world.context(), change)).sign(request, null);
       await assert.rejects(ask, /policy_denied|credential_lacks_permission/);
     }
   });
@@ -398,7 +402,7 @@ describe("what gets signed", () => {
       request.url = other("alpha", "beta").url;
       return direct(key);
     };
-    await lease.sign(request);
+    await lease.sign(request, null);
     assert.ok(request.url.includes("beta"));
   });
 
@@ -408,7 +412,7 @@ describe("what gets signed", () => {
       ...ops.settings,
       transport: "s3",
     });
-    await assert.rejects(lease.sign(good), /transport_not_supported/);
+    await assert.rejects(lease.sign(good, null), /transport_not_supported/);
   });
 
   it("reads placeholders only from an address of the right form", () => {
