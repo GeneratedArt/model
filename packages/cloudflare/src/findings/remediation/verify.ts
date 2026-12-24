@@ -13,6 +13,7 @@ import {
   isAtLeast,
   profileDigest,
   resolve,
+  saysTheSame,
   type SectionKind,
   type SecuritySnapshot,
   snapshotDigest,
@@ -68,7 +69,7 @@ export interface Retest {
    *   listed any more, unless the change removed it.
    */
   readonly outcome: "fixed" | "still_there" | "regression" | "unknown";
-  /** Findings that are new since the baseline, open ones first. */
+  /** Findings that are new or say something else since the baseline, open ones first. */
   readonly added: readonly string[];
   readonly reportDigest: Sha256;
   readonly verifiedBy: string;
@@ -109,16 +110,19 @@ export function verify(
     throw stale("the change is older than the baseline");
   }
   if (Date.parse(change.at) > now) throw stale("the change is not finished");
-  if (after.evidenceClass !== before.evidenceClass) throw stale("the evidence is of another kind");
+  if ([before, finding].some((x) => x.evidenceClass !== after.evidenceClass))
+    throw stale("the evidence is of another kind");
 
   // The baseline is judged at its own time. Its age is no news.
   const old = evaluate(before, profile, rules, Date.parse(proposal.preparedAt));
   const report = evaluate(after, profile, rules, now);
-  const known = new Map(old.findings.map((f) => [f.findingRef, f.result]));
-  const added = report.findings.filter(
-    (f) =>
-      !known.has(f.findingRef) || (known.get(f.findingRef) === "unknown" && f.result === "fail"),
-  );
+  const known = new Map(old.findings.map((f) => [f.findingRef, f]));
+  // Also a known problem with another value. It may be worse now, and nobody looked at that.
+  const added = report.findings.filter((f) => {
+    const was = known.get(f.findingRef);
+    if (was === undefined) return true;
+    return f.result === "fail" && f.findingRef !== finding.findingRef && !saysTheSame(was, f);
+  });
   const { rule, resource } = proposal.finding;
   const same = report.findings.filter(
     (f) => f.rule.id === rule.id && JSON.stringify(f.resource) === JSON.stringify(resource),
@@ -126,11 +130,12 @@ export function verify(
   const coverage = report.coverage.find(
     (c) => c.ruleId === rule.id && c.scopeAlias === proposal.scopeAlias,
   );
-  // Every section behind the answer must have been read after the change.
+  // Every section behind the answer must have been read after the change, and after the problem
+  // was last seen. It may have come back in between.
   const sections = new Set(proposal.retest.sections);
   const isFresh = after.sections
     .filter((s) => s.scopeAlias === proposal.scopeAlias && sections.has(s.kind))
-    .every((s) => s.observedAt > change.at);
+    .every((s) => s.observedAt > change.at && s.observedAt > finding.lastSeenAt);
 
   const outcome = ((): Retest["outcome"] => {
     const isStill = same.some(
@@ -199,7 +204,7 @@ export function dispose(
     throw new ConnectorError("invalid_request", "/expiresAt: bad lifetime");
   }
   return accept(finding, {
-    ...{ decision: decision.decision, reason, evidenceRef, expiresAt },
+    ...{ decision: decision.decision, source: "person", reason, evidenceRef, expiresAt },
     ...{ by: context.principalId, decidedAt: new Date(now).toISOString() },
   });
 }

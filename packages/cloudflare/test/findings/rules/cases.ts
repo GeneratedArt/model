@@ -206,6 +206,21 @@ const WAF_CASES: Case[] = [
     waf("managed", { enabled: false }),
     `fail ${WAF}/managed ruleset_disabled`,
   ),
+  one(
+    "a ruleset switched off, beside a rule that skips it",
+    (rows) => {
+      waf("managed", { enabled: false })(rows);
+      rule("other", { phase: managed, ruleset: "managed", action: "skip" })(rows);
+    },
+    `fail ${WAF}/managed ruleset_disabled`,
+    `fail ${SKIP}/other unapproved_skip`,
+  ),
+  one(
+    "a rule that only skips, where a ruleset should block",
+    waf("managed", { action: "skip" }),
+    `fail ${WAF}/managed ruleset_disabled`,
+    `fail ${SKIP}/managed unapproved_skip`,
+  ),
   ...["log", "managed_challenge", "js_challenge", "default"].map((action) =>
     one(
       `a ruleset that only does ${action}`,
@@ -277,7 +292,16 @@ const ACCESS: Case[] = [
     `fail ${PUBLIC} access_policy/admin-staff open_to_everyone`,
     `fail ${IDENTITY}/admin-staff requirement_missing`,
   ),
-  one("everyone with a strong login", policy("admin-staff", { include: ["everyone"] })),
+  one(
+    "everyone with a strong login",
+    policy("admin-staff", { include: ["everyone"] }),
+    `fail ${IDENTITY}/admin-staff include_not_approved`,
+  ),
+  one(
+    "a group or everyone, with a strong login",
+    policy("admin-staff", { include: ["group", "everyone"] }),
+    `fail ${IDENTITY}/admin-staff include_not_approved`,
+  ),
   one(
     "a bypass for everyone",
     addPolicy({ decision: "bypass", include: ["everyone"], require: [] }),
@@ -349,6 +373,7 @@ const ACCESS: Case[] = [
   one(
     "a policy of an unreadable app",
     addPolicy({ app: null }),
+    `unknown ${IDENTITY}/extra decision_not_approved`,
     `unknown ${PUBLIC} access_policy/extra open_to_everyone`,
   ),
   one(
@@ -527,6 +552,22 @@ const WORKERS: Case[] = [
     binding("JOBS", "queue", "not_granted"),
     `fail ${BINDINGS} binding_JOBS_not_approved`,
     `fail ${ISOLATION}/shop-api binding_JOBS_leaves_project`,
+  ),
+  ...["pipelines", "analytics_engine", "mtls_certificate", "something_new"].map((kind) =>
+    one(
+      `a target of another project, of kind ${kind}, in a Worker nobody listed`,
+      binding("OUT", kind, "not_granted", ref("worker", "forgotten", "main")),
+      `fail ${ISOLATION}/forgotten binding_OUT_leaves_project`,
+    ),
+  ),
+  one(
+    "a new kind without a known target",
+    binding("OUT", "something_new", null, ref("worker", "forgotten", "main")),
+    `unknown ${ISOLATION}/forgotten binding_OUT_leaves_project`,
+  ),
+  one(
+    "a kind that points at nothing",
+    binding("OUT", "version_metadata", null, ref("worker", "forgotten", "main")),
   ),
   one(
     "a service of another project, in a Worker nobody listed",

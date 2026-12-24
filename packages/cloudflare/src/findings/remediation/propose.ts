@@ -37,6 +37,8 @@ export interface Proposal {
   readonly baseline: { readonly snapshotDigest: Sha256; readonly observedAt: string };
   readonly target: ResourceRef;
   readonly actual: Observed["actual"];
+  /** The same condition in other items. All of them have to go. */
+  readonly others: Observed["others"];
   readonly expected: Observed["expected"];
   /** `none` means that this package knows no fix. */
   readonly by: "change" | "repository" | "person" | "none";
@@ -93,6 +95,9 @@ export function propose(
   const context = requireContext(given);
   requireSame(context, finding);
   requireSame(context, snapshot);
+  if (finding.evidenceClass !== snapshot.evidenceClass) {
+    throw new ConnectorError("stale_state", "the evidence is of another kind");
+  }
   if (finding.status !== "open") {
     throw new ConnectorError("conflict", "only an open finding needs a fix");
   }
@@ -116,7 +121,8 @@ export function propose(
       snapshotDigest: snapshotDigest(snapshot),
       observedAt: observed.evidence.map((e) => e.observedAt).sort()[0] ?? report.evaluatedAt,
     },
-    ...{ target: resource, actual: observed.actual, expected: observed.expected },
+    ...{ target: resource, actual: observed.actual, others: observed.others },
+    expected: observed.expected,
     by: recipe?.by ?? "none",
     intent: isOffered ? { ...wanted, target: resource, findingRef } : null,
     unsupportedChange: isOffered ? null : (wanted?.changeKind ?? null),
@@ -153,7 +159,7 @@ export function draftIssue(finding: Finding, proposal: Proposal): DraftIssue {
   const body = [
     `DRAFT. Private: this weakness is ${finding.status}. Evidence: ${finding.evidenceClass}.`,
     `**${why}**`,
-    `Resource: ${code(resource)}\nFound: ${code(proposal.actual)}\nExpected: ${code(proposal.expected)}`,
+    `Resource: ${code(resource)}\nFound: ${[proposal.actual, ...proposal.others].map(code).join(", ")}\nExpected: ${code(proposal.expected)}`,
     `## Fix\n\n${proposal.summary}\n\n${steps || "No steps are known."}`,
     `## Affected\n\n${items(proposal.affects, "Unknown.")}`,
     `## Alternatives\n\n${items(proposal.alternatives, "None known.")}`,

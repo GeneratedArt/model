@@ -1,4 +1,4 @@
-import { NOT_GRANTED, SEVERITIES, type Severity } from "../engine/index.ts";
+import { NOT_GRANTED, SEVERITIES } from "../engine/index.ts";
 import { accountRule, compare, type SecurityRule } from "./define.ts";
 import { TLS_VERSIONS } from "./profile.ts";
 
@@ -97,22 +97,23 @@ const secrets = accountRule(
   },
 );
 
-/** Kinds that point at something else. */
-const POINTERS = [
-  ...["d1", "kv_namespace", "r2_bucket", "queue", "service", "durable_object_namespace"],
-  ...["vectorize", "workflow", "dispatch_namespace", "hyperdrive"],
+/** Kinds that point at nothing outside the Worker. Any other kind, also a new one, may. */
+const PLAIN = [
+  ...["plain_text", "json", "secret_text", "secret_key", "wasm_module", "text_blob", "data_blob"],
+  ...["ai", "browser", "images", "assets", "version_metadata", "ratelimit", "worker_loader"],
+  // Its store belongs to the account. The rule about secrets looks at it.
+  "secrets_store_secret",
 ];
 const isolation = accountRule(
   "workers",
   {
-    ...{ id: "cf.worker.isolation", version: 1, family: "workers" },
+    ...{ id: "cf.worker.isolation", version: 2, family: "workers" },
     ...{ severity: "high", confidence: "high", sections: ["worker_bindings"] },
     why: "The Worker can reach data of another project or environment.",
   },
   (answers, required, { items }) => {
     for (const { resource, fields } of items("worker_bindings")) {
       const { name, kind, target } = fields;
-      if (kind !== null && !POINTERS.includes(kind)) continue;
       const want = required
         .find((r) => r.alias === resource.alias)
         ?.bindings.find((b) => b.name === name);
@@ -121,7 +122,8 @@ const isolation = accountRule(
       if (target === NOT_GRANTED) {
         const both = { actual: { kind, target }, expected };
         answers.fail(resource, `binding_${label}_leaves_project`, both);
-      } else if (target === null) {
+      } else if (kind !== null && PLAIN.includes(kind)) continue;
+      else if (target === null) {
         answers.unknown(resource, `binding_${label}_leaves_project`, expected);
       } else if (want !== undefined && want.target !== null && target !== want.target) {
         const both = { actual: { kind, target }, expected };
@@ -175,7 +177,7 @@ const bindings = accountRule(
 const advisories = accountRule(
   "dependencies",
   {
-    ...{ id: "cf.deps.known_advisory", version: 1, family: "dependencies" },
+    ...{ id: "cf.deps.known_advisory", version: 2, family: "dependencies" },
     ...{ severity: "high", confidence: "medium", sections: ["dependencies", "advisories"] },
     why: "An installed version is named by an advisory. Whether the affected code runs is not known.",
   },
@@ -194,7 +196,8 @@ const advisories = accountRule(
         if ([advisory.package, id, version, versions].includes(null)) {
           answers.unknown(resource, condition, { package: name });
         } else if (version !== null && versions?.includes(version) === true) {
-          const severity = SEVERITIES.find((s): s is Severity => s === advisory.severity);
+          const word = advisory.severity?.toLowerCase();
+          const severity = SEVERITIES.find((s) => s === (word === "moderate" ? "medium" : word));
           const both = {
             actual: { package: name, version, advisory: id },
             expected: { affected: false },

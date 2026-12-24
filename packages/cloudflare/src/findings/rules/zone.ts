@@ -149,7 +149,7 @@ const SKIPS = ["skip", "allow", "bypass"];
 const waf = zoneRule(
   "waf",
   {
-    ...{ id: "cf.waf.required_rulesets", version: 1, family: "waf" },
+    ...{ id: "cf.waf.required_rulesets", version: 2, family: "waf" },
     ...{ severity: "high", confidence: "high", sections: ["waf_rules"] },
     why: "A required ruleset that is missing, switched off or only logging stops nothing.",
   },
@@ -169,17 +169,23 @@ const waf = zoneRule(
         }
         continue;
       }
+      // A rule that skips others stops nothing itself.
+      const isSkip = (i: Item<"waf_rules">) => SKIPS.includes(i.fields.action ?? "");
       const strongest = found
-        .filter((i) => i.fields.enabled === true && i.fields.action !== null)
+        .filter((i) => i.fields.enabled === true && i.fields.action !== null && !isSkip(i))
         .map((i) => String(i.fields.action))
         .sort((a, b) => ACTIONS.indexOf(b) - ACTIONS.indexOf(a))[0];
-      const isDoubtful = found.some((i) => i.fields.enabled === null || i.fields.action === null);
+      const isDoubtful = found.some(
+        (i) => !isSkip(i) && (i.fields.enabled === null || i.fields.action === null),
+      );
       const order = strongest === undefined ? null : compare(ACTIONS, strongest, action);
       if (order !== null && order >= 0) continue;
       if (isDoubtful || (strongest !== undefined && order === null)) {
         answers.unknown(target, "ruleset_weaker", expected);
       } else if (strongest === undefined) {
-        answers.fail(target, "ruleset_disabled", { actual: { enabled: false }, expected });
+        const skip = found.find((i) => isSkip(i) && i.fields.enabled !== false);
+        const actual = skip === undefined ? { enabled: false } : { action: skip.fields.action };
+        answers.fail(target, "ruleset_disabled", { actual, expected });
       } else {
         const both = { actual: { action: strongest }, expected };
         answers.fail(target, "ruleset_weaker", both, { severity: "medium" });
@@ -254,15 +260,17 @@ const accessPublic = zoneRule(
 const accessIdentity = zoneRule(
   "access",
   {
-    ...{ id: "cf.access.identity", version: 1, family: "access" },
+    ...{ id: "cf.access.identity", version: 2, family: "access" },
     ...{ severity: "medium", confidence: "high", sections: ["access_policies"] },
     why: "A policy lets people in by a weaker proof than the project requires.",
   },
   (answers, required, { items }) => {
     for (const { resource, fields } of items("access_policies")) {
       const { app, decision, include, require } = fields;
+      if (decision === "deny") continue;
+      if (app === null) answers.unknown(resource, "decision_not_approved");
       const want = required.find((r) => r.app === app);
-      if (want === undefined || decision === "deny") continue;
+      if (want === undefined) continue;
       if (decision === null) answers.unknown(resource, "decision_not_approved");
       else if (!want.decisions.includes(decision)) {
         const both = { actual: { app, decision }, expected: { decision: want.decisions } };
@@ -270,8 +278,11 @@ const accessIdentity = zoneRule(
       }
       if (include === null) answers.unknown(resource, "include_not_approved");
       else {
-        // `everyone` is the subject of the rule above.
-        const extra = include.filter((kind) => !want.include.includes(kind) && !isOpen(kind));
+        // If nothing else limits the policy, `everyone` is the subject of the rule above.
+        const isAbove = require?.every(isOpen) === true;
+        const extra = include.filter(
+          (kind) => !want.include.includes(kind) && !(isAbove && isOpen(kind)),
+        );
         if (extra.length > 0) {
           const both = { actual: { app, include: extra }, expected: { include: want.include } };
           answers.fail(resource, "include_not_approved", both);

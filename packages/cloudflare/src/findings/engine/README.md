@@ -14,36 +14,39 @@ findings = applyExceptions(advance(findings, report), profile, now);
 
 [`snapshot.ts`](snapshot.ts) lists the sections and their fields. An adapter reduces the provider's answers to them, with aliases in place of names, addresses and IDs.
 
-| Rule                                                | Effect                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| A wrong structure is refused                        | The error names the place and not the value.                                                |
-| A value that does not fit its field becomes unknown | Prose, IP addresses, provider IDs and tokens cannot reach a finding, a model or a decision. |
-| A section says how much was read                    | `complete`, `partial`, `denied`, `not_entitled` or `failed`. The last three hold no items.  |
-| Something that was read has a receipt               | Its digest is the evidence of every finding.                                                |
+| Rule                                                | Effect                                                                                        |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| A wrong structure is refused                        | The error names the place and not the value.                                                  |
+| A value that does not fit its field becomes unknown | Prose, addresses, provider IDs, UUIDs and keys cannot reach a finding, a model or a decision. |
+| A section says how much was read                    | `complete`, `partial`, `denied`, `not_entitled` or `failed`. The last three hold no items.    |
+| Something that was read has a receipt               | Its digest is the evidence of every finding.                                                  |
 
 ## The answer
 
-A report has findings and, for every rule and zone or account, its `coverage`. **No finding means that nothing is wrong only where the coverage is `complete`.**
+A report has findings and, for every rule and zone or account, its `coverage`. **No finding means that nothing is wrong only where the coverage is `complete`.** A zone or account without a requirement is listed as `none`.
 
 - `fail`: the snapshot shows it. The finding holds the values, the evidence and how to test it again.
 - `unknown`: a section or a field was not there, older than 24 hours, from the future, or contradicted by another reading.
 - From a partial list, what was seen counts. "It is missing" and "there is nothing else" do not.
+- If several items show the same condition, the worst one is the finding and `others` has the values of the rest.
 - The same input gives the same report. `findingRef` depends on project, rule, resource and condition, not on values, times or the rule's version.
 
 ## Over time
 
-| Status     | How it gets there                                                                                                        |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `open`     | A report shows it. It stays open when it is not seen any more, or when nobody could look.                                |
-| `unknown`  | Nobody could tell. A complete reading without it answers the question.                                                   |
-| `accepted` | A person decided so, for a limited time. Another value, another rule version or the end of that time opens it again.     |
-| `resolved` | Somebody independent verified it with new evidence, see [remediation](../remediation/README.md). It opens again if seen. |
+| Status     | How it gets there                                                                                                                                          |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`     | A report shows it. It stays open when it is not seen any more, or when nobody could look.                                                                  |
+| `unknown`  | Nobody could tell. A complete reading from later, without it, answers the question.                                                                        |
+| `accepted` | A person decided so, for a limited time. Another value, one more item, another rule version, a withdrawn exception or the end of that time opens it again. |
+| `resolved` | Somebody independent verified it with new evidence, see [remediation](../remediation/README.md). It opens again if seen.                                   |
 
 `events` keeps every step. Findings are plain values, and the host stores them. It must not let two writers replace each other's list.
 
 ## Limits
 
 - No adapter fills a snapshot yet. That needs [#78](https://github.com/GeneratedArt/model/issues/78), [#79](https://github.com/GeneratedArt/model/issues/79) and [#81](https://github.com/GeneratedArt/model/issues/81).
+- A package can be named like a hostname, such as `socket.io`, so a hostname in that one field is not recognised.
+- Synthetic and observed findings need separate lists. `advance` refuses to mix them.
 - An adapter that names something wrongly makes a wrong finding. The receipt shows which reading to look at.
 - `resolve` accepts only a verification made in the same process.
 

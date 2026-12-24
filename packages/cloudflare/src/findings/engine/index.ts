@@ -3,6 +3,7 @@ export {
   accept,
   advance,
   expire,
+  reopen,
   resolve,
   type Disposition,
   type Finding,

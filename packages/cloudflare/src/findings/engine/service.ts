@@ -50,6 +50,8 @@ export interface FindingsPorts<Profile> {
   readonly cursors: CursorSealer;
 }
 
+/** Says that something was left out, and not what. */
+const HIDDEN = "resources outside the grant";
 const denied = () => new ConnectorError("policy_denied", "not available to this caller");
 
 /** Read-only access to findings for the tool registry. */
@@ -87,12 +89,16 @@ export class FindingsService<Profile extends ProfileBase> {
       const own = (one: { readonly resource: ResourceRef; readonly scopeAlias: string }) =>
         this.#sees(context, one.resource, one.scopeAlias);
       const findings = report.findings.filter(own);
-      const gaps = report.coverage.flatMap(({ ruleId, scopeAlias, missing }) =>
-        scopeAlias === null ? [] : missing.map((what) => `${ruleId}: ${what}`),
+      const coverage = report.coverage.filter(
+        ({ scopeAlias }) => scopeAlias === null || this.#holds(context, scopeAlias),
       );
-      if (findings.length !== report.findings.length) gaps.push("resources outside the grant");
+      const gaps = coverage.flatMap(({ ruleId, missing }) =>
+        missing.map((what) => `${ruleId}: ${what}`),
+      );
+      const isHidden = coverage.length !== report.coverage.length;
+      if (isHidden || findings.length !== report.findings.length) gaps.push(HIDDEN);
       return {
-        ...{ data: { ...report, findings }, evidenceClass: report.evidenceClass },
+        ...{ data: { ...report, findings, coverage }, evidenceClass: report.evidenceClass },
         ...{ items: findings.length, missing: [...new Set(gaps)].slice(0, 100), cursor: null },
       };
     });
@@ -123,15 +129,18 @@ export class FindingsService<Profile extends ProfileBase> {
         );
       const wanted = all
         .filter((f) => f.scopeAlias === scope.alias || f.scopeAlias === scope.scopeAlias)
-        .filter((f) => isAtLeast(f.severity, severity) && f.findingRef > after)
-        .filter((f) => this.#sees(context, f.resource, f.scopeAlias))
+        .filter((f) => isAtLeast(f.severity, severity));
+      const visible = wanted.filter((f) => this.#sees(context, f.resource, f.scopeAlias));
+      const missing = visible.length === wanted.length ? [] : [HIDDEN];
+      const rest = visible
+        .filter((f) => f.findingRef > after)
         .sort((a, b) => (a.findingRef < b.findingRef ? -1 : 1));
-      const page = wanted.slice(0, limit).map((f) => expire(f, clock.now(), "time"));
+      const page = rest.slice(0, limit).map((f) => expire(f, clock.now(), "time"));
       const last = page.at(-1);
-      const more = wanted.length > limit && last !== undefined;
+      const more = rest.length > limit && last !== undefined;
       const isReal = page.length > 0 && page.every((f) => f.evidenceClass === "observed");
       return {
-        ...{ data: { findings: page }, items: page.length, missing: [] },
+        ...{ data: { findings: page }, items: page.length, missing },
         evidenceClass: isReal ? "observed" : "synthetic",
         cursor: more ? cursors.seal(binding, last.findingRef, clock.now()) : null,
       };
@@ -140,14 +149,18 @@ export class FindingsService<Profile extends ProfileBase> {
 
   /** A caller sees what it was granted, and what lies in a zone or account it was granted. */
   #sees(context: Context, resource: ResourceRef, scopeAlias: string): boolean {
+    return (
+      this.#p.directory.resolve(context, resource) !== null || this.#holds(context, scopeAlias)
+    );
+  }
+
+  /** Whether the caller was granted this zone or account as a whole. */
+  #holds(context: Context, scopeAlias: string): boolean {
     const { environment } = context;
-    const refs: ResourceRef[] = [
-      resource,
-      ...(["zone", "account"] as const).map((kind) => ({
-        ...{ kind, alias: scopeAlias, scopeAlias, environment },
-      })),
-    ];
-    return refs.some((ref) => this.#p.directory.resolve(context, ref) !== null);
+    return (["zone", "account"] as const).some((kind) => {
+      const ref = { kind, alias: scopeAlias, scopeAlias, environment };
+      return this.#p.directory.resolve(context, ref) !== null;
+    });
   }
 
   async #answer<T>(

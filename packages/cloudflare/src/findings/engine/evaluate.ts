@@ -68,9 +68,17 @@ export function evaluate<Profile extends ProfileBase>(
 
   for (const rule of rules) {
     const scopes = [...new Set(rule.scopes(profile))].sort();
-    if (scopes.length === 0) {
+    const others = new Set([
+      ...rule.known(profile),
+      ...snapshot.sections.filter((s) => rule.sections.includes(s.kind)).map((s) => s.scopeAlias),
+    ]);
+    for (const alias of scopes) others.delete(alias);
+    // Nobody said what should be there, so nothing was checked.
+    const unasked = scopes.length + others.size === 0 ? [null] : [...others].sort();
+    for (const scopeAlias of unasked) {
       const missing = ["the profile has no requirement"];
-      coverage.push({ ruleId: rule.id, scopeAlias: null, state: "none", missing });
+      const none = { state: "none", missing, observedFrom: null } as const;
+      coverage.push({ ruleId: rule.id, scopeAlias, ...none });
     }
     for (const scopeAlias of scopes) {
       const missing: string[] = [];
@@ -86,7 +94,8 @@ export function evaluate<Profile extends ProfileBase>(
       }
       const isReadable = sections.length === rule.sections.length;
       const state = !isReadable ? "none" : missing.length > 0 ? "partial" : "complete";
-      coverage.push({ ruleId: rule.id, scopeAlias, state, missing });
+      const [observedFrom = null] = sections.map((s) => s.observedAt).sort();
+      coverage.push({ ruleId: rule.id, scopeAlias, state, missing, observedFrom });
       const ref = (kind: ResourceRef["kind"], alias: string): ResourceRef => ({
         ...{ kind, alias, scopeAlias, environment },
       });
@@ -101,7 +110,7 @@ export function evaluate<Profile extends ProfileBase>(
       for (const result of results) {
         const one = observed(profile, rule, scopeAlias, result, evidence, missing);
         const before = findings.get(one.findingRef);
-        if (before === undefined || ranksAbove(one, before)) findings.set(one.findingRef, one);
+        findings.set(one.findingRef, before === undefined ? one : merge(one, before));
       }
       // Part of a list was read, and what was read is fine. The rest may not be.
       if (state === "partial") {
@@ -133,7 +142,20 @@ export function evaluate<Profile extends ProfileBase>(
 function ranksAbove(a: Observed, b: Observed): boolean {
   if (a.result !== b.result) return a.result === "fail";
   const [i, j] = [a, b].map(({ severity }) => SEVERITIES.indexOf(severity)) as [number, number];
-  return i === j ? canonicalize(a.actual) < canonicalize(b.actual) : i > j;
+  if (i !== j) return i > j;
+  // The profile can make two severities equal. The rule's own one decides who may accept it.
+  const [k, l] = [a, b].map((one) => SEVERITIES.indexOf(one.ruleSeverity)) as [number, number];
+  return k === l ? canonicalize(a.actual) < canonicalize(b.actual) : k > l;
+}
+
+/** One finding for both. Nothing is dropped, so that accepting one does not hide the other. */
+function merge(a: Observed, b: Observed): Observed {
+  const [first, second] = ranksAbove(a, b) ? [a, b] : [b, a];
+  const others = [...first.others, second.actual, ...second.others]
+    .map((actual) => ({ actual, key: canonicalize(actual) }))
+    .sort((x, y) => (x.key < y.key ? -1 : 1))
+    .map(({ actual }) => actual);
+  return { ...first, others };
 }
 
 export const NOT_OBSERVED = "not_observed";
@@ -165,7 +187,8 @@ function observed<Profile extends ProfileBase>(
     ...{ resource, scopeAlias, condition },
     result: isDoubtful ? "unknown" : check.result,
     ...{ severity: change?.severity ?? ruleSeverity, ruleSeverity, confidence: rule.confidence },
-    ...{ why: rule.why, actual, expected, remediationRef: rule.remediationRef },
+    ...{ why: rule.why, actual, others: [], expected },
+    remediationRef: rule.remediationRef,
     ...{ evidence, missing: check.result === "unknown" || isDoubtful ? missing : [] },
     retest: { sections: rule.sections, condition, expected },
   };
@@ -173,7 +196,10 @@ function observed<Profile extends ProfileBase>(
 
 /** Whether two observations say the same, apart from when they were made. */
 export const saysTheSame = (a: Observed, b: Observed): boolean => {
-  const said = ({ rule, resource, condition, result, ruleSeverity, actual, expected }: Observed) =>
-    canonicalize([rule, refKey(resource), condition, result, ruleSeverity, actual, expected]);
+  const said = ({ rule, resource, condition, result, ruleSeverity, ...one }: Observed) =>
+    canonicalize([
+      ...[rule, refKey(resource), condition, result, ruleSeverity],
+      ...[one.actual, one.others, one.expected],
+    ]);
   return said(a) === said(b);
 };

@@ -13,12 +13,16 @@ import {
 
 /**
  * What a field may hold. Null always means unknown.
- * - `code`: a value from the provider's own vocabulary or a version, never prose.
+ * - `code`: a value from the provider's own vocabulary or a name of a binding, never prose.
+ * - `version`: a version of a package, with three numbers at most. `package`: its name in the registry.
  * - `alias`: the project's own name for something.
  */
 interface FieldTypes {
   flag: boolean;
   code: string;
+  version: string;
+  versions: readonly string[];
+  package: string;
   codes: readonly string[];
   alias: string;
 }
@@ -42,9 +46,9 @@ export const SECTIONS = {
   /** `target` is the bound thing: an alias, `not_granted`, or null for a kind without one. */
   worker_bindings: { name: "code", kind: "code", target: "alias" },
   /** Exact versions from an approved lockfile. */
-  dependencies: { package: "code", version: "code" },
+  dependencies: { package: "package", version: "version" },
   /** Known advisories, with every affected version spelled out. */
-  advisories: { advisory: "code", package: "code", versions: "codes", severity: "code" },
+  advisories: { advisory: "code", package: "package", versions: "versions", severity: "code" },
 } as const satisfies Record<string, Record<string, FieldType>>;
 
 export type SectionKind = keyof typeof SECTIONS;
@@ -85,17 +89,32 @@ export interface SecuritySnapshot {
 /** The word an adapter uses for something the project was not granted. */
 export const NOT_GRANTED = "not_granted";
 
-const CODE = /^[A-Za-z0-9@][A-Za-z0-9_.@/+-]{0,119}$/;
-/** A provider ID or something that looks like a token is not a code. */
-const OPAQUE = /[0-9a-f]{32}|[A-Za-z0-9_-]{40}/;
-const isCode = (value: unknown): value is string =>
-  typeof value === "string" && CODE.test(value) && !OPAQUE.test(value);
+/** One dot at most, as in `1.2`, so no address, hostname or e-mail address fits. */
+const CODE = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,79}|[0-9]\.[0-9])$/;
+const VERSION = /^[0-9]{1,8}(?:\.[0-9]{1,8}){0,2}(?:[-+][0-9A-Za-z.+-]{1,60})?$/;
+const PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]{0,59}\/)?[a-z0-9][a-z0-9._-]{0,99}$/i;
+const NUMBERS = /^[0-9.]+$/;
+/** IDs and keys: a UUID, or a long run of letters and digits mixed. Real codes have neither. */
+const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
+const isOpaque = (text: string) =>
+  UUID.test(text) ||
+  (text.match(/[A-Za-z0-9]{16,}/g) ?? []).some((run) => /[0-9]/.test(run) && /[A-Za-z]/.test(run));
+const matches = (pattern: RegExp) => (value: unknown) =>
+  typeof value === "string" && pattern.test(value) && !isOpaque(value);
+const isCode = matches(CODE);
+const isVersion = matches(VERSION);
+const isPackage = matches(PACKAGE);
+const listOf = (isOne: (value: unknown) => boolean) => (value: unknown) =>
+  Array.isArray(value) && value.length <= 200 && value.every(isOne);
 
 const VALID: Record<FieldType, (value: unknown) => boolean> = {
   flag: (value) => typeof value === "boolean",
   code: isCode,
-  codes: (value) => Array.isArray(value) && value.length <= 200 && value.every(isCode),
-  alias: (value) => value === NOT_GRANTED || isAlias(value),
+  codes: listOf(isCode),
+  version: isVersion,
+  versions: listOf(isVersion),
+  package: (value) => isPackage(value) && !NUMBERS.test(value as string),
+  alias: (value) => value === NOT_GRANTED || (isAlias(value) && !isOpaque(value)),
 };
 
 const digest = { type: "string", pattern: "^sha256:[0-9a-f]{64}$" } as const;

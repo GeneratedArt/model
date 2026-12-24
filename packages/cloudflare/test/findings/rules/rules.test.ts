@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
 import {
+  accept,
   advance,
   isAtLeast,
   type SectionKind,
@@ -14,6 +15,7 @@ import {
   type SecurityProfile,
 } from "../../../src/findings/rules/index.ts";
 import {
+  add,
   cleanRows,
   HOUR,
   iso,
@@ -108,9 +110,36 @@ describe("rules", () => {
     });
     const got = report({ rows: set("zone_settings", "ssl", { value: "off" }) }, profile);
     assert.deepEqual(got.findings, []);
-    const skipped = got.coverage.filter((c) => c.scopeAlias === null);
+    const skipped = got.coverage.filter((c) => c.scopeAlias === "shop");
     assert.equal(skipped.length, RULES.rules.filter((r) => r.scope === "zone").length);
     assert.ok(skipped.every((c) => c.state === "none"));
+    // One that the profile does not name at all is no better known.
+    const stranger = report({}, parseProfile({ ...PROFILE, zones: [] }));
+    assert.deepEqual(
+      stranger.coverage.filter((c) => c.scopeAlias === "shop"),
+      skipped,
+    );
+    const unread = report({ without: Object.keys(SECTIONS) as SectionKind[] }, profile);
+    assert.equal(unread.coverage.filter((c) => c.scopeAlias === "shop").length, skipped.length);
+    const nothing = report(
+      { without: Object.keys(SECTIONS) as SectionKind[] },
+      parseProfile({ ...PROFILE, zones: [], accounts: [] }),
+    );
+    assert.equal(nothing.coverage.length, RULES.rules.length);
+    assert.ok(nothing.coverage.every((c) => c.scopeAlias === null && c.state === "none"));
+  });
+
+  it("grade an advisory by its word, however it is written", () => {
+    const grade = (severity: unknown) =>
+      report({
+        rows: add("advisories", ref("account", "main", "main"), {
+          ...{ advisory: "ADV-9", package: "router-lib", versions: ["4.1.0"], severity },
+        }),
+      }).findings.map((f) => f.severity);
+    assert.deepEqual(grade("CRITICAL"), ["critical"]);
+    assert.deepEqual(grade("moderate"), ["medium"]);
+    assert.deepEqual(grade("Low"), ["low"]);
+    assert.deepEqual(grade("odd"), ["high"]);
   });
 
   it("leave a gap for every section that was not read", () => {
@@ -131,6 +160,7 @@ describe("rules", () => {
 describe("the profile", () => {
   const change = (over: Partial<SecurityProfile>) => () => parseProfile({ ...PROFILE, ...over });
   const exception = {
+    actual: { ssl: "full" },
     ...{ ruleId: "cf.tls.ssl_mode", resource: ref("zone_setting", "ssl") },
     ...{ condition: "ssl_mode_too_weak", owner: "person:owner", reason: "origin_migration" },
     ...{ evidenceRef: "decision-7", approvedAt: iso(START - HOUR), expiresAt: iso(START + HOUR) },
@@ -147,6 +177,10 @@ describe("the profile", () => {
       [{ approvedAt: "yesterday" }, /not an instant/],
       [{ exceptions: [{ ...exception, expiresAt: iso(START - 2 * HOUR) }] }, /bad lifetime/],
       [{ exceptions: [{ ...exception, expiresAt: iso(START + 5000 * HOUR) }] }, /bad lifetime/],
+      ...[{}, { ssl: { any: true } }, { ssl: "x".repeat(121) }].map((actual) => {
+        const bad_ = { ...exception, actual: actual as typeof exception.actual };
+        return [{ exceptions: [bad_] }, /not the values/] as [Partial<SecurityProfile>, RegExp];
+      }),
       [{ exceptions: [{ ...exception, reason: "Because I said so" }] }, /pattern/],
     ];
     for (const [over, rule] of bad) assert.throws(change(over), rule);
@@ -175,5 +209,84 @@ describe("the profile", () => {
     assert.deepEqual(run({ condition: "another" }), ["open"]);
     assert.deepEqual(run({ resource: ref("zone_setting", "other") }), ["open"]);
     assert.deepEqual(run({ ruleId: "cf.tls.min_version" }), ["open"]);
+    assert.deepEqual(run({ actual: { ssl: "off" } }), ["open"], "another value");
+  });
+
+  const accepted = change({ exceptions: [exception] });
+  const at = (value: string, profile: SecurityProfile, minutes: number) => {
+    const now = START + minutes * 60_000;
+    return report({ rows: set("zone_settings", "ssl", { value }), at: now - 1 }, profile, now);
+  };
+
+  it("does not accept a worse value with the same exception", () => {
+    const profile = accepted();
+    const before = applyExceptions(advance([], at("full", profile, 0)), profile, START);
+    assert.deepEqual(
+      before.map((f) => f.status),
+      ["accepted"],
+    );
+    const [worse] = applyExceptions(advance(before, at("off", profile, 5)), profile, START + 1e6);
+    assert.deepEqual([worse?.status, worse?.disposition], ["open", null]);
+    assert.equal(worse?.events.at(-1)?.kind, "changed");
+  });
+
+  it("ends an exception that was withdrawn, and follows one that changed", () => {
+    const profile = accepted();
+    const run = (over: object | null, findings = [...advance([], at("full", profile, 0))]) => {
+      const next = change({ exceptions: over === null ? [] : [{ ...exception, ...over }] })();
+      return applyExceptions(applyExceptions(findings, profile, START), next, START + 1);
+    };
+    const kinds = (findings: ReturnType<typeof run>) =>
+      findings.map((f) => [f.status, ...f.events.map((e) => e.kind)]);
+    assert.deepEqual(kinds(run(null)), [["open", "opened", "accepted", "withdrawn"]]);
+    assert.deepEqual(kinds(run({})), [["accepted", "opened", "accepted"]]);
+    const sooner = run({ expiresAt: iso(START + HOUR / 2) });
+    assert.deepEqual(kinds(sooner), [["accepted", "opened", "accepted", "withdrawn", "accepted"]]);
+    assert.equal(sooner[0]?.disposition?.expiresAt, iso(START + HOUR / 2));
+    // What a person decided about the finding itself does not depend on the profile.
+    const [open] = advance([], at("full", profile, 0));
+    assert.ok(open);
+    const { owner: by, reason, evidenceRef, expiresAt } = exception;
+    const own = accept(open, {
+      ...{ decision: "accepted_risk", source: "person", by, reason },
+      ...{ evidenceRef, expiresAt, decidedAt: iso(START) },
+    });
+    assert.deepEqual(applyExceptions([own], change({})(), START + 1), [own]);
+  });
+
+  it("needs an exception for each item that breaks the rule", () => {
+    const resource = ref("ruleset", "extra");
+    const skip = (ruleset: string) =>
+      add("waf_rules", resource, {
+        ...{ phase: "http_request_firewall_custom", ruleset, action: "skip", enabled: true },
+      });
+    const spoil: Spoil = {
+      rows: (rows) => {
+        for (const name of ["first", "second"]) skip(name)(rows);
+      },
+    };
+    const allow = (ruleset: string, hours: number) => ({
+      ...{ ...exception, ruleId: "cf.waf.unapproved_skip", resource, condition: "unapproved_skip" },
+      ...{ actual: { ruleset, phase: "http_request_firewall_custom", action: "skip" } },
+      expiresAt: iso(START + hours * HOUR),
+    });
+    const run = (...exceptions: ReturnType<typeof allow>[]) => {
+      const profile = change({ exceptions })();
+      const [finding, ...rest] = applyExceptions(
+        advance([], report(spoil, profile)),
+        profile,
+        START,
+      );
+      assert.ok(finding && rest.length === 0);
+      return finding;
+    };
+    assert.equal(run(allow("first", 1)).status, "open");
+    assert.equal(run(allow("second", 1)).status, "open");
+    assert.equal(run(allow("first", 1)).others.length, 1);
+    const both = run(allow("first", 5), allow("second", 2));
+    assert.deepEqual(
+      [both.status, both.disposition?.expiresAt],
+      ["accepted", iso(START + 2 * HOUR)],
+    );
   });
 });

@@ -6,7 +6,7 @@ import {
   RESOURCE_REF_SCHEMA,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
-import { type ProfileBase, SEVERITIES } from "../engine/index.ts";
+import { type ProfileBase, SEVERITIES, type Values } from "../engine/index.ts";
 import { isTimestamp } from "@generatedart/contracts";
 
 /**
@@ -96,6 +96,8 @@ export interface Exception {
   readonly ruleId: string;
   readonly resource: ResourceRef;
   readonly condition: string;
+  /** The values that are accepted, as the finding shows them. Any other value stays open. */
+  readonly actual: Values;
   readonly owner: string;
   readonly reason: string;
   readonly evidenceRef: string;
@@ -175,6 +177,7 @@ const check = compileSchema<SecurityProfile>(
     exceptions: list(
       closed({
         ...{ ruleId: code, resource: RESOURCE_REF_SCHEMA, condition: code, owner: person, reason },
+        actual: { type: "object", additionalProperties: true },
         ...{ evidenceRef: code, approvedAt: time, expiresAt: time },
       }),
     ),
@@ -183,6 +186,13 @@ const check = compileSchema<SecurityProfile>(
 
 /** No deviation stays accepted for longer without another look. */
 export const MAX_EXCEPTION_MS = 180 * 24 * 60 * 60 * 1000;
+
+const isText = (value: unknown) => typeof value === "string" && value.length <= 120;
+const isValue = (value: unknown) =>
+  value === null ||
+  typeof value === "boolean" ||
+  isText(value) ||
+  (Array.isArray(value) && value.length <= 200 && value.every(isText));
 
 const refuse = (rule: string) => new ConnectorError("invalid_request", rule);
 
@@ -231,7 +241,11 @@ export function parseProfile(value: unknown): SecurityProfile {
     }
   }
   if (!isTimestamp(profile.approvedAt)) throw refuse("/approvedAt: not an instant");
-  for (const { approvedAt, expiresAt } of exceptions) {
+  for (const { actual, approvedAt, expiresAt } of exceptions) {
+    const values = Object.values(actual);
+    if (values.length === 0 || values.length > 10 || !values.every(isValue)) {
+      throw refuse("/exceptions/actual: not the values of a finding");
+    }
     if (!isTimestamp(approvedAt) || !isTimestamp(expiresAt)) {
       throw refuse("/exceptions: not an instant");
     }

@@ -8,6 +8,8 @@ export type FindingStatus = "open" | "unknown" | "accepted" | "resolved";
 /** Why a risk is left as it is. A person decided it, and it ends. */
 export interface Disposition {
   readonly decision: "accepted_risk" | "false_positive";
+  /** An exception of the profile holds only as long as the profile has it. */
+  readonly source: "profile" | "person";
   readonly by: string;
   /** A short code. The full reasons belong in the evidence. */
   readonly reason: string;
@@ -25,6 +27,7 @@ export interface FindingEvent {
     | "answered"
     | "accepted"
     | "expired"
+    | "withdrawn"
     | "changed"
     | "resolved";
   /** Who, for the decisions of people. Null for what an evaluation did. */
@@ -86,12 +89,18 @@ export function expire(finding: Finding, now: number, basis: string): Finding {
   const { status, disposition } = finding;
   if (status !== "accepted" || disposition === null) return finding;
   if (now < Date.parse(disposition.expiresAt)) return finding;
-  const at = new Date(now).toISOString();
-  return {
-    ...finding,
-    ...{ status: "open", disposition: null },
-    events: [...finding.events, event(at, "expired", basis)],
-  };
+  return reopen(finding, now, "expired", basis);
+}
+
+/** Ends the decision that a finding is left as it is. */
+export function reopen(
+  finding: Finding,
+  now: number,
+  kind: "expired" | "withdrawn",
+  basis: string,
+): Finding {
+  const events = [...finding.events, event(new Date(now).toISOString(), kind, basis)];
+  return { ...finding, status: "open", disposition: null, events };
 }
 
 /**
@@ -103,20 +112,27 @@ export function advance(before: readonly Finding[], report: Report): Finding[] {
   if (before.some((f) => f.projectKey !== projectKey || f.environment !== environment)) {
     throw new ConnectorError("policy_denied", "a finding belongs elsewhere");
   }
+  // Made up evidence says nothing about a real problem, in either direction.
+  if (before.some((f) => f.evidenceClass !== report.evidenceClass)) {
+    throw new ConnectorError("conflict", "the report has another kind of evidence");
+  }
   if (before.some((f) => f.events.some((e) => e.at > at))) {
     throw new ConnectorError("stale_state", "the report is older than what is known");
   }
   const now = new Map(report.findings.map((f) => [f.findingRef, f]));
   const known = new Set(before.map((f) => f.findingRef));
-  const complete = new Set(
-    report.coverage.filter((c) => c.state === "complete").map((c) => `${c.ruleId} ${c.scopeAlias}`),
+  const complete = new Map(
+    report.coverage
+      .filter((c) => c.state === "complete")
+      .map((c) => [`${c.ruleId} ${c.scopeAlias}`, c.observedFrom ?? ""]),
   );
   const carried = before.map((old): Finding => {
     const finding = expire(old, Date.parse(at), digest);
     const next = now.get(finding.findingRef);
     if (next === undefined) {
-      const isAnswered =
-        finding.status === "unknown" && complete.has(`${finding.rule.id} ${finding.scopeAlias}`);
+      const since = complete.get(`${finding.rule.id} ${finding.scopeAlias}`) ?? "";
+      // An older reading cannot answer a newer question.
+      const isAnswered = finding.status === "unknown" && since > finding.lastSeenAt;
       if (!isAnswered) return finding;
       // It never was more than a question, and now it has an answer.
       const events = [...finding.events, event(at, "answered", digest)];

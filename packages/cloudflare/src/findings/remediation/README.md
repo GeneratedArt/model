@@ -28,12 +28,14 @@ Firewall rules, Access policies, API Shield, custom domains of buckets and other
 
 The person or agent who checks must be neither the author of the proposal nor the one who made the change.
 
-- `fixed`: everything behind the answer was read after the change, the problem is gone and nothing else broke. Only this resolves the finding.
+- `fixed`: everything behind the answer was read after the change and after the problem was last seen, the problem is gone and nothing else broke. Only this resolves the finding.
 - `still_there`: the same rule fails for the same resource, also in another way.
-- `regression`: it is gone, and something else is wrong that was not wrong before. `added` lists it.
+- `regression`: it is gone, and something else is wrong that was not wrong before, or is wrong with another value. That may be a partial improvement, so a person looks at it. `added` lists it.
 - `unknown`: the evidence is partial, missing or older than the change, or the resource is not listed any more.
 
 Another baseline, profile or rule version is refused, because the same state could then look fine without a fix.
+
+If something was fixed without a proposal, write one from the last snapshot that showed the problem, with `now` at that time, and check it in the usual way.
 
 ## Leaving it
 

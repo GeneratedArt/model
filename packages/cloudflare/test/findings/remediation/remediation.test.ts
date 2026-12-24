@@ -20,11 +20,13 @@ import {
 } from "../../../src/findings/remediation/index.ts";
 import { parseProfile, RULES, type SecurityProfile } from "../../../src/findings/rules/index.ts";
 import {
+  add,
   context,
   drop,
   HOUR,
   iso,
   PROFILE,
+  ref,
   set,
   snapshot,
   type Spoil,
@@ -225,6 +227,20 @@ describe("a draft issue", () => {
     assert.throws(() => draftIssue(finding, milder), /about another finding/, "changed");
   });
 
+  it("names every item that breaks the rule", () => {
+    const { finding, proposal } = prepare({
+      rows: (rows) => {
+        for (const ruleset of ["first", "second"]) {
+          add("waf_rules", ref("ruleset", "extra"), {
+            ...{ phase: "http_request_firewall_custom", ruleset, action: "skip", enabled: true },
+          })(rows);
+        }
+      },
+    });
+    const { body } = draftIssue(finding, proposal);
+    assert.ok(body.includes("first") && body.includes("second"));
+  });
+
   it("cannot be posted from here", () => {
     const names = Object.keys(remediation);
     assert.deepEqual(names.sort(), [
@@ -369,8 +385,60 @@ describe("a check after the fix", () => {
     for (const [over, rule] of cases) assert.throws(() => retest({}, over), rule);
   });
 
+  it("needs a reading from after the problem was last seen", () => {
+    // Changed at 13:00, seen again at 13:30, and then judged with a reading from 13:20.
+    const seen = (at: number) => ({
+      finding: (f: Finding) => {
+        const { snapshot: s } = evidence(weak, at);
+        return only(advance([f], evaluate(s, PROFILE, RULES, at)));
+      },
+    });
+    const between = { at: START + HOUR + HOUR / 3 };
+    assert.equal(retest(between, seen(START + 1.5 * HOUR)).outcome, "unknown");
+    assert.equal(retest(between, seen(START + HOUR / 2)).outcome, "fixed");
+    assert.equal(retest({}, seen(START + 1.5 * HOUR)).outcome, "fixed");
+  });
+
+  it("reports another known problem that is no longer the same", () => {
+    const tls = (value: string) => set("zone_settings", "min_tls_version", { value });
+    const spoil: Spoil = {
+      rows: (rows) => {
+        weak.rows?.(rows);
+        tls("1.1")(rows);
+      },
+    };
+    const before = evidence(spoil);
+    const all = found(spoil);
+    const finding = all.find((f) => f.condition === "ssl_mode_too_weak");
+    const other = all.find((f) => f.condition === "min_tls_too_low");
+    assert.ok(finding && other);
+    const proposal = propose(context(), finding, before, KINDS);
+    const check = (rows: NonNullable<Spoil["rows"]>) =>
+      verify(checker(), finding, proposal, change, before.snapshot, evidence({ rows }, LATER));
+    assert.equal(check(tls("1.1")).outcome, "fixed");
+    const worse = check(tls("1.0"));
+    assert.deepEqual([worse.outcome, worse.added], ["regression", [other.findingRef]]);
+  });
+
+  it("can close what somebody fixed without a proposal", () => {
+    // The host writes one from the last evidence that showed it, at the time of that evidence.
+    const [finding] = advance(
+      found(weak),
+      evaluate(evidence({}, LATER).snapshot, PROFILE, RULES, LATER),
+    );
+    assert.equal(finding?.status, "open");
+    const old = evidence(weak);
+    const proposal = propose(context(), finding, old, KINDS);
+    const now = LATER + HOUR;
+    const got = verify(checker(), finding, proposal, change, old.snapshot, evidence({}, now));
+    assert.equal(got.finding.status, "resolved");
+  });
+
   it("does not mix invented and real evidence", () => {
     const { finding, proposal, before } = prepare(weak);
+    const seen = { ...finding, evidenceClass: "observed" as const };
+    assert.throws(() => propose(context(), seen, evidence(weak), KINDS), /another kind/);
+    assert.throws(() => retest({}, { finding: () => seen }), /another kind/);
     const after = evidence({}, LATER);
     const real = { ...after, snapshot: { ...after.snapshot, evidenceClass: "observed" as const } };
     assert.throws(() => verify(checker(), finding, proposal, change, before, real), /another kind/);

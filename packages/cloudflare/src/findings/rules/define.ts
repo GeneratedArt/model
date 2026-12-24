@@ -48,7 +48,7 @@ export function single<K extends SectionKind>(
 
 type ZoneNeed = Exclude<keyof ZoneProfile, "alias">;
 type AccountNeed = Exclude<keyof AccountProfile, "alias">;
-type Meta = Omit<SecurityRule, "check" | "scope" | "scopes" | "remediationRef">;
+type Meta = Omit<SecurityRule, "check" | "scope" | "scopes" | "known" | "remediationRef">;
 type Input = Parameters<SecurityRule["check"]>[0];
 
 /** A rule about zones for which the profile sets `need`. */
@@ -58,6 +58,7 @@ export const zoneRule = <N extends ZoneNeed>(
   check: (answers: Answers, required: NonNullable<ZoneProfile[N]>, input: Input) => void,
 ): SecurityRule => ({
   ...{ ...meta, scope: "zone", remediationRef: `fix.${meta.id}` },
+  known: ({ zones }) => zones.map((z) => z.alias),
   scopes: ({ zones }) => zones.filter((z) => z[need] !== null).map((z) => z.alias),
   check: (input) => {
     const answers = new Answers();
@@ -73,6 +74,7 @@ export const accountRule = <N extends AccountNeed>(
   check: (answers: Answers, required: NonNullable<AccountProfile[N]>, input: Input) => void,
 ): SecurityRule => ({
   ...{ ...meta, scope: "account", remediationRef: `fix.${meta.id}` },
+  known: ({ accounts }) => accounts.map((a) => a.alias),
   scopes: ({ accounts }) => accounts.filter((a) => a[need] !== null).map((a) => a.alias),
   check: (input) => {
     const answers = new Answers();

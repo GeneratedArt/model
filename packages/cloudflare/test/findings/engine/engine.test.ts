@@ -20,7 +20,7 @@ import {
   snapshotDigest,
 } from "../../../src/findings/engine/index.ts";
 import { issueVerification } from "../../../src/findings/engine/ledger.ts";
-import { RULES } from "../../../src/findings/rules/index.ts";
+import { parseProfile, RULES } from "../../../src/findings/rules/index.ts";
 import {
   add,
   clock,
@@ -91,6 +91,12 @@ describe("a snapshot", () => {
       { value: "strict" },
       ["strict"],
       7,
+      "203.0.113.7",
+      "origin.example.com",
+      "someone@example.com",
+      "0f8fad5b-d9cb-469f-a165-70867728950e",
+      ["AKIA", "2E0A8F3B244C9986"].join(""),
+      "0123456789ABCDEF0123456789ABCDEF",
     ];
     for (const value of hostile) {
       const got = report({ rows: set("zone_settings", "ssl", { value }) });
@@ -101,12 +107,48 @@ describe("a snapshot", () => {
   });
 });
 
+describe("a field of a package", () => {
+  it("takes names and versions, and no address or key", () => {
+    const fields = (name: unknown, version: unknown) => {
+      const rows = add("dependencies", ref("worker", "shop-api", "main"), {
+        ...{ package: name, version },
+      });
+      return snapshot({ rows })
+        .sections.find((s) => s.kind === "dependencies")
+        ?.items.at(-1)?.fields;
+    };
+    for (const [name, version] of [
+      ["@acme/date.tools", "1.2.3-beta.1+build.5"],
+      ["router_lib", "4.1"],
+      ["a", "2"],
+    ]) {
+      assert.deepEqual(fields(name, version), { package: name, version });
+    }
+    const nothing = { package: null, version: null };
+    assert.deepEqual(fields("203.0.113.7", "203.0.113.7"), nothing);
+    assert.deepEqual(fields("https://example.com/x", "latest"), nothing);
+    assert.deepEqual(fields("a@example.com", "1.2.3-0a1b2c3d4e5f60718"), nothing);
+  });
+});
+
 describe("what a finding shows", () => {
   it("never holds an ID or a token, even where any type is reported", () => {
-    for (const type of ["0123456789abcdef0123456789abcdef", `v1.0-${"a1".repeat(20)}`]) {
+    for (const type of [
+      ...["0123456789abcdef0123456789abcdef", `v1.0-${"a1".repeat(20)}`],
+      ...["203.0.113.7", "origin.example.com", "someone@example.com"],
+      ...["0f8fad5b-d9cb-469f-a165-70867728950e", ["AKIA", "2E0A8F3B244C9986"].join("")],
+    ]) {
       const fields = { type, proxied: true, target: "web-origin" };
       const got = report({ rows: add("dns_records", ref("dns_record", "extra"), fields) });
       assert.deepEqual(only(got.findings).actual, { ...fields, type: null });
+    }
+    for (const target of [
+      "0f8fad5b-d9cb-469f-a165-70867728950e",
+      ["akia", "2e0a8f3b244c9986"].join(""),
+    ]) {
+      const fields = { type: "A", proxied: true, target };
+      const got = report({ rows: add("dns_records", ref("dns_record", "extra"), fields) });
+      assert.deepEqual(only(got.findings).actual, { ...fields, target: null });
     }
   });
 });
@@ -168,6 +210,23 @@ describe("an evaluation", () => {
         },
       });
       assert.equal(only(got.findings).result, "fail");
+    }
+  });
+
+  it("keeps the worst of two advisories, in any order", () => {
+    const severities = ["low", "critical"];
+    // The profile makes both the same, and only the rule's own severity still tells them apart.
+    const change = { ruleId: "cf.deps.known_advisory", severity: "low", owner: "person:owner" };
+    for (const order of [severities, severities.toReversed()]) {
+      const rows: Spoil["rows"] = (all) => {
+        for (const severity of order) {
+          add("advisories", ref("account", "main", "main"), {
+            ...{ advisory: "ADV-3", package: "router-lib", versions: ["4.1.0"], severity },
+          })(all);
+        }
+      };
+      const profile = parseProfile({ ...PROFILE, severities: [{ ...change, reason: "test" }] });
+      assert.equal(only(report({ rows }, profile).findings).ruleSeverity, "critical");
     }
   });
 
@@ -267,7 +326,12 @@ describe("a finding over time", () => {
     });
   const accepted = (finding: Finding, hours: number) =>
     accept(finding, {
-      ...{ decision: "accepted_risk", by: "person:owner", reason: "planned_move" },
+      ...{
+        decision: "accepted_risk",
+        source: "person",
+        by: "person:owner",
+        reason: "planned_move",
+      },
       ...{ evidenceRef: "decision-9", decidedAt: iso(START), expiresAt: iso(START + hours * HOUR) },
     });
 
@@ -340,6 +404,51 @@ describe("a finding over time", () => {
     assert.throws(() => accepted(kept, 5), /only an open finding/);
   });
 
+  it("does not take an older reading for an answer to a newer question", () => {
+    const blind: Spoil = { without: ["zone_settings"] };
+    const asked = advance([], later(3, blind));
+    assert.ok(asked.length > 0 && asked.every((f) => f.status === "unknown"));
+    const old = later(4, { at: START + 3 * HOUR - 1 });
+    assert.ok(advance(asked, old).every((f) => f.status === "unknown"));
+    // Other sections may be older, as long as those of the rule are not.
+    const mixed = later(4, { at: START, times: { zone_settings: START + 4 * HOUR - 1 } });
+    assert.ok(advance(asked, mixed).every((f) => f.status === "resolved"));
+  });
+
+  it("does not take part of a list for an answer", () => {
+    const [asked, ...rest] = advance(
+      [],
+      report({ rows: set("dns_records", "www", { target: null }) }),
+    );
+    assert.ok(asked?.status === "unknown" && rest.length === 0);
+    const half = advance([asked], later(1, { states: { dns_records: "partial" } }));
+    assert.equal(half.find((f) => f.findingRef === asked.findingRef)?.status, "unknown");
+    assert.deepEqual(statuses(advance([asked], later(1))), ["resolved"]);
+  });
+
+  it("does not mix invented and real evidence", () => {
+    const real = opened().map((f) => ({ ...f, evidenceClass: "observed" as const }));
+    assert.throws(() => advance(real, later(1)), /another kind of evidence/);
+  });
+
+  it("opens an accepted finding again when another item does the same", () => {
+    const skip = (...names: string[]): Spoil => ({
+      rows: (rows) => {
+        for (const ruleset of names) {
+          add("waf_rules", ref("ruleset", "extra"), {
+            ...{ phase: "http_request_firewall_custom", ruleset, action: "skip", enabled: true },
+          })(rows);
+        }
+      },
+    });
+    for (const second of ["aaa", "zzz", "mmm"]) {
+      const kept = accepted(only(advance([], report(skip("mmm")))), 5);
+      assert.equal(only(advance([kept], later(1, skip("mmm")))).status, "accepted");
+      const next = only(advance([kept], later(1, skip("mmm", second))));
+      assert.deepEqual([next.status, next.others.length], ["open", 1], second);
+    }
+  });
+
   it("refuses an older report and one from elsewhere", () => {
     assert.throws(() => advance(opened(), report(weak, PROFILE, START - 1)), /older/);
     const other = { ...only(opened()), projectKey: "borealis" };
@@ -348,13 +457,14 @@ describe("a finding over time", () => {
 });
 
 describe("the service", () => {
-  const setup = (spoil: Spoil = weak) => {
+  const setup = (spoil: Spoil = weak, hasAccount = false) => {
     const time = clock();
     const authorizer = new FixtureAuthorizer();
     authorizer.rule = ({ context: { projectKey } }) => projectKey === "atlas";
     const zone = ref("zone", "shop");
     const directory = new FixtureDirectory()
       .add("atlas", zone, "zone_id", "zone-1")
+      .add(hasAccount ? "atlas" : "other", ref("account", "main", "main"), "account_id", "acc")
       .add("atlas", ref("worker", "shop-api", "main"), "script_name", "one");
     const stored = snapshot(spoil);
     const state = { snapshot: stored as unknown, findings: advance([], report(spoil)) };
@@ -381,9 +491,14 @@ describe("the service", () => {
   };
 
   it("evaluates a stored snapshot without a request", async () => {
-    const { service, input } = setup();
+    const { service, input } = setup(weak, true);
     const got = await service.evaluate(context(), input);
     assert.deepEqual([got.status, got.provenance.requests], ["ok", 0]);
+    assert.equal(got.data?.coverage.length, RULES.rules.length);
+    // Without the account nothing is wrong that it may see, and it is told that this is not all.
+    const some = setup();
+    const less = await some.service.evaluate(context(), some.input);
+    assert.deepEqual(less.provenance.coverage.missing, ["resources outside the grant"]);
   });
 
   it("shows only what the caller was granted", async () => {
@@ -400,6 +515,7 @@ describe("the service", () => {
     assert.deepEqual(got.data.findings.map((f) => f.resource.alias).sort(), ["shop-api", "ssl"]);
     assert.deepEqual(got.provenance.coverage.missing, ["resources outside the grant"]);
     assert.ok(!JSON.stringify(got).includes("backups"));
+    assert.ok(got.data.coverage.every((c) => c.scopeAlias === "shop"));
     assert.equal(got.provenance.requests, 0);
   });
 
@@ -479,8 +595,11 @@ describe("the service", () => {
       { ...own, scopeAlias: "other-zone" },
       { ...own, scopeAlias: "main", resource: ref("worker", "hidden", "main") },
     ];
-    assert.deepEqual((await list()).data?.findings, []);
-    assert.deepEqual((await list({ scope: ref("worker", "shop-api", "main") })).data?.findings, []);
+    const quiet = await list();
+    assert.deepEqual([quiet.data?.findings, quiet.provenance.coverage.complete], [[], true]);
+    const hidden = await list({ scope: ref("worker", "shop-api", "main") });
+    assert.deepEqual([hidden.status, hidden.data?.findings], ["partial", []]);
+    assert.deepEqual(hidden.provenance.coverage.missing, ["resources outside the grant"]);
     // Granted, but not what was asked about.
     const worker = ref("worker", "shop-api", "main");
     state.findings = [{ ...own, scopeAlias: "main", resource: worker }];
@@ -499,7 +618,12 @@ describe("the service", () => {
   });
   const accepted = (finding: Finding) =>
     accept(finding, {
-      ...{ decision: "accepted_risk", by: "person:owner", reason: "planned_move" },
+      ...{
+        decision: "accepted_risk",
+        source: "person",
+        by: "person:owner",
+        reason: "planned_move",
+      },
       ...{ evidenceRef: "decision-9", decidedAt: iso(START), expiresAt: iso(START + HOUR / 2) },
     });
 

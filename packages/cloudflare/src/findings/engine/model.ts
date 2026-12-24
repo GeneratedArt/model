@@ -61,6 +61,8 @@ export interface Rule<Profile> {
   readonly scope: "zone" | "account";
   /** The scopes that the profile has requirements for. */
   scopes(profile: Profile): readonly string[];
+  /** Every scope of that kind in the profile, also those without a requirement. */
+  known(profile: Profile): readonly string[];
   check(input: RuleInput<Profile>): readonly CheckResult[];
 }
 
@@ -105,6 +107,11 @@ export interface Observed {
   readonly confidence: "high" | "medium";
   readonly why: string;
   readonly actual: Values;
+  /**
+   * What other items with the same condition show, such as a second rule that skips the firewall.
+   * Empty values stand for one that could not be read.
+   */
+  readonly others: readonly Values[];
   readonly expected: Values;
   readonly remediationRef: string;
   /** Empty only when nothing could be read, and then the result is `unknown`. */
@@ -132,11 +139,13 @@ export const findingRefOf = (
 
 export interface RuleCoverage {
   readonly ruleId: string;
-  /** Null when the profile asks nothing that this rule could check. */
+  /** Null when the profile and the snapshot name nothing that this rule could check. */
   readonly scopeAlias: string | null;
   /** `complete` is the only state in which no finding means that nothing is wrong. */
   readonly state: "complete" | "partial" | "none";
   readonly missing: readonly string[];
+  /** The oldest reading behind it. Null when nothing was read. */
+  readonly observedFrom: string | null;
 }
 
 export interface Report {
