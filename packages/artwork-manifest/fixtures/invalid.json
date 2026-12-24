@@ -8,6 +8,7 @@
   { "name": "variable: nothing declared to vary", "base": "variable", "set": { "/reproducibility/varies": [] }, "path": "/reproducibility/varies" },
   { "name": "variable: more distinct results than samples", "base": "variable", "set": { "/reproducibility/expectedVariation/minDistinct": 33 }, "path": "/reproducibility/expectedVariation" },
 
+  { "name": "minted without naming the approved sample", "base": "minted", "set": { "/intentApproval/sampleDigest": null }, "path": "/intentApproval/sampleDigest" },
   { "name": "minted without a mint reference", "base": "minted", "set": { "/mint": null }, "path": "/mint" },
   { "name": "draft with a mint reference", "base": "minted", "set": { "/status": "draft" }, "path": "/mint" },
   { "name": "minted work seeded from a sample", "base": "minted", "set": { "/seed/source": "sample" }, "path": "/seed/source" },

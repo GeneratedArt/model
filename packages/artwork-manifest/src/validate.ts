@@ -135,14 +135,15 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
       "/intentApproval/intentDigest",
       "the approved intent is not this one",
     );
-    // A minted record shows another token, so only its released record can check the sample.
-    if (m.seed.source !== "token-hash") {
-      need(
-        approval.sampleDigest === (m.seed.source === "sample" ? sampleDigest(m) : null),
-        "/intentApproval/sampleDigest",
-        "the approved sample is not this one",
-      );
-    }
+    // A minted record shows another token, so it can only name the sample, not recompute it.
+    const { sampleDigest: sample } = approval;
+    need(
+      m.seed.source === "token-hash"
+        ? sample !== null
+        : sample === (m.seed.source === "sample" ? sampleDigest(m) : null),
+      "/intentApproval/sampleDigest",
+      "must name the approved sample",
+    );
   }
 
   if (m.status !== "draft") {
