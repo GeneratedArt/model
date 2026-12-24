@@ -101,6 +101,7 @@ export function syntheticManifest(work: SyntheticWork): ArtworkManifest {
       approvedAt: null,
       intentDigest: null,
       evidenceDigest: null,
+      sampleDigest: null,
     },
     outputs: [],
     ipfs: { bundleCid: null, metadataCid: null, layout: null },

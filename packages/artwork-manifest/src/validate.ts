@@ -6,6 +6,7 @@ import {
   intentDigest,
   manifestDigest,
   recipeDigest,
+  sampleDigest,
   tokenIdentity,
 } from "./digests.ts";
 import type { ArtworkManifest } from "./generated/manifest.ts";
@@ -134,6 +135,14 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
       "/intentApproval/intentDigest",
       "the approved intent is not this one",
     );
+    // A minted record shows another token, so only its released record can check the sample.
+    if (m.seed.source !== "token-hash") {
+      need(
+        approval.sampleDigest === (m.seed.source === "sample" ? sampleDigest(m) : null),
+        "/intentApproval/sampleDigest",
+        "the approved sample is not this one",
+      );
+    }
   }
 
   if (m.status !== "draft") {

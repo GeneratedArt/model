@@ -294,6 +294,10 @@ export interface Approval {
   approvedAt: null | Timestamp;
   intentDigest: null | Sha256;
   evidenceDigest: null | Sha256;
+  /**
+   * For a work seeded by its token: the example the artist saw when approving. Null when intentDigest already covers it.
+   */
+  sampleDigest: null | Sha256;
 }
 /**
  * An observed result. Outputs are evidence and never change the recipe.

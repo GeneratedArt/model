@@ -25,6 +25,7 @@ A verdict is `pass`, `fail` or `inconclusive`. Something not measured is `inconc
 | ---------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
 | `recipeDigest`   | Bundle, dependencies, external inputs, seed, parameters, runtime, frame | An output is re-encoded, a CID, right or review is added |
 | `intentDigest`   | Recipe and reproducibility promise. The artist approves this            | As above, or a token brings its own hash                 |
+| `sampleDigest`   | Full recipe and promise of one example, with its hash and its pixels    | The example changes in any way                           |
 | `tokenIdentity`  | Chain, contract, token ID, full token hash                              | Anything about the recipe or outputs changes             |
 | `manifestDigest` | The whole record. Parent links use it                                   | Nothing: any edit changes it                             |
 | `rasterDigest`   | Dimensions and decoded RGBA rows                                        | The same pixels are encoded differently                  |
@@ -34,6 +35,8 @@ Each is SHA-256 over `generatedart:<domain>\n` and RFC 8785 JSON, using `@genera
 ### One approval, many tokens
 
 An artist approves before the token hashes exist. For a work seeded by its token, `intentDigest` therefore covers the mapping, the streams and the promise, and leaves out the hash, the seed and the digests of the pixels or states it gave. The frame and event numbers stay in. A `released` record declares token seeding with `sample`, and its `minted` records use `token-hash`. Both have the same intent, so the approval carries over. With a `fixed` seed everything is covered.
+
+The approval also holds `sampleDigest`, which names the example the artist saw: its hash, its seed and its pixel or state digests. A `released` record must show that same example. In a `minted` record it still names the example that was approved, and not the token's own picture. **Nobody has approved that picture.** The approval covers the way it was made.
 
 This changed with `artwork-intent/v2`. Version 1 would have asked for a new approval for every token.
 

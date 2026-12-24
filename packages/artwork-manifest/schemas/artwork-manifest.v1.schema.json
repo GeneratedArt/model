@@ -989,7 +989,14 @@
     "Approval": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "approvedBy", "approvedAt", "intentDigest", "evidenceDigest"],
+      "required": [
+        "status",
+        "approvedBy",
+        "approvedAt",
+        "intentDigest",
+        "evidenceDigest",
+        "sampleDigest"
+      ],
       "properties": {
         "status": {
           "enum": ["pending", "approved"]
@@ -1033,6 +1040,17 @@
               "$ref": "#/$defs/Sha256"
             }
           ]
+        },
+        "sampleDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ],
+          "description": "For a work seeded by its token: the example the artist saw when approving. Null when intentDigest already covers it."
         }
       },
       "description": "The artist accepting the recipe and its reproducibility promise. Binds to intentDigest, so a later change needs a new approval."

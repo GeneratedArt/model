@@ -16,6 +16,7 @@ import {
   rasterDigest,
   recipeDigest,
   rightsSnapshot,
+  sampleDigest,
   serializeManifest,
   tokenIdentity,
   validateManifest,
@@ -94,6 +95,7 @@ describe("fixtures", () => {
         {
           recipe: recipeDigest(m),
           intent: intentDigest(m),
+          sample: sampleDigest(m),
           token: tokenIdentity(m),
           manifest: manifestDigest(m),
         },
@@ -197,6 +199,26 @@ describe("digests", () => {
     assert.deepEqual(manifestProblems(minted), [], "the approval still stands");
     minted.reproducibility.checkpoints[0]!.frame = 1;
     assert.notEqual(intentDigest(minted), intentDigest(released));
+  });
+  it("an approved sample cannot be swapped for another", () => {
+    const swaps: ((m: ArtworkManifest) => void)[] = [
+      (m) => {
+        assert.ok(m.reproducibility.class === "frozen");
+        m.reproducibility.checkpoints[0]!.rgbaDigest = `sha256:${"7".repeat(64)}`;
+      },
+      (m) => {
+        m.seed.input = `0x${"12345678".repeat(8)}`;
+        m.seed.seed32 = 0x12345678;
+      },
+      (m) => (m.intentApproval.sampleDigest = null),
+    ];
+    for (const swap of swaps) {
+      const m = load("frozen");
+      const intent = intentDigest(m);
+      swap(m);
+      assert.equal(intentDigest(m), intent);
+      assert.ok(manifestProblems(m).some((p) => p.path === "/intentApproval/sampleDigest"));
+    }
   });
   it("a fixed seed and its pixels are part of what was approved", () => {
     const fixed = () => {
@@ -353,6 +375,12 @@ describe("replay", () => {
       judge(m, { invariants: [{ id: "horizon-row", held: false }] }),
       "fail:invariant_broken",
     );
+    const empty = load("variable");
+    assert.ok(empty.reproducibility.class === "variable");
+    // The schema forbids this, but a caller may not have validated.
+    (empty.reproducibility.invariants as unknown[]) = [];
+    empty.reproducibility.expectedVariation = null;
+    assert.equal(judge(empty), "inconclusive:nothing_promised");
     assert.equal(judge(m, { invariants: [] }), "inconclusive:invariant_not_checked");
     assert.equal(
       judge(m, { variation: { samples: 32, distinct: 1 } }),

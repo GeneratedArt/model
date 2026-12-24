@@ -94,6 +94,7 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
         if (checks.length === 0) open.push("invariant_not_checked");
         else if (checks.some((i) => !i.held)) fail.push("invariant_broken");
       }
+      if (r.invariants.length === 0 && r.expectedVariation === null) open.push("nothing_promised");
       if (r.expectedVariation !== null) {
         const v = seen.variation;
         if (

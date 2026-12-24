@@ -90,3 +90,14 @@ export function rasterDigest(width: number, height: number, rgba: Uint8Array): s
   bytes.set(rgba, header.length);
   return sha256(bytes);
 }
+
+/**
+ * The example an artist was looking at when approving a work seeded by its token: its hash,
+ * its seed and the digests of its pixels or states, all of which `intentDigest` leaves out.
+ */
+export function sampleDigest(m: ArtworkManifest): string {
+  return structuredDigest("artwork-sample/v1", {
+    recipe: recipeDigest(m),
+    reproducibility: m.reproducibility,
+  });
+}

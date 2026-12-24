@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Recomputes fixture digests from the README definition, without the TypeScript code.
 
-usage: digests.py <fixture-dir>    prints {"name": {"recipe", "intent", "token", "manifest"}}
+usage: digests.py <fixture-dir>    prints {"name": {"recipe", "intent", "sample", "token", "manifest"}}
 The fixtures only use numbers whose Python and ECMAScript spellings agree.
 """
 import hashlib
@@ -54,6 +54,7 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob("*.json")):
     out[path.stem] = {
         "recipe": recipe,
         "intent": digest("artwork-intent/v2", {"recipe": approved, "reproducibility": promise}),
+        "sample": digest("artwork-sample/v1", {"recipe": recipe, "reproducibility": m["reproducibility"]}),
         "token": token,
         "manifest": digest("artwork-manifest/v1", m),
     }

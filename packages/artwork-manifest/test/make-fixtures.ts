@@ -8,6 +8,7 @@ import {
   intentDigest,
   manifestDigest,
   recipeDigest,
+  sampleDigest,
   serializeManifest,
   tokenIdentity,
 } from "../src/index.ts";
@@ -27,7 +28,11 @@ const canvas: Environment = {
 /** Recompute the digests that follow from the rest of a manifest. */
 export function reseal(m: ArtworkManifest): ArtworkManifest {
   m.bundle.digest = bundleDigest(m.bundle.files);
-  if (m.intentApproval.status === "approved") m.intentApproval.intentDigest = intentDigest(m);
+  if (m.intentApproval.status === "approved") {
+    m.intentApproval.intentDigest = intentDigest(m);
+    if (m.seed.source !== "token-hash")
+      m.intentApproval.sampleDigest = m.seed.source === "sample" ? sampleDigest(m) : null;
+  }
   for (const v of m.verification) v.recipeDigest = recipeDigest(m);
   return m;
 }
@@ -115,6 +120,7 @@ function base(name: string, reproducibility: Reproducibility): ArtworkManifest {
       approvedAt: T0,
       intentDigest: null,
       evidenceDigest: fake("approval"),
+      sampleDigest: null,
     },
     outputs: [
       {
@@ -215,6 +221,8 @@ export function buildFixtures(): Record<string, ArtworkManifest> {
     rawLeaves: true,
     maxLinks: 174,
   };
+  // The example that was approved, before this token existed.
+  minted.intentApproval.sampleDigest = sampleDigest(minted);
   minted.seed.source = "token-hash";
   minted.token = {
     tokenId: "115792089237316195423570985008687907853269984665640564039457584007913129639935",
@@ -264,6 +272,7 @@ if (import.meta.main) {
     digests[name] = {
       recipe: recipeDigest(m),
       intent: intentDigest(m),
+      sample: sampleDigest(m),
       token: tokenIdentity(m),
       manifest: manifestDigest(m),
     };
