@@ -29,6 +29,8 @@ A lane registers a `ChangeKind`: a closed schema for what is wanted, observers t
 
 Undoing is a change of its own. A recovery call can carry a `risk` above that of its step, and `notes` for whoever approves it: undoing a longer retention deletes messages. If a kind gives no notes, the recovery plan says that they are missing.
 
+A kind can also have a `recheck` for what no observer sees, such as the proof of a backup. The executor asks it before it uses the approval and again before each step.
+
 An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. A recovery does not stop for it: once the former state is back, the recovery `succeeded`, its reason names the problem, and the resources are free for another plan. An observer always returns the same fields, with null for what is not set.
 
 ## States

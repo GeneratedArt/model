@@ -150,9 +150,9 @@ export class PlanJournal {
   ): Lease {
     return this.#transaction(() => {
       const running = this.#db
-        .prepare("SELECT 1 FROM leases WHERE ref = ? AND until > ?")
-        .get(ref, now);
-      if (running !== undefined) throw busy("the plan is being executed");
+        .prepare("SELECT 1 FROM leases WHERE (ref = ?1 OR ref IS ?3) AND until > ?2")
+        .get(ref, now, from);
+      if (running !== undefined) throw busy("the plan, or the one it undoes, is being executed");
       if (
         this.#db.prepare("SELECT status FROM plans WHERE ref = ?").get(ref)?.["status"] !== status
       ) {
