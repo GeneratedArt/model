@@ -6,10 +6,13 @@ const SECRETS = [
   /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
-  /\b(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|cf(?:ut|at|k)_)[A-Za-z0-9_-]{16,}/,
+  /\b(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|glpat-|cf(?:ut|at|k)_)[A-Za-z0-9_-]{16,}/,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  /\bAIza[A-Za-z0-9_-]{30,}/,
   // No \b in front: an underscore is a word character, so it would miss CF_API_TOKEN.
-  /(?:(?:api|access|auth|private|secret)[_-]?key|token|secret|password)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
+  /(?:(?:api|access|auth|private|secret)[_-]?key|secret|password)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
+  // Words joined by hyphens are a name, such as the Worker in "Token: rotation-worker".
+  /token[\\"']*\s*[:=]\s*[\\"']*(?![a-z]+(?:-[a-z]+)+(?:[\s\\"',;]|$))[^\s\\"',;]{8,}/i,
   /authorization[\\"']*\s*[:=]\s*[\\"']*(?:basic|bearer|token)\s+\S{8,}/i,
   /cf_(?:authorization|appsession)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
   /\bcookie[\\"']*\s*[:=]\s*[\\"']*[^\s=;]+=[^\s;]{8,}/i,

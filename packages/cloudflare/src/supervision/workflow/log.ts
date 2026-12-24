@@ -1,6 +1,6 @@
 import { type Sha256, structuredDigest } from "@generatedart/contracts";
 import { ConnectorError } from "../../core/contracts/index.ts";
-import type { Diagnosis, IncidentInput, Patch, PlanInput, Review } from "./records.ts";
+import type { Diagnosis, Evidence, IncidentInput, Patch, PlanInput, Review } from "./records.ts";
 
 export type StepResult = "done" | "failed" | "unknown";
 export type End = "resolved" | "recovered" | "needs_person";
@@ -8,7 +8,12 @@ export type End = "resolved" | "recovered" | "needs_person";
 /** What happened, one kind for each thing. Together they are the whole state. */
 export type Happened =
   | { readonly kind: "opened"; readonly incident: IncidentInput; readonly follows: string | null }
-  | { readonly kind: "seen_again"; readonly existingIssue: number | null }
+  | {
+      readonly kind: "seen_again";
+      readonly existingIssue: number | null;
+      /** All that counts from now on: what is still valid and what is new. */
+      readonly evidence: readonly Evidence[];
+    }
   /** Stored before the request, so that a lost answer never leads to a second issue. */
   | { readonly kind: "issue_requested"; readonly draftDigest: Sha256 }
   | { readonly kind: "issue_opened"; readonly issue: number }
@@ -21,6 +26,8 @@ export type Happened =
       readonly kind: "execution_started";
       readonly attemptRef: string;
       readonly approvalRef: string;
+      /** End of the approval. It is needed to ask for it again after a restart. */
+      readonly expiresAt: string;
     }
   | { readonly kind: "step_started"; readonly part: "steps" | "recovery"; readonly index: number }
   | {
@@ -43,6 +50,8 @@ export interface Chained {
   readonly at: string;
   readonly principalId: string;
   readonly previous: Sha256 | null;
+  /** Whether this comes from fixtures. A log says so itself, wherever it is read. */
+  readonly evidenceClass: "synthetic" | "observed";
   readonly digest: Sha256;
 }
 

@@ -85,6 +85,31 @@ test("one call too many is refused, and a finished one makes room", async () => 
   assert.equal((await third).status, "ok");
 });
 
+test("an adapter that ignores a stop keeps its place until it ends", async () => {
+  let release = () => {};
+  const deaf = async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return answer(account);
+  };
+  const { connector } = setUp({ get_account: deaf }, {}, { concurrentCalls: 1 });
+  const stop = new AbortController();
+  const first = connector.invoke("get_account", MAIN, context(), stop.signal);
+  await tick();
+  stop.abort();
+  assert.equal((await first).data, null);
+  assert.equal(connector.running, 0);
+  const ask = () => connector.invoke("get_account", MAIN, context());
+  assert.equal(code(await ask()), "rate_limited");
+  release();
+  await tick();
+  const next = ask();
+  await tick();
+  release();
+  assert.equal((await next).status, "ok");
+});
+
 test("a write has a durable intent before its adapter runs", async () => {
   const order: string[] = [];
   const { connector, audit } = setUp({
