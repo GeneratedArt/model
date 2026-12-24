@@ -244,6 +244,11 @@ test("a review or check has to be in force when the change is merged", () => {
     "validation:failed:check_after_merge",
   ]);
   const withdrawn = snapshot("w", at("08:30"), { ...find("review"), state: "changes_requested" });
+  assert.equal(approval.observation.kind, "review");
+  const dismissal = { ...approval, observation: { ...approval.observation, state: "dismissed" } };
+  assert.deepEqual(problems([...complete, withdrawn, dismissal as Evidence]), [
+    "review:failed:approvals_insufficient,changes_requested",
+  ]);
   const overruled = [...complete, withdrawn, approval];
   assert.deepEqual(problems(overruled), ["review:failed:approvals_insufficient,changes_requested"]);
   assert.deepEqual(problems(overruled, { policy: IMPLEMENTED_POLICY }), [
@@ -290,6 +295,28 @@ test("the last label and the last retrieval decide", () => {
   ]);
   assert.deepEqual(problems([...complete, attempt("failed", at("13:30"))]), []);
   assert.deepEqual(problems([...complete, attempt("acknowledged", LATE)]), []);
+});
+
+test("approval of the artist and every required check have to precede the merge", () => {
+  const late = complete.map((e) =>
+    e.observation.kind === "application" ? { ...e, at: "2030-01-01T00:00:00.000Z" } : e,
+  );
+  assert.deepEqual(problems(late), ["onboarding:failed:application_after_merge"]);
+  const lint = (conclusion: "success" | "failure" | "skipped" | null, time = "06:00") =>
+    snapshot(`lint-${time}`, at(time), {
+      ...find("check"),
+      name: "lint",
+      workflow: "l",
+      conclusion,
+    });
+  const required = change("protection", { requiredChecks: ["validate-bundle", "lint"] });
+  const failed = ["protection:failed:required_check_not_successful"];
+  assert.deepEqual(problems([...required, lint("success")]), []);
+  assert.deepEqual(problems([...required, lint("failure")]), failed);
+  assert.deepEqual(problems([...required, lint("skipped")]), failed);
+  assert.deepEqual(problems([...required, lint(null)]), failed);
+  assert.deepEqual(problems([...required, lint("success", "23:59")]), failed);
+  assert.deepEqual(problems([...complete, lint("failure")]), []);
 });
 
 test("nothing admitted is not called observed, and an outsider's approval counts for nobody", () => {
@@ -426,6 +453,10 @@ test("release notes need a real bundle CID that metadata does not reuse", () => 
   const swapped = snapshot("m", at("13:30"), { ...find("release"), metadataCid: OTHER_CID });
   assert.ok(problems([...complete, swapped])[0]?.startsWith("release:failed:metadata_cid_changed"));
   assert.deepEqual(problems(change("release", { metadataCid: null })), []);
+  const dropped = snapshot("m", at("13:30"), { ...find("release"), metadataCid: null });
+  assert.deepEqual(problems([...complete, dropped]), ["release:failed:metadata_cid_withdrawn"]);
+  // The other way round is the documented order: the mint first, then its metadata.
+  assert.deepEqual(problems([...complete, { ...dropped, at: at("12:00") }]), []);
   const edited = snapshot("e", at("13:30"), { ...find("release"), bundleCid: OTHER_CID });
   assert.ok(problems([...complete, edited])[0]?.startsWith("release:failed:release_cid_changed"));
   assert.deepEqual(problems(change("publish", { bundleCid: OTHER_CID })), [

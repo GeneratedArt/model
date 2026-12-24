@@ -25,7 +25,8 @@ The tag's commit must be the merge commit of a pull request. The merge commit's 
 - A tag or release dated before the merge fails, and so does a publish dated before its release.
 - An objection, a dismissal or a failed rerun still counts after the merge.
 - Trees have no order, because a commit SHA fixes its content. The last retrieval of a CID decides whether it is available.
-- The last label on the application decides.
+- The last label on the application decides, and the artist must also have been approved at the merge.
+- Every required check has to have succeeded on the merged head.
 
 Every job of the `validate-bundle` workflow has to pass, and one of them has to be the validating job. Branch protection has to require that job by name.
 

@@ -126,13 +126,18 @@ function latestAll<T extends { at: string }>(items: T[]): T[] {
   return items.filter((i) => i.at === last?.at);
 }
 
-function onboarding(view: View, query: ReleaseQuery): Step {
+function onboarding(view: View, query: ReleaseQuery, source: Source): Step {
   const seen = view.all("application", (a) => same(a.artist, query.artist));
   // The last label decides, so an approval that was followed by any other label does not count.
   const now = latestAll(seen);
-  return now.length > 0 && now.every((s) => s.value.label === "approved")
-    ? step("satisfied", seen)
-    : step("missing", seen, seen.length > 0 ? "application_not_approved" : "application_absent");
+  if (now.length > 0 && now.every((s) => s.value.label === "approved")) {
+    // The artist also had to be approved when the work was merged.
+    const before = atMerge(seen, source);
+    return before.length > 0 && before.every((s) => s.value.label === "approved")
+      ? step("satisfied", seen)
+      : step("failed", seen, "application_after_merge");
+  }
+  return step("missing", seen, seen.length > 0 ? "application_not_approved" : "application_absent");
 }
 
 function repositoryStep(view: View): Step {
@@ -161,6 +166,7 @@ function codeowners(view: View, source: Source): Step {
 }
 
 function protection(view: View, source: Source): Step {
+  const { pull } = source;
   const seen = view.all("protection");
   const now = atMerge(seen, source);
   if (now.length === 0) {
@@ -180,6 +186,14 @@ function protection(view: View, source: Source): Step {
     if (!value.codeOwnerReviews) failed.push("code_owner_review_optional");
     if (checks.length > 0 && required.some((name) => !reported.has(name))) {
       failed.push("required_check_never_reported");
+    }
+    // The validation jobs are judged in their own step.
+    for (const name of required.filter((n) => reported.has(n) && !VALIDATION_JOBS.includes(n))) {
+      const own = checks.filter((c) => c.value.name === name && c.value.head === pull?.value.head);
+      const result = atMerge(own, source);
+      if (result.length === 0 || result.some((c) => c.value.conclusion !== "success")) {
+        failed.push("required_check_not_successful");
+      }
     }
   }
   return settle(now, failed, []);
@@ -216,18 +230,20 @@ function review(
   for (const [reviewer, own] of Map.groupBy(reviews, (r) => r.value.reviewer.toLowerCase())) {
     const now = latestAll(own);
     const current = now.find((r) => r.value.state !== "approved") ?? now[0];
-    if (current === undefined || current.value.state === "dismissed") continue;
-    if (!query.curators.some((c) => same(c, reviewer))) continue;
+    if (current === undefined || !query.curators.some((c) => same(c, reviewer))) continue;
+    // The review that counts is the one in force at the merge. A later one came too late.
+    const before = latestAll(own.filter((r) => r.at <= mergedAt));
+    if (before.some((r) => r.value.state === "changes_requested")) {
+      // Merged over an objection. Approving or dismissing it afterwards does not undo that.
+      failed.push("changes_requested");
+      continue;
+    }
+    if (current.value.state === "dismissed") continue;
     if (current.value.state === "changes_requested") failed.push("changes_requested");
     else if (same(reviewer, pull.value.author) || same(reviewer, query.artist)) {
       failed.push("self_review");
     } else {
-      // The approval that counts is the one in force at the merge. A later one came too late.
-      const before = latestAll(own.filter((r) => r.at <= mergedAt));
-      if (before.some((r) => r.value.state === "changes_requested")) {
-        // Merged over an objection. Approving afterwards does not undo that.
-        failed.push("changes_requested");
-      } else if (before.length === 0 || before.some((r) => r.value.state !== "approved")) {
+      if (before.length === 0 || before.some((r) => r.value.state !== "approved")) {
         failed.push("review_after_merge");
       } else if (before.some((r) => r.value.commit !== pull.value.head)) {
         failed.push("stale_review");
@@ -332,6 +348,10 @@ function releaseStep(view: View, tag: string, { mergedAt }: Source): Step {
   if (new Set(seen.flatMap((s) => s.value.metadataCid ?? [])).size > 1) {
     failed.push("metadata_cid_changed");
   }
+  const named = seen.filter((s) => s.value.metadataCid !== null);
+  if (seen.some((s) => s.value.metadataCid === null && named.some((n) => n.at <= s.at))) {
+    failed.push("metadata_cid_withdrawn");
+  }
   for (const { value } of seen) {
     if (value.metadataCid !== null && !validCid(value.metadataCid)) {
       failed.push("metadata_cid_invalid");
@@ -428,7 +448,7 @@ export function traceRelease(query: ReleaseQuery, evidence: readonly Evidence[])
   const source: Source = { pull, mergedAt, tagCommit };
 
   const steps: Record<StepName, Step> = {
-    onboarding: onboarding(view, query),
+    onboarding: onboarding(view, query, source),
     repository: repositoryStep(view),
     codeowners: codeowners(view, source),
     protection: protection(view, source),
