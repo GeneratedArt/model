@@ -1,0 +1,438 @@
+[
+  {
+    "id": "d01",
+    "question": "Why does the preview job fail in the capture worker?",
+    "kind": "multi",
+    "gold": [
+      {
+        "path": "workers/api/src/routes/projects.ts",
+        "start": 283,
+        "end": 292
+      },
+      {
+        "path": "workers/capture/src/index.ts",
+        "start": 54,
+        "end": 54
+      }
+    ],
+    "mustMention": [
+      "cid"
+    ]
+  },
+  {
+    "id": "d02",
+    "question": "Why are preview renders incompatible between the API producer, the renderer and the capture worker?",
+    "kind": "multi",
+    "gold": [
+      {
+        "path": "workers/api/src/routes/projects.ts",
+        "start": 283,
+        "end": 292
+      },
+      {
+        "path": "workers/capture/src/index.ts",
+        "start": 54,
+        "end": 54
+      },
+      {
+        "path": "workers/renderer/src/index.ts",
+        "start": 38,
+        "end": 47
+      },
+      {
+        "path": "workers/capture/src/index.ts",
+        "start": 71,
+        "end": 73
+      },
+      {
+        "path": "templates/art-template/src/ga-sdk.js",
+        "start": 49,
+        "end": 59
+      }
+    ],
+    "mustMention": [
+      "cid",
+      "ga:preview-ready"
+    ]
+  },
+  {
+    "id": "d03",
+    "question": "What is the deployed factory contract address on Base?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  },
+  {
+    "id": "d04",
+    "question": "How long does a login session last?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/src/lib/session.ts",
+        "start": 4,
+        "end": 4
+      }
+    ],
+    "mustMention": [
+      "60 * 60 * 24 * 30"
+    ]
+  },
+  {
+    "id": "d05",
+    "question": "How many times are render jobs retried before the dead letter queue?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/capture/wrangler.toml",
+        "start": 26,
+        "end": 31
+      }
+    ],
+    "mustMention": [
+      "max_retries = 3"
+    ]
+  },
+  {
+    "id": "d06",
+    "question": "Which queue has producers but no consumer?",
+    "kind": "multi",
+    "gold": [
+      {
+        "path": "workers/api/src/routes/projects.ts",
+        "start": 158,
+        "end": 158
+      },
+      {
+        "path": "workers/api/src/routes/projects.ts",
+        "start": 201,
+        "end": 208
+      }
+    ],
+    "mustMention": [
+      "ipfs-pin-jobs"
+    ]
+  },
+  {
+    "id": "d07",
+    "question": "What does the artist template do when p5 draws, and why does the sketch call to stroke break?",
+    "kind": "multi",
+    "gold": [
+      {
+        "path": "templates/art-template/src/sketch.js",
+        "start": 12,
+        "end": 12
+      },
+      {
+        "path": "templates/art-template/src/sketch.js",
+        "start": 26,
+        "end": 26
+      }
+    ],
+    "mustMention": [
+      "stroke"
+    ]
+  },
+  {
+    "id": "d08",
+    "question": "What default royalty does a new project get in the database?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/migrations/0001_init.sql",
+        "start": 38,
+        "end": 38
+      }
+    ],
+    "mustMention": [
+      "750"
+    ]
+  },
+  {
+    "id": "d09",
+    "question": "Can minted_count be counted twice if the indexer replays blocks?",
+    "kind": "multi",
+    "gold": [
+      {
+        "path": "workers/indexer/src/index.ts",
+        "start": 121,
+        "end": 125
+      },
+      {
+        "path": "workers/indexer/src/index.ts",
+        "start": 115,
+        "end": 117
+      }
+    ],
+    "mustMention": [
+      "minted_count"
+    ]
+  },
+  {
+    "id": "d10",
+    "question": "How many blocks does the indexer request per getLogs call?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/indexer/src/index.ts",
+        "start": 30,
+        "end": 30
+      }
+    ],
+    "mustMention": [
+      "2000n"
+    ]
+  },
+  {
+    "id": "d11",
+    "question": "Which origins does the API allow for CORS?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/src/index.ts",
+        "start": 28,
+        "end": 35
+      }
+    ],
+    "mustMention": [
+      "localhost:4321"
+    ]
+  },
+  {
+    "id": "d12",
+    "question": "Does the rate limiter run before or after the session is loaded?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/src/index.ts",
+        "start": 43,
+        "end": 45
+      }
+    ],
+    "mustMention": [
+      "loadSession"
+    ]
+  },
+  {
+    "id": "d13",
+    "question": "What makes an edition row unique?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/migrations/0001_init.sql",
+        "start": 57,
+        "end": 57
+      }
+    ],
+    "mustMention": [
+      "UNIQUE(project_id, token_id)"
+    ]
+  },
+  {
+    "id": "d14",
+    "question": "How is a SIWE wallet signature verified at login?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/src/routes/auth.ts",
+        "start": 51,
+        "end": 54
+      }
+    ],
+    "mustMention": [
+      "siwe.verify"
+    ]
+  },
+  {
+    "id": "d15",
+    "question": "Which workflow file named in the wrangler config does not exist?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "wrangler.jsonc",
+        "start": 7,
+        "end": 7
+      }
+    ],
+    "mustMention": [
+      "deploy-workers.yml"
+    ]
+  },
+  {
+    "id": "d16",
+    "question": "What happens in the capture worker if the preview signal never arrives?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/capture/src/index.ts",
+        "start": 75,
+        "end": 75
+      }
+    ],
+    "mustMention": [
+      "25"
+    ]
+  },
+  {
+    "id": "d17",
+    "question": "What does the bundle validator do with remote script tags?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "templates/art-template/.github/scripts/validate-static.mjs",
+        "start": 46,
+        "end": 51
+      }
+    ],
+    "mustMention": [
+      "remote <script src>"
+    ]
+  },
+  {
+    "id": "d18",
+    "question": "What does the capture worker do when the renderer returns an HTTP error?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/capture/src/index.ts",
+        "start": 79,
+        "end": 79
+      }
+    ],
+    "mustMention": [
+      "goto"
+    ]
+  },
+  {
+    "id": "d19",
+    "question": "Do the production wrangler environments inherit the queue and database bindings?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/wrangler.toml",
+        "start": 46,
+        "end": 50
+      }
+    ],
+    "mustMention": [
+      "env.production"
+    ]
+  },
+  {
+    "id": "d20",
+    "question": "Which stores hold a session when it is created?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/api/src/lib/session.ts",
+        "start": 9,
+        "end": 16
+      }
+    ],
+    "mustMention": [
+      "SESSIONS",
+      "INSERT INTO sessions"
+    ]
+  },
+  {
+    "id": "d21",
+    "question": "Is the release workflow YAML valid?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "templates/art-template/.github/workflows/release.yml",
+        "start": 47,
+        "end": 52
+      }
+    ],
+    "mustMention": [
+      "release.yml"
+    ]
+  },
+  {
+    "id": "d22",
+    "question": "What does the mint page send as the hash for its preview iframe?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "app/src/pages/mint/[slug].astro",
+        "start": 30,
+        "end": 33
+      }
+    ],
+    "mustMention": [
+      "0xpreview"
+    ]
+  },
+  {
+    "id": "d23",
+    "question": "How does the architecture document describe the project release flow?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "docs/architecture.md",
+        "start": 46,
+        "end": 57
+      }
+    ],
+    "mustMention": [
+      "PIN_QUEUE"
+    ]
+  },
+  {
+    "id": "d24",
+    "question": "What status does a project get when ProjectCreated is indexed?",
+    "kind": "single",
+    "gold": [
+      {
+        "path": "workers/indexer/src/index.ts",
+        "start": 79,
+        "end": 81
+      }
+    ],
+    "mustMention": [
+      "status = 'live'"
+    ]
+  },
+  {
+    "id": "d25",
+    "question": "How many collectors have minted an edition so far?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  },
+  {
+    "id": "d26",
+    "question": "Is the renderer running in production right now?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  },
+  {
+    "id": "d27",
+    "question": "How does the Stripe webhook refund a failed purchase?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  },
+  {
+    "id": "d28",
+    "question": "What is the p95 latency of the projects endpoint?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  },
+  {
+    "id": "d29",
+    "question": "Which Kubernetes namespace runs the indexer?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  },
+  {
+    "id": "d30",
+    "question": "Who approved the last release this week?",
+    "kind": "unanswerable",
+    "gold": [],
+    "mustMention": []
+  }
+]

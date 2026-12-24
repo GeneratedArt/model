@@ -35,6 +35,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@generatedart/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
+      '@generatedart/repo-graph':
+        specifier: workspace:*
+        version: link:../../packages/repo-graph
 
   apps/review:
     dependencies:
