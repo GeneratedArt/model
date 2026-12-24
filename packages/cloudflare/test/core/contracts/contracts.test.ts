@@ -232,8 +232,15 @@ void test("a schema with an open object does not compile", () => {
     { oneOf: [{ type: "null" }, open] },
     { type: "object", additionalProperties: false, properties: { a: open } },
     { type: "object", additionalProperties: open },
+    { type: ["object", "null"], properties: {} },
   ]) {
     assert.throws(() => compileSchema(schema), /open at/);
+  }
+  for (const schema of [
+    ...[{ if: open }, { not: open }, { then: open }, { patternProperties: { a: open } }],
+    { type: "array", contains: open },
+  ]) {
+    assert.throws(() => compileSchema(schema), /is not supported at/);
   }
 });
 
