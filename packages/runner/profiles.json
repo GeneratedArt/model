@@ -1,0 +1,43 @@
+{
+  "schema": "generatedart.runner-profiles/v1",
+  "toolchains": {
+    "node-22.24.0-linux-x64": {
+      "sha256": "sha256:72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e",
+      "source": "bin/node from https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz, archive checked against SHASUMS256.txt on 2026-12-24 (HTTPS only; the PGP signature was not checked)"
+    }
+  },
+  "profiles": {
+    "node-test": {
+      "toolchain": "node-22.24.0-linux-x64",
+      "arguments": ["--test", "--test-reporter=tap"],
+      "maxEntries": 50,
+      "limits": {
+        "wallMs": 60000,
+        "memoryBytes": 536870912,
+        "pids": 64,
+        "cpus": 2,
+        "stdioBytes": 2097152,
+        "scratchBytes": 67108864,
+        "outputBytes": 33554432,
+        "inputBytes": 67108864,
+        "inputFiles": 5000
+      }
+    },
+    "node-script": {
+      "toolchain": "node-22.24.0-linux-x64",
+      "arguments": [],
+      "maxEntries": 1,
+      "limits": {
+        "wallMs": 30000,
+        "memoryBytes": 268435456,
+        "pids": 32,
+        "cpus": 1,
+        "stdioBytes": 1048576,
+        "scratchBytes": 33554432,
+        "outputBytes": 16777216,
+        "inputBytes": 16777216,
+        "inputFiles": 1000
+      }
+    }
+  }
+}

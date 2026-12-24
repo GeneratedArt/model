@@ -1,5 +1,38 @@
-# CI receipt collection and CI24 controls
+# CI receipts
 
-Owned by [#10](https://github.com/GeneratedArt/model/issues/10).
+Issue [#10](https://github.com/GeneratedArt/model/issues/10). Turns downloaded CI artifacts into attributed observations, or a quarantine entry with a reason code.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```bash
+pnpm test packages/ci-receipts
+```
+
+The package never talks to a network, never writes to GitHub and holds no credential. The caller injects a transport and an expectation that names the exact repository, commit, workflow, run and attempt.
+
+## The twelve controls
+
+The issue refers to twelve controls in an earlier Drive proposal. **That document could not be read from this session.** The list below is derived from the issue's own implementation steps. Someone with Drive access must compare it with the proposal before the issue can close.
+
+| Control                                                           | Module                         | Test  |
+| ----------------------------------------------------------------- | ------------------------------ | ----- |
+| Redirects stay on allowed HTTPS hosts and drop credentials        | `transfer.ts`                  | `C01` |
+| The digest comes from the provider record, not from the artifact  | `transfer.ts`, `collector.ts`  | `C02` |
+| Transfers have a size cap, a deadline and truncation detection    | `transfer.ts`                  | `C03` |
+| Archives are bounded and member paths are safe                    | `zip.ts`                       | `C04` |
+| UTF-8 and JSON are strict and schemas are closed                  | `strict-json.ts`, `parsers.ts` | `C05` |
+| Text is redacted before it can be stored                          | `redact.ts`                    | `C06` |
+| Observations and the checkpoint commit together or not at all     | `store.ts`                     | `C07` |
+| Repository, commit, workflow, run and attempt all match           | `identity.ts`                  | `C08` |
+| A collector failure cannot change a CI verdict                    | `collector.ts`                 | `C09` |
+| IDs are stable. A repeat is ignored and a conflict is quarantined | `store.ts`                     | `C10` |
+| Pass, fail, skip, incomplete, missing and advisory stay separate  | `parsers.ts`, `collector.ts`   | `C11` |
+| A result is bound to the patch and the oracle that produced it    | `identity.ts`                  | `C12` |
+
+Every fixture is synthetic and is built in `test/helpers.ts`.
+
+## Limits
+
+- No product workflow emits the manifest this package requires. Until one does, real product artifacts are quarantined. Adding it is a change to `GeneratedArt/website`, which is out of scope here.
+- GitHub's artifact record does not state the run attempt. The caller must take it from the run record. The manifest's claim alone is not enough.
+- The Foundry and Playwright parsers were written against the documented report shapes and synthetic samples. They have not read a report from a real product run.
+- Redaction finds known credential shapes and planted markers. It cannot find an unknown secret format.
+- The outcomes are evidence about a run. They do not say that the tested code is correct.

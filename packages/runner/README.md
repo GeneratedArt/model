@@ -1,5 +1,37 @@
-# Disposable offline runner
+# Disposable runner
 
-Owned by [#17](https://github.com/GeneratedArt/model/issues/17).
+Issue [#17](https://github.com/GeneratedArt/model/issues/17). Runs approved engineering checks in a new `runc` container and returns verified artifacts and a receipt. If the host cannot prove each isolation property, it returns `BLOCKED`. It never falls back to an ordinary process.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+```bash
+node packages/runner/src/cli.ts probe
+GART_RUNNER_NODE=/path/to/node-22.24.0 GART_REQUIRE_RUNNER=1 pnpm test packages/runner
+```
+
+`GART_RUNNER_NODE` must be the official Node 22.24.0 linux-x64 binary. Its digest is pinned in `profiles.json`. Another build is refused, and the container tests are then **skipped**. Set `GART_REQUIRE_RUNNER=1` where a skip must fail.
+
+## What a job gets
+
+| Property     | Enforcement                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| Identity     | User namespace, no capabilities, `no_new_privs`, seccomp deny list                            |
+| Input        | Copied, digested and mounted read-only                                                        |
+| Writes       | `tmpfs` scratch and output only, both size-limited                                            |
+| Network      | New network namespace with no interface configured. There is no option to open it             |
+| Host access  | No host sockets, home directory, environment or credentials                                   |
+| Limits       | CPU, memory and swap, process count, wall time, captured output                               |
+| Cancellation | The whole container is killed and the runner counts survivors                                 |
+| Artifacts    | Declared paths only. Links and undeclared files are refused, and digests are recorded         |
+| Cleanup      | Container, mounts, cgroups and state are removed. A leftover makes the receipt `clean: false` |
+
+The probe starts a canary in the same configuration and exercises each property. Reading a configuration file is not proof, so a declared but ineffective limit reports as `BLOCKED`.
+
+Every job goes through the [#4](../../security/policy) policy. The runner fills in the isolation level that it measured.
+
+## What it does not claim
+
+- A container shares the host kernel. The level is `container` and never `vm`. Issue #17 asks for a VM "or equivalent": a person must decide whether this container qualifies.
+- Untrusted artwork needs `vm`, so this runner refuses it.
+- Seccomp uses a deny list, which is weaker than an allow list.
+- Shared libraries come from the host. Their digests are recorded, not pinned.
+- Disk throughput is not limited.
+- It needs Linux on x64, root on the host to build the container, and `runc`.

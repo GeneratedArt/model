@@ -89,6 +89,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
 
   packages/contracts:
     dependencies:
@@ -137,6 +140,13 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+    devDependencies:
+      '@generatedart/ci-receipts':
+        specifier: workspace:*
+        version: link:../ci-receipts
 
   packages/telemetry:
     dependencies:

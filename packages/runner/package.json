@@ -1,12 +1,16 @@
 {
   "name": "@generatedart/runner",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@generatedart/contracts": "workspace:*"
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/security-policy": "workspace:*"
+  },
+  "devDependencies": {
+    "@generatedart/ci-receipts": "workspace:*"
   }
 }

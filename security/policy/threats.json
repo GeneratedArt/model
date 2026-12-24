@@ -1,0 +1,210 @@
+{
+  "schema": "generatedart.threats/v1",
+  "note": "Owners are roles. No person is assigned until the programme owner names one. Tests are written by the author of the controls, so 'independentReview' stays pending until a non-author has reviewed the same revision.",
+  "threats": [
+    {
+      "id": "T01",
+      "title": "Prompt injection from a document, repository, CI log or model output",
+      "severity": "critical",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "The host records where an instruction came from. Any tool request that did not originate in a task is denied before rules are read.",
+      "detection": "INJECTED_INSTRUCTION receipts, counted per profile.",
+      "tests": ["security/policy/test/engine.test.ts#T01"],
+      "revocation": "Quarantine the source record and revoke derived memory.",
+      "recovery": "R2",
+      "residual": "Origin labels depend on the orchestrator tagging correctly. Injected text can still bias an answer that uses only permitted reads."
+    },
+    {
+      "id": "T02",
+      "title": "Malicious repository content: hostile paths, hooks, symlinks",
+      "severity": "critical",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Paths are admitted by strict rules. Repository code runs only inside the disposable runner.",
+      "detection": "PATH_REJECTED receipts.",
+      "tests": [
+        "security/policy/test/engine.test.ts#T02",
+        "packages/runner/test/runner.test.ts#T02"
+      ],
+      "revocation": "Drop the worktree and its lease epoch.",
+      "recovery": "R3",
+      "residual": "A read of hostile text is allowed; see T01."
+    },
+    {
+      "id": "T03",
+      "title": "Compromised dependency or falsified dependency metadata",
+      "severity": "critical",
+      "owner": "engineering-runner",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Host-computed digest must equal a reviewed pin. No install step has network access.",
+      "detection": "PROVENANCE_MISMATCH receipts.",
+      "tests": ["security/policy/test/engine.test.ts#T03"],
+      "revocation": "Remove the pin and invalidate receipts that name the digest.",
+      "recovery": "R3",
+      "residual": "A pin made from an already compromised release passes. Pin review is a human duty."
+    },
+    {
+      "id": "T04",
+      "title": "Untrusted model weights that execute code when loaded",
+      "severity": "critical",
+      "owner": "engineering-runner",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Pinned digest and a data-only format allowlist. Pickle formats are refused.",
+      "detection": "FORMAT_CAN_EXECUTE receipts.",
+      "tests": ["security/policy/test/engine.test.ts#T04"],
+      "revocation": "Remove the pin, delete the blob, invalidate outputs of that revision.",
+      "recovery": "R3",
+      "residual": "The format label comes from the host. A parser defect in a data-only loader remains possible. Behavioural backdoors are not covered."
+    },
+    {
+      "id": "T05",
+      "title": "Secret, wallet or signing key exposure",
+      "severity": "critical",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Secrets are not a reachable resource type and no operation reads or uses them. Receipts contain only closed-list values and keyed tags.",
+      "detection": "FORBIDDEN_RESOURCE receipts and marker scans.",
+      "tests": [
+        "security/policy/test/engine.test.ts#T05",
+        "packages/ci-receipts/test/controls.test.ts#C06"
+      ],
+      "revocation": "Rotate at the issuer. Never through this system.",
+      "recovery": "R4",
+      "residual": "The GitHub App key, pinning token and relayer key live in the product's Worker secrets, outside this boundary."
+    },
+    {
+      "id": "T06",
+      "title": "Forged, replayed, stale or self-issued approval",
+      "severity": "critical",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Ed25519 signature from a registered human key over the exact subject and policy digest, at most 24 hours, single use, approver is not the author.",
+      "detection": "APPROVAL_* receipts.",
+      "tests": ["security/policy/test/engine.test.ts#T06"],
+      "revocation": "Add the approval id to the revoked set, or remove the public key.",
+      "recovery": "R5",
+      "residual": "No real approver key is enrolled. Key custody is undecided, so no approval can currently succeed outside tests."
+    },
+    {
+      "id": "T07",
+      "title": "Artist code reaches the host, a session or the engineering process",
+      "severity": "critical",
+      "owner": "artwork-browser",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Artwork needs a VM boundary plus an admission receipt. A container does not qualify. GPU work also needs proven GPU isolation.",
+      "detection": "ISOLATION_BLOCKED and NOT_ADMITTED receipts.",
+      "tests": [
+        "security/policy/test/engine.test.ts#T07",
+        "packages/artwork-sandbox/test/browser-policy.test.ts#T07"
+      ],
+      "revocation": "Withdraw the admission receipt.",
+      "recovery": "R3",
+      "residual": "No VM boundary exists in this environment, so untrusted artwork execution is blocked, not proven safe."
+    },
+    {
+      "id": "T08",
+      "title": "Runaway job or render exhausts the host",
+      "severity": "critical",
+      "owner": "engineering-runner",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Per-principal budgets and kernel-enforced memory, CPU, PID, time and output limits.",
+      "detection": "BUDGET_EXHAUSTED receipts and runner outcomes.",
+      "tests": [
+        "security/policy/test/engine.test.ts#T08",
+        "packages/runner/test/runner.test.ts#T08"
+      ],
+      "revocation": "Halt, then remove the job profile.",
+      "recovery": "R1",
+      "residual": "Disk IO bandwidth is not limited."
+    },
+    {
+      "id": "T09",
+      "title": "Use continues after consent expires or is withdrawn",
+      "severity": "critical",
+      "owner": "rights-analyst",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Consent is checked per purpose on every request, never cached in a grant.",
+      "detection": "CONSENT_STALE receipts.",
+      "tests": ["security/policy/test/engine.test.ts#T09"],
+      "revocation": "Mark the consent record revoked and purge derived entries (#13).",
+      "recovery": "R2",
+      "residual": "Purging derived memory is owned by #13 and #7."
+    },
+    {
+      "id": "T10",
+      "title": "Misattributed or fabricated CI evidence",
+      "severity": "critical",
+      "owner": "ci-receipt-collector",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Twelve controls in packages/ci-receipts.",
+      "detection": "Quarantine records.",
+      "tests": [
+        "packages/ci-receipts/test/controls.test.ts#C02",
+        "packages/ci-receipts/test/controls.test.ts#C08"
+      ],
+      "revocation": "Quarantine every observation of the run attempt.",
+      "recovery": "R3",
+      "residual": "A provider that lies about its own metadata is trusted."
+    },
+    {
+      "id": "T11",
+      "title": "Partial output is taken for a finished result",
+      "severity": "high",
+      "owner": "engineering-runner",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Only a completed job exports artifacts, each declared and digested.",
+      "detection": "Runner outcome is not COMPLETED.",
+      "tests": ["packages/runner/test/runner.test.ts#T11"],
+      "revocation": "Delete the job's evidence.",
+      "recovery": "R3",
+      "residual": "None known."
+    },
+    {
+      "id": "T12",
+      "title": "A stale writer commits through a reassigned lease",
+      "severity": "high",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Fenced lease epoch, compared on every write.",
+      "detection": "LEASE_STALE receipts.",
+      "tests": ["security/policy/test/engine.test.ts#T12"],
+      "revocation": "Advance the epoch.",
+      "recovery": "R3",
+      "residual": "Enforcement at commit time belongs to #16."
+    },
+    {
+      "id": "T13",
+      "title": "Policy or audit log is altered",
+      "severity": "critical",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "Policy files are protected paths. Approvals bind the policy digest. Receipts are hash chained.",
+      "detection": "verifyChain against an external anchor.",
+      "tests": ["security/policy/test/receipts.test.ts#T13"],
+      "revocation": "Halt and restore the last reviewed policy.",
+      "recovery": "R1",
+      "residual": "The chain cannot reveal truncation without the external anchor, whose storage is not provisioned."
+    },
+    {
+      "id": "T14",
+      "title": "Cross-project or cross-tenant access",
+      "severity": "critical",
+      "owner": "security-reviewer",
+      "recoveryOwner": "programme-owner",
+      "prevention": "The task's project must equal the resource's project and be listed for the principal.",
+      "detection": "CROSS_PROJECT receipts.",
+      "tests": ["security/policy/test/engine.test.ts#T14"],
+      "revocation": "Remove the project from the principal.",
+      "recovery": "R2",
+      "residual": "Depends on correct project labels at ingestion."
+    }
+  ],
+  "recoveries": {
+    "R1": "Halt and clean restore",
+    "R2": "Quarantine a source and purge what was derived from it",
+    "R3": "Discard a job, dependency or evidence set",
+    "R4": "Suspected credential exposure",
+    "R5": "Compromised or disputed approval"
+  }
+}

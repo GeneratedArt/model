@@ -1,0 +1,459 @@
+{
+  "schema": "generatedart.policy/v1",
+  "version": "2026-12-24.1",
+  "default": "deny",
+  "projects": ["generatedart-model", "generatedart-website"],
+  "classifications": ["public", "internal", "private", "restricted"],
+  "operations": [
+    "read",
+    "search",
+    "ingest",
+    "write",
+    "execute",
+    "render",
+    "collect",
+    "review",
+    "approve",
+    "promote",
+    "revoke",
+    "append-receipt",
+    "halt"
+  ],
+  "neverGranted": [
+    "sign",
+    "spend",
+    "deploy",
+    "train",
+    "merge",
+    "publish-evidence",
+    "read-credential",
+    "external-inference",
+    "change-policy-at-runtime"
+  ],
+  "resourceTypes": [
+    "drive-document",
+    "product-repo",
+    "model-repo",
+    "ci-artifact",
+    "dependency",
+    "model-weights",
+    "evidence-store",
+    "memory",
+    "engineering-job",
+    "artwork-job",
+    "gpu-job",
+    "patch",
+    "approval",
+    "runtime"
+  ],
+  "neverReachable": ["secret", "wallet", "production-service", "host-socket", "signing-key"],
+  "protectedPaths": [
+    ".github",
+    "security/policy",
+    "packages/runner/profiles.json",
+    "OWNERSHIP.md",
+    "AGENTS.md",
+    "CODEOWNERS",
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml"
+  ],
+  "tools": {
+    "drive.read": {
+      "operation": "read",
+      "resourceTypes": ["drive-document"]
+    },
+    "drive.ingest": {
+      "operation": "ingest",
+      "resourceTypes": ["drive-document"]
+    },
+    "repo.read": {
+      "operation": "read",
+      "resourceTypes": ["product-repo", "model-repo", "patch"]
+    },
+    "repo.search": {
+      "operation": "search",
+      "resourceTypes": ["product-repo", "model-repo"]
+    },
+    "repo.write": {
+      "operation": "write",
+      "resourceTypes": ["model-repo"]
+    },
+    "memory.read": {
+      "operation": "read",
+      "resourceTypes": ["memory"]
+    },
+    "memory.write": {
+      "operation": "write",
+      "resourceTypes": ["memory"]
+    },
+    "memory.revoke": {
+      "operation": "revoke",
+      "resourceTypes": ["memory"]
+    },
+    "evidence.read": {
+      "operation": "read",
+      "resourceTypes": ["evidence-store", "ci-artifact"]
+    },
+    "ci.collect": {
+      "operation": "collect",
+      "resourceTypes": ["ci-artifact"]
+    },
+    "dependency.ingest": {
+      "operation": "ingest",
+      "resourceTypes": ["dependency", "model-weights"]
+    },
+    "runner.execute": {
+      "operation": "execute",
+      "resourceTypes": ["engineering-job"]
+    },
+    "browser.render": {
+      "operation": "render",
+      "resourceTypes": ["artwork-job"]
+    },
+    "gpu.render": {
+      "operation": "render",
+      "resourceTypes": ["gpu-job"]
+    },
+    "review.submit": {
+      "operation": "review",
+      "resourceTypes": ["patch"]
+    },
+    "approval.record": {
+      "operation": "approve",
+      "resourceTypes": ["approval"]
+    },
+    "patch.promote": {
+      "operation": "promote",
+      "resourceTypes": ["patch"]
+    },
+    "receipt.append": {
+      "operation": "append-receipt",
+      "resourceTypes": ["evidence-store"]
+    },
+    "runtime.halt": {
+      "operation": "halt",
+      "resourceTypes": ["runtime"]
+    }
+  },
+  "principals": {
+    "research-reader": {
+      "role": "reader",
+      "maxClassification": "private",
+      "projects": ["generatedart-model"],
+      "budget": {
+        "requests": 2000,
+        "bytes": 268435456,
+        "wallMs": 3600000
+      },
+      "allow": [
+        {
+          "tools": ["drive.read", "drive.ingest"],
+          "requires": ["consent"]
+        },
+        {
+          "tools": ["memory.read", "evidence.read", "receipt.append", "runtime.halt"]
+        }
+      ]
+    },
+    "repository-reader": {
+      "role": "reader",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model", "generatedart-website"],
+      "budget": {
+        "requests": 5000,
+        "bytes": 536870912,
+        "wallMs": 3600000
+      },
+      "allow": [
+        {
+          "tools": [
+            "repo.read",
+            "repo.search",
+            "memory.read",
+            "evidence.read",
+            "receipt.append",
+            "runtime.halt"
+          ]
+        }
+      ]
+    },
+    "engineering-writer": {
+      "role": "writer",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model"],
+      "budget": {
+        "requests": 2000,
+        "bytes": 67108864,
+        "wallMs": 7200000
+      },
+      "allow": [
+        {
+          "tools": [
+            "repo.read",
+            "repo.search",
+            "memory.read",
+            "evidence.read",
+            "receipt.append",
+            "runtime.halt"
+          ]
+        },
+        {
+          "tools": ["repo.write"],
+          "requires": ["lease"]
+        }
+      ]
+    },
+    "execution-worker": {
+      "role": "runner",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model"],
+      "budget": {
+        "requests": 200,
+        "bytes": 67108864,
+        "wallMs": 1800000
+      },
+      "allow": [
+        {
+          "tools": ["runner.execute"],
+          "requires": ["isolation:container"]
+        },
+        {
+          "tools": ["dependency.ingest"],
+          "requires": ["provenance"]
+        },
+        {
+          "tools": ["receipt.append", "runtime.halt"]
+        }
+      ]
+    },
+    "artwork-worker": {
+      "role": "runner",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model"],
+      "budget": {
+        "requests": 100,
+        "bytes": 67108864,
+        "wallMs": 600000
+      },
+      "allow": [
+        {
+          "tools": ["browser.render"],
+          "requires": ["isolation:vm", "admission"]
+        },
+        {
+          "tools": ["receipt.append", "runtime.halt"]
+        }
+      ]
+    },
+    "gpu-worker": {
+      "role": "runner",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model"],
+      "budget": {
+        "requests": 50,
+        "bytes": 67108864,
+        "wallMs": 600000
+      },
+      "allow": [
+        {
+          "tools": ["gpu.render"],
+          "requires": ["isolation:vm", "gpu-isolation", "admission"]
+        },
+        {
+          "tools": ["receipt.append", "runtime.halt"]
+        }
+      ]
+    },
+    "ci-collector": {
+      "role": "runner",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model", "generatedart-website"],
+      "budget": {
+        "requests": 1000,
+        "bytes": 268435456,
+        "wallMs": 1800000
+      },
+      "allow": [
+        {
+          "tools": ["ci.collect"],
+          "requires": ["provenance"]
+        },
+        {
+          "tools": ["receipt.append", "runtime.halt"]
+        }
+      ]
+    },
+    "independent-reviewer": {
+      "role": "verifier",
+      "maxClassification": "internal",
+      "projects": ["generatedart-model", "generatedart-website"],
+      "budget": {
+        "requests": 2000,
+        "bytes": 268435456,
+        "wallMs": 3600000
+      },
+      "allow": [
+        {
+          "tools": ["repo.read", "repo.search", "evidence.read", "receipt.append", "runtime.halt"]
+        },
+        {
+          "tools": ["review.submit"],
+          "requires": ["not-author"]
+        }
+      ]
+    },
+    "human-approver": {
+      "role": "owner",
+      "maxClassification": "restricted",
+      "projects": ["generatedart-model", "generatedart-website"],
+      "budget": {
+        "requests": 500,
+        "bytes": 67108864,
+        "wallMs": 3600000
+      },
+      "allow": [
+        {
+          "tools": [
+            "repo.read",
+            "evidence.read",
+            "memory.read",
+            "memory.revoke",
+            "receipt.append",
+            "runtime.halt"
+          ]
+        },
+        {
+          "tools": ["memory.write"],
+          "requires": ["consent"]
+        },
+        {
+          "tools": ["approval.record", "patch.promote"],
+          "requires": ["approval"]
+        }
+      ]
+    }
+  },
+  "profiles": {
+    "drive-librarian": "research-reader",
+    "computational-art-researcher": "research-reader",
+    "rights-analyst": "research-reader",
+    "repository-qa": "repository-reader",
+    "symbol-indexer": "repository-reader",
+    "architecture-cartographer": "repository-reader",
+    "contract-analyst": "repository-reader",
+    "operations-analyst": "repository-reader",
+    "memory-curator": "repository-reader",
+    "typescript-engineer": "engineering-writer",
+    "creative-coding-engineer": "engineering-writer",
+    "contract-test-engineer": "engineering-writer",
+    "regression-test-author": "engineering-writer",
+    "engineering-runner": "execution-worker",
+    "artwork-browser": "artwork-worker",
+    "shader-gpu": "gpu-worker",
+    "ci-receipt-collector": "ci-collector",
+    "security-reviewer": "independent-reviewer",
+    "visual-reviewer": "independent-reviewer",
+    "programme-owner": "human-approver"
+  },
+  "flows": [
+    {
+      "from": "drive-document",
+      "to": "research-reader",
+      "carries": "untrusted text",
+      "denyWhen": "consent missing, stale or revoked",
+      "threats": ["T01", "T09"]
+    },
+    {
+      "from": "product-repo",
+      "to": "repository-reader",
+      "carries": "untrusted source",
+      "denyWhen": "project outside scope, or a tool request originates in repository content",
+      "threats": ["T01", "T02"]
+    },
+    {
+      "from": "repository-reader",
+      "to": "engineering-writer",
+      "carries": "claims",
+      "denyWhen": "the claim is used as authority; only a host-issued lease grants write",
+      "threats": ["T01", "T05"]
+    },
+    {
+      "from": "engineering-writer",
+      "to": "model-repo",
+      "carries": "patch bytes",
+      "denyWhen": "no live lease, path outside scope, or protected path without human approval",
+      "threats": ["T05", "T12"]
+    },
+    {
+      "from": "dependency",
+      "to": "execution-worker",
+      "carries": "toolchain and packages",
+      "denyWhen": "digest absent, unpinned or mismatched",
+      "threats": ["T03"]
+    },
+    {
+      "from": "model-weights",
+      "to": "execution-worker",
+      "carries": "weights",
+      "denyWhen": "digest unpinned or format can carry code",
+      "threats": ["T04"]
+    },
+    {
+      "from": "execution-worker",
+      "to": "evidence-store",
+      "carries": "artifacts",
+      "denyWhen": "job incomplete, artifact undeclared or over limit",
+      "threats": ["T08", "T11"]
+    },
+    {
+      "from": "ci-artifact",
+      "to": "ci-collector",
+      "carries": "test output",
+      "denyWhen": "attribution or trusted digest missing",
+      "threats": ["T10"]
+    },
+    {
+      "from": "artwork-job",
+      "to": "artwork-worker",
+      "carries": "artist code",
+      "denyWhen": "no VM boundary or no admission receipt",
+      "threats": ["T07", "T08"]
+    },
+    {
+      "from": "gpu-job",
+      "to": "gpu-worker",
+      "carries": "shaders",
+      "denyWhen": "GPU isolation not proven",
+      "threats": ["T07"]
+    },
+    {
+      "from": "patch",
+      "to": "independent-reviewer",
+      "carries": "diff",
+      "denyWhen": "reviewer authored the subject",
+      "threats": ["T06"]
+    },
+    {
+      "from": "independent-reviewer",
+      "to": "human-approver",
+      "carries": "review result",
+      "denyWhen": "review covers a different digest",
+      "threats": ["T06"]
+    },
+    {
+      "from": "human-approver",
+      "to": "model-repo",
+      "carries": "signed approval",
+      "denyWhen": "signature, subject, policy digest, window or nonce fails",
+      "threats": ["T06", "T13"]
+    },
+    {
+      "from": "any",
+      "to": "secret",
+      "carries": "credentials, wallet and signing keys",
+      "denyWhen": "always",
+      "threats": ["T05", "T14"]
+    }
+  ]
+}
