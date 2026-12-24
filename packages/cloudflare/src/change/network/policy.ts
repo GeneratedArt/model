@@ -104,16 +104,19 @@ export function normal(type: RecordType, value: unknown): string {
 type Entry =
   | { readonly use: "target"; readonly entry: NetworkPolicy["targets"][number] }
   | { readonly use: "audience"; readonly entry: NetworkPolicy["audiences"][number] }
-  | { readonly use: "name"; readonly entry: { readonly label: string; readonly path?: string } };
+  | { readonly use: "rule"; readonly entry: NetworkPolicy["wafRules"][number] }
+  | {
+      readonly use: "name";
+      readonly entry: NetworkPolicy["records" | "routes" | "domains"][number];
+    };
 
 /**
- * The name of an output that stands for a policy entry. It holds a digest of what the entry
- * says, so an entry that was edited after the approval has another name, and nothing is sent.
+ * The name of an output that stands for a policy entry. It holds a digest of everything the
+ * entry says, its zone and account included, so an entry that was edited after the approval has
+ * another name, and nothing is sent.
  */
 export function pinned({ salt }: NetworkPolicy, { use, entry }: Entry): string {
-  const said =
-    use === "name" ? { label: entry.label, path: entry.path ?? null } : { ...entry, use };
-  const digest = structuredDigest("network-policy-entry/v1", { salt, ...said });
+  const digest = structuredDigest("network-policy-entry/v1", { salt, use, entry });
   return `${use}${use === "name" ? "" : `:${entry.alias}`}@${digest.slice(7, 23)}`;
 }
 

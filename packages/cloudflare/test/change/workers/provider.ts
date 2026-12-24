@@ -55,20 +55,35 @@ export function world(options: { health?: HealthCheck; environment?: "production
   const versions: Version[] = [1, 2].map((number) => ({
     ...{ id: uuid(number), number, annotations: {}, bindings: bindings(), tag: null, body: "" },
   }));
+  /** Uploads that somebody else made meanwhile. */
+  const uploadMore = (count: number) => {
+    for (let number = state.versions.length + 1; count > 0; number += 1, count -= 1) {
+      state.versions.push({
+        ...{ id: uuid(number), number, annotations: {}, bindings: bindings(), tag: null, body: "" },
+      });
+    }
+  };
   const deployments = [
     { created_on: "2026-01-01T00:00:00Z", versions: [{ version_id: uuid(2), percentage: 100 }] },
   ];
   const state = {
     ...{ versions, deployments, migrationTag: null as string | null, kv: [KV_ID] },
-    logs: { observability: { enabled: false, head_sampling_rate: 1 }, logpush: false },
+    logs: {
+      observability: { enabled: false, head_sampling_rate: 1 } as Record<string, unknown>,
+      logpush: false,
+    },
     queues: [{ queue_name: "jobs", queue_id: "queue-1" }],
     buckets: [{ name: "captures" }],
     databases: [{ uuid: uuid(900) }],
+    others: ["mail"],
   };
   const latest = () => state.versions.at(-1) ?? { bindings: [] };
   const S = "/accounts/*/workers/scripts";
   const cloud = new FixtureCloud({
-    [`GET ${S}`]: () => [{ id: "api-dev", migration_tag: state.migrationTag ?? undefined }],
+    [`GET ${S}`]: () => [
+      { id: "api-dev", migration_tag: state.migrationTag ?? undefined },
+      ...state.others.map((id) => ({ id })),
+    ],
     [`GET ${S}/*/versions`]: () => ({
       items: state.versions.map(({ id, number, annotations }) => ({ id, number, annotations })),
     }),
@@ -199,6 +214,6 @@ export function world(options: { health?: HealthCheck; environment?: "production
       state.versions.find((one) => one.id === id)?.number,
       percentage,
     ]);
-  return { ...w, state, files, store, commands, output, build, deploy, live, target };
+  return { ...w, uploadMore, state, files, store, commands, output, build, deploy, live, target };
 }
 export { fixtureContext };

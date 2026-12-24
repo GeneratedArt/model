@@ -5,7 +5,7 @@ import {
   RESOURCE_REF_SCHEMA,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
-import { closed } from "../planner/index.ts";
+import { closed, isSamePerson } from "../planner/index.ts";
 import type { MigrationFile, MigrationReport } from "../storage/index.ts";
 import { daysSince, DIGEST, INSTANT, isAbout, isOpaqueRef, lookUp } from "./evidence.ts";
 
@@ -56,8 +56,6 @@ export interface MigrationSimulation {
 
 /** How old a dry run, a test restore and a rehearsal may each be. */
 const FRESH_DAYS = 7;
-/** Two spellings of one name are one person. */
-const person = (value: string) => value.normalize("NFKC").trim().toLowerCase();
 const name = { type: "string", minLength: 1, maxLength: 200 } as const;
 
 const checkChange = compileSchema<ApprovedChange>(
@@ -98,7 +96,7 @@ export async function simulateMigration(
   const change = await lookUp(() => evidence.change(migrationRef), checkChange);
   if (change === null) problems.push("no approved repository change is known");
   else {
-    if (person(change.author) === person(change.approvedBy))
+    if (isSamePerson(change.author, change.approvedBy))
       problems.push("its author approved the change");
     const reviewed = new Set(change.files.map((file) => canonicalize([file.name, file.digest])));
     const isReviewed = report.pending.every((file) =>
