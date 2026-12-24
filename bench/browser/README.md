@@ -18,4 +18,6 @@ Shared by [#24](https://github.com/GeneratedArt/model/issues/24), [#25](https://
 
 `BrowserLab.launch()` returns `{ outcome: "blocked", reason }` when Playwright or Chromium is missing. Playwright is not a dependency: the lab uses a copy already on the machine (tested with 1.63.0 and Chromium 159).
 
+**CI has no browser**, by decision of [#2](https://github.com/GeneratedArt/model/issues/2). There, the browser suites of all three benches are skipped with a `blocked` reason, and the commands exit with 3. A whole suite counts as one skip, so far more tests are missing than the number of skips suggests. A green CI run therefore says nothing about browsers, and a skip is never a pass.
+
 This is not the admission sandbox. Chromium's own sandbox stays on and there is no network, but unknown artwork belongs in [#23](https://github.com/GeneratedArt/model/issues/23)'s isolated runner. Only Chromium has been tested. Firefox and WebKit are not installed here.
