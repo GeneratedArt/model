@@ -55,8 +55,13 @@ async function users(reader: Reader, target: ResourceRef, names: readonly string
     if (alias === null) found.push(`worker ${FOREIGN}`);
     else {
       const worker: ResourceRef = { ...target, kind: "worker", alias };
-      const { bindings } = row(await reader.read("workers.settings.get", worker));
-      if (mentions(rows(bindings), names)) found.push(`worker ${alias}`);
+      const {
+        bindings,
+        tags: _,
+        ...others
+      } = row(await reader.read("workers.settings.get", worker));
+      // Besides bindings, a Worker can send its logs to another one, or hand it a class.
+      if (mentions([rows(bindings), others], names)) found.push(`worker ${alias}`);
     }
   }
   for (const project of rows(await reader.read("pages.projects.list", account))) {

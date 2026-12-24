@@ -23,7 +23,7 @@ It takes two phases, days apart:
 | Retirement | 7 days old, for this resource, and the state still has the recorded digest                                                               |
 | Backup     | Taken after the retirement and at most 7 days ago, restored and found the same, kept for 30 more days                                    |
 | Contents   | Worker: code, configuration and each secret. D1 and KV: data. R2: data and configuration. Queue: configuration, and data if it holds any |
-| Use        | No binding, Pages project, route, domain, timer, queue, public access or custom domain leads to it                                       |
+| Use        | No binding or log setting of a Worker, Pages project, route, domain, timer, queue, public access or custom domain leads to it            |
 
 A Worker, zone or project that the grant does not cover may use the resource, so it counts as a user. An answer of the provider that lacks a list, a name or a time is refused, and never read as "not used". The executor checks all of this again, records included, before it uses the approval and right before it deletes. The step is `irreversible` and has no recovery. A lost answer is settled by looking, and the request is never sent twice.
 

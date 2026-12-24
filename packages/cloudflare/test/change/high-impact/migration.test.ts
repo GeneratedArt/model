@@ -85,7 +85,13 @@ void test("anything missing, old, failed or changed makes it ineligible", async 
     ["no change", { change: null }, /repository change/],
     ["a branch as commit", { change: { commit: "main" } }, /repository change/],
     ["own approval", { change: { approvedBy: "a" } }, /author approved/],
-    ["another file", { change: { files: [{ ...file, digest: sha256("x") }] } }, /approved one/],
+    ["another file", { change: { files: [{ ...file, digest: sha256("x") }] } }, /approved ones/],
+    [
+      "a file that the dry run never saw",
+      { change: { files: [file, { name: "0003_drop.sql", digest: sha256("DROP TABLE works") }] } },
+      /approved ones/,
+    ],
+    ["no file", { report: dryRun({ pending: [] }), change: { files: [] } }, /no file is pending/],
     ["no rehearsal", { rehearsal: null }, /not rehearsed/],
     ["of another dry run", { rehearsal: { reportDigest: sha256("x") } }, /not rehearsed/],
     [
@@ -108,6 +114,10 @@ void test("anything missing, old, failed or changed makes it ineligible", async 
     assert.equal(result.problems.length, 1, name);
     assert.match(result.problems.join(), reason, name);
   }
+  const report = dryRun({ restore: "unproven" });
+  const changing = simulate({ report });
+  Object.assign(report, dryRun());
+  assert.equal((await changing).isEligible, false);
   await assert.rejects(simulate({ report: { ...dryRun(), problems: ["x"] } }), ConnectorError);
   // What could be a token is not repeated in a report.
   for (const migrationRef of [
