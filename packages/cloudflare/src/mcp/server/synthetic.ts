@@ -44,7 +44,7 @@ const operation = (id: string): OperationDescriptor =>
   });
 
 const OPERATIONS = new Map(
-  ["accounts.get", "queues.get", "queues.consumers.list", "graphql.queue_metrics"].map((id) => [
+  ["accounts.list", "queues.get", "queues.consumers.list", "queues.metrics.get"].map((id) => [
     id,
     operation(id),
   ]),
