@@ -1,0 +1,66 @@
+{
+  "schema": "method-card/1",
+  "id": "svg-arc",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "SVG elliptical arcs",
+  "family": "svg",
+  "topics": {
+    "mathematics": ["conic sections"],
+    "graphics": ["vector paths"],
+    "aesthetics": [],
+    "preservation": ["resolution-independent output"]
+  },
+  "history": "SVG describes arcs by their endpoints, so renderers have to recover the centre.",
+  "specification": "From two endpoints, radii, a rotation and two flags, find the centre, start angle and sweep. Scale the radii up if they cannot span the endpoints.",
+  "parameters": [
+    {
+      "name": "radii",
+      "domain": "non-zero. Signs are ignored"
+    },
+    {
+      "name": "rotation",
+      "domain": "any angle"
+    },
+    {
+      "name": "flags",
+      "domain": "large arc, and positive sweep"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "When radii are only just large enough the square root is near zero, and can go negative without a clamp.",
+  "expected": [
+    "Both endpoints lie on the result.",
+    "The flags pick exactly one of up to four arcs."
+  ],
+  "failures": [
+    "Without the radius rule small radii give NaN.",
+    "A sign error swaps the arc for its mirror image."
+  ],
+  "limitations": [
+    "Equal endpoints and zero radii have their own rules in SVG and are not handled."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["svg", "canvas"]
+  },
+  "needs": ["svg-path"],
+  "sources": [
+    {
+      "id": "svg-2-notes",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The arc is evaluated at both ends, and its direction and size are compared with the flags, for 24 cases.",
+    "independence": "It uses the plain ellipse equation, forwards.",
+    "counterexample": "The sweep flag inverted."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "24 arcs drawn by the browser and by this code, compared by path length."
+  }
+}

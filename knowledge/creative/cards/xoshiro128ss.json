@@ -1,0 +1,57 @@
+{
+  "schema": "method-card/1",
+  "id": "xoshiro128ss",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "xoshiro128** generator",
+  "family": "randomness",
+  "topics": {
+    "mathematics": ["linear recurrences"],
+    "graphics": [],
+    "aesthetics": [],
+    "preservation": ["replayable randomness"]
+  },
+  "history": "Blackman and Vigna describe the xoshiro family in work first posted in 2018.",
+  "specification": "Four 32-bit words. Output rotl(s₁ · 5, 7) · 9, then update by shifts, exclusive-ors and a rotation by 11.",
+  "parameters": [
+    {
+      "name": "state",
+      "domain": "four 32-bit words, not all zero"
+    }
+  ],
+  "complexity": "O(1), with 16 bytes of state.",
+  "precision": "Exact, if every step is reduced to unsigned 32 bits.",
+  "expected": ["The same state gives the same sequence on every engine."],
+  "failures": [
+    "Plain * loses low bits above 2⁵³. Use Math.imul.",
+    "An all-zero state only ever returns zero.",
+    "Similar seeds start similar sequences unless the state is mixed first."
+  ],
+  "limitations": [
+    "Not for secrets.",
+    "The test values come from a second implementation written here, not from the authors’ code."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "blackman-vigna-2021",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Six outputs computed with unbounded integers in Python, and a bit-balance check.",
+    "independence": "Unbounded integers cannot repeat a 32-bit overflow mistake.",
+    "counterexample": "Two state words swapped."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "The first 1,000 outputs from one state on each supported engine."
+  }
+}

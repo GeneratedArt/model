@@ -1,0 +1,57 @@
+{
+  "schema": "method-card/1",
+  "id": "game-of-life",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Conway’s Game of Life",
+  "family": "cellular-automata",
+  "topics": {
+    "mathematics": ["discrete dynamics"],
+    "graphics": ["grid simulation", "ping-pong textures"],
+    "aesthetics": ["emergence"],
+    "preservation": []
+  },
+  "history": "Conway’s game became public in Gardner’s October 1970 column.",
+  "specification": "A dead cell with exactly three live neighbours is born. A live cell with two or three survives. All cells change together.",
+  "parameters": [
+    {
+      "name": "cells",
+      "domain": "0/1 grid"
+    },
+    {
+      "name": "edges",
+      "domain": "torus here"
+    }
+  ],
+  "complexity": "O(cells) per step.",
+  "precision": "Exact.",
+  "expected": ["A block never changes.", "A glider moves one cell diagonally every four steps."],
+  "failures": [
+    "Updating in place mixes generations.",
+    "A shader that reads and writes the same texture has the same fault."
+  ],
+  "limitations": ["A torus differs from the infinite plane once a pattern reaches an edge."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "gardner-1970",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "A glider followed right round a torus, and a block that must stay put.",
+    "independence": "The glider’s path is known in advance.",
+    "counterexample": "An in-place update."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A glider for 48 steps on 12 × 12, compared exactly on CPU and GPU."
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "schema": "method-card/1",
+  "id": "gray-scott",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Gray–Scott reaction–diffusion",
+  "family": "simulation",
+  "topics": {
+    "mathematics": ["partial differential equations"],
+    "graphics": ["ping-pong textures"],
+    "aesthetics": ["spots and stripes"],
+    "preservation": []
+  },
+  "history": "Pearson’s 1993 paper mapped the patterns this model forms.",
+  "specification": "u ← u + dt(Dᵤ∇²u − uv² + F(1 − u)) and v ← v + dt(Dᵥ∇²v + uv² − (F + k)v), with a five-point Laplacian.",
+  "parameters": [
+    {
+      "name": "Dᵤ, Dᵥ",
+      "domain": "> 0, with dt · D · 4 ≤ 1 for stability"
+    },
+    {
+      "name": "F, k",
+      "domain": "≥ 0"
+    },
+    {
+      "name": "dt",
+      "domain": "> 0"
+    }
+  ],
+  "complexity": "O(cells) per step. Patterns need thousands of steps.",
+  "precision": "Chaotic regimes amplify rounding, so CPU and GPU pictures diverge even when both are right.",
+  "expected": ["u = 1, v = 0 never changes.", "Total mass changes only through feed and removal."],
+  "failures": ["Updating u before v uses mixed time levels.", "A large dt blows up."],
+  "limitations": [
+    "Unit spacing here differs from Pearson’s scaling, so his F and k regions cannot be read across directly.",
+    "Eight-bit textures are too coarse for the state."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any", "webgl-glsl", "webgpu-wgsl"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "pearson-1993",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "A mass balance over the grid after one step, and the empty state.",
+    "independence": "Diffusion on a torus sums to zero, so the balance is known without simulating.",
+    "counterexample": "The second field reads the updated first field."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 64 × 64 grid for 100 steps, compared by mass and by a tolerance per cell."
+  }
+}

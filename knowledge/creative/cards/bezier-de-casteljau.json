@@ -1,0 +1,62 @@
+{
+  "schema": "method-card/1",
+  "id": "bezier-de-casteljau",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Bézier curves by de Casteljau’s algorithm",
+  "family": "computational-geometry",
+  "topics": {
+    "mathematics": ["polynomial curves"],
+    "graphics": ["vector paths", "type design"],
+    "aesthetics": [],
+    "preservation": []
+  },
+  "history": "Boehm and Müller (1999) review de Casteljau’s work and its history.",
+  "specification": "Interpolate between neighbouring control points at t. Repeat on the results until one point is left.",
+  "parameters": [
+    {
+      "name": "control",
+      "domain": "≥ 1 points"
+    },
+    {
+      "name": "t",
+      "domain": "0 to 1"
+    }
+  ],
+  "complexity": "O(d²) for degree d.",
+  "precision": "Only convex combinations are used, so it stays stable where the power form does not.",
+  "expected": [
+    "Passes through the first and last control points.",
+    "Stays within the hull of the control points."
+  ],
+  "failures": [
+    "Treating the control polygon as the curve.",
+    "Equal steps in t are not equal steps in length."
+  ],
+  "limitations": [
+    "Covers polynomial curves. Rational ones, and so exact circles, are not covered."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any", "svg", "canvas"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "boehm-muller-1999",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Agreement with the Bernstein form for degrees 1, 2, 3 and 5.",
+    "independence": "The Bernstein form is evaluated term by term.",
+    "counterexample": "Walking along the control polygon."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A cubic at 33 values of t, compared with the browser’s own path measurement."
+  }
+}

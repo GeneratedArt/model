@@ -1,0 +1,60 @@
+{
+  "schema": "method-card/1",
+  "id": "koch-turtle",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Koch snowflake by turtle drawing",
+  "family": "l-systems",
+  "topics": {
+    "mathematics": ["fractal curves"],
+    "graphics": ["vector paths"],
+    "aesthetics": ["ornament"],
+    "preservation": []
+  },
+  "history": "Koch described the curve in the early 1900s. The Algorithmic Beauty of Plants uses it to introduce turtle drawing.",
+  "specification": "Rewrite F → F+F−−F+F from the axiom F−−F−−F, then draw each F as a segment and each sign as a 60° turn. Scale the step by 1/3 per generation.",
+  "parameters": [
+    {
+      "name": "generation",
+      "domain": "whole number ≥ 0"
+    },
+    {
+      "name": "angle",
+      "domain": "60°"
+    }
+  ],
+  "complexity": "O(4ⁿ) segments.",
+  "precision": "Summed positions drift by about segments × 2⁻⁵³. Counting whole turns avoids drift in the angle.",
+  "expected": [
+    "3 · 4ⁿ segments.",
+    "The path closes.",
+    "The area tends to 8/5 of the first triangle."
+  ],
+  "failures": [
+    "Turning the other way folds the bumps inward. The length is still right and only the area shows it."
+  ],
+  "limitations": ["Joining millions of short segments is a renderer problem and is not covered."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any", "svg", "canvas"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "abop-1990",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Segment count, closure, and the enclosed area as a geometric series.",
+    "independence": "The area formula is worked out without drawing.",
+    "counterexample": "Bumps that point inward."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Generation 4 as an SVG path, with its area recomputed from the path data."
+  }
+}

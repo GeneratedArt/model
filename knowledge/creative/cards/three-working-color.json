@@ -1,0 +1,56 @@
+{
+  "schema": "method-card/1",
+  "id": "three-working-color",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Working colours in three.js",
+  "family": "three",
+  "topics": {
+    "mathematics": [],
+    "graphics": ["colour management"],
+    "aesthetics": [],
+    "preservation": ["stable colour"]
+  },
+  "history": "three.js computes light in linear sRGB and converts at input and output.",
+  "specification": "A hex colour is read as sRGB and stored as linear values. The renderer encodes again for display.",
+  "parameters": [
+    {
+      "name": "hex",
+      "domain": "0x000000 to 0xffffff"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "As for the sRGB transfer function.",
+  "expected": ["new Color(0xff8000) stores about (1, 0.2159, 0)."],
+  "failures": [
+    "Passing hex channels straight to a custom shader makes it too bright.",
+    "Marking data textures as sRGB corrupts them."
+  ],
+  "limitations": [
+    "Checked for 0.188.0. Older releases had other defaults, and these were not checked.",
+    "Tone mapping and wide-gamut output are not covered."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["three"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "three-0-188-0",
+      "role": "reference-values"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The stored channels of one colour, printed by three 0.188.0.",
+    "independence": "The library being described supplies the values.",
+    "counterexample": "No conversion."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Six colours through Color and through a custom shader, read back from the canvas."
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "schema": "method-card/1",
+  "id": "d0l-rewriting",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Parallel string rewriting (D0L system)",
+  "family": "l-systems",
+  "topics": {
+    "mathematics": ["formal languages"],
+    "graphics": ["growth models"],
+    "aesthetics": ["plant-like growth"],
+    "preservation": []
+  },
+  "history": "Lindenmayer introduced the formalism in 1968 to model the growth of simple organisms.",
+  "specification": "Replace every symbol of a word at the same time by its rule. Symbols without a rule are kept.",
+  "parameters": [
+    {
+      "name": "axiom",
+      "domain": "non-empty word"
+    },
+    {
+      "name": "rules",
+      "domain": "symbol to word"
+    },
+    {
+      "name": "steps",
+      "domain": "whole number ≥ 0"
+    }
+  ],
+  "complexity": "O(length of the result), which usually grows exponentially with the steps.",
+  "precision": "Exact.",
+  "expected": [
+    "With A → AB and B → A, each word is the previous one followed by the one before it."
+  ],
+  "failures": [
+    "Applying rules one after another rewrites symbols that were just produced.",
+    "Unbounded steps exhaust memory."
+  ],
+  "limitations": [
+    "Covers context-free, deterministic rules only.",
+    "Symbols are single code points."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "lindenmayer-1968",
+      "role": "definition"
+    },
+    {
+      "id": "abop-1990",
+      "role": "history"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The Fibonacci-word recurrence for 15 generations, and constants that survive.",
+    "independence": "The recurrence joins words and never applies a rule.",
+    "counterexample": "Rules applied in sequence."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "The word at generation 10 and a length limit that must be enforced."
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "method-card/1",
+  "id": "convex-hull",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Convex hull by monotone chains",
+  "family": "computational-geometry",
+  "topics": {
+    "mathematics": ["convexity"],
+    "graphics": ["outlines", "collision shapes"],
+    "aesthetics": [],
+    "preservation": []
+  },
+  "history": "Andrew described this variant of Graham’s scan in 1979.",
+  "specification": "Sort points by x then y. Build the lower and upper chains by dropping the last point while it does not make a left turn.",
+  "parameters": [
+    {
+      "name": "points",
+      "domain": "≥ 3, not all on a line"
+    }
+  ],
+  "complexity": "O(n log n), dominated by the sort.",
+  "precision": "The turn test can take the wrong sign for nearly collinear points.",
+  "expected": ["Counter-clockwise order.", "Points along an edge are left out."],
+  "failures": [
+    "A test of < instead of ≤ keeps points along edges.",
+    "Duplicates break a chain that assumes distinct points."
+  ],
+  "limitations": ["Uses plain binary64, so it is not robust to adversarial input."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "andrew-1979",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Every input point lies left of every edge, and a grid returns its four corners.",
+    "independence": "The half-plane test is the definition of a hull.",
+    "counterexample": "All points sorted by angle."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "80 seeded points, a grid and a triangle."
+  }
+}

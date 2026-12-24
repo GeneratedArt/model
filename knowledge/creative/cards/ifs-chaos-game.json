@@ -1,0 +1,68 @@
+{
+  "schema": "method-card/1",
+  "id": "ifs-chaos-game",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Iterated function system by the chaos game",
+  "family": "fractals",
+  "topics": {
+    "mathematics": ["contraction maps", "measure"],
+    "graphics": ["point plotting"],
+    "aesthetics": ["self-similarity"],
+    "preservation": []
+  },
+  "history": "Hutchinson (1981) defined the invariant set of a family of contractions. Barnsley and Demko (1985) used such systems to construct fractals.",
+  "specification": "Pick one of the maps at random and apply it to the current point, repeatedly. The points approach the unique set that the maps jointly leave unchanged. For the Sierpiński triangle each map halves the distance to one corner.",
+  "parameters": [
+    {
+      "name": "maps",
+      "domain": "contractions, ratio < 1"
+    },
+    {
+      "name": "probabilities",
+      "domain": "positive, summing to 1"
+    },
+    {
+      "name": "count",
+      "domain": "≥ 1, with the first few points dropped"
+    }
+  ],
+  "complexity": "O(count) time, O(1) state.",
+  "precision": "The error of a contraction shrinks at every step, so rounding does not build up.",
+  "expected": [
+    "For the triangle (0,0), (1,0), (0,1), x and y never share a binary digit.",
+    "At scale 2⁻ᵏ exactly 3ᵏ boxes are hit."
+  ],
+  "failures": [
+    "A map that is not a contraction diverges.",
+    "Equal probabilities for maps of unequal ratio leave parts thin."
+  ],
+  "limitations": ["Coverage is statistical. Any finite count can miss small parts."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "hutchinson-1981",
+      "role": "definition"
+    },
+    {
+      "id": "barnsley-demko-1985",
+      "role": "history"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The binary-digit rule for every point, and the box count at one scale.",
+    "independence": "The digit rule follows from the maps and never runs them.",
+    "counterexample": "A fourth corner, which fills the square."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "20,000 points from a fixed seed, checked by box count at three scales."
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "schema": "method-card/1",
+  "id": "clip-depth-range",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Clip-space depth in WebGL and WebGPU",
+  "family": "webgpu",
+  "topics": {
+    "mathematics": ["projective transforms"],
+    "graphics": ["projection", "porting"],
+    "aesthetics": [],
+    "preservation": []
+  },
+  "history": "WebGL inherited the OpenGL range. WebGPU follows Direct3D and Metal.",
+  "specification": "After the divide by w, visible depth runs from −1 to 1 in WebGL and from 0 to 1 in WebGPU. Convert with z′ = (z + w) / 2 before the divide.",
+  "parameters": [
+    {
+      "name": "near, far",
+      "domain": "0 < near < far"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "Depth resolution falls with distance. Reversed depth with a float buffer helps in WebGPU.",
+  "expected": ["The near plane maps to −1 or 0, and the far plane to 1."],
+  "failures": ["An OpenGL matrix in WebGPU clips everything close to the camera."],
+  "limitations": ["Framebuffer and texture y directions also differ and are not covered."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["webgpu-wgsl", "webgl-glsl", "three"]
+  },
+  "needs": ["webgpu"],
+  "sources": [
+    {
+      "id": "webgpu-spec",
+      "role": "definition"
+    },
+    {
+      "id": "three-0-188-0",
+      "role": "reference-values"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Three depths from three’s camera in both coordinate systems.",
+    "independence": "three builds the matrices itself.",
+    "counterexample": "The WebGL range used for WebGPU."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "One scene in both APIs, with depths read back at three distances."
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "method-card/1",
+  "id": "signed-distance-box",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Signed distance to a box",
+  "family": "webgl",
+  "topics": {
+    "mathematics": ["distance fields"],
+    "graphics": ["ray marching", "anti-aliased shapes"],
+    "aesthetics": ["soft blends of solids"],
+    "preservation": []
+  },
+  "history": "Hart’s 1996 paper on sphere tracing made distance functions a practical way to render shapes.",
+  "specification": "With q = |p| − half: distance = length(max(q, 0)) + min(max(q.x, q.y), 0).",
+  "parameters": [
+    {
+      "name": "p",
+      "domain": "real"
+    },
+    {
+      "name": "half",
+      "domain": "half sizes, > 0"
+    }
+  ],
+  "complexity": "O(1) per sample.",
+  "precision": "In GLSL a mediump float may have only 10 bits of fraction. Ask for highp when shapes are large.",
+  "expected": ["Negative inside, positive outside.", "The slope has length 1 almost everywhere."],
+  "failures": [
+    "max(q.x, q.y) alone is too small beyond corners, which only slows marching.",
+    "Scaling space without scaling the result breaks the distance."
+  ],
+  "limitations": [
+    "The GLSL form was not compiled here. The example is TypeScript.",
+    "Unions stay exact outside only. Intersections and smooth blends give bounds."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["webgl-glsl", "webgpu-wgsl", "any"]
+  },
+  "needs": ["webgl2"],
+  "sources": [
+    {
+      "id": "hart-1996",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The nearest of 8,004 points on the outline, for 100 samples.",
+    "independence": "Brute force uses only the shape and not the formula.",
+    "counterexample": "The corner term left out."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 64 × 64 float render target read back and compared with the CPU."
+  }
+}
