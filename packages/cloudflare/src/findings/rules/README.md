@@ -66,7 +66,7 @@ Every rule that lacks a section gives one `unknown` finding `not_observed` for t
 
 An advisory of severity `moderate` counts as medium, and one with an unknown word as high.
 
-An exception in the profile accepts one condition of one resource **with exactly the values it names** in `actual`. If several items break the same rule, each needs its own. It needs an owner, a reason code, evidence and an end within 180 days. When the profile drops it, the finding opens again.
+An exception in the profile accepts one condition of one resource **with exactly the values it names** in `actual`. If several items break the same rule, each needs its own, and two that look the same need it twice. It needs an owner, a reason code, evidence and an end within 180 days. When the profile drops it, the finding opens again.
 
 ## Evidence
 

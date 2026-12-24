@@ -43,10 +43,13 @@ export function applyExceptions(
         Date.parse(e.approvedAt) <= now &&
         now < Date.parse(e.expiresAt),
     );
-    // Several items can break the same rule. Each of them needs its own exception.
-    const found = [given.actual, ...given.others].map((actual) =>
-      inForce.find((e) => canonicalize(e.actual) === canonicalize(actual)),
-    );
+    // Several items can break the same rule. Each of them needs its own exception, also if they
+    // look the same here: the second one may be something that nobody has looked at.
+    const left = inForce.toSorted((a, b) => (a.expiresAt > b.expiresAt ? -1 : 1));
+    const found = [given.actual, ...given.others].map((actual) => {
+      const i = left.findIndex((e) => canonicalize(e.actual) === canonicalize(actual));
+      return i < 0 ? undefined : left.splice(i, 1)[0];
+    });
     const known = found.filter((e) => e !== undefined);
     const [first] = known.toSorted((a, b) => (a.expiresAt < b.expiresAt ? -1 : 1));
     if (first === undefined || known.length !== found.length) {

@@ -91,14 +91,32 @@ export const NOT_GRANTED = "not_granted";
 
 /** One dot at most, as in `1.2`, so no address, hostname or e-mail address fits. */
 const CODE = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,79}|[0-9]\.[0-9])$/;
-const VERSION = /^[0-9]{1,8}(?:\.[0-9]{1,8}){0,2}(?:[-+][0-9A-Za-z.+-]{1,60})?$/;
+/** `1.2.3`, and then a release such as `-rc.1` and a build such as `+build.5`. */
+const VERSION =
+  /^[0-9]{1,8}(?:\.[0-9]{1,8}){0,2}(?:-(?:[0-9]{1,8}|[A-Za-z][A-Za-z0-9-]{0,29}(?:\.[0-9]{1,8})?))?(?:\+(?:[0-9]{1,8}|[A-Za-z][A-Za-z0-9-]{0,29}(?:\.[0-9]{1,8})?))?$/;
 const PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]{0,59}\/)?[a-z0-9][a-z0-9._-]{0,99}$/i;
 const NUMBERS = /^[0-9.]+$/;
-/** IDs and keys: a UUID, or a long run of letters and digits mixed. Real codes have neither. */
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
-const isOpaque = (text: string) =>
-  UUID.test(text) ||
-  (text.match(/[A-Za-z0-9]{16,}/g) ?? []).some((run) => /[0-9]/.test(run) && /[A-Za-z]/.test(run));
+/** How keys of well-known providers begin. */
+const KEY =
+  /^(?:(?:sk|pk|rk|whsec)[_-]|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|npm_|cf[a-z]{1,3}_|AIza|AKIA|ASIA|eyJ)/;
+/** Where a word goes from letters to digits or from small to capital letters, or back. */
+const TURNS = /(?<=[a-z])(?=[A-Z0-9])|(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])/g;
+
+/**
+ * IDs and keys: known beginnings, UUIDs, long runs that are mixed or longer than any word, and
+ * text that turns between kinds of characters more often than names do. A short key of small
+ * letters alone looks like a word, and nothing here can tell.
+ */
+function isOpaque(text: string): boolean {
+  const runs = text.match(/[A-Za-z0-9]{16,}/g) ?? [];
+  return (
+    KEY.test(text) ||
+    UUID.test(text) ||
+    runs.some((run) => run.length > 30 || (/[0-9]/.test(run) && /[A-Za-z]/.test(run))) ||
+    (text.length >= 20 && [...text.matchAll(TURNS)].length > 5)
+  );
+}
 const matches = (pattern: RegExp) => (value: unknown) =>
   typeof value === "string" && pattern.test(value) && !isOpaque(value);
 const isCode = matches(CODE);

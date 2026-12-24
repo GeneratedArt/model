@@ -107,6 +107,46 @@ describe("a snapshot", () => {
   });
 });
 
+describe("a code", () => {
+  const kept = (value: string) => {
+    const { sections } = snapshot({ rows: set("zone_settings", "ssl", { value }) });
+    const { items = [] } = sections.find((one) => one.kind === "zone_settings") ?? {};
+    return items.some(({ fields }) => (fields as { value?: unknown }).value === value);
+  };
+
+  it("may be a long name of the provider", () => {
+    for (const value of [
+      "http_request_firewall_managed",
+      "ECDHE-RSA-AES128-GCM-SHA256",
+      "GHSA-9v3m-7w9g-4x6r",
+      "CVE-2025-12345",
+      "durable_object_namespace",
+      "nodejs_compat_populate_process_env",
+      "minTlsVersionForThisDomain",
+      "A1b2C3d4",
+      "1.2",
+    ]) {
+      assert.ok(kept(value), value);
+    }
+  });
+
+  it("is never shaped like an ID or a key", () => {
+    // All of them are made up. Each is caught by one rule only.
+    for (const value of [
+      "abcdefghij".repeat(4),
+      "ABCDEFGHIJ".repeat(4),
+      "abcdefghijklmnop1",
+      "a1B2-c3D4_e5F6-g7H8_i9J0-k1L2_m3N4-o5P6",
+      "Kd-fHs_QwE-rTy_UiO-pAs_DfG-hJk_LzX-cVb",
+      "11111111-1111-1111-1111-111111111111",
+      ["sk", "live", "abcdefghijkl"].join("_"),
+      ["ghp", "short"].join("_"),
+    ]) {
+      assert.ok(!kept(value), value);
+    }
+  });
+});
+
 describe("a field of a package", () => {
   it("takes names and versions, and no address or key", () => {
     const fields = (name: unknown, version: unknown) => {
@@ -120,6 +160,9 @@ describe("a field of a package", () => {
     for (const [name, version] of [
       ["@acme/date.tools", "1.2.3-beta.1+build.5"],
       ["router_lib", "4.1"],
+      ["left", "1.0.0-canary-main.20250101"],
+      ["left", "1.0.0-0"],
+      ["left", "5+1"],
       ["a", "2"],
     ]) {
       assert.deepEqual(fields(name, version), { package: name, version });
@@ -128,6 +171,15 @@ describe("a field of a package", () => {
     assert.deepEqual(fields("203.0.113.7", "203.0.113.7"), nothing);
     assert.deepEqual(fields("https://example.com/x", "latest"), nothing);
     assert.deepEqual(fields("a@example.com", "1.2.3-0a1b2c3d4e5f60718"), nothing);
+    for (const version of [
+      "1.2.3-203.0.113.7",
+      "1.0.0-origin.example.com",
+      "1.0.0+origin.example.com",
+      "1.0.0+203.0.113.7",
+      "1.2.3.4",
+    ]) {
+      assert.deepEqual(fields("left", version), { package: "left", version: null }, version);
+    }
   });
 });
 

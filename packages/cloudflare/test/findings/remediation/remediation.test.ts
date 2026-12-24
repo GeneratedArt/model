@@ -354,6 +354,30 @@ describe("a check after the fix", () => {
     };
     const got = retest(after, { spoil });
     assert.deepEqual([got.outcome, got.finding.status], ["unknown", "open"]);
+    // As many as before, but one of them is another one.
+    const renamed = retest(
+      { rows: set("worker_bindings", "shop-api", { name: "NEW" }, 2) },
+      { spoil },
+    );
+    assert.equal(renamed.outcome, "unknown");
+  });
+
+  it("counts things that have no name", () => {
+    const resource = ref("ruleset", "extra");
+    const rule = (action: string) =>
+      add("waf_rules", resource, {
+        ...{ phase: "http_request_firewall_custom", ruleset: "managed", action, enabled: true },
+      });
+    const both =
+      (first: string, second: string): NonNullable<Spoil["rows"]> =>
+      (rows) => {
+        for (const action of [first, second]) rule(action)(rows);
+      };
+    const spoil = { rows: both("block", "skip") };
+    assert.equal(retest({ rows: rule("block") }, { spoil }).outcome, "unknown");
+    assert.equal(retest({ rows: both("block", "block") }, { spoil }).outcome, "fixed");
+    const deleted = { spoil, change: { ...change, removed: true } };
+    assert.equal(retest({ rows: rule("block") }, deleted).outcome, "fixed");
   });
 
   it("is refused to whoever proposed or made the change, and to other projects", () => {

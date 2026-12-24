@@ -33,10 +33,11 @@ export interface MadeChange {
   readonly removed: boolean;
 }
 
-/** What tells several items about one resource apart. */
-const NAMED_BY: Partial<Record<SectionKind, string>> = {
-  ...{ zone_settings: "setting", r2_domains: "domain", worker_bindings: "name" },
-  ...{ dependencies: "package", advisories: "advisory" },
+/** What tells several items about one resource apart. Without a name only their number counts. */
+const NAMED_BY: Record<SectionKind, string | null> = {
+  ...{ dns_records: null, zone_settings: "setting", waf_rules: null, access_apps: null },
+  ...{ access_policies: null, api_operations: null, r2_buckets: null, r2_domains: "domain" },
+  ...{ workers: null, worker_bindings: "name", dependencies: "package", advisories: "advisory" },
 };
 
 /** Whether something about this resource was listed before and is not any more. */
@@ -45,8 +46,9 @@ function isGone(
   before: SecuritySnapshot,
   after: SecuritySnapshot,
 ): boolean {
-  const listed = (snapshot: SecuritySnapshot) =>
-    snapshot.sections
+  const listed = (snapshot: SecuritySnapshot) => {
+    const counts = new Map<string, number>();
+    const names = snapshot.sections
       .filter((s) => s.scopeAlias === scopeAlias && retest.sections.includes(s.kind))
       .flatMap(({ kind, items }) =>
         items
@@ -56,8 +58,11 @@ function isGone(
             return canonicalize([kind, name ?? null]);
           }),
       );
-  const now = new Set(listed(after));
-  return listed(before).some((item) => !now.has(item));
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    return counts;
+  };
+  const now = listed(after);
+  return [...listed(before)].some(([name, count]) => (now.get(name) ?? 0) < count);
 }
 
 export interface Retest {

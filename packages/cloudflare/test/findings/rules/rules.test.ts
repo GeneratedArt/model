@@ -204,6 +204,16 @@ describe("the profile", () => {
       return applyExceptions(advance([], at), profile, now).map((f) => f.status);
     };
     assert.deepEqual(run({}), ["accepted"]);
+    // Of two that say the same, the one that lasts longer counts.
+    const later = { ...exception, expiresAt: iso(START + 2 * HOUR) };
+    for (const exceptions of [
+      [exception, later],
+      [later, exception],
+    ]) {
+      const profile = change({ exceptions })();
+      const [finding] = applyExceptions(advance([], report(spoil, profile)), profile, START);
+      assert.equal(finding?.disposition?.expiresAt, later.expiresAt);
+    }
     assert.deepEqual(run({}, START + HOUR), ["open"]);
     assert.deepEqual(run({}, START - 2 * HOUR), ["open"], "not yet");
     assert.deepEqual(run({ condition: "another" }), ["open"]);
@@ -283,6 +293,19 @@ describe("the profile", () => {
     assert.equal(run(allow("first", 1)).status, "open");
     assert.equal(run(allow("second", 1)).status, "open");
     assert.equal(run(allow("first", 1)).others.length, 1);
+    // Two items that look the same are still two.
+    const pair: Spoil = {
+      rows: (rows) => {
+        for (let i = 0; i < 2; i++) skip("first")(rows);
+      },
+    };
+    const twice = (...exceptions: ReturnType<typeof allow>[]) => {
+      const profile = change({ exceptions })();
+      const findings = advance([], report(pair, profile));
+      return applyExceptions(findings, profile, START).map((f) => f.status);
+    };
+    assert.deepEqual(twice(allow("first", 1)), ["open"]);
+    assert.deepEqual(twice(allow("first", 1), allow("first", 2)), ["accepted"]);
     const both = run(allow("first", 5), allow("second", 2));
     assert.deepEqual(
       [both.status, both.disposition?.expiresAt],
