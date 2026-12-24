@@ -40,7 +40,9 @@ const schemaRow = (object: string, column_name: string | null, more: object = {}
 
 const make = (operations = enabled): TestHost => {
   const rows = baseRows().map((r) =>
-    r.ref.alias === "assets" ? { ...r, more: { object_prefixes: "captures/ previews/small/" } } : r,
+    r.ref.alias === "assets"
+      ? { ...r, more: { object_prefix: "captures", object_prefix_two: "previews/small/" } }
+      : r,
   );
   const h = testHost(operations, [
     ...rows,
@@ -301,6 +303,7 @@ describe("storage and queues", () => {
     for (const [prefix, code] of [
       ["secret/", "policy_denied"],
       ["previews/", "policy_denied"],
+      ["captures-private/", "policy_denied"],
       ["captures", "invalid_request"],
       ["captures/../secret/", "invalid_request"],
       ["/captures/", "invalid_request"],
