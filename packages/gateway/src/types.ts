@@ -15,6 +15,18 @@ export type Route = (typeof ROUTES)[number];
 
 export type Operation = "generate" | "propose_tool" | "inspect_image" | "embed" | "rerank";
 
+/** What each route is for. Only the vision route ever carries an image. */
+export const ROUTE_OPERATIONS: Readonly<Record<Route, readonly Operation[]>> = {
+  code: ["generate", "propose_tool"],
+  research: ["generate", "propose_tool"],
+  reasoning: ["generate", "propose_tool"],
+  creative_code: ["generate", "propose_tool"],
+  shader: ["generate", "propose_tool"],
+  vision: ["inspect_image"],
+  embedding: ["embed"],
+  reranking: ["rerank"],
+};
+
 export interface ModelRights {
   /** SPDX identifier, or `LicenseRef-…` for a custom licence. */
   readonly license: string;
@@ -168,7 +180,7 @@ export interface Timing {
   readonly totalMs: number;
 }
 
-/** Emitted once per request, success or failure. Contains no content and no free text. */
+/** Emitted once per well-formed request, success or failure. Contains no content and no free text. */
 export interface GatewayEvent {
   readonly outcome: "ok" | Attempt["outcome"];
   readonly reason: string | null;

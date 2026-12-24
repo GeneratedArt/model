@@ -11,14 +11,15 @@ const result = await gateway.run(request, signal);
 
 ## Guarantees
 
-- **Denied by default.** Without a policy function every request fails. Policy is asked once per candidate model and once per offered tool.
+- **Denied by default.** Without a policy function every request fails. Policy is asked once per candidate model and once per offered tool, and again if the request had to queue.
 - **No implicit model.** A route lists its candidates in order. Unlisted models are never used, and moving on after a runtime failure needs `fallback: true`.
 - **Rights and capabilities gate first.** A model runs only when it is enabled, its rights are verified, unexpired and cover the purpose, and it supports the route, operation, classification and output budget. Each refusal names its reason.
 - **Hosted inference is off.** It needs `hosted: "enabled"`, public data, an explicit route entry and policy approval. No hosted adapter ships here.
-- **Tool calls are proposals.** Requests name registered tools. A call is returned only if that tool was offered and its arguments fit the closed schema. The gateway never executes one.
+- **Requests are copied and checked first.** Message content is plain text. Each route accepts only its own operations, so an image never reaches a text route.
+- **Tool calls are proposals.** Requests name registered tools. A call is returned only if that tool was offered and its arguments fit a schema that is closed at every depth. The gateway never executes one.
 - **Context is checked before dispatch.** Prompt plus reserved output must fit both the request's limit and the runtime's configured context, because runtimes may truncate silently.
 - **Failures stay visible.** Every attempt is listed. Only interrupted streams, unavailable runtimes and transient faults are retried, within `maxAttempts`, and never after text was streamed to the caller.
-- **One deadline** covers queueing, counting and all attempts, even if the runtime ignores cancellation.
+- **One deadline** covers queueing, counting and all attempts, even if the runtime ignores cancellation. A finished answer waits at most one second for trailing usage.
 - **No content in errors or events.** `onEvent` receives counts, timings, identifiers and codes for telemetry (#15).
 
 `evidenceClass` is `synthetic` for every fake adapter result. Such results never support a claim about a real model.
