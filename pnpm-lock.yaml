@@ -171,6 +171,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  research/physical-editions:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/evaluation-protocol':
+        specifier: workspace:*
+        version: link:../../evaluation/protocol
+
   research/product-map:
     dependencies:
       '@generatedart/contracts':
