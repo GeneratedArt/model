@@ -50,7 +50,7 @@ const report = {
   blobs: Object.fromEntries(
     [RENDERER, SDK].map((p) => [p, git("rev-parse", `${PINNED}:${p}`).trim()]),
   ),
-  note: "Values are rand() times 2^32. The renderer route rejects 0xpreview, so only the SDK can see it.",
+  note: "Values are rand() times 2^32.",
   vectors,
 };
 const target = new URL("../fixtures/product-seed-vectors.json", import.meta.url);

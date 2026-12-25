@@ -5,7 +5,7 @@
     "workers/renderer/src/index.ts": "b41cebbe6cd5af9200fb9c07ff1924a8a55c20d5",
     "templates/art-template/src/ga-sdk.js": "890c6fca2b2ac0232ba9e08ca7ac446ace864ae6"
   },
-  "note": "Values are rand() times 2^32. The renderer route rejects 0xpreview, so only the SDK can see it.",
+  "note": "Values are rand() times 2^32.",
   "vectors": [
     {
       "hash": "0xdeadbeefcafebabefeedfacedeadbeefcafebabefeedfacedeadbeefcafebabe",
