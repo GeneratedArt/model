@@ -739,6 +739,9 @@ describe("the service", () => {
     const hidden = await list({ scope: ref("worker", "shop-api", "main") });
     assert.deepEqual([hidden.status, hidden.data?.findings], ["partial", []]);
     assert.deepEqual(hidden.provenance.coverage.missing, ["resources outside the grant"]);
+    // A setting shows only to somebody who holds its zone.
+    const elsewhere = await list({ scope: ref("zone", "other-zone", "other-zone") });
+    assert.deepEqual([elsewhere.status, elsewhere.data?.findings], ["partial", []]);
     // Granted, but not what was asked about.
     const worker = ref("worker", "shop-api", "main");
     state.findings = [{ ...own, scopeAlias: "main", resource: worker }];
