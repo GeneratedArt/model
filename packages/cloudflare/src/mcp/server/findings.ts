@@ -408,10 +408,18 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
     const now = store.current(context);
     if (last.snapshotDigest !== now?.snapshot || last.profileDigest !== now.profile)
       missing.push("evaluation: not_current");
-    // The list has to hold whatever the report found, also what was resolved since then.
-    const listedRefs = new Set(stored(context, held, scope).findings.map((one) => one.findingRef));
-    if (report.findings.some((one) => !listedRefs.has(one.findingRef)))
-      missing.push("findings: incomplete");
+    // The list has to hold whatever the report found, also what was resolved since then. An entry
+    // from before a failure was found again was not carried on.
+    const entries = new Map(
+      stored(context, held, scope).findings.map((one) => [one.findingRef, one.lastSeenAt]),
+    );
+    const isCarried = ({ findingRef, result }: Observed) => {
+      const seenAt = entries.get(findingRef);
+      if (seenAt === undefined) return false;
+      // A doubt does not renew the entry of a known problem.
+      return result === "unknown" || seenAt >= last.evaluatedAt;
+    };
+    if (!report.findings.every(isCarried)) missing.push("findings: incomplete");
     if (last.ruleSetVersion !== rules.version) missing.push("evaluation: other_rules");
     return { evaluatedAt: last.evaluatedAt, observedFrom, missing };
   };
@@ -497,7 +505,10 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
       const held = heldBy(context);
       const view = new View(room, held);
       const { missing: gaps, ...last } = lastReport(context, held, scope);
-      const rows = outcome.data.findings.map((one) => listed(view, one));
+      // The grant may be narrower than when the engine asked.
+      const visible = outcome.data.findings.filter((one) => held.has(one.resource));
+      if (visible.length !== outcome.data.findings.length) missing.push(HIDDEN);
+      const rows = visible.map((one) => listed(view, one));
       const data = { ...last, findings: rows };
       return { outcome, data, items: rows.length, missing: [...missing, ...gaps] };
     },

@@ -476,6 +476,28 @@ test("a list that lacks what the last evaluation found is not complete", async (
   // Resolved since then is still in the list.
   w.setFindings(own.map((one) => (one === ssl ? { ...one, status: "resolved" } : one)));
   assert.equal((await inspect()).status, "ok");
+  // An entry that the last evaluation did not carry on.
+  const older = { ...ssl, lastSeenAt: "2026-12-01T11:00:00.000Z" };
+  w.setFindings(own.map((one) => (one === ssl ? older : one)));
+  assert.deepEqual(gapsOf(await inspect()), ["findings: incomplete"]);
+  // A later evaluation could not look. The known problem stays, and so does its date.
+  const unread: Spoil = {
+    rows: (rows) => {
+      weak.rows?.(rows);
+      set("zone_settings", "ssl", { value: null })(rows);
+    },
+  };
+  const blind = parseSnapshot(ours(snapshot(unread)));
+  const later = evaluate(blind, profile, RULES, AT);
+  const before = own.map((one) => ({ ...one, lastSeenAt: "2026-12-01T11:00:00.000Z", events: [] }));
+  w.setEvidence(blind);
+  w.setReport(later);
+  const carried = advance(before, later);
+  w.setFindings(carried);
+  assert.ok(!gapsOf(await inspect()).includes("findings: incomplete"));
+  w.setFindings(carried.filter((one) => one.findingRef !== ssl.findingRef));
+  assert.ok(gapsOf(await inspect()).includes("findings: incomplete"));
+  w.setReport(evaluate(parseSnapshot(ours(snapshot(weak))), profile, RULES, AT));
   // Newer evidence that nobody evaluated.
   w.setFindings(own);
   w.setEvidence(parseSnapshot(ours(snapshot({}))));
@@ -558,6 +580,32 @@ test("a resource that the grant does not name stays out of every answer", async 
   const seen = JSON.stringify(await all.invoke("audit_security_configuration", account));
   assert.match(seen, /"images"/);
   assert.match(seen, /"orders"/);
+});
+
+test("a grant that gets narrower during a call counts at once", async () => {
+  const w = await world();
+  const { policy } = w.identity;
+  const real = policy.authorize.bind(policy);
+  // So that nothing else notices what is hidden.
+  w.setReport(null);
+  let asked = 0;
+  policy.authorize = async (request) => {
+    const decision = await real(request);
+    // Right after the engine has asked for the last time.
+    if (request.descriptor.id === "findings.inspect" && ++asked === 2)
+      w.world.load(
+        grant({
+          ...{ ...WANTED, revision: 2, zoneAliases: ["main-zone"] },
+          resourceAliases: w.resources.filter((alias) => alias !== "ssl"),
+        }),
+      );
+    return decision;
+  };
+  const got = await w.invoke("inspect_security_findings", zone);
+  assert.equal(asked, 2);
+  assert.doesNotMatch(JSON.stringify(got), /ssl_mode_too_weak|flexible/);
+  assert.ok(rowsOf(got).length > 0);
+  assert.ok(gapsOf(got).includes("resources: not_granted"));
 });
 
 test("a name in a value is shown only if its kind is known and granted", async () => {
