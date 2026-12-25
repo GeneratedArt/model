@@ -25,34 +25,6 @@ const security = (id: string): SignalOperation =>
 export const LOG_OPERATIONS: readonly SignalOperation[] = [
   security("signals.security_events.settings"),
   security("signals.security_events.list"),
-  signalOperation(
-    {
-      id: "signals.builds.get",
-      transport: "rest",
-      method: "GET",
-      path: "/accounts/{account_id}/builds/builds/{build_uuid}",
-      scope: "account",
-      targetKind: "worker_build",
-      permissionCandidates: ["Workers CI Read"],
-    },
-    "conflict",
-    "the schema lists Workers CI Read; the guide asks for a user token with Edit",
-  ),
-  signalOperation(
-    {
-      id: "signals.build_logs.get",
-      transport: "rest",
-      method: "GET",
-      path: "/accounts/{account_id}/builds/builds/{build_uuid}/logs",
-      scope: "account",
-      targetKind: "worker_build",
-      dataClass: "content",
-      pagination: { mode: "cursor", maxPageSize: null },
-      permissionCandidates: ["Workers CI Read"],
-    },
-    "conflict",
-    "the schema lists Workers CI Read; the guide asks for a user token with Edit",
-  ),
 ];
 
 /** For the `extra` list of the shared manifest. */

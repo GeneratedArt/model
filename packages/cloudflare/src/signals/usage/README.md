@@ -34,7 +34,7 @@ Each function makes one request.
 
 ## Permission evidence
 
-`POST /accounts/{id}/billable/usage` with Billing Read, as named in the schema. Same source and date as in [metrics](../metrics/README.md). It is disabled, and availability depends on the account. `GET /billing/usage` is deprecated and `GET /billable-usage` is not open to Enterprise, so neither is used.
+The shared `billing.usage.query`, `POST /accounts/{id}/billable/usage` with Billing Read, as named in the schema. Same source and date as in [metrics](../metrics/README.md). The shared manifest has it switched on, as a read. The schema also accepts Billing Write, which nobody should grant for this. Nothing here has been tried against a real account, and availability depends on the account. `GET /billing/usage` is deprecated and `GET /billable-usage` is not open to Enterprise, so neither is used.
 
 ## Recovery
 

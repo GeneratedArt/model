@@ -39,7 +39,7 @@ Same sources and date as in [metrics](../metrics/README.md). All disabled.
 
 `inspectBuild` covers Workers Builds. Pages builds that run in CI come from CI receipts instead, see [incidents](../incidents/README.md).
 
-`SECURITY_ENTRIES` goes into the `extra` list of `createManifest`. Worker logs use the shared `telemetry.events.query`, which is off until a live check. The two build reads still have their own IDs, which the shared manifest does not know, so the transport refuses them. They move to `workers.builds.*` when both are in a branch below this one.
+`SECURITY_ENTRIES` goes into the `extra` list of `createManifest`. Worker logs use the shared `telemetry.events.query`, which is off until a live check. Builds use the shared `workers.builds.get` and `workers.builds.logs.list`, which are off for the same reason. A log is read in up to 5 reads of 10,000 lines.
 
 ## Recovery
 

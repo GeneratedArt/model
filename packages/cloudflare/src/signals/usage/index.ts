@@ -32,7 +32,6 @@ import {
 import type { QueryBudget } from "./budget.ts";
 
 export * from "./budget.ts";
-export { USAGE_OPERATIONS } from "./operations.ts";
 
 export interface UsagePorts extends SignalPorts {
   readonly budget: QueryBudget;
@@ -43,6 +42,11 @@ export interface UsagePorts extends SignalPorts {
   ownsAccount(context: Context, scopeAlias: string): boolean;
 }
 
+/**
+ * Quantities and rated cost come from one operation of the shared manifest. It is a POST, because
+ * the filter is in the body, and it only reads.
+ */
+const USAGE_OPERATION = "billing.usage.query";
 /** The provider allows 31 days in one request. */
 const MAX_DAYS = 31;
 const MAX_ROWS = 5000;
@@ -196,7 +200,7 @@ export const inspectUsage = (
       ports.budget.take(reader.context.projectKey, reader.now);
       const answer = await reader.read(
         {
-          operationId: owned ? "signals.usage.by_day" : "signals.usage.by_zone",
+          operationId: USAGE_OPERATION,
           target: target.ref,
           params: body(window, "usage", {
             Granularity: "DAILY",
@@ -346,7 +350,7 @@ export const inspectBilling = (
       ports.budget.take(reader.context.projectKey, reader.now);
       const answer = await reader.read(
         {
-          operationId: "signals.cost.by_day",
+          operationId: USAGE_OPERATION,
           target: target.ref,
           // With a granularity the provider adds up only US dollars and drops the rest.
           params: body(window, "cost", {}),
