@@ -232,6 +232,11 @@ export class MockDirectory implements AliasDirectory {
     const scope = this.#scope(scopeAlias);
     if (scope === null) return null;
     const { environment } = context;
+    // A zone is its own scope, but it is listed below its account.
+    if (kind === "zone" && scopeAlias === this.#account.alias) {
+      const alias = this.#zones.find(({ id }) => id === providerId)?.alias;
+      return alias === undefined ? null : { kind, alias, scopeAlias: alias, environment };
+    }
     if (kind === "account" || kind === "zone") {
       const id = kind === "account" ? scope.ids["account_id"] : scope.ids["zone_id"];
       return id === providerId ? { kind, alias: scopeAlias, scopeAlias, environment } : null;

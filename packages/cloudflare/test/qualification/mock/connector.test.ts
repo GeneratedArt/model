@@ -7,8 +7,10 @@ import {
   type HttpRequest,
   type ResourceRef,
 } from "../../../src/core/contracts/index.ts";
-import { fixtureContext } from "../../../src/core/fixtures/index.ts";
+import { FixtureAudit, fixtureContext } from "../../../src/core/fixtures/index.ts";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
+import { CloudflareTransport } from "../../../src/core/transport/index.ts";
+import { signalClient } from "../../../src/mcp/server/signals.ts";
 import { matchRoute, ROUTES } from "../../../src/qualification/mock/catalogue.ts";
 import {
   accountByAlias,
@@ -19,6 +21,7 @@ import {
   MockDirectory,
   MockHttpPort,
 } from "../../../src/qualification/mock/index.ts";
+import { inspectUsage, QueryBudget } from "../../../src/signals/usage/index.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
 const alpha = accountByAlias("alpha");
@@ -182,6 +185,9 @@ void test("aliases resolve only inside the granted scopes, in both directions", 
   const id = database?.pathIds["database_id"] ?? "";
   assert.equal(directory.aliasOf(context, "d1_database", "alpha", id)?.alias, "gallery");
   assert.equal(directory.aliasOf(context, "account", "alpha", beta.id), null);
+  const [main, second] = alpha.zones;
+  const zoneOf = (id = "") => directory.aliasOf(context, "zone", "alpha", id)?.alias;
+  assert.deepEqual([zoneOf(main?.id), zoneOf(second?.id)], ["alpha-main", undefined]);
   assert.deepEqual(findLeaks(directory.aliasOf(context, "d1_database", "alpha", id), "alpha"), []);
 });
 
@@ -317,4 +323,54 @@ void test("code goes up as a form, and nothing else does", async () => {
       await assert.rejects(port.send(request(mock, path, sent), signal), /content-type/u);
     }
   assert.equal(mock.recorder.commits.length, 0);
+});
+
+void test("the shipped usage tool reads a shared account and an own one", async () => {
+  const mock = new MockCloudflare();
+  const directory = new MockDirectory(mock, "alpha", ["alpha-main"]);
+  const clock = connectorClock(mock);
+  const transport = new CloudflareTransport({
+    ...{ manifest: MANIFEST, http: new MockHttpPort(mock), directory, clock },
+    ...{ audit: new FixtureAudit(), random: mock.random },
+    broker: new MockBroker(mock, "alpha-owner"),
+    authorizer: {
+      authorize: () =>
+        Promise.resolve({
+          ...{ allowed: true, reason: "fixture", policyRevision: "policy-1" },
+          grantRevision: directory.revision,
+        }),
+    },
+  });
+  const usage = (isOwn: boolean) =>
+    inspectUsage(
+      {
+        client: signalClient(transport, (id) =>
+          MANIFEST.list().some(({ descriptor }) => descriptor.id === id),
+        ),
+        ...{ directory, clock, budget: new QueryBudget(5, 60_000) },
+        ownsAccount: () => isOwn,
+      },
+      context,
+      {
+        scopeAlias: "alpha",
+        window: { start: "2025-12-01T00:00:00.000Z", end: "2025-12-04T00:00:00.000Z" },
+        metricKeys: ["workers_requests", "r2_storage"],
+      },
+    );
+  const told = ({ data }: Awaited<ReturnType<typeof usage>>) => [
+    data?.lines.map((one) => `${one.metric} ${one.attributedTo} ${String(one.quantity)}`).sort(),
+    data?.hasUnassigned,
+    data?.notReported,
+  ];
+  const own = Array.from({ length: 3 }, () => "r2_storage alpha 4");
+  const requests = Array.from({ length: 3 }, () => "workers_requests alpha 120000");
+  assert.deepEqual(told(await usage(true)), [[...own, ...requests], false, []]);
+  // Half of the requests belong to a zone that is not granted, and storage to no zone.
+  const share = Array.from({ length: 3 }, () => "workers_requests alpha-main 60000");
+  const shared = await usage(false);
+  assert.deepEqual(told(shared), [share, true, ["r2_storage"]]);
+  assert.equal(shared.status, "partial");
+  assert.deepEqual(findLeaks(shared, "alpha"), []);
+  assert.doesNotMatch(JSON.stringify(shared), new RegExp(alpha.zones[1]?.id ?? "-"));
+  mock.verify();
 });
