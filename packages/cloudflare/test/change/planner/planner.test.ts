@@ -1223,6 +1223,25 @@ void test("a request that provably never left ends its step, whatever the target
   }
 });
 
+void test("a log that never answers does not hold up a reconciliation", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const { append, finish } = w.journal;
+  w.journal.append = (lease, now, event) => {
+    append.call(w.journal, lease, now, event);
+    if (event.kind === "intent") throw new Error("crash");
+  };
+  w.journal.finish = () => {
+    throw new Error("crash");
+  };
+  await assert.rejects(w.run(stored), /crash/);
+  Object.assign(w.journal, { append, finish });
+  w.clock.advance(100_000);
+  w.audit.closeUnsent = () => new Promise<boolean>(() => undefined);
+  assert.equal((await w.reconcile(stored.ref)).status, "unknown");
+  assert.equal(w.clock.pending, 0);
+});
+
 void test("a step that has an answer is never called unsent", async () => {
   const w = world();
   w.audit.isUnsent = true;

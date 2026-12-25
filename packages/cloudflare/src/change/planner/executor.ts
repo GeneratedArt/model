@@ -512,8 +512,9 @@ export class PlanExecutor {
   }
 
   /**
-   * Whether the sender stopped between its record and the request. Only the log knows. An
-   * executor that was replaced can no longer send: its deadline ended before its lease.
+   * Whether the sender stopped between its record and the request. Only the log knows, and it
+   * must refuse the sender from then on. That its deadline ended before its lease is not enough,
+   * because its clock could be slow.
    */
   async #isUnsent(
     context: Context,
@@ -527,11 +528,21 @@ export class PlanExecutor {
     if (isAnswered || approval?.kind !== "approval") return false;
     const { approvalRef } = approval;
     const change = { context, approvalRef, planDigest, operationId, target, beforeDigest };
+    const { audit, clock } = this.#ports;
+    let cancel = (): void => undefined;
+    const tooLate = new Promise<false>((resolve) => {
+      const left = Date.parse(context.deadline) - clock.now();
+      cancel = clock.after(Math.max(0, left), () => {
+        resolve(false);
+      });
+    });
     try {
-      return ((await this.#ports.audit.closeUnsent?.(change)) as unknown) === true;
+      return ((await Promise.race([audit.closeUnsent?.(change), tooLate])) as unknown) === true;
     } catch {
       // It cannot tell, so the provider is read as if the request had left.
       return false;
+    } finally {
+      cancel();
     }
   }
 

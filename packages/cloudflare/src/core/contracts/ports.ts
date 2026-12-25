@@ -200,8 +200,9 @@ export interface AuditSink {
   /**
    * For a change whose sender was interrupted. True only if the log proves that no request was
    * signed for it, and that none can be from now on: in one step it closes an intent that is
-   * still open. Also true if the intent was closed like that before, or never arrived. False if
-   * one was signed. A log that cannot tell throws, or leaves this method out.
+   * still open. Also true if the intent was closed like that before. If it never arrived, the log
+   * must store a mark that refuses it later, or a sender with a slow clock could still use it.
+   * False if one was signed. A log that cannot tell throws, or leaves this method out.
    */
   closeUnsent?(change: UnsentChange): Promise<boolean>;
 }
