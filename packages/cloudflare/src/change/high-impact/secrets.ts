@@ -66,7 +66,12 @@ export interface SecretChannel {
   readonly live: boolean;
   /** The names of the secrets a Worker has. */
   names(context: Context, worker: ResourceRef): Promise<readonly string[]>;
-  /** Hands the value over, once. Anything but the first two answers counts as unknown. */
+  /**
+   * Hands the value over, once. Anything but the first two answers counts as unknown. Right
+   * before the value leaves, the intent has to be marked as signed, as `policy.signing` of
+   * `identity` does for every other request. If that is refused, nothing leaves and the answer is
+   * `refused`. The activity log takes no `stored` for a change that was not signed.
+   */
   put(
     context: Context,
     call: {
@@ -76,6 +81,14 @@ export interface SecretChannel {
       readonly approval: ApprovalUse;
     },
   ): Promise<"stored" | "refused" | "unknown">;
+  /**
+   * Which stored value the Worker was seen to use, as a reference. What the vault handed over
+   * last does not show that. Null if nobody can tell.
+   */
+  inUse(
+    context: Context,
+    call: { readonly worker: ResourceRef; readonly name: string },
+  ): Promise<string | null>;
 }
 
 export interface RotationRequest {
@@ -127,6 +140,8 @@ export interface RotatorPorts {
 const OPERATION = "workers.secrets.put";
 /** The old value must stay usable at least this long, so that there is a way back. */
 const KEPT_DAYS = 7;
+/** How long a value that was signed for may take to arrive. */
+const ARRIVAL_MS = 30_000;
 
 const checkRequest = compileSchema<RotationRequest>(
   closed({
@@ -142,6 +157,10 @@ const checkEntry = compileSchema<VaultEntry>(
     ...{ isUsable: { type: "boolean" }, isInUse: { type: "boolean" }, keptUntil: INSTANT },
   }),
 );
+
+/** Names the plan as well, so that a later reading is not taken for one of another plan. */
+const startOf = ({ digest, secretAlias, previousRef }: RotationPlan) =>
+  structuredDigest("cloudflare-secret-start/v1", { plan: digest, secretAlias, previousRef });
 
 const denied = (reason: string) => new ConnectorError("policy_denied", reason);
 const digestOf = (plan: Omit<RotationPlan, "digest">) =>
@@ -176,6 +195,8 @@ export class SecretRotator {
   readonly #ports: RotatorPorts;
   readonly #descriptor: OperationDescriptor;
   readonly #busy = new Set<string>();
+  /** Plans whose approval is being used right now. */
+  readonly #checked = new Map<Sha256, Context>();
 
   constructor(ports: RotatorPorts) {
     this.#ports = ports;
@@ -247,7 +268,12 @@ export class SecretRotator {
         throw new ConnectorError("stale_state", "the plan is no longer eligible");
       }
       const use = rotationApproval(plan, approvalRef);
-      this.#requireSame(plan, await this.#ask(() => approvals.consume(context, use)));
+      this.#checked.set(plan.digest, context);
+      try {
+        this.#requireSame(plan, await this.#ask(() => approvals.consume(context, use)));
+      } finally {
+        this.#checked.delete(plan.digest);
+      }
       this.#requireSame(plan, await this.#authorize(context, this.#descriptor, worker, use));
 
       const startedAt = this.#time();
@@ -271,6 +297,89 @@ export class SecretRotator {
       if (!isStored) return result(isRefused ? "refused" : "unknown");
       const state = await health(worker).catch(() => "unknown" as const);
       return result(state === "healthy" ? "rotated" : "unhealthy");
+    } finally {
+      this.#busy.delete(key);
+    }
+  }
+
+  /**
+   * For `planIsCurrent` of `identity`, beside the one of the planner, which does not know these
+   * plans. True only while `run` uses the approval, right after it checked everything again.
+   */
+  planIsCurrent(context: Context, digest: Sha256): Promise<boolean> {
+    const own = this.#checked.get(digest);
+    return Promise.resolve(
+      own?.projectKey === context.projectKey &&
+        own.principalId === context.principalId &&
+        own.environment === context.environment &&
+        own.requestId === context.requestId,
+    );
+  }
+
+  /**
+   * Finds out how a run ended that answered `unknown` or was interrupted. It sends nothing. Until
+   * then policy refuses every other change of the Worker. `refused` means that the old value is in
+   * use, and a new plan is needed. It stays `unknown` while the channel cannot tell, and while a
+   * value that was signed for may still arrive.
+   */
+  async settle(
+    context: Context,
+    given: RotationPlan,
+    approvalRef: string,
+  ): Promise<RotationResult> {
+    requireContext(context);
+    const plan = ownCopy(given);
+    const { channel, audit, health } = this.#ports;
+    if (channel.live) {
+      throw new ConnectorError("operation_disabled", "secrets change only against a fixture");
+    }
+    this.#requirePlan(context, plan);
+    const { worker, name, vaultRef, previousRef } = plan;
+    const key = refKey(worker);
+    if (this.#busy.has(key)) throw new ConnectorError("conflict", "the Worker is being changed");
+    this.#busy.add(key);
+    try {
+      const decision = await this.#authorize(context, PLAN_OPERATION, worker, null);
+      const result = (status: RotationResult["status"]): RotationResult => ({
+        ...{ planDigest: plan.digest, status, evidenceClass: "synthetic" },
+      });
+      const { policyRevision, grantRevision } = decision;
+      const seen = { ...plan, policyRevision, grantRevision };
+      const record = (status: ActivityEvent["status"]) =>
+        this.#record(context, seen, approvalRef, {
+          ...{ kind: "reconciliation", status, startedAt: this.#time() },
+        });
+      const found = await channel.inUse(context, { worker, name }).catch(() => null);
+      if (found === vaultRef) {
+        await record("ok");
+        const state = await health(worker).catch(() => "unknown" as const);
+        return result(state === "healthy" ? "rotated" : "unhealthy");
+      }
+      const isOld =
+        previousRef === null
+          ? found === null &&
+            (await channel.names(context, worker).then(
+              (names) => !names.includes(name),
+              () => false,
+            ))
+          : found === previousRef;
+      if (!isOld) return result("unknown");
+      // If nothing was signed, the log closes the change itself, also for a sender that slept.
+      const isUnsent = await Promise.resolve(
+        audit.closeUnsent?.({
+          ...{ context, approvalRef, planDigest: plan.digest, operationId: OPERATION },
+          ...{ target: worker, beforeDigest: startOf(plan) },
+        }),
+      ).catch(() => {
+        throw new ConnectorError("audit_unavailable", "the log cannot tell what was sent");
+      });
+      if (isUnsent === true) return result("refused");
+      // It was signed, and nothing is signed after the plan has expired. Until then, and a moment
+      // longer, the value may still be on its way.
+      const isOver = this.#ports.clock.now() >= Date.parse(plan.expiresAt) + ARRIVAL_MS;
+      if (!isOver) return result("unknown");
+      await record("failed");
+      return result("refused");
     } finally {
       this.#busy.delete(key);
     }
@@ -386,7 +495,7 @@ export class SecretRotator {
         }),
         ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
         ...{ errorCode: codes[event.status] ?? null, providerRequestId: null },
-        ...{ beforeDigest: null, afterDigest: null },
+        ...{ beforeDigest: startOf(plan), afterDigest: null },
         finishedAt: event.kind === "intent" ? null : this.#time(),
         evidenceClass: "synthetic",
       });
