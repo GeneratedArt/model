@@ -1,0 +1,302 @@
+{
+  "audit_security_configuration": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:7f1afc692fa11d637a66145f28e68f28eb95806caf95f0c9e5ef0efbb8e2c46b"
+  },
+  "compare_inventory": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:8c3064d6c4391618701c4bdb0af6f6f7d95153b06a8b82bd654b03c55fee5584"
+  },
+  "configure_resource": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:cab3acf4bd76a507199e04b43151cf5ba688051e3b896ada85b910a1e24e8d16"
+  },
+  "create_incident_report": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:93aee6da55dad419afd7c56dec6ba27db81194638edb532910122aa1c84146d2"
+  },
+  "create_remediation_plan": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:c7459a91d8972d77ba1fd29d06d827455200ba49366746f290eb4c64e1b406e0"
+  },
+  "deploy_configuration": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:274246895b9316ac60bd32b667840403c42b714fdd33de6afbaa54237c50b40f"
+  },
+  "deploy_worker": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:345cb75fffbd95470d07d52d5c954217d5ff8c452f7a93d6f9c1fedc4a4c3f22"
+  },
+  "evaluate_security_snapshot": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:17396e92c23955748c67e102b1192d647a752ca31b5fe510f9f4e2002effba5d"
+  },
+  "execute_remediation": {
+    "version": 1,
+    "risk": "DEV_WRITE",
+    "digest": "sha256:cbc1aeff9faddc0f558770266edef367ac89cddb838d6e5d7063cb441c65e76f"
+  },
+  "get_account": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:23aae4420e0ecdf14befca266d63827221a461e8f4c77b937ec5d1d7aab6907b"
+  },
+  "get_resource_details": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:7ef7b2a435d5c3aad7273f54cf61c722a60dbb5097aed32958efeebf14269c58"
+  },
+  "get_worker": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:8e0c1a88f3e958dbd54bbfa0f73483cd6ae3e38e6d9ee1d6ea8f41edebf83b90"
+  },
+  "get_worker_configuration": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:574756244ddf6a8ada9546a08f33fd45f3d94470b9688f50d234fca161382d90"
+  },
+  "get_worker_logs": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:ec5649b9460ce17eca45f96fb463468c749edd034293af5ae1a24f3011873265"
+  },
+  "get_zone": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:4b6b4f91b041330986e9fd98e80951856b4ac59e91285020a7f53115cf51920c"
+  },
+  "inspect_access_policies": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:e5049e24529f2bfe02fd3bdb0394ed66fd467abb0cb5e78eae8146fb8f431dc3"
+  },
+  "inspect_api_security": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:a47944b0456c686c14d2fc5c86c43be083cbcfb56d651139a24bc923f7c12932"
+  },
+  "inspect_billing": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:9677faf17bfd4858f3ab9b15add259a4181d63a94d816f998a4e64837f0e4798"
+  },
+  "inspect_d1_database": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:ce3473966e5f4c955f759048002733a8b169000f4b939449992d44d0bb3c1314"
+  },
+  "inspect_d1_schema": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:8ff7f81e757651c03d8ae1c863d91f3bcff60b93d7a3b65371a53e4d26fdd692"
+  },
+  "inspect_dns_record": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:46005d46fcd47c50ef50f6379bc30d3e388ac1420fd5cf4e679ec7cb6b3830e3"
+  },
+  "inspect_durable_object": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:6f97e6a0078f0c95379d0d8ab0b579cbedf17e3739f2b5f8589afa56c8fe2c0f"
+  },
+  "inspect_incident": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:41c2c87b7873d174e75f05e22bfe943c0895abcf2b24e89787da3e9cd9e4a33e"
+  },
+  "inspect_pages_deployments": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:6dc63d5a28c2f1343b2627098309c84a52d0311c14cc3fccd2c0b28215e01d06"
+  },
+  "inspect_queue": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:5d114ec753885d11dc5a6f8c5b1c637d5bfe2f357b7a5d02207565a97aa4f466"
+  },
+  "inspect_r2_bucket": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:068548b5641f19da903c2421553abc474d9475a7db778d3e1b245455b7c68e67"
+  },
+  "inspect_security_events": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:523a56d09fd30ea143b3bc278d092a4a27ee5d305cabce6afe5c9a9577fe24d6"
+  },
+  "inspect_security_findings": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:5702e122083d976191448ee561e85978f56b3ffd693d125999248a4805176c49"
+  },
+  "inspect_service_health": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:6bb680c20c12d3d4e81692732cdc09946ec0784cf15e3e88ec18c3ec513c9d69"
+  },
+  "inspect_tls_configuration": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:74baec8d2729f23c212037da19b1e8144efb74ac47cf8819b8f0a1a68d023b84"
+  },
+  "inspect_usage": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:ee95ddae373382119790a7623b199ceac8059023aa922fb65ed668c448b98879"
+  },
+  "inspect_waf_rules": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:a2d41913f43e3a2b070071fc3544d55a9f6894987fcb896aa2e823ec3b04d025"
+  },
+  "inspect_worker_deployment": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:a7abe3a422fea3ca6335836bce559e1e0b08f8f3de975f25c4f188c3534b0879"
+  },
+  "inspect_zero_trust": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:dc446b467048b7d88b1523373f144edc275c878da5685fe64bbf98b65254c632"
+  },
+  "list_accounts": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:e3469b9dc4a04d1782766332ea6fa52d91e4ab4d3de46bac6092c4232f0866a5"
+  },
+  "list_ai_gateways": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:f223ac493b35bfd5ec3f67a7e2e732fbac0a8d5ff4593c558165398aea31a9a8"
+  },
+  "list_audit_receipts": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:04d53eb63d9e023d033c09d0d5b53b5dc264818525c8300d06d339076a52a723"
+  },
+  "list_capabilities": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:25305c60d9a8df8c33543179fecda0495cd38d2f33daae4be72d28253d3cb429"
+  },
+  "list_containers": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:5880394eedba2a314e797dc00073f437f3c28036d0fffebbe8eed1fdcf6b23b4"
+  },
+  "list_d1_databases": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:f0c08d4754bdcf12653daf1908c724a37cd7dacb6e38d8aefbf89d6bc9afb64f"
+  },
+  "list_dns_records": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:f62e3e5ea6bdf58af4f2fed196ec1eb1021fbde8e8e5ce98609903f466e7ade5"
+  },
+  "list_kv_namespaces": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:ed0ef1ac7619d80e6625fe4a7aab439265ca8744e6bdd8efb8e8d104a1d74dc3"
+  },
+  "list_pages_projects": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:9ee96cc56b38452b268f0f6442308da2b56b97b72a8666861e31410ee158609a"
+  },
+  "list_r2_buckets": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:a1f526188c595f10d8e92003a0a93a4e14db3da1845ddbd177aad503909d074c"
+  },
+  "list_resources": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:01d1d8c6f8be662baccccf29b62a411db755ee7cbbf793818e33aca0cce52838"
+  },
+  "list_vectorize_indexes": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:0252646d0e5491722ff7fca3d73392800231a9950294257d9ae1ed3165c4d62d"
+  },
+  "list_worker_builds": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:24ab028d77a8740011259d26a515b7641017b7a5d6b57273ccec5f60427c1be5"
+  },
+  "list_workers": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:ead86ff4c0a8a7e708bf4615531b440e0869523a89ddc8b29c2cbadef374c029"
+  },
+  "list_workers_ai_models": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:52a54f0bf138e3f872a2ca3ca1ed7782daf9dbdd65c00a7cf8e03b534fc54567"
+  },
+  "list_workflows": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:fcd9b2c5254a8bbd86cc27ce12fc44be66f6a906c9e7182050497b50aedf1d3e"
+  },
+  "list_zones": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:320d31010ddac9f71aedd9625d38b6963b722404e525db41e01fc49bc19c6ea4"
+  },
+  "query_logs": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:32f67b657a86f27340b31686de9e27351a61fc41f89035f95fef416a9613f509"
+  },
+  "query_queue_metrics": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:11eeb1c6636b088f5afb360f964428b8c9d4b6d300e4284bf14eb26d2539b2c3"
+  },
+  "query_security_events": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:d44dac231ac1fd073770b75f59cac7c020f348fc9616f23ea02470f15b6485be"
+  },
+  "query_worker_analytics": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:ec3239fc540fb08274cb4adb133ef9ee34851cb269f910fd888047731a44500e"
+  },
+  "rollback_worker": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:103b537653dda5fdfc1f12cfbcb767fb6c27d2511e243a76b2803b27cc293212"
+  },
+  "search_resources": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:bb5c96fdc653ca4e439036eaa88d6937c9ccb85687302fd790a89c4c589bca52"
+  },
+  "submit_change_for_review": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:568ed88d2f9827737e38a573270fac43dd19eb2d6726875a5b1172fbacee47ea"
+  },
+  "validate_configuration": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:319f74261f621b93e56f032c6bc38f82befb73492b1ff7f855254a5e1d06c04f"
+  },
+  "verify_remediation": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:85a113f1b63afb2db63ba6aa6cebf8caaed0fb31b7c41143ac1a0973c1f0d2a1"
+  }
+}
