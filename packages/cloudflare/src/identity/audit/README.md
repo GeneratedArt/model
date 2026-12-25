@@ -42,4 +42,6 @@ Each project has its own chain, and each link covers the one before. `verify` fi
 
 ## An intent that was never signed
 
-A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. The way out is a `reconciliation` with `failed` for that approval, operation and target. No code sends it by itself: a person has to look first.
+A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. `closeUnsent` answers this for the planner. It returns true only if no request was signed for the step, and closes an open intent in the same transaction, so that none can be signed later. If a request was signed it returns false, and the provider has to be read. It throws if the approval does not have that step, or if it cannot tell two steps apart.
+
+**It helps only with a planner that asks.** That is [PR 133](https://github.com/GeneratedArt/model/pull/133). Until then the journal keeps its lock, and the target has to be set back by hand.

@@ -6,4 +6,5 @@ export {
   type OpenChange,
   type ReceiptFilter,
   type ReceiptView,
+  type UnsentChange,
 } from "./log.ts";
