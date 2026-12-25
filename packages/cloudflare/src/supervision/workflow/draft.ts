@@ -62,6 +62,7 @@ export function draftIssue(
     const steps = (part: PlanInput["steps"]) =>
       part.map((s, i) => `${i + 1}. \`${s.operationId}\` on \`${s.target.alias}\``);
     lines.push("", "## Plan", "", inert(plan.summary), "", ...steps(plan.steps));
+    if (plan.cloudPlan !== null) lines.push("", `Exact requests: cloud plan \`${plan.cloudPlan}\``);
     lines.push("", "To undo it:", "", ...steps(plan.recovery));
     lines.push("", `Checks before: ${plan.requiredChecks.map((c) => `\`${c}\``).join(", ")}`);
     lines.push("", `Checks after: ${plan.postchecks.map((c) => `\`${c}\``).join(", ")}`);
