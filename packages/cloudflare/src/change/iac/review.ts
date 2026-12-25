@@ -199,7 +199,12 @@ export const REVIEW_OPERATIONS = {
   inspect: local("iac.plan.inspect"),
   compare: local("iac.inventory.compare"),
   propose: local("iac.source.propose"),
+  change: local("iac.configuration.change"),
 } as const;
+
+/** Names a review as the reason of a `ChangeIntent`. The plan's digest then depends on it. */
+export const reviewRef = ({ digest }: { readonly digest: string }): string =>
+  `iac_${digest.slice(7, 39)}`;
 
 export const invalid = (what: string) => new ConnectorError("invalid_request", what);
 const denied = (what: string) => new ConnectorError("policy_denied", what);
