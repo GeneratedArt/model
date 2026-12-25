@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ChangeKind, PlanJournal } from "../../../src/change/planner/index.ts";
+import {
+  type ChangeKind,
+  type JsonObject,
+  PlanJournal,
+  stateDigest,
+} from "../../../src/change/planner/index.ts";
+import { networkKinds } from "../../../src/change/network/index.ts";
 import { storageKinds } from "../../../src/change/storage/index.ts";
 import { workerKinds } from "../../../src/change/workers/index.ts";
 import { type Context, type Outcome, succeed } from "../../../src/core/contracts/index.ts";
@@ -23,19 +29,22 @@ import {
   planRefFor,
   withChanges,
 } from "../../../src/mcp/server/index.ts";
-import { answer, grant, id } from "../../identity/grants/world.ts";
+import { answer, grant, id, ref } from "../../identity/grants/world.ts";
 import { uuid, world as workerWorld } from "../../change/workers/provider.ts";
 import { queue, setUp } from "./hosted.ts";
 
 // Plans through the whole connector. Only the provider is made up.
 
+type Values = Record<"path" | "value", string>;
 interface Plan {
   planRef: string;
   planDigest: string;
   state: string;
   risk: string;
+  affects: string[];
   steps: {
     step: string;
+    change: string;
     effect: string;
     recovery: string | null;
     differences: { path: string; before: string; after: string }[];
@@ -169,6 +178,180 @@ test("a grant for reading does not plan, and nobody sees the plan of another pro
   assert.equal(later.error?.code, "policy_denied");
 });
 
+const route = ref({ kind: "worker_route", alias: "api-route", scopeAlias: "main-zone" });
+const network = networkKinds({
+  ...{ salt: "s".repeat(32), records: [], targets: [], domains: [], audiences: [], wafRules: [] },
+  routes: [{ ref: route, label: "api", path: "/*", account: "shared" }],
+});
+const ROUTE_READS = [
+  ...["zones.get", "workers.routes.list", "workers.deployments.list", "dns.records.list"],
+];
+
+/** One queue and one route that lead to Workers and queues, and people who may see less. */
+async function shared() {
+  const journal = new PlanJournal(":memory:");
+  const reads = [
+    ...["change.plan", ...ROUTE_READS, "queues.get", "queues.list", "queues.consumers.list"],
+    "workers.scripts.list",
+  ];
+  const all = ["api-dev", "jobs-dev", "api-route", "jobs-queue", "dead-queue"];
+  const rights = { allowedToolIds: CHANGE_TOOL_IDS, allowedOperationIds: reads };
+  const host = await setUp(
+    { ...rights, resourceAliases: all },
+    [
+      ...[queue("jobs-queue", "alpha-jobs"), queue("dead-queue", "alpha-dead")],
+      { ...route, name: null, path: [{ name: "route_id", id: id("route api") }] },
+    ],
+    {
+      permissions: [
+        "DNS Read",
+        "Queues Read",
+        "Zone Read",
+        "Workers Routes Read",
+        "Workers Scripts Read",
+      ],
+      changes: { kinds: [...storageKinds([]), ...network], journal },
+    },
+  );
+  const less: Record<"ops-a" | "narrow" | "blind" | "half" | "newer", object> = {
+    // The same as the maker, then one who lacks some of the things, all reads, or the dead queue.
+    ...{ "ops-a": { revision: 2 }, narrow: { resourceAliases: ["api-route", "jobs-queue"] } },
+    blind: { allowedOperationIds: ["change.plan"] },
+    newer: { resourceAliases: all.filter((one) => one !== "api-dev") },
+    half: { resourceAliases: all.filter((one) => one !== "dead-queue") },
+  };
+  for (const [principalId, over] of Object.entries(less)) {
+    const role = principalId === "ops-a" ? "operator" : "session";
+    host.world.load(grant({ ...rights, resourceAliases: all, principalId, role, ...over }));
+  }
+  const { http } = host;
+  const before = http.respond;
+  const pattern = "api.example.test/*";
+  const queues = [
+    { queue_id: id("queue jobs-queue"), queue_name: "alpha-jobs" },
+    { queue_id: id("queue dead-queue"), queue_name: "alpha-dead" },
+  ];
+  const results: [RegExp, unknown][] = [
+    [/\/workers\/routes$/, [{ id: id("route api"), pattern, script: "alpha-api-development" }]],
+    [/\/queues\/\w+\/consumers$/, []],
+    [/\/queues$/, queues],
+    [/\/dns_records$/, [{ id: id("r"), type: "A", name: "api.example.test", proxied: true }]],
+    [/\/deployments$/, { deployments: [{ created_on: "2026-01-01T00:00:00Z", versions: [] }] }],
+  ];
+  http.respond = (request, signal) => {
+    const { pathname } = new URL(request.url);
+    const found = results.find(([path]) => path.test(pathname));
+    if (!found) return before(request, signal);
+    const result = found[1];
+    const count = Array.isArray(result) ? result.length : 1;
+    const result_info = { page: 1, per_page: 100, count, total_count: count, total_pages: 1 };
+    return Promise.resolve(answer({ success: true, errors: [], result, result_info }));
+  };
+  const plan = async (kind: string, where: object, to: object) => {
+    const read = await host.invoke("get_change_baseline", { ...where, changeKind: kind });
+    const input = { ...where, baselineRef: refOf(read), change: { kind, to } };
+    return planIn(await host.invoke("configure_resource", input));
+  };
+  const seenBy = (principalId: string, { planRef }: Plan) =>
+    host.invoke("get_change_plan", { planRef }, { principalId });
+  return { ...host, plan, seenBy, results, journal };
+}
+
+test("a plan shows each reader only what their own grant leads to", async () => {
+  const w = await shared();
+  const where = { resourceAlias: "api-route", scopeAlias: "main-zone" };
+  const plan = await w.plan("worker.route", where, { worker: "jobs-dev" });
+  assert.deepEqual(plan.steps[0]?.differences, [
+    { path: "/worker", before: "api-dev", after: "jobs-dev" },
+  ]);
+  assert.deepEqual(plan.affects, ["api-dev", "jobs-dev"]);
+  // Somebody who has to decide sees all of it, if they may.
+  assert.deepEqual(planIn(await w.seenBy("ops-a", plan)), plan);
+
+  for (const who of ["narrow", "blind"] as const) {
+    const got = await w.seenBy(who, plan);
+    assert.equal(got.status, "partial", who);
+    const { steps, affects, planDigest } = got.data as Plan;
+    assert.equal(planDigest, plan.planDigest);
+    const [step] = steps;
+    assert.deepEqual(
+      [step?.change, step?.recovery, step?.differences],
+      ["(not granted)", "(not granted)", []],
+    );
+    assert.deepEqual(affects, who === "narrow" ? [] : ["api-dev", "jobs-dev"]);
+    const missing = ["plan/differences", "plan/notes", "plan/summaries"];
+    assert.deepEqual(
+      got.provenance.coverage.missing,
+      who === "narrow" ? ["plan/affects", ...missing] : missing,
+    );
+    if (who === "narrow") assert.doesNotMatch(JSON.stringify(got), /api-dev|jobs-dev/);
+  }
+
+  // The old Worker is named by the way back alone.
+  const newer = await w.seenBy("newer", plan);
+  assert.equal(newer.status, "partial");
+  assert.doesNotMatch(JSON.stringify(newer), /api-dev/);
+
+  // The target has moved on since. What the way back names is still the state before.
+  w.results[0]![1] = [];
+  const later = await w.seenBy("ops-a", plan);
+  assert.deepEqual((later.data as Plan).steps, plan.steps);
+  // A lost right counts for the maker too.
+  const fewer = { resourceAliases: ["api-route"], allowedToolIds: CHANGE_TOOL_IDS, revision: 2 };
+  w.world.load(grant({ ...fewer, allowedOperationIds: ["change.plan", ...ROUTE_READS] }));
+  const own = await w.seenBy("model-a", plan);
+  assert.equal(own.status, "partial", JSON.stringify(own));
+  assert.doesNotMatch(JSON.stringify(own), /api-dev|jobs-dev/);
+});
+
+test("whoever undoes the plan of somebody else learns no more from it", async () => {
+  const w = await shared();
+  const where = { resourceAlias: "api-route", scopeAlias: "main-zone" };
+  const { planRef, planDigest } = await w.plan("worker.route", where, { worker: "jobs-dev" });
+  // As if an executor had carried it out.
+  const stored = w.journal.load("alpha", `pln_${planDigest.slice(7, 39)}`)!;
+  const now = w.world.clock.now();
+  const lease = w.journal.acquire(stored, [], now, now + 1000);
+  const step = "point";
+  const [before, after] = ["api-dev", "jobs-dev"].map((worker) => stateDigest({ worker })!);
+  w.journal.append(lease, now, { kind: "intent", step, before: before! });
+  w.journal.append(lease, now, { kind: "verified", step, after: after!, problem: null });
+  w.journal.finish(lease, now, "succeeded", null);
+  const [routes] = w.results;
+  routes![1] = [
+    { id: id("route api"), pattern: "api.example.test/*", script: "alpha-jobs-development" },
+  ];
+  const undo = (principalId: string) => w.invoke("plan_recovery", { planRef }, { principalId });
+  const all = planIn(await undo("ops-a"));
+  assert.ok(all.notes.some((note) => note.includes("api-dev")));
+  const [whole] = all.steps;
+  assert.deepEqual(whole?.differences, [{ path: "/worker", before: "jobs-dev", after: "api-dev" }]);
+  // This one sees the present Worker and not the former one.
+  const part = await undo("newer");
+  assert.equal(part.status, "partial", JSON.stringify(part));
+  assert.doesNotMatch(JSON.stringify(part), /api-dev/);
+});
+
+test("a queue that is only named as an output counts too", async () => {
+  const w = await shared();
+  const to = {
+    ...{ worker: "api-dev", batchSize: 5, maxWaitMs: 1000, maxRetries: 3, retryDelay: 0 },
+    ...{ maxConcurrency: null, deadLetter: "dead-queue" },
+  };
+  const plan = await w.plan("queue.consumer", at, to);
+  assert.match(JSON.stringify(plan), /dead-queue/);
+  assert.deepEqual(planIn(await w.seenBy("ops-a", plan)), plan);
+  const got = await w.seenBy("half", plan);
+  assert.equal(got.status, "partial");
+  assert.doesNotMatch(JSON.stringify(got), /dead-queue/);
+  // Nothing undoes this step, so the state before is shown only while it is the present one.
+  const others = [{ consumer_id: "c", type: "worker", script_name: "alpha-api-development" }];
+  w.results[1]![1] = others;
+  const [step] = ((await w.seenBy("ops-a", plan)).data as Plan).steps;
+  assert.ok(step!.differences.length > 0);
+  assert.ok(step!.differences.every(({ before }) => before === "(not granted)"));
+});
+
 test("without change kinds the host offers no plan tool", async () => {
   const { connector, world, baseline } = await queues({}, false);
   const offered = connector.tools(world.context()).map(({ name }) => name);
@@ -179,6 +362,7 @@ test("without change kinds the host offers no plan tool", async () => {
   assert.equal((await baseline()).data, null);
 });
 
+const evidenceClass = "synthetic";
 function workers() {
   const w = workerWorld();
   const kinds = workerKinds({ store: w.store, health: () => Promise.resolve("healthy") });
@@ -186,7 +370,7 @@ function workers() {
   const operations = manifestView(MANIFEST);
   const adapterFor = changeAdapters({
     ...{ kinds, client: w.client, directory: w.directory, authorizer: w.authorizer },
-    ...{ journal: w.journal, manifest: MANIFEST, clock: w.clock },
+    ...{ journal: w.journal, manifest: MANIFEST, clock: w.clock, evidenceClass },
   });
   const allowed = { allowed: true, reason: "ok", policyRevision: "p1", grantRevision: "g1" };
   const connector = new Connector({
@@ -265,13 +449,14 @@ test("a cancelled call reads no further", async () => {
 });
 
 /** One made-up kind under the name of a real one, over a client that stands for a live one. */
-function odd() {
+function odd(evidenceClass: "synthetic" | "observed" = "synthetic") {
   const w = workerWorld();
   const long = "x".repeat(300);
-  const state = {
+  let state: JsonObject = {
     note: long,
-    ...Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`f${i}`, i])),
+    ...Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`f${i}`, i])),
   };
+  let expected: JsonObject = { note: "y" };
   let reads = 0;
   let onRead = () => {};
   const seen: (AbortSignal | undefined)[] = [];
@@ -299,7 +484,7 @@ function odd() {
     plan: () => {
       const call = {
         ...{ operationId: "queues.update", target, params: {}, files: [] },
-        ...{ body: { settings: {} }, observer: "settings", expected: { note: "y" } },
+        ...{ body: { settings: {} }, observer: "settings", expected },
       };
       const step = { ...call, id: "one", summary: long, recoverability: "compensable" as const };
       const recovery = { ...call, expected: { note: long }, summary: "back" };
@@ -309,7 +494,7 @@ function odd() {
   };
   const adapters = changeAdapters({
     ...{ kinds: [kind], client: { read }, directory: w.directory, authorizer: w.authorizer },
-    ...{ journal: w.journal, manifest: MANIFEST, clock: w.clock },
+    ...{ journal: w.journal, manifest: MANIFEST, clock: w.clock, evidenceClass },
   });
   const run = (
     name: string,
@@ -330,7 +515,9 @@ function odd() {
     run("get_change_baseline", { ...where, changeKind: "queue.configure" }, {}, stop);
   const count = () => reads;
   const on = (does: () => void) => void (onRead = does);
-  return { ...w, run, where, baseline, count, on, seen };
+  const show = (value: JsonObject) => void (state = value);
+  const expect = (value: JsonObject) => void (expected = value);
+  return { ...w, run, where, baseline, count, on, seen, show, expect };
 }
 
 test("what is cut is named, and live data is not called synthetic", async () => {
@@ -341,7 +528,10 @@ test("what is cut is named, and live data is not called synthetic", async () => 
     ["partial", ["state/fields", "state/values"], "observed"],
   );
   assert.equal(start.provenance.requests, 2);
-  const { baselineRef } = start.data as { baselineRef: string };
+  const { baselineRef, fields } = start.data as { baselineRef: string; fields: Values[] };
+  assert.equal(fields.length, 500);
+  assert.equal(fields[499]?.path, "(more)");
+  assert.match(fields[499].value, /^2 rows, sha256:/);
   const change = { kind: "queue.configure", to: {} };
   const findingRef = "fnd_example01";
   const made = await w.run("configure_resource", { ...w.where, baselineRef, findingRef, change });
@@ -360,6 +550,80 @@ test("what is cut is named, and live data is not called synthetic", async () => 
   assert.equal(short.error?.code, "invalid_request");
 });
 
+test("each item of a list has a row, and nothing in a text is invisible or half a secret", async () => {
+  const names = Array.from({ length: 11 }, (_, i) => `audience-${i}-${"n".repeat(40)}`);
+  const w = odd();
+  const digits = "a1".repeat(16);
+  w.show({ include: names, rules: [{ name: "x", days: 1 }], order: ["a", "b"], none: [] });
+  const start = (await w.baseline()).data as { baselineRef: string; fields: Values[] };
+  assert.deepEqual(
+    start.fields.slice(0, 2).map(({ path }) => path),
+    ["/include/0", "/include/1"],
+  );
+  assert.deepEqual(start.fields.slice(-5), [
+    { path: "/rules/0/name", value: "x" },
+    { path: "/rules/0/days", value: "1" },
+    { path: "/order/0", value: "a" },
+    { path: "/order/1", value: "b" },
+    { path: "/none", value: "[]" },
+  ]);
+  const planned = async (expected: JsonObject) => {
+    w.expect(expected);
+    const change = { kind: "queue.configure", to: {} };
+    const { baselineRef } = start;
+    const made = await w.run("configure_resource", { ...w.where, baselineRef, change });
+    return (made.data as Plan).steps[0]!.differences;
+  };
+  // Those that stay are there as well, so two plans that keep different ones look different.
+  const include = await planned({ include: [...names.slice(1), "new"] });
+  assert.equal(include.length, 12);
+  assert.deepEqual(include[0], { path: "/include", before: names[0], after: "null" });
+  assert.deepEqual(include[1], { path: "/include", before: names[1], after: names[1] });
+  assert.deepEqual(include[11], { path: "/include", before: "null", after: "new" });
+  assert.deepEqual(await planned({ order: ["b", "a"] }), [
+    { path: "/order/0", before: "a", after: "b" },
+    { path: "/order/1", before: "b", after: "a" },
+  ]);
+  // The same item twice is not a set.
+  assert.deepEqual(await planned({ order: ["a", "b", "b"] }), [
+    { path: "/order/0", before: "a", after: "a" },
+    { path: "/order/1", before: "b", after: "b" },
+    { path: "/order/2", before: "null", after: "b" },
+  ]);
+  assert.deepEqual(await planned({ rules: [{ name: "x", days: 2 }] }), [
+    { path: "/rules/0/days", before: "1", after: "2" },
+    { path: "/rules/0/name", before: "x", after: "x" },
+  ]);
+
+  w.show({ id: digits });
+  const hidden = await w.baseline();
+  assert.deepEqual(hidden.provenance.coverage.missing, ["state/values"]);
+
+  const texts = {
+    odd: "a\nb\u001b[31m\u202ec",
+    id: `${"-".repeat(140)}${digits}`,
+    key: `${"-".repeat(140)} password=${"k".repeat(40)}`,
+    long: `${"y".repeat(151)}\u{1f600}${"y".repeat(100)}`,
+  };
+  w.show(texts);
+  const got = await w.baseline();
+  assert.equal(got.status, "partial");
+  const values = (got.data as { fields: Values[] }).fields.map(({ value }) => value);
+  assert.equal(values[0], "a\\u{a}b\\u{1b}[31m\\u{202e}c");
+  assert.equal(values[1], `${"-".repeat(140)}[provider-id]`);
+  assert.equal(values[2], "(withheld)");
+  assert.match(values[3]!, /^y{151}… \(253 characters, sha256:[0-9a-f]{8}\)$/);
+  w.show({ long: `${texts.long.slice(0, -1)}z` });
+  const other = ((await w.baseline()).data as { fields: Values[] }).fields[0]!.value;
+  assert.notEqual(other, values[3]);
+});
+
+test("a refusal before the first read is labelled as the host is", async () => {
+  const w = odd("observed");
+  const got = await w.run("get_change_plan", { planRef: planRefFor(`pln_${"0".repeat(32)}`) });
+  assert.deepEqual([got.error?.code, got.provenance.evidenceClass], ["not_found", "observed"]);
+});
+
 test("a call that is cancelled halfway reads no further", async () => {
   const w = odd();
   const stop = new AbortController();
@@ -368,6 +632,20 @@ test("a call that is cancelled halfway reads no further", async () => {
   });
   assert.equal((await w.baseline(stop)).error?.code, "cancelled");
   assert.deepEqual([w.count(), w.seen], [1, [stop.signal]]);
+
+  // Also while it is found out what somebody else may see.
+  w.on(() => undefined);
+  const { baselineRef } = (await w.baseline()).data as { baselineRef: string };
+  const change = { kind: "queue.configure", to: {} };
+  const made = await w.run("configure_resource", { ...w.where, baselineRef, change });
+  const again = new AbortController();
+  w.on(() => {
+    again.abort();
+  });
+  const { planRef } = made.data as Plan;
+  const reader = { principalId: "agent:other" };
+  const got = await w.run("get_change_plan", { planRef }, reader, again);
+  assert.equal(got.error?.code, "cancelled");
 });
 
 test("the tools are closed, and none of them creates, deletes or carries out", () => {

@@ -11,7 +11,8 @@ import {
   Registry,
   type ToolDescriptor,
 } from "../registry/index.ts";
-import { CHANGE_TOOL_IDS, changeAdapters, type ChangeHost, withChanges } from "./changes.ts";
+import { CHANGE_TOOL_IDS, changeAdapters, withChanges } from "./changes.ts";
+import type { ChangeHost } from "./plan-view.ts";
 import type { ConnectorPorts } from "./connector.ts";
 import { directoryOf, INVENTORY, inventoryAdapters, withInventory } from "./inventory.ts";
 import type { Log } from "./log.ts";
@@ -89,7 +90,7 @@ export function connectorPorts(parts: HostParts): ConnectorPorts {
   const changes = parts.changes
     ? changeAdapters({
         ...{ ...parts.changes, client, directory: grants, authorizer: policy },
-        ...{ manifest, clock },
+        ...{ manifest, clock, evidenceClass: http.synthetic ? "synthetic" : "observed" },
       })
     : () => undefined;
   return {

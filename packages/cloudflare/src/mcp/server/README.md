@@ -50,14 +50,19 @@ With `changes: { kinds, journal }` the host offers six tools on top of the [chan
 | `plan_recovery`                                          | Plans how to undo a finished or stopped plan                                          |
 | `get_change_plan`                                        | Reads a stored plan and how far it is                                                 |
 
-- `kinds` come from `workerKinds`, `networkKinds` and `storageKinds`. A kind that the host left out is refused. Kinds that create or delete have no tool, even if the host gives them.
+- `kinds` come from `workerKinds`, `networkKinds` and `storageKinds`. A kind that the host left out is refused. Creating or deleting a Worker, database, bucket, namespace or queue has no tool, even if the host gives the kind.
+- `configure_resource` does create DNS records, routes, domains and queue consumers, and it can plan a lifecycle rule that deletes objects. The risk of the plan says so.
 - `configure_resource` never uploads a Worker or moves its traffic, so a grant for one tool does not cover the other.
-- The caller's grant needs the operation `change.plan` and each operation that a plan reads. `createIdentity` needs `PLAN_OPERATION` among its `localOperations`. The planner asks policy, and the tool layer adds nothing to that.
+- The caller's grant needs the operation `change.plan` and each operation that a plan reads. `createIdentity` needs `PLAN_OPERATION` among its `localOperations`. The planner asks policy.
+- Whoever made a plan sees all of it while their grant is the same. Anybody else, such as a person who has to decide, sees a step only if their own grant leads to everything it names and lets them read it. Otherwise it says `(not granted)`, and the outcome is `partial`. This takes some reads.
+- A note is shown to others only if their own reading leads to the same note. So they are missing once the plan was carried out. The notes of a recovery are shown to whoever may see all its steps.
 - `planIsCurrent` of `createIdentity` has to ask a planner over the same journal and the same kinds.
 - The planner names plans by hexadecimal digits, which look like an ID of the provider. The tools write the same bytes in other letters: `planRefFor` gives the name of a plan and `artifactRefFor` that of a release. A person approves the digest, and that is the same everywhere.
-- What does not fit is cut, and then the outcome is `partial` and names the part.
+- Each value and each item of a list has its own row, also those that stay. A text of more than 200 characters is cut and ends with its length and a part of its digest. The outcome is then `partial` and names the part.
+- IDs and secrets are looked for before the cut. Characters that nobody sees are written as `\u{...}`.
 - A plan can hold names and values that somebody typed at the provider, such as the prefix of a lifecycle rule. They are data.
 - A plan that was cancelled at the last moment can still be stored. Nobody has approved it, and it ends after an hour.
+- Plans are never deleted, and nothing limits how many a caller makes. A plan takes no lock.
 
 ## In an application
 

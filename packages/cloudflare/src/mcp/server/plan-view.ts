@@ -1,0 +1,272 @@
+import { canonicalize, sha256, type Sha256, structuredDigest } from "@generatedart/contracts";
+import {
+  ConnectorError,
+  type Context,
+  type Json,
+  type Placeholder,
+  placeholderOf,
+  type Provenance,
+  type ResourceRef,
+} from "../../core/contracts/index.ts";
+import {
+  type ChangePlanner,
+  type Difference,
+  FOREIGN,
+  isObject,
+  type PlannerPorts,
+  type PlanStep,
+  stateDigest,
+  type StoredPlan,
+} from "../../change/planner/index.ts";
+import { sanitize } from "../registry/index.ts";
+
+export const VALUE = 200;
+export const FIELDS = 500;
+export const NOTES = 20;
+
+// The planner names plans and states by hexadecimal digits. In an answer these look like an ID of
+// the provider, and the last check hides such IDs. So a tool uses the same bytes in other letters.
+const encoded = (prefix: string, hex: string) =>
+  `${prefix}_${Buffer.from(hex, "hex").toString("base64url")}`;
+function decoded(prefix: string, length: number, value: string): string {
+  const hex = Buffer.from(value.slice(prefix.length + 1), "base64url").toString("hex");
+  if (hex.length !== length || encoded(prefix, hex) !== value)
+    throw new ConnectorError("invalid_request", `not a reference to a ${prefix}`);
+  return hex;
+}
+const ABSENT = "state_does-not-exist";
+export const planRefFor = (planRef: string): string => encoded("plan", planRef.slice(4));
+export const planOf = (value: string) => `pln_${decoded("plan", 32, value)}`;
+export const stateRefFor = (state: Sha256 | null) =>
+  state === null ? ABSENT : encoded("state", state.slice(7));
+export const stateOf = (value: string) =>
+  value === ABSENT ? null : (`sha256:${decoded("state", 64, value)}` as const);
+/** What a tool calls a release. Whoever registers one gives this to the agent. */
+export const artifactRefFor = (releaseRef: Sha256): string =>
+  encoded("release", releaseRef.slice(7));
+export const releaseOf = (value: string) => `sha256:${decoded("release", 64, value)}` as const;
+
+/** What a host registers so that changes can be planned. Nothing here can carry one out. */
+export interface ChangeHost extends Omit<PlannerPorts, "planMs"> {
+  /** What an answer is labelled as before anything was read. */
+  readonly evidenceClass: Provenance["evidenceClass"];
+}
+
+/** Control characters, direction marks and others that nobody sees. */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** Room for the note on what was cut. */
+const NOTE = 48;
+
+/** Makes text fit to be shown, and remembers what it had to leave out. */
+export class Room {
+  readonly missing = new Set<string>();
+  evidenceClass: Provenance["evidenceClass"];
+
+  constructor(evidenceClass: Provenance["evidenceClass"]) {
+    this.evidenceClass = evidenceClass;
+  }
+
+  /** The look for secrets and IDs comes before the cut, because half of one is not recognised. */
+  text(value: string, part: string): string {
+    const clean = sanitize(value);
+    if (clean === null || clean.hidden > 0) this.missing.add(part);
+    if (clean === null) return "(withheld)";
+    const visible = (clean.value as string).replace(
+      INVISIBLE,
+      (one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`,
+    );
+    if (visible.length <= VALUE) return visible;
+    this.missing.add(part);
+    // Two long texts with the same beginning still look different.
+    const start = visible.slice(0, VALUE - NOTE).replace(/[\ud800-\udbff]$/, "");
+    return `${start}… (${visible.length} characters, ${sha256(visible).slice(0, 15)})`;
+  }
+  list<T>(items: readonly T[], most: number, part: string): readonly T[] {
+    if (items.length > most) this.missing.add(part);
+    return items.slice(0, most);
+  }
+  /** Like `list`, but the last row says what is left out. */
+  rows<T>(items: readonly T[], part: string, rest: (count: number, digest: string) => T): T[] {
+    if (items.length <= FIELDS) return [...items];
+    const kept = this.list(items, FIELDS - 1, part);
+    const digest = structuredDigest("cloudflare-rows/v1", items);
+    return [...kept, rest(items.length - kept.length, digest)];
+  }
+}
+
+export const shown = (value: Json) => (typeof value === "string" ? value : JSON.stringify(value));
+/** Every single value with its place, so that a long list is not one long text. */
+export function leaves(value: Json, path: string): [path: string, value: Json][] {
+  const inner = Array.isArray(value)
+    ? value.map((one, i) => [String(i), one as Json] as const)
+    : isObject(value)
+      ? Object.entries(value)
+      : [];
+  if (inner.length === 0) return [[path, value]];
+  return inner.flatMap(([key, one]) => leaves(one, `${path}/${key}`));
+}
+
+type Row = Record<"path" | "before" | "after", string>;
+const isPlain = (value: Json): value is readonly (string | number)[] =>
+  Array.isArray(value) && value.every((one) => typeof one === "string" || typeof one === "number");
+/**
+ * One row for each value, also for those that stay. An item that joins or leaves a list has
+ * nothing on its other side. If the order changes too, the rows go by position.
+ */
+function rowsOf({ path, before, after }: Difference): Row[] {
+  if (isPlain(before) && isPlain(after)) {
+    const stay = before.filter((one) => after.includes(one));
+    if (canonicalize(stay) === canonicalize(after.filter((one) => before.includes(one)))) {
+      const row = (one: Json) => ({
+        path,
+        before: (before as readonly Json[]).includes(one) ? shown(one) : "null",
+        after: (after as readonly Json[]).includes(one) ? shown(one) : "null",
+      });
+      return [...before, ...after.filter((one) => !before.includes(one))].map(row);
+    }
+  }
+  const [old, next] = [new Map(leaves(before, path)), new Map(leaves(after, path))];
+  return [...new Set([...old.keys(), ...next.keys()])].map((at) => ({
+    ...{ path: at, before: shown(old.get(at) ?? null) },
+    after: shown(next.get(at) ?? null),
+  }));
+}
+
+/** What one caller may see of a plan. */
+interface View {
+  /** Steps of which every name and value is the caller's to see. */
+  readonly steps: ReadonlySet<string>;
+  /** Steps of which only the state before is not. */
+  readonly after: ReadonlySet<string>;
+  readonly affects: readonly ResourceRef[];
+  readonly said: ReadonlySet<string>;
+}
+
+/** Everything that a call names, as far as it is a reference or an output of an observer. */
+function placeholders(value: Json): Placeholder[] {
+  const own = placeholderOf(value);
+  if (own !== null) return [own];
+  if (Array.isArray(value)) return value.flatMap((one) => placeholders(one as Json));
+  return isObject(value) ? Object.values(value).flatMap(placeholders) : [];
+}
+
+/**
+ * A plan holds what its maker was allowed to see. Whoever made it under the grant of now sees it
+ * whole. Anybody else sees a step only if their own grant leads to all it names and reads it.
+ */
+async function viewOf(
+  { directory, journal }: ChangeHost,
+  planner: ChangePlanner,
+  context: Context,
+  { plan }: StoredPlan,
+  isOwn: boolean,
+): Promise<View> {
+  const { impact, recoveryLimits, recovers, intent } = plan;
+  const makers = [plan, recovers === null ? plan : journal.load(plan.projectKey, recovers)?.plan];
+  const isMaker = makers.every(
+    (one) =>
+      one?.requestedBy === context.principalId && one.grantRevision === makers[0]?.grantRevision,
+  );
+  if (isOwn && isMaker) {
+    const all = new Set(plan.steps.map(({ id }) => id));
+    const said = new Set([...impact.notes, ...recoveryLimits]);
+    return { steps: all, after: new Set(), affects: impact.affects, said };
+  }
+  const isGranted = (ref: ResourceRef) => directory.resolve(context, ref) !== null;
+  /** Null if the caller cannot do it. Only a cancelled call ends all of it. */
+  const tried = async <T>(work: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ConnectorError && error.code === "cancelled") throw error;
+      return null;
+    }
+  };
+  const [steps, after] = [new Set<string>(), new Set<string>()];
+  for (const step of plan.steps) {
+    const seen = await tried(async () => {
+      const reader = planner.reader(context, planner.kind(step.changeKind));
+      for (const call of step.recovery === null ? [step] : [step, step.recovery]) {
+        if (!isGranted(call.target)) return "nothing";
+        for (const one of placeholders([call.params, call.body])) {
+          if (!isGranted(one.of)) return "nothing";
+          if (one.kind === "id") continue;
+          const { outputs = {} } = await reader.look(one.observer, one.of);
+          if (!Object.hasOwn(outputs, one.output)) return "nothing";
+        }
+      }
+      const now = stateDigest(await reader.observe(step.observer, step.target));
+      // The way back names the state before. Without one, only the same state is a proof.
+      const isSame = "digest" in step.before && step.before.digest === now;
+      return step.recovery !== null || isSame ? "all" : "after";
+    });
+    if (seen === "all") steps.add(step.id);
+    if (seen === "after") after.add(step.id);
+  }
+  // A note can name what was read for it. So only what the caller's own reading leads to is shown.
+  // The notes of a way back speak of its own steps.
+  const said = await tried(async () => {
+    if (intent === null)
+      return steps.size === plan.steps.length ? [...impact.notes, ...recoveryLimits] : [];
+    const kind = planner.kind(intent.changeKind);
+    const reader = planner.reader(context, kind);
+    const before = await reader.observe(kind.baseline, intent.target);
+    const draft = await kind.plan({
+      ...{ target: intent.target, spec: intent.desiredSpec, before, reader },
+    });
+    return [...draft.impact.notes, ...draft.recoveryLimits];
+  });
+  return { steps, after, affects: impact.affects.filter(isGranted), said: new Set(said) };
+}
+
+const HIDDEN = FOREIGN;
+export async function planData(
+  ...[host, planner, context, stored, room]: [ChangeHost, ChangePlanner, Context, StoredPlan, Room]
+) {
+  const { plan, status } = stored;
+  let isOwn = true;
+  for (const step of plan.steps) {
+    const { grantRevision } = await planner.authorize(context, step.target);
+    isOwn &&= grantRevision === plan.grantRevision;
+  }
+  const view = await viewOf(host, planner, context, stored, isOwn);
+  if (plan.evidenceClass === "observed") room.evidenceClass = "observed";
+  const notes = (all: readonly string[]) => {
+    const visible = all.filter((note) => view.said.has(note));
+    if (visible.length < all.length) room.missing.add("plan/notes");
+    return room.list(visible, NOTES, "plan/notes").map((note) => room.text(note, "plan/notes"));
+  };
+  const differences = (step: PlanStep) => {
+    const isWhole = view.steps.has(step.id);
+    if (!isWhole) room.missing.add("plan/differences");
+    if (!isWhole && !view.after.has(step.id)) return [];
+    const rows = step.differences.flatMap(rowsOf).map(({ path, before, after }) => ({
+      path: room.text(path, "plan/paths"),
+      before: isWhole ? room.text(before, "plan/values") : HIDDEN,
+      after: room.text(after, "plan/values"),
+    }));
+    return room.rows(rows, "plan/differences", (count, digest) => ({
+      ...{ path: "(more)", before: `${count} rows`, after: digest },
+    }));
+  };
+  const summary = (step: PlanStep, text: string) => {
+    if (view.steps.has(step.id) || view.after.has(step.id))
+      return room.text(text, "plan/summaries");
+    room.missing.add("plan/summaries");
+    return HIDDEN;
+  };
+  const affects = [...new Set(view.affects.map((one) => one.alias))];
+  if (view.affects.length < plan.impact.affects.length) room.missing.add("plan/affects");
+  return {
+    ...{ planRef: planRefFor(stored.ref), planDigest: plan.digest },
+    ...{ state: status, risk: plan.risk, expiresAt: plan.expiresAt },
+    steps: plan.steps.map((step) => ({
+      ...{ step: step.id, change: summary(step, step.summary), risk: step.risk },
+      ...{ effect: step.recoverability, differences: differences(step) },
+      recovery: step.recovery && summary(step, step.recovery.summary),
+    })),
+    affects: room.list(affects, 50, "plan/affects"),
+    notes: notes(plan.impact.notes),
+    recoveryLimits: notes(plan.recoveryLimits),
+  };
+}

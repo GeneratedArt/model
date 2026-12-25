@@ -1,9 +1,7 @@
-import type { Sha256 } from "@generatedart/contracts";
 import {
   ConnectorError,
   type Context,
   fail,
-  type Json,
   type OperationCall,
   type Outcome,
   partial,
@@ -17,9 +15,7 @@ import { networkKinds } from "../../change/network/index.ts";
 import {
   type ChangeKind,
   ChangePlanner,
-  type Difference,
   type JsonObject,
-  type PlannerPorts,
   type StoredPlan,
 } from "../../change/planner/index.ts";
 import { storageKinds } from "../../change/storage/index.ts";
@@ -37,11 +33,26 @@ import {
   text,
 } from "../registry/catalogue/build.ts";
 import type { Adapter, ToolDescriptor } from "../registry/index.ts";
+import {
+  type ChangeHost,
+  FIELDS,
+  leaves,
+  NOTES,
+  planData,
+  planOf,
+  releaseOf,
+  Room,
+  shown,
+  stateOf,
+  stateRefFor,
+  VALUE,
+} from "./plan-view.ts";
 import { tighten } from "./signals.ts";
 
 /**
- * What `configure_resource` may plan. Uploads and rollbacks have tools of their own. Creating and
- * deleting have none, so a grant for this one never covers them, whatever the host registers.
+ * What `configure_resource` may plan. Uploads and rollbacks have tools of their own. Creating or
+ * deleting a Worker, database, bucket, namespace or queue has none, so a grant for this one never
+ * covers that, whatever the host registers. It does make records, routes, domains and consumers.
  */
 export const CONFIGURABLE = [
   ...["worker.configure", "worker.route", "worker.domain", "dns.record", "zone.setting"],
@@ -71,9 +82,6 @@ function kindOf(name: string): ChangeKind {
   return kind;
 }
 
-const VALUE = 200;
-const FIELDS = 100;
-const NOTES = 20;
 const field = { path: text(VALUE), before: text(VALUE), after: text(VALUE) };
 const risk = oneOf(...RISKS);
 const PLAN = object({
@@ -140,76 +148,11 @@ export function withChanges(catalogue: readonly ToolDescriptor[]): ToolDescripto
   });
 }
 
-// The planner names plans and states by hexadecimal digits. In an answer these look like an ID of
-// the provider, and the last check hides such IDs. So a tool uses the same bytes in other letters.
-const encoded = (prefix: string, hex: string) =>
-  `${prefix}_${Buffer.from(hex, "hex").toString("base64url")}`;
-function decoded(prefix: string, length: number, value: string): string {
-  const hex = Buffer.from(value.slice(prefix.length + 1), "base64url").toString("hex");
-  if (hex.length !== length || encoded(prefix, hex) !== value)
-    throw new ConnectorError("invalid_request", `not a reference to a ${prefix}`);
-  return hex;
-}
-const ABSENT = "state_does-not-exist";
-export const planRefFor = (planRef: string): string => encoded("plan", planRef.slice(4));
-const planOf = (value: string) => `pln_${decoded("plan", 32, value)}`;
-const stateRefFor = (state: Sha256 | null) =>
-  state === null ? ABSENT : encoded("state", state.slice(7));
-const stateOf = (value: string) =>
-  value === ABSENT ? null : (`sha256:${decoded("state", 64, value)}` as const);
-/** What a tool calls a release. Whoever registers one gives this to the agent. */
-export const artifactRefFor = (releaseRef: Sha256): string =>
-  encoded("release", releaseRef.slice(7));
-const releaseOf = (value: string) => `sha256:${decoded("release", 64, value)}` as const;
-
-/** What a host registers so that changes can be planned. Nothing here can carry one out. */
-export type ChangeHost = Omit<PlannerPorts, "planMs">;
-
-/** Cuts what is too long and remembers that it did. */
-class Room {
-  readonly missing = new Set<string>();
-  evidenceClass: Provenance["evidenceClass"] = "synthetic";
-
-  text(value: string, part: string): string {
-    if (value.length <= VALUE) return value;
-    this.missing.add(part);
-    return `${value.slice(0, VALUE - 1)}…`;
-  }
-  list<T>(items: readonly T[], most: number, part: string): readonly T[] {
-    if (items.length > most) this.missing.add(part);
-    return items.slice(0, most);
-  }
-}
-
-const shown = (value: Json) => (typeof value === "string" ? value : JSON.stringify(value));
-const differenceOf = (room: Room, { path, before, after }: Difference) => ({
-  path: room.text(path, "plan/paths"),
-  before: room.text(shown(before), "plan/values"),
-  after: room.text(shown(after), "plan/values"),
-});
-function planData({ plan, status }: StoredPlan, room: Room) {
-  const notes = (all: readonly string[]) =>
-    room.list(all, NOTES, "plan/notes").map((note) => room.text(note, "plan/notes"));
-  if (plan.evidenceClass === "observed") room.evidenceClass = "observed";
-  return {
-    ...{ planRef: planRefFor(`pln_${plan.digest.slice(7, 39)}`), planDigest: plan.digest },
-    ...{ state: status, risk: plan.risk, expiresAt: plan.expiresAt },
-    steps: plan.steps.map((step) => ({
-      ...{ step: step.id, change: room.text(step.summary, "plan/summaries"), risk: step.risk },
-      effect: step.recoverability,
-      differences: room
-        .list(step.differences, FIELDS, "plan/differences")
-        .map((one) => differenceOf(room, one)),
-      recovery: step.recovery && room.text(step.recovery.summary, "plan/summaries"),
-    })),
-    affects: room.list([...new Set(plan.impact.affects.map((one) => one.alias))], 50, "affects"),
-    notes: notes(plan.impact.notes),
-    recoveryLimits: notes(plan.recoveryLimits),
-  };
-}
-
 type Input = Readonly<Record<string, string>>;
-type Run = (planner: ChangePlanner, context: Context, input: Input, room: Room) => Promise<unknown>;
+type Show = (stored: StoredPlan) => Promise<unknown>;
+type Run = (
+  ...[planner, context, input, room, show]: [ChangePlanner, Context, Input, Room, Show]
+) => Promise<unknown>;
 interface Asked {
   readonly kind: string;
   readonly name: string | undefined;
@@ -224,14 +167,14 @@ const refer = (
 ): ResourceRef => ({ kind: kindOf(kind).targetKind, alias: name, scopeAlias, environment });
 const planning =
   (ask: (input: Input) => Asked): Run =>
-  async (planner, context, input, room) => {
+  async (planner, context, input, _, show) => {
     const { kind, name, spec } = ask(input);
     const stored = await planner.plan(context, {
       ...{ changeKind: kind, target: refer(context, kind, name, input["scopeAlias"]) },
       ...{ desiredSpec: spec, baselineRef: stateOf(input["baselineRef"] ?? "") },
       findingRef: input["findingRef"] ?? null,
     });
-    return planData(stored, room);
+    return show(stored);
   };
 
 /** One adapter for each of these tools. The planner checks grants, policy and state itself. */
@@ -241,13 +184,17 @@ export function changeAdapters(host: ChangeHost): (toolId: string) => Adapter | 
       const { changeKind = "", resourceAlias, scopeAlias } = input;
       const at = refer(context, changeKind, resourceAlias, scopeAlias);
       const { state, baselineRef } = await planner.baseline(context, changeKind, at);
-      const fields = room.list(Object.entries(state ?? {}), FIELDS, "state/fields");
+      const fields = state === null ? [] : leaves(state, "").filter(([path]) => path !== "");
       return {
         ...{ baselineRef: stateRefFor(baselineRef), exists: state !== null },
-        fields: fields.map(([path, value]) => ({
-          path: room.text(`/${path}`, "state/fields"),
-          value: room.text(shown(value), "state/values"),
-        })),
+        fields: room.rows(
+          fields.map(([path, value]) => ({
+            path: room.text(path, "state/fields"),
+            value: room.text(shown(value), "state/values"),
+          })),
+          "state/fields",
+          (count, digest) => ({ path: "(more)", value: `${count} rows, ${digest}` }),
+        ),
       };
     },
     configure_resource: planning((input) => {
@@ -261,14 +208,13 @@ export function changeAdapters(host: ChangeHost): (toolId: string) => Adapter | 
     rollback_worker: planning(({ workerAlias, knownVersionAlias = "" }) => ({
       ...{ kind: "worker.rollback", name: workerAlias, spec: { knownVersionAlias } },
     })),
-    plan_recovery: async (planner, context, { planRef = "" }, room) =>
-      planData(await planner.planRecovery(context, planOf(planRef)), room),
-    get_change_plan: async (planner, context, { planRef = "" }, room) => {
+    plan_recovery: async (planner, context, { planRef = "" }, _, show) =>
+      show(await planner.planRecovery(context, planOf(planRef))),
+    get_change_plan: async (_, context, { planRef = "" }, __, show) => {
       const stored = host.journal.load(context.projectKey, planOf(planRef));
       if (stored?.plan.environment !== context.environment)
         throw new ConnectorError("not_found", "no such plan");
-      for (const step of stored.plan.steps) await planner.authorize(context, step.target);
-      return planData(stored, room);
+      return show(stored);
     },
   };
 
@@ -277,7 +223,7 @@ export function changeAdapters(host: ChangeHost): (toolId: string) => Adapter | 
     if (!run) return undefined;
     return async ({ context, input, tool }, signal): Promise<Outcome<unknown>> => {
       let requests = 0;
-      const room = new Room();
+      const room = new Room(host.evidenceClass);
       // The planner knows no signal, so each request of it gets the one of this call.
       const read = async <T>(asker: Context, call: OperationCall): Promise<Outcome<T>> => {
         if (signal.aborted) throw new ConnectorError("cancelled", "the call has ended");
@@ -295,10 +241,12 @@ export function changeAdapters(host: ChangeHost): (toolId: string) => Adapter | 
       });
       try {
         const planner = new ChangePlanner({ ...host, client: { read } });
-        const data = await run(planner, context, input as Input, room);
+        const data = await run(planner, context, input as Input, room, (stored) =>
+          planData(host, planner, context, stored, room),
+        );
         const missing = [...room.missing].sort();
         if (missing.length === 0) return succeed(data, provenance([]));
-        return partial(data, provenance(missing), "too_long");
+        return partial(data, provenance(missing), "left_out");
       } catch (error) {
         return fail(error, provenance(["result"]));
       }

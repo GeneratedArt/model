@@ -6,3 +6,4 @@ export * from "./stdio.ts";
 export * from "./host.ts";
 export * from "./inventory.ts";
 export * from "./signals.ts";
+export { artifactRefFor, type ChangeHost, planRefFor } from "./plan-view.ts";
