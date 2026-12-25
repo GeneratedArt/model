@@ -31,7 +31,7 @@ What the caller says about its approval is never used. It checks all of this aga
 
 ## Tokens
 
-- One token per project, environment, account and use. `read`, `dev-write` and `high-impact` are different tokens. None or two matching ones means refusal, without looking for another.
+- One token per project, environment, account and use. `read`, `dev-write` and `high-impact` are different tokens. A plan of risk `HIGH` or `DESTRUCTIVE` is signed with the `high-impact` token, also where the operation alone would take `dev-write`. In development that is known only once the intent is stored, so such a change needs both tokens to be active. None or two matching ones means refusal, without looking for another.
 - A token counts only after `verify`, for 15 minutes. Verifying needs the `operator` role. `GET /accounts/{account_id}/tokens/verify` is for account tokens and `GET /user/tokens/verify` for user tokens. Not active, not yet valid, expired, no answer, an unreadable answer and too many bytes are different results, and none of them passes. An answer that arrives after a newer check began cannot pass either.
 - Rotation: put the new token in the vault, `stage`, `verify`, `activate`. The old generation ends and its running calls stop. `revoke` ends the credential for good.
 - A token that changes in the vault without `stage` is refused (`credential_changed`). Only a digest keyed with a random value in the private store is kept to notice it.
@@ -44,6 +44,7 @@ What the caller says about its approval is never used. It checks all of this aga
 
 - A telemetry query is over a whole account. The broker signs it only with the filters that keep it to one Worker the caller holds, and with the caller's own filters inside them. That the provider applies the outer filters to every view is an assumption. So is that a `queryId`, which a caller may send, does not replace the filters. The operation is turned off in the manifest, and both have to be settled before it is turned on.
 - Only REST and reads over GraphQL. S3 is refused with `transport_not_supported`, because it needs another kind of signature. So the folders of a bucket are not enforced here yet.
+- An operation of data class `secret` is refused with `secret_not_signed_here`. Its channel asks `policy.signing` itself right before the value leaves, see [high-impact](../../change/high-impact/README.md).
 - Only a fixture provider. A live `HttpPort` is refused with `live_not_enabled`.
 - Stopping running calls works inside one process. Another process notices at its next signature.
 - The agent cannot create, roll or delete a token.
