@@ -1016,14 +1016,14 @@ void test("growth ends when the queue keeps up again, also with an old backlog",
 
 void test("a lost row for arrivals ends no incident", async () => {
   // Written below zero stands for a lost row here too: 60 arrive and 55 are finished.
-  const minute = (lost: (n: number) => boolean, dip: number) => (n: number) =>
+  const minute = (lost: (n: number) => boolean, dip: number, both: boolean) => (n: number) =>
     n < 60
       ? { written: 60, consumed: 5, lagMs: 2000, backlog: 55 * n }
       : {
           ...{ consumed: 55, lagMs: 2000 },
           ...{
             written: lost(n) ? -1 : 60,
-            backlog: lost(n) ? -1 : 3300 + 5 * (n - 60) - (n % 15 === 0 ? dip : 0),
+            backlog: both && lost(n) ? -1 : 3300 + 5 * (n - 60) - (n % 15 === 0 ? dip : 0),
           },
         };
   for (const lost of [
@@ -1034,8 +1034,10 @@ void test("a lost row for arrivals ends no incident", async () => {
     (n: number) => (n * 7919) % 10 < 4,
   ]) {
     for (const dip of [0, 60]) {
-      const found = await conditions(minute(lost, dip));
-      assert.ok(!found.includes("queue_growing recovered"));
+      for (const both of [true, false]) {
+        const found = await conditions(minute(lost, dip, both));
+        assert.ok(!found.includes("queue_growing recovered"));
+      }
     }
   }
 });
@@ -1057,4 +1059,27 @@ void test("a few messages that wait on a quiet queue are no growing backlog", as
     return { ...row, lagMs: isEmptied ? 2000 : 0, backlog: isEmptied ? 0 : waiting };
   };
   assert.ok(!(await opened(minute)).some((i) => i.condition === "queue_growing"));
+});
+
+void test("growth also ends when messages arrive in lumps", async () => {
+  const minute =
+    (lump: number, finished: number, old: number, every = 5) =>
+    (n: number) => {
+      if (n < 45) return { written: 60, consumed: 5, lagMs: 2000, backlog: 55 * (n + 1) };
+      const waiting = old + Math.max(0, lump - finished * ((n % every) + 1));
+      const written = n % every === 0 ? lump : 0;
+      const consumed = Math.min(finished, old + lump - finished * (n % every));
+      return { written, consumed, lagMs: 2000, backlog: waiting === 0 ? -1 : waiting };
+    };
+  assert.deepEqual(await conditions(minute(300, 60, 2475)), ["queue_growing recovered"]);
+  assert.deepEqual(await conditions(minute(1000, 250, 0)), ["queue_growing recovered"]);
+  // The same with the average of each minute, which is what the provider reports.
+  const average = (every: number) => (n: number) => {
+    const at = minute(60 * every, 60, 2475, every);
+    const [now, before] = [at(n), at(Math.max(0, n - 1))];
+    return { ...now, backlog: (now.backlog + before.backlog) / 2 };
+  };
+  for (const every of [3, 5, 7, 15]) {
+    assert.deepEqual(await conditions(average(every)), ["queue_growing recovered"]);
+  }
 });
