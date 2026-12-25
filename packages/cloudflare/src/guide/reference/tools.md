@@ -2,9 +2,9 @@
 
 <!-- Written by test/guide/reference/write.ts from the tool descriptors. Do not edit. -->
 
-60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:52c19c04d22947dc43bc6f1131c729965dc92161be5a2685035d73cf44a1757f`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
+60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:a26ff6e456edace294640762cae73eb8cb2b04480ea242f7595394db95ebe513`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
 
-**None of them runs against Cloudflare.** 10 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
+**None of them runs against Cloudflare.** 12 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
 
 Try one offline:
 
@@ -14,68 +14,68 @@ node packages/cloudflare/src/guide/reference/example.ts get_zone
 
 What holds for all of them is in [Errors and answers](answers.md). A permission is a candidate from the provider's schema. Any one of those named may do.
 
-| Tool                                                          | Risk        | Live                                                                                        |
-| ------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------- |
-| [audit_security_configuration](#audit_security_configuration) | `READ`      | no adapter or grant yet                                                                     |
-| [compare_inventory](#compare_inventory)                       | `READ`      | no adapter or grant yet                                                                     |
-| [configure_resource](#configure_resource)                     | `PLAN`      | no adapter or grant yet                                                                     |
-| [create_incident_report](#create_incident_report)             | `READ`      | no adapter or grant yet                                                                     |
-| [create_remediation_plan](#create_remediation_plan)           | `PLAN`      | no adapter or grant yet                                                                     |
-| [deploy_configuration](#deploy_configuration)                 | `PLAN`      | no adapter or grant yet                                                                     |
-| [deploy_worker](#deploy_worker)                               | `PLAN`      | no adapter or grant yet                                                                     |
-| [evaluate_security_snapshot](#evaluate_security_snapshot)     | `READ`      | no adapter or grant yet                                                                     |
-| [execute_remediation](#execute_remediation)                   | `DEV_WRITE` | never: it only simulates                                                                    |
-| [get_account](#get_account)                                   | `READ`      | unavailable: `accounts.list` is off: the provider schema names no permission                |
-| [get_resource_details](#get_resource_details)                 | `READ`      | no adapter or grant yet                                                                     |
-| [get_worker](#get_worker)                                     | `READ`      | no adapter or grant yet                                                                     |
-| [get_worker_configuration](#get_worker_configuration)         | `READ`      | no adapter or grant yet                                                                     |
-| [get_worker_logs](#get_worker_logs)                           | `READ`      | no adapter or grant yet                                                                     |
-| [get_zone](#get_zone)                                         | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_access_policies](#inspect_access_policies)           | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_api_security](#inspect_api_security)                 | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_billing](#inspect_billing)                           | `READ`      | unavailable: `billing.usage.get` is off: the provider deprecated it                         |
-| [inspect_d1_database](#inspect_d1_database)                   | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_d1_schema](#inspect_d1_schema)                       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_dns_record](#inspect_dns_record)                     | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_durable_object](#inspect_durable_object)             | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_incident](#inspect_incident)                         | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_pages_deployments](#inspect_pages_deployments)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_queue](#inspect_queue)                               | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_r2_bucket](#inspect_r2_bucket)                       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_security_events](#inspect_security_events)           | `READ`      | unavailable: `graphql.security_events` is not in the manifest                               |
-| [inspect_security_findings](#inspect_security_findings)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_service_health](#inspect_service_health)             | `READ`      | unavailable: `graphql.worker_metrics` is not in the manifest                                |
-| [inspect_tls_configuration](#inspect_tls_configuration)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_usage](#inspect_usage)                               | `READ`      | unavailable: `billing.usage.get` is off: the provider deprecated it                         |
-| [inspect_waf_rules](#inspect_waf_rules)                       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_worker_deployment](#inspect_worker_deployment)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_zero_trust](#inspect_zero_trust)                     | `READ`      | no adapter or grant yet                                                                     |
-| [list_accounts](#list_accounts)                               | `READ`      | unavailable: `accounts.list` is off: the provider schema names no permission                |
-| [list_ai_gateways](#list_ai_gateways)                         | `READ`      | no adapter or grant yet                                                                     |
-| [list_audit_receipts](#list_audit_receipts)                   | `READ`      | no adapter or grant yet                                                                     |
-| [list_capabilities](#list_capabilities)                       | `READ`      | no adapter or grant yet                                                                     |
-| [list_containers](#list_containers)                           | `READ`      | unavailable: `containers.applications.list` is off: the provider schema names no permission |
-| [list_d1_databases](#list_d1_databases)                       | `READ`      | no adapter or grant yet                                                                     |
-| [list_dns_records](#list_dns_records)                         | `READ`      | no adapter or grant yet                                                                     |
-| [list_kv_namespaces](#list_kv_namespaces)                     | `READ`      | no adapter or grant yet                                                                     |
-| [list_pages_projects](#list_pages_projects)                   | `READ`      | no adapter or grant yet                                                                     |
-| [list_r2_buckets](#list_r2_buckets)                           | `READ`      | no adapter or grant yet                                                                     |
-| [list_resources](#list_resources)                             | `READ`      | no adapter or grant yet                                                                     |
-| [list_vectorize_indexes](#list_vectorize_indexes)             | `READ`      | no adapter or grant yet                                                                     |
-| [list_worker_builds](#list_worker_builds)                     | `READ`      | no adapter or grant yet                                                                     |
-| [list_workers](#list_workers)                                 | `READ`      | no adapter or grant yet                                                                     |
-| [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | unavailable: `ai.models.search` is not in the manifest                                      |
-| [list_workflows](#list_workflows)                             | `READ`      | no adapter or grant yet                                                                     |
-| [list_zones](#list_zones)                                     | `READ`      | no adapter or grant yet                                                                     |
-| [query_logs](#query_logs)                                     | `READ`      | no adapter or grant yet                                                                     |
-| [query_queue_metrics](#query_queue_metrics)                   | `READ`      | no adapter or grant yet                                                                     |
-| [query_security_events](#query_security_events)               | `READ`      | unavailable: `graphql.security_events` is not in the manifest                               |
-| [query_worker_analytics](#query_worker_analytics)             | `READ`      | unavailable: `graphql.worker_metrics` is not in the manifest                                |
-| [rollback_worker](#rollback_worker)                           | `PLAN`      | no adapter or grant yet                                                                     |
-| [search_resources](#search_resources)                         | `READ`      | no adapter or grant yet                                                                     |
-| [submit_change_for_review](#submit_change_for_review)         | `PLAN`      | no adapter or grant yet                                                                     |
-| [validate_configuration](#validate_configuration)             | `READ`      | no adapter or grant yet                                                                     |
-| [verify_remediation](#verify_remediation)                     | `READ`      | no adapter or grant yet                                                                     |
+| Tool                                                          | Risk        | Live                                                                                            |
+| ------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------- |
+| [audit_security_configuration](#audit_security_configuration) | `READ`      | no adapter or grant yet                                                                         |
+| [compare_inventory](#compare_inventory)                       | `READ`      | no adapter or grant yet                                                                         |
+| [configure_resource](#configure_resource)                     | `PLAN`      | no adapter or grant yet                                                                         |
+| [create_incident_report](#create_incident_report)             | `READ`      | no adapter or grant yet                                                                         |
+| [create_remediation_plan](#create_remediation_plan)           | `PLAN`      | no adapter or grant yet                                                                         |
+| [deploy_configuration](#deploy_configuration)                 | `PLAN`      | no adapter or grant yet                                                                         |
+| [deploy_worker](#deploy_worker)                               | `PLAN`      | no adapter or grant yet                                                                         |
+| [evaluate_security_snapshot](#evaluate_security_snapshot)     | `READ`      | no adapter or grant yet                                                                         |
+| [execute_remediation](#execute_remediation)                   | `DEV_WRITE` | never: it only simulates                                                                        |
+| [get_account](#get_account)                                   | `READ`      | unavailable: `accounts.list` is off: the provider schema names no permission                    |
+| [get_resource_details](#get_resource_details)                 | `READ`      | no adapter or grant yet                                                                         |
+| [get_worker](#get_worker)                                     | `READ`      | no adapter or grant yet                                                                         |
+| [get_worker_configuration](#get_worker_configuration)         | `READ`      | no adapter or grant yet                                                                         |
+| [get_worker_logs](#get_worker_logs)                           | `READ`      | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| [get_zone](#get_zone)                                         | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_access_policies](#inspect_access_policies)           | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_api_security](#inspect_api_security)                 | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_billing](#inspect_billing)                           | `READ`      | unavailable: `billing.usage.get` is off: the provider deprecated it                             |
+| [inspect_d1_database](#inspect_d1_database)                   | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_d1_schema](#inspect_d1_schema)                       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_dns_record](#inspect_dns_record)                     | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_durable_object](#inspect_durable_object)             | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_incident](#inspect_incident)                         | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_pages_deployments](#inspect_pages_deployments)       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_queue](#inspect_queue)                               | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_r2_bucket](#inspect_r2_bucket)                       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_security_events](#inspect_security_events)           | `READ`      | unavailable: `graphql.security_events` is not in the manifest                                   |
+| [inspect_security_findings](#inspect_security_findings)       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_service_health](#inspect_service_health)             | `READ`      | unavailable: `graphql.worker_metrics` is not in the manifest                                    |
+| [inspect_tls_configuration](#inspect_tls_configuration)       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_usage](#inspect_usage)                               | `READ`      | unavailable: `billing.usage.get` is off: the provider deprecated it                             |
+| [inspect_waf_rules](#inspect_waf_rules)                       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_worker_deployment](#inspect_worker_deployment)       | `READ`      | no adapter or grant yet                                                                         |
+| [inspect_zero_trust](#inspect_zero_trust)                     | `READ`      | no adapter or grant yet                                                                         |
+| [list_accounts](#list_accounts)                               | `READ`      | unavailable: `accounts.list` is off: the provider schema names no permission                    |
+| [list_ai_gateways](#list_ai_gateways)                         | `READ`      | no adapter or grant yet                                                                         |
+| [list_audit_receipts](#list_audit_receipts)                   | `READ`      | no adapter or grant yet                                                                         |
+| [list_capabilities](#list_capabilities)                       | `READ`      | no adapter or grant yet                                                                         |
+| [list_containers](#list_containers)                           | `READ`      | unavailable: `containers.applications.list` is off: the provider schema names no permission     |
+| [list_d1_databases](#list_d1_databases)                       | `READ`      | no adapter or grant yet                                                                         |
+| [list_dns_records](#list_dns_records)                         | `READ`      | no adapter or grant yet                                                                         |
+| [list_kv_namespaces](#list_kv_namespaces)                     | `READ`      | no adapter or grant yet                                                                         |
+| [list_pages_projects](#list_pages_projects)                   | `READ`      | no adapter or grant yet                                                                         |
+| [list_r2_buckets](#list_r2_buckets)                           | `READ`      | no adapter or grant yet                                                                         |
+| [list_resources](#list_resources)                             | `READ`      | no adapter or grant yet                                                                         |
+| [list_vectorize_indexes](#list_vectorize_indexes)             | `READ`      | no adapter or grant yet                                                                         |
+| [list_worker_builds](#list_worker_builds)                     | `READ`      | unavailable: `workers.builds.list` is off: the provider's sources name different permissions    |
+| [list_workers](#list_workers)                                 | `READ`      | no adapter or grant yet                                                                         |
+| [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | no adapter or grant yet                                                                         |
+| [list_workflows](#list_workflows)                             | `READ`      | no adapter or grant yet                                                                         |
+| [list_zones](#list_zones)                                     | `READ`      | no adapter or grant yet                                                                         |
+| [query_logs](#query_logs)                                     | `READ`      | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| [query_queue_metrics](#query_queue_metrics)                   | `READ`      | no adapter or grant yet                                                                         |
+| [query_security_events](#query_security_events)               | `READ`      | unavailable: `graphql.security_events` is not in the manifest                                   |
+| [query_worker_analytics](#query_worker_analytics)             | `READ`      | unavailable: `graphql.worker_metrics` is not in the manifest                                    |
+| [rollback_worker](#rollback_worker)                           | `PLAN`      | no adapter or grant yet                                                                         |
+| [search_resources](#search_resources)                         | `READ`      | no adapter or grant yet                                                                         |
+| [submit_change_for_review](#submit_change_for_review)         | `PLAN`      | no adapter or grant yet                                                                         |
+| [validate_configuration](#validate_configuration)             | `READ`      | no adapter or grant yet                                                                         |
+| [verify_remediation](#verify_remediation)                     | `READ`      | no adapter or grant yet                                                                         |
 
 ## Tools
 
@@ -475,20 +475,20 @@ Show a Worker's bindings and settings, without any values.
 
 Read a Worker's recent log entries with private fields removed.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                                 |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Version  | 1                                                                                               |
+| Risk     | `READ`                                                                                          |
+| Approval | none                                                                                            |
+| Scope    | resource                                                                                        |
+| Live     | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                      |
+| Cursor   | yes, bound to the caller and the query                                                          |
+| Returns  | `items`                                                                                         |
 
-| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State |
-| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ----- |
-| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | on    |
+| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------ |
+| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | off: the provider's sources name different permissions |
 
 | Input         | Required |
 | ------------- | -------- |
@@ -792,9 +792,9 @@ List the deployments of one Pages project.
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation                   | Request                                                                | Permission                                       | Paging | State |
-| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------ | ------ | ----- |
-| `pages.deployments.list` v1 | `GET /accounts/{account_id}/pages/projects/{project_name}/deployments` | Pages Metadata Read or Pages Read or Pages Write | page   | on    |
+| Operation                   | Request                                                                | Permission                                       | Paging         | State |
+| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------ | -------------- | ----- |
+| `pages.deployments.list` v1 | `GET /accounts/{account_id}/pages/projects/{project_name}/deployments` | Pages Metadata Read or Pages Read or Pages Write | page, up to 25 | on    |
 
 | Input        | Required |
 | ------------ | -------- |
@@ -1490,20 +1490,20 @@ List Vectorize indexes with their dimensions and metric.
 
 List a Worker's builds. Logs are not included.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------- |
+| Version  | 1                                                                                            |
+| Risk     | `READ`                                                                                       |
+| Approval | none                                                                                         |
+| Scope    | resource                                                                                     |
+| Live     | unavailable: `workers.builds.list` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                   |
+| Cursor   | yes, bound to the caller and the query                                                       |
+| Returns  | `items`                                                                                      |
 
-| Operation                | Request                                                                 | Permission                                                        | Paging          | State |
-| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------- | ----- |
-| `workers.builds.list` v1 | `GET /accounts/{account_id}/builds/workers/{external_script_id}/builds` | Workers Metadata Read-Only or Workers CI Write or Workers CI Read | page, up to 200 | on    |
+| Operation                | Request                                                                 | Permission                                                        | Paging          | State                                                  |
+| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------- | ------------------------------------------------------ |
+| `workers.builds.list` v1 | `GET /accounts/{account_id}/builds/workers/{external_script_id}/builds` | Workers Metadata Read-Only or Workers CI Write or Workers CI Read | page, up to 200 | off: the provider's sources name different permissions |
 
 | Input         | Required |
 | ------------- | -------- |
@@ -1558,14 +1558,14 @@ List the Workers AI model catalogue. Nothing is run.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `ai.models.search` is not in the manifest                     |
+| Live     | no adapter or grant yet                                                    |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation          | Request | Permission | Paging  | State               |
-| ------------------ | ------- | ---------- | ------- | ------------------- |
-| `ai.models.search` | unknown | unknown    | unknown | not in the manifest |
+| Operation             | Request                                       | Permission                                                                                                             | Paging | State |
+| --------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
+| `ai.models.search` v1 | `GET /accounts/{account_id}/ai/models/search` | Workers AI Metadata Read or AI Search Index Engine or Auto Rag Write Run Engine or Workers AI Write or Workers AI Read | page   | on    |
 
 | Input          | Required |
 | -------------- | -------- |
@@ -1625,9 +1625,9 @@ List the zones assigned to this project in one account.
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation       | Request      | Permission     | Paging         | State |
-| --------------- | ------------ | -------------- | -------------- | ----- |
-| `zones.list` v1 | `GET /zones` | Zone Zone Read | page, up to 50 | on    |
+| Operation       | Request      | Permission | Paging         | State |
+| --------------- | ------------ | ---------- | -------------- | ----- |
+| `zones.list` v1 | `GET /zones` | Zone Read  | page, up to 50 | on    |
 
 | Input          | Required |
 | -------------- | -------- |
@@ -1646,20 +1646,20 @@ List the zones assigned to this project in one account.
 
 Search one resource's logs by level and time.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                                 |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Version  | 1                                                                                               |
+| Risk     | `READ`                                                                                          |
+| Approval | none                                                                                            |
+| Scope    | resource                                                                                        |
+| Live     | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                      |
+| Cursor   | yes, bound to the caller and the query                                                          |
+| Returns  | `items`                                                                                         |
 
-| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State |
-| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ----- |
-| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | on    |
+| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------ |
+| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | off: the provider's sources name different permissions |
 
 | Input           | Required |
 | --------------- | -------- |

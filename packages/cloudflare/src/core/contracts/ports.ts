@@ -3,6 +3,7 @@ import type { Context } from "./context.ts";
 import type { OperationDescriptor, Risk } from "./descriptor.ts";
 import type { ErrorCode, OutcomeStatus } from "./errors.ts";
 import type { Outcome } from "./outcome.ts";
+import type { ProposedCall } from "./proposal.ts";
 import type { ResourceKind, ResourceRef } from "./resource.ts";
 
 // Every part of the connector that touches something outside it. The host injects them, and
@@ -21,7 +22,7 @@ export interface HttpRequest {
   readonly method: NonNullable<OperationDescriptor["method"]>;
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
-  readonly body: string | null;
+  readonly body: string | Uint8Array | null;
 }
 
 export interface HttpResponse {
@@ -101,7 +102,12 @@ export interface ApprovalBinding {
   readonly environment: Context["environment"];
   readonly risk: Risk;
   /** Every operation and target of the plan, in order. */
-  readonly steps: readonly { readonly operationId: string; readonly target: ResourceRef }[];
+  readonly steps: readonly {
+    readonly operationId: string;
+    readonly target: ResourceRef;
+    /** From `requestDigest`, over the call with its placeholders. */
+    readonly requestDigest: Sha256;
+  }[];
   readonly policyRevision: string;
   readonly grantRevision: string;
   readonly expiresAt: string;
@@ -126,8 +132,12 @@ export interface CredentialLease {
   readonly generation: string;
   /** Aborts when the credential is revoked or replaced. */
   readonly revoked: AbortSignal;
-  /** The headers that authenticate exactly this request. */
-  sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>;
+  /**
+   * The headers that authenticate exactly this request. For a change it also gets the approved
+   * call, and `requireSignable` of `core/transport` tells whether the two belong together. For a
+   * read that is null.
+   */
+  sign(request: HttpRequest, call: MutationCall | null): Promise<Readonly<Record<string, string>>>;
 }
 
 export interface CredentialBroker {
@@ -179,9 +189,41 @@ export interface OperationCall {
   readonly cursor?: string;
 }
 
+export interface UploadFile {
+  /** Module name, as the metadata refers to it. */
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
+}
+
+/** One step of an approved plan. */
+export interface MutationCall {
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly body?: Readonly<Record<string, unknown>>;
+  readonly files?: readonly UploadFile[];
+  readonly approval: ApprovalUse;
+  /** The same call as it was approved. Only its placeholders may differ. */
+  readonly proposed: ProposedCall;
+  /** Digest of the state that was read before the change. Null if nothing existed. */
+  readonly beforeDigest: Sha256 | null;
+}
+
+/**
+ * Sends one approved change, once. Only the plan executor (#83) uses it. An outcome of
+ * `unknown` means that the change may have happened.
+ */
+export interface MutationClient {
+  /** False while the provider is a fixture. Nothing in this phase accepts `true`. */
+  readonly live: boolean;
+  mutate(context: Context, call: MutationCall, signal?: AbortSignal): Promise<Outcome<unknown>>;
+}
+
 /**
  * The only way to read from the provider. It checks policy, resolves aliases, signs, sends
- * within the deadline and records. The data is the provider's own and may hold IDs, so an
+ * within the deadline and records. For a list the data is an array of at most `limit` items.
+ * The data is the provider's own and may hold IDs, so an
  * adapter must reduce it to aliases before it returns anything.
  */
 export interface OperationClient {

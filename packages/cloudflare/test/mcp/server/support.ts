@@ -46,5 +46,12 @@ export function setUp(
   return { connector, clock, audit, logged, state };
 }
 
+/** Works until it is told to stop, and then does. */
+export const untilStopped: Adapter = (_, signal) =>
+  new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => {
+      reject(new Error("stopped"));
+    });
+  });
 export const never = () => new Promise<never>(() => undefined);
 export const tick = () => new Promise((resolve) => setImmediate(resolve));
