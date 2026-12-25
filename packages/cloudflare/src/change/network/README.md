@@ -14,12 +14,14 @@ A plan names each policy entry it uses together with a salted digest of what the
 | Change              | Wanted                          | Undo                                  |
 | ------------------- | ------------------------------- | ------------------------------------- |
 | `dns.record`        | `{ pointsTo, ttl, proxied }`    | The former record. A new one stays    |
-| `worker.route`      | `{ worker }`                    | The former Worker. A new route stays  |
-| `worker.domain`     | `{ worker }`                    | The former Worker. A new domain stays |
+| `worker.route`      | `{ worker, version? }`          | The former Worker. A new route stays  |
+| `worker.domain`     | `{ worker, version? }`          | The former Worker. A new domain stays |
 | `zone.setting`      | `{ value }`                     | The former value                      |
 | `waf.rule`          | `{ rule }`                      | None. The rule stays                  |
 | `access.policy`     | `{ include, exclude, require }` | The former policy                     |
 | `api.configuration` | `{ identifiers }`               | The former identifiers                |
+
+A route or domain names a Worker, and the provider has no way to name a version in it. With `version`, the alias of one, the change is planned and sent only while that version has all traffic of the Worker. Without it the plan says that any version may answer. A later deployment changes what answers in both cases.
 
 ## Never wider
 
