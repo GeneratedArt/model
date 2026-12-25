@@ -11,6 +11,7 @@ import {
   Registry,
   type ToolDescriptor,
 } from "../registry/index.ts";
+import { CHANGE_TOOL_IDS, changeAdapters, type ChangeHost, withChanges } from "./changes.ts";
 import type { ConnectorPorts } from "./connector.ts";
 import { directoryOf, INVENTORY, inventoryAdapters, withInventory } from "./inventory.ts";
 import type { Log } from "./log.ts";
@@ -32,6 +33,11 @@ export interface HostParts {
   readonly systemOf?: IncidentPorts["system"];
   /** Whether an account is the project's alone. Without it every account counts as shared. */
   readonly ownsAccount?: UsagePorts["ownsAccount"];
+  /**
+   * Which changes can be planned, and where the plans are kept. Without it nothing can be.
+   * `identity` needs `PLAN_OPERATION` as a local operation.
+   */
+  readonly changes?: Pick<ChangeHost, "kinds" | "journal">;
 }
 
 /** The provider allows few billing queries. */
@@ -39,7 +45,7 @@ const BILLING_QUERIES = 10;
 const HOUR = 60 * 60 * 1000;
 
 const toolsFor = (operations: Pick<ToolManifest, "get">) =>
-  withSignals(withInventory(CATALOGUE, operations), operations);
+  withChanges(withSignals(withInventory(CATALOGUE, operations), operations));
 /** Every tool as the host registers it, with the schemas of what exists. */
 export const HOST_TOOLS: readonly ToolDescriptor[] = toolsFor(manifestView(HOST_MANIFEST));
 
@@ -47,6 +53,7 @@ export const HOST_TOOLS: readonly ToolDescriptor[] = toolsFor(manifestView(HOST_
 export const CONNECTED: ReadonlySet<string> = new Set([
   ...INVENTORY.map((tool) => tool.name),
   ...SIGNAL_TOOL_IDS,
+  ...CHANGE_TOOL_IDS,
 ]);
 
 /**
@@ -79,10 +86,16 @@ export function connectorPorts(parts: HostParts): ConnectorPorts {
     },
     (id) => known.has(id),
   );
+  const changes = parts.changes
+    ? changeAdapters({
+        ...{ ...parts.changes, client, directory: grants, authorizer: policy },
+        ...{ manifest, clock },
+      })
+    : () => undefined;
   return {
     registry: new Registry(toolsFor(operations), operations),
     ...{ clock, log, audit: receipts },
-    adapterFor: (toolId) => inventory(toolId) ?? signals(toolId),
+    adapterFor: (toolId) => inventory(toolId) ?? signals(toolId) ?? changes(toolId),
     evidenceClass: http.synthetic ? "synthetic" : "observed",
     grant: (context) => grants.view(context),
     authorize: (query) => policy.authorizeTool(query),

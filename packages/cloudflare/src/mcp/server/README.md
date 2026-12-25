@@ -18,7 +18,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
-- Tools for plans and changes have no adapter here yet and are not offered.
+- Findings, stored configurations and carrying out a change have no adapter here yet and are not offered.
 
 ### Metrics, logs, cost and incidents
 
@@ -38,6 +38,26 @@ The eleven tools of #85, #86, #87 and #91 are connected in the same way. The reg
 - A zone is its own scope, so the tools for a zone take its alias as `scopeAlias` too.
 - `ownsAccount` says whether an account is the project's alone. Without it every account counts as shared.
 - Reports live in the memory of one process. Each caller opens only its own, and only until its grant changes.
+
+### Plans of changes
+
+With `changes: { kinds, journal }` the host offers six tools on top of the [change planner](../../change/planner/README.md). They read and plan. **None of them approves or carries out anything.**
+
+| Tool                                                     | What it does                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `get_change_baseline`                                    | Reads the state that a change would start from, and gives it a reference              |
+| `configure_resource`, `deploy_worker`, `rollback_worker` | Plan one change from that reference. If the state is another one by then, they refuse |
+| `plan_recovery`                                          | Plans how to undo a finished or stopped plan                                          |
+| `get_change_plan`                                        | Reads a stored plan and how far it is                                                 |
+
+- `kinds` come from `workerKinds`, `networkKinds` and `storageKinds`. A kind that the host left out is refused. Kinds that create or delete have no tool, even if the host gives them.
+- `configure_resource` never uploads a Worker or moves its traffic, so a grant for one tool does not cover the other.
+- The caller's grant needs the operation `change.plan` and each operation that a plan reads. `createIdentity` needs `PLAN_OPERATION` among its `localOperations`. The planner asks policy, and the tool layer adds nothing to that.
+- `planIsCurrent` of `createIdentity` has to ask a planner over the same journal and the same kinds.
+- The planner names plans by hexadecimal digits, which look like an ID of the provider. The tools write the same bytes in other letters: `planRefFor` gives the name of a plan and `artifactRefFor` that of a release. A person approves the digest, and that is the same everywhere.
+- What does not fit is cut, and then the outcome is `partial` and names the part.
+- A plan can hold names and values that somebody typed at the provider, such as the prefix of a lifecycle rule. They are data.
+- A plan that was cancelled at the last moment can still be stored. Nobody has approved it, and it ends after an hour.
 
 ## In an application
 

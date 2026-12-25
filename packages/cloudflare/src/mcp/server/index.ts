@@ -1,3 +1,4 @@
+export * from "./changes.ts";
 export * from "./connector.ts";
 export * from "./log.ts";
 export * from "./process.ts";
