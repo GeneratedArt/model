@@ -1,5 +1,5 @@
 import { ConnectorError } from "./errors.ts";
-import { RESOURCE_KINDS, type ResourceKind } from "./resource.ts";
+import { RESOURCE_KINDS, type Environment, type ResourceKind } from "./resource.ts";
 import { compileSchema, type Schema } from "./schema.ts";
 
 /** What an operation can do, in rising order. It follows the purpose and not the HTTP verb. */
@@ -12,6 +12,10 @@ export type ApprovalClass = (typeof APPROVAL_CLASSES)[number];
 
 export const approvalFor = (risk: Risk): ApprovalClass =>
   risk === "READ" || risk === "PLAN" ? "none" : risk === "DEV_WRITE" ? "operator" : "owner";
+
+/** The risk in an environment. Nothing in production is ordinary development work. */
+export const effectiveRisk = (risk: Risk, environment: Environment): Risk =>
+  risk === "DEV_WRITE" && environment === "production" ? "HIGH" : risk;
 
 export const isMutation = (risk: Risk): boolean => approvalFor(risk) !== "none";
 
@@ -50,7 +54,7 @@ export interface OperationDescriptor {
   readonly permissionCandidates: readonly string[];
   /** Plan or product the provider requires. Null when none is known. */
   readonly entitlement: string | null;
-  /** Commit of the provider schema the entry was reviewed against. Null when local. */
+  /** Commit of the provider schema or documentation it was reviewed against. Null when local. */
   readonly sourceRevision: string | null;
   /** Why it cannot run. Null when enabled. */
   readonly disabledReason: string | null;
@@ -86,7 +90,7 @@ export const DESCRIPTOR_SCHEMA = {
         maxPageSize: orNull({ type: "integer", minimum: 1 }),
       },
     },
-    permissionCandidates: { type: "array", items: text, uniqueItems: true, maxItems: 40 },
+    permissionCandidates: { type: "array", items: text, uniqueItems: true, maxItems: 100 },
     entitlement: orNull(text),
     sourceRevision: orNull({ type: "string", pattern: "^[0-9a-f]{40}$" }),
     disabledReason: orNull(text),
