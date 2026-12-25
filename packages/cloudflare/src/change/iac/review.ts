@@ -452,9 +452,11 @@ export class ConfigReviewer extends ReviewDesk {
         if (level === "error") errors.push({ at, what: `another part of the file: ${what}` });
       }
     }
-    const isTooMany = errors.length > MAX_PROBLEMS;
+    // These do not stop a deployment, so neither does their number.
+    const more = { at: "/env", what: "other parts of the file have more mistakes than are listed" };
     const warnings = [
-      ...bounded(errors),
+      ...errors.slice(0, MAX_PROBLEMS),
+      ...(errors.length > MAX_PROBLEMS ? [more] : []),
       ...(isDeleting
         ? [
             {
@@ -464,8 +466,7 @@ export class ConfigReviewer extends ReviewDesk {
           ]
         : []),
     ];
-    const what = "other parts of the file have more mistakes than are listed";
-    return { problems: isTooMany ? [{ at: "/env", what }] : [], warnings };
+    return { problems: [], warnings };
   }
 
   /** The file must configure the Worker it is registered for. */
@@ -495,6 +496,13 @@ export class ConfigReviewer extends ReviewDesk {
     if (several.length > MAX_ROUTES) {
       return [{ at: "/routes", what: `more than ${MAX_ROUTES} entries` }];
     }
+    const ids = new Map<ZoneName, string | undefined>();
+    const idOf = (zone: ZoneName) => {
+      if (!ids.has(zone)) {
+        ids.set(zone, directory.resolve(context, zoneOf(zone.ref))?.pathIds["zone_id"]);
+      }
+      return ids.get(zone);
+    };
     const problems: Problem[] = [];
     for (const [i, route] of [...(single === undefined ? [] : [single]), ...several].entries()) {
       const table =
@@ -524,12 +532,10 @@ export class ConfigReviewer extends ReviewDesk {
         report("custom_domain is not true or false");
         continue;
       }
-      if (flags.some((flag) => typeof (table[flag] ?? false) !== "boolean")) {
+      if (flags.some((flag) => flag in table && typeof table[flag] !== "boolean")) {
         report("enabled or previews_enabled is not true or false");
         continue;
       }
-      const idOf = ({ ref }: ZoneName) =>
-        directory.resolve(context, zoneOf(ref))?.pathIds["zone_id"];
       const { zone_name: zoneName, zone_id: zoneId } = table;
       if (host === "*" && zoneName === undefined && zoneId === undefined) {
         report("it matches every host, so it has to name its zone");
@@ -539,7 +545,9 @@ export class ConfigReviewer extends ReviewDesk {
       const end = host.replace(/^\*/, "");
       const zone =
         host === "*"
-          ? zones.find((one) => one.name === zoneName || idOf(one) === zoneId)
+          ? zones.find((one) =>
+              zoneName === undefined ? idOf(one) === zoneId : one.name === zoneName,
+            )
           : zones
               .filter(({ name }) => end === name || end.endsWith(`.${name}`))
               .toSorted((a, b) => b.name.length - a.name.length)[0];
