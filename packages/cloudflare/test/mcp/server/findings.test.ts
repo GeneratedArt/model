@@ -445,10 +445,74 @@ test("a list of findings says what the evaluation behind it did not see", async 
     [sealed({ evaluatedAt: "2026-11-30T11:59:59.000Z" }), "evaluation: stale"],
     [sealed({ evaluatedAt: "2026-12-02T12:00:00.000Z" }), "evaluation: stale"],
     [sealed({ ruleSetVersion: `sha256:${"0".repeat(64)}` }), "evaluation: other_rules"],
+    [sealed({ snapshotDigest: `sha256:${"0".repeat(64)}` }), "evaluation: not_current"],
+    [sealed({ profileDigest: `sha256:${"0".repeat(64)}` }), "evaluation: not_current"],
+    [
+      sealed({
+        coverage: good.coverage.map((one) => ({
+          ...one,
+          observedFrom: "2026-11-30T11:59:59.000Z",
+        })),
+      }),
+      "evaluation: stale",
+    ],
   ] as const) {
     clean.setReport(report);
     assert.deepEqual(await inspect(), ["partial", gap]);
   }
+});
+
+test("a list that lacks what the last evaluation found is not complete", async () => {
+  const w = await world();
+  const inspect = () => w.invoke("inspect_security_findings", zone);
+  assert.equal((await inspect()).status, "ok");
+  const own = w.findings();
+  const ssl = own.find((one) => one.rule.id === "cf.tls.ssl_mode")!;
+  for (const list of [[], own.filter((one) => one !== ssl)]) {
+    w.setFindings(list);
+    const got = await inspect();
+    assert.deepEqual([got.status, ...gapsOf(got)], ["partial", "findings: incomplete"]);
+  }
+  // Resolved since then is still in the list.
+  w.setFindings(own.map((one) => (one === ssl ? { ...one, status: "resolved" } : one)));
+  assert.equal((await inspect()).status, "ok");
+  // Newer evidence that nobody evaluated.
+  w.setFindings(own);
+  w.setEvidence(parseSnapshot(ours(snapshot({}))));
+  assert.deepEqual(gapsOf(await inspect()), ["evaluation: not_current"]);
+  w.forget();
+  assert.deepEqual(gapsOf(await inspect()), ["evaluation: not_current"]);
+});
+
+test("evidence is read once, and a change of it during a call is noticed", async () => {
+  const w = await world();
+  const { snapshot: from, profile: by } = w.store;
+  let reads = 0;
+  const audit = () => w.invoke("audit_security_configuration", zone);
+  Object.assign(w.store, {
+    snapshot: (...given: Parameters<typeof from>) => {
+      reads++;
+      return from(...given);
+    },
+  });
+  assert.equal((await audit()).status, "ok");
+  assert.equal(reads, 1);
+  // A store that gives its own object away and changes it while policy is asked again.
+  const change = (live: object, over: object) => {
+    queueMicrotask(() => Object.assign(live, over));
+    return live;
+  };
+  const { sections: clean } = parseSnapshot(ours(snapshot({})));
+  Object.assign(w.store, {
+    snapshot: (...given: Parameters<typeof from>) =>
+      change({ ...(from(...given) as SecuritySnapshot) }, { sections: clean }),
+  });
+  assert.equal((await audit()).error?.reason, "evidence_changed");
+  Object.assign(w.store, {
+    snapshot: from,
+    profile: (...given: Parameters<typeof by>) => change({ ...by(...given) }, { revision: 9 }),
+  });
+  assert.equal((await audit()).error?.reason, "evidence_changed");
 });
 
 test("a resource that the grant does not name stays out of every answer", async () => {
@@ -574,6 +638,11 @@ test("an acceptance is shown in the audit, and ends on its day", async () => {
   assert.equal(await until(), later);
   const refused = await w.invoke("create_remediation_plan", input);
   assert.deepEqual([refused.error?.code, refused.error?.reason], ["conflict", "finding_not_open"]);
+  // A decision that no longer counts is not shown.
+  w.setFindings([{ ...accept(ssl, later), status: "open" }]);
+  assert.equal(await until(), null);
+  const [row] = rowsOf(await w.invoke("inspect_security_findings", zone));
+  assert.deepEqual([row?.status, row?.acceptedUntil], ["open", null]);
   // Somebody accepted another value than the one that is there now.
   w.setFindings([accept({ ...ssl, actual: { ssl: "full" } }, later)]);
   assert.equal(await until(), null);
@@ -649,8 +718,22 @@ test("a proposal names its profile and quotes a name that is not ours", async ()
 
 test("a long report shows 100 findings and says that there are more", async () => {
   const count = 130;
+  // How often the grant is read does not depend on the number of findings.
+  const lookups = async (from: Awaited<ReturnType<typeof world>>, tool: string) => {
+    const { grants } = from.identity;
+    const real = grants.holdings.bind(grants);
+    let calls = 0;
+    grants.holdings = (...given) => {
+      calls++;
+      return real(...given);
+    };
+    await from.invoke(tool, zone);
+    grants.holdings = real;
+    return calls;
+  };
   const w = await world({
     rows: (rows) => {
+      set("dns_records", "www", { target: "elsewhere" })(rows);
       for (let i = 0; i < count; i++) {
         const own = { ...ref({ kind: "dns_record", alias: `extra-${i}` }), scopeAlias: "shop" };
         add("dns_records", own, { type: "TXT", proxied: false, target: "elsewhere" })(rows);
@@ -659,8 +742,13 @@ test("a long report shows 100 findings and says that there are more", async () =
   });
   const got = await w.invoke("audit_security_configuration", zone);
   assert.equal(rowsOf(got).length, 100);
-  assert.equal(got.provenance.coverage.items, count);
+  assert.equal(got.provenance.coverage.items, count + 1);
   assert.deepEqual([got.status, ...gapsOf(got)], ["partial", "report/findings"]);
+  const few = await world({
+    rows: (rows) => set("dns_records", "www", { target: "elsewhere" })(rows),
+  });
+  for (const tool of ["audit_security_configuration", "inspect_security_findings"])
+    assert.equal(await lookups(w, tool), await lookups(few, tool), tool);
 });
 
 test("the text of a stored finding is cleaned before it is shown", async () => {
