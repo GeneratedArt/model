@@ -43,7 +43,7 @@ import {
   type StepCall,
   type StepDraft,
 } from "./model.ts";
-import { PlanReader } from "./reader.ts";
+import { contained, PlanReader } from "./reader.ts";
 
 const MAX_STEPS = 20;
 /** The target, or the proof that a kind of change needs, is not what it was. */
@@ -159,7 +159,9 @@ export class ChangePlanner {
     if (stateDigest(before) !== intent.baselineRef) {
       throw new ConnectorError("stale_state", "the target changed since the baseline");
     }
-    const draft = await kind.plan({ target, spec, before, reader });
+    const draft = await contained("the plan could not be made", () =>
+      kind.plan({ target, spec, before, reader }),
+    );
     if (draft.steps.length === 0) {
       throw new ConnectorError("invalid_request", "the target already has this configuration");
     }
@@ -276,13 +278,9 @@ export class ChangePlanner {
     }
     if (intent === null) return;
     const { target, desiredSpec: spec } = intent;
-    try {
-      await kind.recheck?.({ target, spec, state, reader });
-    } catch (error) {
-      if (error instanceof ConnectorError) throw error;
-      // Its message could hold anything, so it goes no further.
-      throw new ConnectorError("internal_error", `step ${id}: the last check failed`);
-    }
+    await contained(`step ${id}: the last check failed`, () =>
+      kind.recheck?.({ target, spec, state, reader }),
+    );
   }
 
   /**

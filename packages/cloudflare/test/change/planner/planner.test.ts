@@ -21,6 +21,7 @@ import {
   PlanJournal,
   type ChangeKind,
   type JsonObject,
+  type Observation,
   type Observer,
   type Reader,
   type StepDraft,
@@ -982,20 +983,46 @@ void test("what no observer sees is checked again before the approval and each s
   assert.equal(asked.length, before);
 });
 
-void test("an error of a check that the kind did not expect stays inside", async () => {
-  const kind: ChangeKind = {
-    ...{ ...pair, kind: "queue.broken" },
-    recheck: () => Promise.reject(new Error("canary-secret")),
+void test("an error that a change kind did not expect stays inside", async () => {
+  const fault = { on: false };
+  const breaks = () => {
+    if (fault.on) throw new Error("canary-secret");
   };
-  const w = world({}, [kind]);
-  const stored = await w.plan("queue.broken", queueRef, { delay: 5 });
-  await assert.rejects(w.run(stored), (error: unknown) => {
-    assert.ok(error instanceof ConnectorError);
-    assert.equal(error.code, "internal_error");
-    assert.ok(!String(error.stack).includes("canary"));
-    return true;
-  });
-  assert.deepEqual(w.cloud.changes, []);
+  const kinds: ChangeKind[] = [
+    { ...pair, kind: "queue.recheck", recheck: () => Promise.resolve().then(breaks) },
+    {
+      ...{ ...pair, kind: "queue.observer" },
+      observers: {
+        settings: (...input) => {
+          breaks();
+          return pair.observers["settings"]?.(...input) as Promise<Observation>;
+        },
+      },
+    },
+    {
+      ...{ ...pair, kind: "queue.plan" },
+      plan: (input) => {
+        breaks();
+        return pair.plan(input);
+      },
+    },
+  ];
+  const isClean = (error: unknown) =>
+    code("internal_error")(error) && !String((error as Error).stack).includes("canary");
+  for (const { kind } of kinds) {
+    fault.on = false;
+    const w = world({}, kinds);
+    const stored = await w.plan(kind, queueRef, { delay: 5 });
+    fault.on = true;
+    if (kind !== "queue.recheck") {
+      await assert.rejects(w.plan(kind, queueRef, { delay: 5 }), isClean, kind);
+    }
+    if (kind === "queue.plan") continue;
+    await assert.rejects(w.run(stored), isClean, kind);
+    const asked = w.planner.planIsCurrent(w.context(), stored.plan.digest);
+    await assert.rejects(w.clock.drive(asked), isClean, kind);
+    assert.deepEqual(w.cloud.changes, []);
+  }
 });
 
 void test("clearing a plan also clears stopped attempts to undo it", async () => {
