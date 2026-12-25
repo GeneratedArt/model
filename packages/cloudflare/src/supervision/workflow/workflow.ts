@@ -544,7 +544,7 @@ export class Workflow {
     if (planRef !== null) {
       if (this.#changes().load(context, planRef)?.status === "validated") {
         // Nothing was sent. The process that wanted to may still be alive, so this ends the plan.
-        this.#changes().close(context, planRef);
+        await this.#changes().close(context, planRef);
         return this.#one(() => this.#record(context, id, { kind: "plan_closed" }));
       }
       const receipt = await this.#changes().reconcile(context, planRef);

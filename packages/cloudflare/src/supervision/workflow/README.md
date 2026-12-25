@@ -42,9 +42,9 @@ A plan can name a whole plan of the [change planner](../../change/planner/README
 - It is refused if it was tried, has expired, undoes another plan, belonged to another incident, touches another resource or has a step without a way back. It ends after an hour. Then a new plan and a new review are needed.
 - The person approves the digest of the cloud plan, with its exact requests and its own end. That approval does not name the patch, and it stays good if the patch is replaced. The patch and the plan together are what the reviewer accepted, and `execute` refuses if either has changed.
 - The approval gate keeps the approver and the executor apart. It does not know who planned or reviewed, and the workflow does not learn who approved. The host has to keep the planner and the reviewer from approving.
-- `stop` holds back every step whose approval has not been confirmed for the last time. A step on its way out is not broken off. A run that was stopped never ends as a success.
+- `stop` holds back every step that is not being signed yet. One that is goes out and is followed to its end, also after `stop` has returned true. A run that was stopped never ends as a success.
 - Nothing is undone by itself. If only a part is in place, a check fails or somebody stops the run halfway, the state is `recovery_needed`. The executor then calls `planRecovery`, a person approves that plan, and `execute` runs it.
-- If the planner refuses before the first request, the change is `reviewed` again. If the stop came while the approval was being used, a new approval is needed. After a conflict with another executor the state stays `executing`.
+- If the planner refuses before the first request, the change is `reviewed` again. After a conflict with another executor the state stays `executing`.
 - `settle` reads what happened and sends nothing. If nobody had begun the plan, `settle` ends it for good, so that a process that comes back cannot begin it, and the change has to be planned again.
 
 | Reason                  | State             | What to do                                                                                   |

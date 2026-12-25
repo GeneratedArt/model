@@ -496,17 +496,17 @@ test("closing a plan keeps what the stopped plan holds, and ends no plan that wa
   // An executor takes the way back up and is gone before its first step.
   const at = `atlas/${refKey(queue)}`;
   t.w.journal.acquire(back, [at], t.clock.now(), t.clock.now() + 1000, ref);
-  assert.throws(() => t.changes.close(as("executor"), back.ref), /being executed/);
+  await rejects(t.changes.close(as("executor"), back.ref), "conflict", /being executed/);
   t.clock.advance(1001);
-  t.changes.close(as("executor"), back.ref);
+  await t.changes.close(as("executor"), back.ref);
   assert.equal(t.changes.load(as("executor"), back.ref)?.status, "failed");
 
   t.approvals.allow({ approvalRef: "apr_other", binding: bindingOf(other) });
   const use = { planRef: other.ref, approvalRef: "apr_other" };
   const run = t.drive(t.changes.execute(as("executor"), use, new AbortController().signal));
   await rejects(run, "conflict", /holds one of the resources/);
-  assert.throws(() => t.changes.close(as("executor"), ref), /not waiting/);
-  assert.throws(() => t.changes.close(as("executor"), `pln_${"0".repeat(32)}`), /not waiting/);
+  await rejects(t.changes.close(as("executor"), ref), "conflict", /has begun/);
+  await rejects(t.changes.close(as("executor"), `pln_${"0".repeat(32)}`), "policy_denied");
 });
 
 test("a cloud plan stays with one incident", async () => {
@@ -550,7 +550,7 @@ test("a stop before the first request does not use the approval up", async () =>
   const approval = t.approve(id);
   const stop = () => t.flow.stop(as("observer"), id);
   t.cloud.faults.push({ on: "GET /accounts", kind: "run", run: stop });
-  await rejects(t.run(id, approval), "approval_invalid");
+  await rejects(t.run(id, approval), "cancelled");
   assert.equal(t.flow.list(as("planner"))[0]?.state, "reviewed");
   assert.deepEqual(t.cloud.changes, []);
   assert.equal((await t.run(id, approval)).state, "resolved");
