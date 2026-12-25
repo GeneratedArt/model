@@ -374,6 +374,45 @@ describe("a step whose sender was interrupted", () => {
     assert.equal(log.open("alpha").length, 1);
   });
 
+  it("is not answered for a start that fits nothing", async () => {
+    const { world, log, wish, store, close } = await prepare();
+    const first = await store();
+    await assert.rejects(close({ beforeDigest: other }), /another state/, "open");
+    assert.ok(log.sign(first.eventId));
+    await assert.rejects(close({ beforeDigest: other }), /another state/, "signed");
+    assert.equal(log.verify("alpha").receipts, 2, "no mark");
+    // Once it is settled, the other start can only be that of the second step.
+    await log.append(world.event(world.context(), wish, { beforeDigest: start }));
+    assert.equal(await close({ beforeDigest: other }), true);
+    // A plan with one step cannot have a second one that was never sent.
+    const small = await ready();
+    const use = small.approve(configure);
+    await small.identity.policy.consume(small.context(), use);
+    const mine = small.identity.log;
+    const single: Wish = { ...configure, use };
+    const add_ = (over: Partial<ActivityEvent>) =>
+      mine.append(small.event(small.context(), single, { ...over, beforeDigest: start }));
+    assert.ok(mine.sign((await add_(intent)).eventId));
+    await add_({});
+    const one = (beforeDigest: ActivityEvent["beforeDigest"]) =>
+      mine.closeUnsent({
+        ...{ context: small.ops(), approvalRef: use.approvalRef, beforeDigest },
+        ...{ planDigest: use.binding.planDigest, operationId: configure.descriptor.id },
+        target: configure.target,
+      });
+    await assert.rejects(one(other), /another state/);
+    assert.equal(await one(start), false);
+  });
+
+  it("is closed by the one who asked, or by somebody with a grant", async () => {
+    const { world, store, close } = await prepare();
+    await store();
+    const stranger = world.context({ principalId: "stranger" });
+    await assert.rejects(close({ context: stranger }), /no part in the plan/);
+    world.identity.grants.revokeGrant(world.context(), "left");
+    assert.equal(await close({ context: world.context({ requestId: "request-2" }) }), true);
+  });
+
   it("is either signed or closed, whichever comes first", async () => {
     for (const order of [0, 1]) {
       await withFile(async (path) => {
