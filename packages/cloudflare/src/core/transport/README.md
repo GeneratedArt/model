@@ -47,7 +47,8 @@ The deadline of the `Context` ends everything.
 - `mutate` checks the approval but does not count its uses. That is the approval gate's part, and the executor uses it once per plan.
 - An intent is stored before the request. If that fails, nothing is sent.
 - The request is sent once and never again.
-- Only a clear refusal, or a request that never left, proves that nothing changed. Everything else is `mutation_uncertain`: a timeout, a cancelled call, a 5xx, a redirect, an unreadable answer, a result that could not be stored.
+- The caller can stop a change until it is about to be signed, and then nothing was sent. After that it goes on.
+- Only a clear refusal, or a request that never left, proves that nothing changed. Everything else is `mutation_uncertain`: a timeout, the end of the deadline, a 5xx, a redirect, an unreadable answer, a result that could not be stored.
 
 ## Not verified
 

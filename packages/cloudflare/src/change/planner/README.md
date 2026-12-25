@@ -48,6 +48,8 @@ An observer can also report a `problem`, such as a failed health check. The plan
 
 - **Nothing is sent twice.** A step is stored before its request leaves. After that it is only read, also after a restart.
 - **Nothing is sent on old facts.** Before each step the executor checks the plan's expiry (one hour by default), the approval, the policy and grant revisions and the state of the target.
+- **A stop holds until the signature.** Once the `signal` given to `execute` is aborted, no further change is signed, and the plan ends as `failed` or `recovery_required`. A change that was signed is followed to its end. A stop before the approval is used leaves the plan `validated`.
+- **A plan that has not begun can be closed.** `close` makes sure that nobody starts it any more. `validated` alone does not say that nobody is about to: an executor may be in its first reads, and then `close` throws `conflict`.
 - **One plan at a time per resource.** A stopped plan keeps its resources until it is cleared up. An executor that was replaced can store nothing more.
 - **A request that never left is known as such.** An executor can stop between its record and the request. If the activity log offers `closeUnsent` and proves that nothing was signed, the step counts as never made, even if the target already looks as wanted. The plan ends and frees its resources.
 - **Doubt stays doubt.** If an unanswered request shows no effect for five minutes, the step counts as never made. An accepted one that shows no effect, or any other state, stays `unknown` until a person decides.

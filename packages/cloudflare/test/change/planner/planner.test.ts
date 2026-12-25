@@ -1250,3 +1250,104 @@ void test("a step that has an answer is never called unsent", async () => {
   assert.equal((await w.run(stored)).status, "succeeded");
   assert.deepEqual(w.audit.asked, []);
 });
+
+void test("a stop holds back every change that is not signed yet", async () => {
+  const start = async () => {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    const stop = new AbortController();
+    const run = () =>
+      w.clock.drive(w.executor.execute(w.context(), w.approve(stored), stop.signal));
+    return { w, stored, stop, run };
+  };
+  // Before the approval is used, the plan stays as it is.
+  const early = await start();
+  early.stop.abort();
+  await assert.rejects(early.run(), code("cancelled"));
+  assert.equal(early.w.executor.receipt(early.w.context(), early.stored.ref).status, "validated");
+  assert.equal((await early.w.run(early.stored)).status, "succeeded");
+
+  // Between the last question to the gate and the signature, the first or the second time.
+  for (const [at, status, changed] of [
+    [1, "failed", []],
+    [2, "recovery_required", [5]],
+  ] as const) {
+    const { w, stop, run } = await start();
+    const confirm = w.approvals.confirm.bind(w.approvals);
+    let asked = 0;
+    w.approvals.confirm = async (...input) => {
+      const answer = await confirm(...input);
+      if ((asked += 1) === at) stop.abort();
+      return answer;
+    };
+    const receipt = await run();
+    assert.equal(receipt.status, status);
+    assert.match(receipt.reason ?? "", /^cancelled/);
+    assert.equal(w.cloud.changes.length, changed.length);
+
+    // The same, but the step is already recorded.
+    const late = await start();
+    let intents = 0;
+    const append = late.w.audit.append.bind(late.w.audit);
+    late.w.audit.append = (event) => {
+      if (event.kind === "intent" && event.operationId === "queues.update") {
+        if ((intents += 1) === at) late.stop.abort();
+      }
+      return append(event);
+    };
+    const recorded = await late.run();
+    assert.equal(recorded.status, status);
+    assert.equal(recorded.steps[at - 1]?.state, "refused");
+    assert.equal(late.w.cloud.changes.length, changed.length);
+  }
+
+  // One that was sent is followed to its end.
+  const { w, stop, run } = await start();
+  w.cloud.faults.push({
+    ...{ on: PATCH, kind: "run" },
+    run: () => {
+      stop.abort();
+    },
+  });
+  const receipt = await run();
+  assert.equal(receipt.status, "recovery_required");
+  assert.deepEqual(states(receipt), ["verified", "not_started"]);
+});
+
+void test("a plan is closed only while nobody runs it and nothing of it began", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const other = await w.plan("queue.one", queueRef, { delay: 6 });
+  const close = (ref: string) => w.executor.close(w.context(), ref);
+
+  // Another executor is in its first reads, and the plan still looks untouched.
+  const consume = w.approvals.consume.bind(w.approvals);
+  w.approvals.consume = (...input) => {
+    assert.equal(w.executor.receipt(w.context(), stored.ref).status, "validated");
+    assert.throws(() => close(stored.ref), code("conflict"));
+    // One that shares a resource can be closed all the same.
+    assert.equal(close(other.ref).status, "failed");
+    return consume(...input);
+  };
+  assert.equal((await w.run(stored)).status, "succeeded");
+  w.approvals.consume = consume;
+  assert.throws(() => close(stored.ref), code("conflict"));
+
+  // Closed first: an executor that saw the plan before that cannot start it.
+  const third = await w.plan("queue.pair", queueRef, { delay: 7 });
+  const sent = w.cloud.changes.length;
+  assert.match(close(third.ref).reason ?? "", /closed before it began/);
+  assert.equal(close(third.ref).status, "failed");
+  await assert.rejects(w.run(third), code("conflict"));
+  assert.throws(() => w.journal.acquire(third, [], w.clock.now(), Infinity), code("conflict"));
+  assert.equal(w.cloud.changes.length, sent);
+
+  // A way back that is closed leaves the plan it was for as it was, and another one can run.
+  const back = await w.recover(stored.ref);
+  assert.equal(close(back.ref).status, "failed");
+  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
+  assert.throws(
+    () => w.executor.close(w.context({ projectKey: "borealis" }), third.ref),
+    code("policy_denied"),
+  );
+});

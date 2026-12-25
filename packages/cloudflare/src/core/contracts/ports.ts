@@ -256,6 +256,10 @@ export interface MutationCall {
 export interface MutationClient {
   /** False while the provider is a fixture. Nothing in this phase accepts `true`. */
   readonly live: boolean;
+  /**
+   * `signal` stops a change that is not signed yet, and then nothing was sent. A signed one goes
+   * on: to cut it off would only leave its outcome in doubt.
+   */
   mutate(context: Context, call: MutationCall, signal?: AbortSignal): Promise<Outcome<unknown>>;
 }
 
