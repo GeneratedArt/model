@@ -80,6 +80,21 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
     const state = workerState(reader, account, route, "script");
     return { state, outputs: { [patternAt]: pattern } };
   };
+  /** What must hold until the step is sent, or the route would lead nowhere. */
+  const requireUseful = async (
+    reader: Reader,
+    target: ResourceRef,
+    { worker }: Spec,
+    isThere: boolean,
+    { host, account, route }: Awaited<ReturnType<typeof find>>,
+  ) => {
+    await requireDeployed(reader, workerRef(target, account, worker));
+    const records = await recordsAt(reader, zoneOf(target), host);
+    if (!records.some((record) => record["proxied"] === true)) {
+      throw conflict("the route's name has no proxied DNS record, so it would never match");
+    }
+    if (isThere) requireGrant(reader, target, route?.["id"]);
+  };
   const kind: ChangeKind<Spec> = {
     ...{ kind: "worker.route", targetKind: "worker_route", baseline: "route", spec },
     observers: { route: observe },
@@ -87,14 +102,9 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
       const old = before as Spec | null;
       if (old?.worker === next.worker) return NOTHING;
       if (old?.worker === FOREIGN) throw conflict("the route leads to a Worker without an alias");
-      const { host, account, all, route, patternAt } = await find(reader, target);
-      const worker = workerRef(target, account, next.worker);
-      await requireDeployed(reader, worker);
-      const records = await recordsAt(reader, zoneOf(target), host);
-      if (!records.some((record) => record["proxied"] === true)) {
-        throw conflict("the route's name has no proxied DNS record, so it would never match");
-      }
-      if (old !== null) requireGrant(reader, target, route?.["id"]);
+      const found = await find(reader, target);
+      const { host, account, all, route, patternAt } = found;
+      await requireUseful(reader, target, next, old !== null, found);
       const others = all.filter((one) => one !== route && routeCovers(one["pattern"], host));
       const operation = old === null ? "workers.routes.create" : "workers.routes.update";
       const send = (to: Spec) => {
@@ -107,6 +117,9 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
         "requests that reached the origin before now run the Worker",
       ];
       return pointing(old, next, send, notes, affected(target, account, old, next));
+    },
+    async recheck({ target, spec: next, state, reader }) {
+      await requireUseful(reader, target, next, state !== null, await find(reader, target));
     },
   };
   return kind;
@@ -130,6 +143,19 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
     const state = workerState(reader, target.scopeAlias, domain, "service");
     return { state, outputs: { [nameAt]: name } };
   };
+  const requireFree = async (
+    reader: Reader,
+    target: ResourceRef,
+    { worker }: Spec,
+    isThere: boolean,
+  ) => {
+    await requireDeployed(reader, workerRef(target, target.scopeAlias, worker));
+    const found = await find(reader, target);
+    if (!isThere && (await recordsAt(reader, found.zone, found.name)).length > 0) {
+      throw conflict("the name already has DNS records, which attaching would replace");
+    }
+    return found;
+  };
   const kind: ChangeKind<Spec> = {
     ...{ kind: "worker.domain", targetKind: "worker_domain", baseline: "domain", spec },
     observers: { domain: observe },
@@ -137,11 +163,7 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
       const old = before as Spec | null;
       if (old?.worker === next.worker) return NOTHING;
       if (old?.worker === FOREIGN) throw conflict("the domain leads to a Worker without an alias");
-      await requireDeployed(reader, workerRef(target, target.scopeAlias, next.worker));
-      const { zone, name, nameAt } = await find(reader, target);
-      if (old === null && (await recordsAt(reader, zone, name)).length > 0) {
-        throw conflict("the name already has DNS records, which attaching would replace");
-      }
+      const { zone, nameAt } = await requireFree(reader, target, next, old !== null);
       const send = (to: Spec) => {
         const body = {
           hostname: { $see: "domain", of: { ...target }, output: nameAt },
@@ -158,6 +180,9 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
         "the whole name is served by the Worker, and there is no origin behind it",
       ];
       return pointing(old, next, send, notes, affected(target, target.scopeAlias, old, next));
+    },
+    async recheck({ target, spec: next, state, reader }) {
+      await requireFree(reader, target, next, state !== null);
     },
   };
   return kind;
