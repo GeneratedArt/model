@@ -49,19 +49,21 @@ A plan can name a whole plan of the [change planner](../../change/planner/README
 - One project has one event log for all its workflows. Only within it does a cloud plan stay with one incident.
 - The executor needs the permission `change.plan`, also for `settle`.
 
-| Reason                  | State             | What to do                                                                                   |
-| ----------------------- | ----------------- | -------------------------------------------------------------------------------------------- |
-| `change_incomplete`     | `recovery_needed` | Plan the recovery, or repair by hand                                                         |
-| `check_failed`          | `recovery_needed` | The same                                                                                     |
-| `stopped`               | `recovery_needed` | The same                                                                                     |
-| `stopped`               | `in_doubt`        | Every step went out before the stop. `settle` makes the checks, `planRecovery` goes back     |
-| `check_not_known`       | `in_doubt`        | The same                                                                                     |
-| `step_result_unknown`   | `in_doubt`        | `settle`, some minutes later. Until then the planner holds the resource                      |
-| `recovery_refused`      | `recovery_needed` | Nothing of the way back was done. Plan it again                                              |
-| `changed_since`         | `needs_person`    | The plan had succeeded, but the resource is no longer as it left it. Read it                 |
-| `nothing_in_place`      | `needs_person`    | Nothing of the change has an effect. An unused version can remain. Report the incident again |
-| `recovery_not_possible` | `needs_person`    | Nothing is left to undo, or something else changed the resource since. Read it               |
-| `restored_not_healthy`  | `needs_person`    | The old state is back and still has a problem                                                |
+| Reason                  | State             | What to do                                                                                                  |
+| ----------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `change_incomplete`     | `recovery_needed` | Plan the recovery, or repair by hand                                                                        |
+| `check_failed`          | `recovery_needed` | The same                                                                                                    |
+| `stopped`               | `recovery_needed` | The same                                                                                                    |
+| `stopped`               | `in_doubt`        | Every step went out before the stop. `settle` makes the checks, `planRecovery` goes back                    |
+| `check_not_known`       | `in_doubt`        | The same                                                                                                    |
+| `state_not_known`       | `in_doubt`        | The checks passed, but the resource could not be read after them. The same                                  |
+| `step_result_unknown`   | `in_doubt`        | `settle`, some minutes later. Until then the planner holds the resource                                     |
+| `recovery_refused`      | `recovery_needed` | Nothing of the way back was done. Plan it again                                                             |
+| `recovery_incomplete`   | `recovery_needed` | Only a part of the way back was done. Plan the rest                                                         |
+| `changed_since`         | `needs_person`    | The plan had succeeded, but the resource is no longer as it left it. Read it, and report the incident again |
+| `nothing_in_place`      | `needs_person`    | Nothing of the change has an effect. An unused version can remain. Report the incident again                |
+| `recovery_not_possible` | `needs_person`    | Nothing is left to undo, or something else changed the resource since. Read it                              |
+| `restored_not_healthy`  | `needs_person`    | The old state is back and still has a problem                                                               |
 
 ## Issues
 

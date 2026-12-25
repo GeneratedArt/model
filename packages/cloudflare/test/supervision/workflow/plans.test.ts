@@ -526,6 +526,37 @@ test("a change that is gone when somebody asks again is not called resolved", as
   }
 });
 
+test("a change that is lost during the checks is not called resolved", async () => {
+  const t = world();
+  const id = await t.reviewed();
+  t.executor.check = (names) => {
+    t.queues["q1"] = { delivery_delay: 0, message_retention_period: 61 };
+    return Promise.resolve(names.map((name) => ({ name, status: "passed" as const })));
+  };
+  assert.deepEqual(brief(await t.run(id)), ["needs_person", "changed_since"]);
+
+  const blind = world();
+  const isUnchanged = () => Promise.reject(new Error("no answer"));
+  const other = await blind.reviewed();
+  const changes = { ...blind.changes, isUnchanged };
+  const flow = new Workflow({ ...blind.ports, changes }, blind.log.events);
+  const end = await blind.drive(flow.execute(as("executor"), other, blind.approve(other)));
+  assert.deepEqual(brief(end), ["in_doubt", "state_not_known"]);
+});
+
+test("a way back that stopped halfway can be planned to its end", async () => {
+  const t = world();
+  t.executor.checks.set("steps:smoke", "failed");
+  const id = await t.reviewed();
+  await t.run(id);
+  await t.drive(t.flow.planRecovery(as("executor"), id));
+  t.cloud.faults.push({ on: PATCH, kind: "status", status: 400, skip: 1 });
+  assert.deepEqual(brief(await t.run(id)), ["recovery_needed", "recovery_incomplete"]);
+  await t.drive(t.flow.planRecovery(as("executor"), id));
+  assert.equal((await t.run(id)).state, "recovered");
+  assert.deepEqual(t.queues["q1"], { delivery_delay: 0, message_retention_period: 60 });
+});
+
 test("a plan that was closed by a process that then died is planned again", async () => {
   for (const isBack of [false, true]) {
     const t = world();
