@@ -678,3 +678,11 @@ void test("log settings are changed and restored", async () => {
   Object.assign(w.state.logs.observability, { traces: { enabled: true } });
   await assert.rejects(w.plan("worker.configure", w.target, spec), code("conflict", /not know/));
 });
+
+void test("a configuration lists a bounded number of mistakes", () => {
+  const odd = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`s${i}`, 1]));
+  const { config, diagnostics } = resolveConfig({ ...CONFIG, ...odd }, null);
+  assert.equal(config, null);
+  assert.equal(diagnostics.length, 101);
+  assert.match(diagnostics.at(-1)?.what ?? "", /more is wrong/);
+});
