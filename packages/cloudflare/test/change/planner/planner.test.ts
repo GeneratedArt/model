@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   ConnectorError,
   requestDigest,
+  refKey,
   type ErrorCode,
   type ResourceRef,
 } from "@generatedart/cloudflare";
@@ -1322,32 +1323,53 @@ void test("a plan is closed only while nobody runs it and nothing of it began", 
 
   // Another executor is in its first reads, and the plan still looks untouched.
   const consume = w.approvals.consume.bind(w.approvals);
-  w.approvals.consume = (...input) => {
+  w.approvals.consume = async (...input) => {
     assert.equal(w.executor.receipt(w.context(), stored.ref).status, "validated");
-    assert.throws(() => close(stored.ref), code("conflict"));
+    await assert.rejects(close(stored.ref), code("conflict"));
     // One that shares a resource can be closed all the same.
-    assert.equal(close(other.ref).status, "failed");
+    assert.equal((await close(other.ref)).status, "failed");
     return consume(...input);
   };
   assert.equal((await w.run(stored)).status, "succeeded");
   w.approvals.consume = consume;
-  assert.throws(() => close(stored.ref), code("conflict"));
+  await assert.rejects(close(stored.ref), code("conflict"));
 
   // Closed first: an executor that saw the plan before that cannot start it.
   const third = await w.plan("queue.pair", queueRef, { delay: 7 });
   const sent = w.cloud.changes.length;
-  assert.match(close(third.ref).reason ?? "", /closed before it began/);
-  assert.equal(close(third.ref).status, "failed");
+  assert.match((await close(third.ref)).reason ?? "", /closed before it began/);
+  assert.equal((await close(third.ref)).status, "failed");
   await assert.rejects(w.run(third), code("conflict"));
   assert.throws(() => w.journal.acquire(third, [], w.clock.now(), Infinity), code("conflict"));
   assert.equal(w.cloud.changes.length, sent);
 
   // A way back that is closed leaves the plan it was for as it was, and another one can run.
   const back = await w.recover(stored.ref);
-  assert.equal(close(back.ref).status, "failed");
+  assert.equal((await close(back.ref)).status, "failed");
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
-  assert.throws(
-    () => w.executor.close(w.context({ projectKey: "borealis" }), third.ref),
-    code("policy_denied"),
-  );
+  const foreign = w.context({ projectKey: "borealis" });
+  await assert.rejects(w.executor.close(foreign, third.ref), code("policy_denied"));
+  // Nobody ends a plan that they could not have made. Every target counts.
+  const fourth = await w.plan("queue.pair", queueRef, { delay: 8 });
+  w.authorizer.rule = ({ target }) => target?.alias !== deadRef.alias;
+  await assert.rejects(close(fourth.ref), code("policy_denied"));
+  w.authorizer.rule = () => true;
+  assert.equal((await w.run(fourth)).status, "succeeded");
+});
+
+void test("an executor that was overtaken frees nothing of its successor", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const other = await w.plan("queue.one", queueRef, { delay: 6 });
+  const targets = [`atlas/${refKey(queueRef)}`];
+  const now = w.clock.now();
+  const first = w.journal.acquire(stored, targets, now, now + 1000);
+  const second = w.journal.acquire(stored, targets, now + 1000, now + 90_000);
+  assert.throws(() => {
+    w.journal.settle(stored.ref, null, now + 1000, first);
+  }, code("conflict"));
+  w.journal.release(first);
+  await assert.rejects(w.run(other), code("conflict"));
+  w.journal.release(second);
+  assert.equal((await w.run(other)).status, "succeeded");
 });
