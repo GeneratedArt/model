@@ -628,9 +628,7 @@ test("after a crash the planner says what happened, and nothing is sent twice", 
   assert.deepEqual(await crashAt("execution_started", "recovery"), back);
 });
 
-test("the tool runs the plan and its way back, and calls neither done too early", async () => {
-  const t = world();
-  t.executor.checks.set("steps:smoke", "failed");
+const tool = async (t: ReturnType<typeof world>) => {
   const id = await t.reviewed();
   const ends = new Map<string, ApprovalBinding>();
   const tools = workflowAdapters(
@@ -646,7 +644,21 @@ test("the tool runs the plan and its way back, and calls neither done too early"
     const signal = new AbortController().signal;
     return t.drive(tools["execute_remediation"]!(admitted as unknown as AdmittedCall, signal));
   };
+  return { id, call };
+};
+
+test("the tool runs the plan and its way back, and calls neither done too early", async () => {
+  const t = world();
+  t.executor.checks.set("steps:smoke", "failed");
+  const { id, call } = await tool(t);
   assert.equal((await call()).error?.code, "mutation_uncertain");
   await t.drive(t.flow.planRecovery(as("executor"), id));
   assert.equal(((await call()).data as { state?: string } | null)?.state, "recovered");
+
+  // Everything went out before the stop. That is no failure, and no success either.
+  const late = world();
+  const other = await tool(late);
+  const run = () => late.flow.stop(as("observer"), other.id);
+  late.cloud.faults.push({ on: PATCH, kind: "run", skip: 1, run });
+  assert.equal((await other.call()).error?.code, "mutation_uncertain");
 });
