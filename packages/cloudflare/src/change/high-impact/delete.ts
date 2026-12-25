@@ -308,10 +308,12 @@ export function deletionKinds(ports: DeletionPorts): readonly ChangeKind[] {
         confirm: { type: "string", maxLength: 200 },
         ...{ retirementRef: EVIDENCE_REF, backupRef: EVIDENCE_REF },
       }),
-      async plan({ target, spec, before }) {
-        if (spec["confirm"] !== confirmation(target)) {
+      screen({ target, spec }) {
+        if (spec !== null && spec["confirm"] !== confirmation(target)) {
           throw new ConnectorError("invalid_request", "the confirmation does not name the target");
         }
+      },
+      async plan({ target, spec, before }) {
         const problems = await missing(target, spec, before);
         if (problems.length > 0) throw ineligible(problems);
         return {

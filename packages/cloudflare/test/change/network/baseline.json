@@ -23,5 +23,15 @@
     "status": "succeeded",
     "requests": 6,
     "changes": 1
+  },
+  "access": {
+    "status": "succeeded, succeeded",
+    "requests": 16,
+    "changes": 2
+  },
+  "identifiers": {
+    "status": "succeeded, succeeded",
+    "requests": 11,
+    "changes": 2
   }
 }
