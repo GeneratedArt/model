@@ -1,0 +1,7 @@
+{
+  "valid": { "status": "valid", "requests": 0, "changes": 0 },
+  "foreign_id": { "status": "invalid", "requests": 0, "changes": 0 },
+  "wrong_zone": { "status": "invalid", "requests": 0, "changes": 0 },
+  "empty_plan": { "status": "clear", "requests": 0, "changes": 0 },
+  "unknown_type": { "status": "blocked", "requests": 0, "changes": 0 }
+}

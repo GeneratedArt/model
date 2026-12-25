@@ -10,12 +10,13 @@ import {
   secretsIn,
   type ConfigSource,
   type Problem,
+  type ReviewBasis,
 } from "./review.ts";
 
 /** A change of the file for a person to review and commit. Nothing here writes one. */
 export interface SourceProposal {
   readonly schema: "SourceProposal";
-  readonly version: 1;
+  readonly version: 2;
   readonly path: string;
   readonly commit: string;
   readonly beforeDigest: Sha256;
@@ -25,8 +26,10 @@ export interface SourceProposal {
   readonly warnings: readonly Problem[];
   /** Digest of the review that the new text passed. */
   readonly reviewDigest: Sha256;
+  /** Builds the new text without sending anything. For a person; nothing here runs it. */
   readonly test: string;
   readonly rollback: string;
+  readonly basis: ReviewBasis;
   readonly evidenceClass: "synthetic";
   readonly digest: Sha256;
 }
@@ -71,6 +74,14 @@ const SECRET_LINE =
 /** Long, with letters and digits, and not a path or a digest that a reader would know. */
 const OPAQUE = /(?=[\w+=-]*\d)(?=[\w+=-]*[A-Za-z])[\w+=-]{24,}/g;
 
+/**
+ * The path and the section have only characters that mean nothing to a shell, and stand behind
+ * an equals sign, so neither can be an option of its own.
+ */
+const testCommand = ({ path, section }: ConfigSource): string =>
+  // An empty name is the top level, whatever CLOUDFLARE_ENV says.
+  `pnpm exec wrangler deploy --dry-run --config=${path} --env=${section ?? '""'}`;
+
 export class SourceProposer extends ConfigReviewer {
   /** Shows a new text of a registered configuration as a diff, if it is valid. */
   propose(
@@ -81,10 +92,10 @@ export class SourceProposer extends ConfigReviewer {
       const source = await this.source(configRef);
       return {
         target: source.worker,
-        work: () => {
+        work: (basis) => {
           const before = this.text(source.digest);
           if (before === text) throw invalid("the text is the same");
-          const review = this.review(context, source, text);
+          const review = this.review(context, source, text, basis);
           const [problem] = review.problems;
           if (problem !== undefined) throw invalid(`${problem.at}: ${problem.what}`);
           const isClean = this.#isClean(source, before);
@@ -96,16 +107,17 @@ export class SourceProposer extends ConfigReviewer {
             return `${mark}${isHidden ? "(hidden, it may hold a secret)" : this.#mask(context, source, rest)}`;
           };
           const proposal: Omit<SourceProposal, "digest"> = {
-            ...{ schema: "SourceProposal", version: 1, path: source.path, commit: source.commit },
+            ...{ schema: "SourceProposal", version: 2, path: source.path, commit: source.commit },
             ...{ beforeDigest: source.digest, afterDigest: sha256(text) },
             diff: lineDiff(before, text).map(show),
             warnings: [...review.warnings, ...this.#elsewhere(source, before, text)],
             reviewDigest: review.digest,
-            test: "run the checks of the project and validate the file at its new commit",
+            test: testCommand(source),
             rollback: "revert the commit; a deployment made from it is undone by its own plan",
+            basis,
             evidenceClass: "synthetic",
           };
-          return { ...proposal, digest: structuredDigest("iac-source-proposal/v1", proposal) };
+          return { ...proposal, digest: structuredDigest("iac-source-proposal/v2", proposal) };
         },
       };
     });
