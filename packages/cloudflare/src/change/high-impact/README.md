@@ -46,7 +46,7 @@ Nothing here empties a bucket. The provider refuses to delete one that holds an 
 `SecretRotator` plans, runs and undoes one rotation. No type has a place for a value: the channel, which only the trusted broker implements, takes it from the vault. The [planner](../planner/README.md) and the [transport](../../core/transport/README.md) still refuse every operation of data class `secret`.
 
 - Only a registered secret can be rotated. The vault must hold the new value and the one in use now, both usable for 7 more days. It must also say that the old one is in use (`isInUse`), or `undo` could bring back something else. The provider cannot confirm that.
-- The approval is for one plan and is used once. The plan names the operation and the digest of the manifest, and runs with no other one.
+- The approval is for one plan and is used once. The plan names the operation and the digest of the manifest, and does not run with another one. What it began can still be settled or undone.
 - A real channel must compute the digest it passes to `policy.signing` from the reference of the value it is about to send. Copying it from the approval would prove nothing. The fixture channel copies it.
 - `rotated` needs a stored value, a record and a healthy Worker. `unknown` means that either value may be in use. `unhealthy` means that `undo` is due, which is another plan with another approval.
 

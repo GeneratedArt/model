@@ -103,7 +103,7 @@ export interface RotationPlan extends RotationRequest {
   readonly schema: "SecretRotationPlan";
   readonly version: 2;
   readonly operationId: string;
-  /** The list of operations it was made with. With another one it cannot run or be settled. */
+  /** The list of operations it was made with. With another one it cannot run, but what it began can be settled. */
   readonly manifestDigest: Sha256;
   readonly evidenceClass: "synthetic";
   readonly name: string;
@@ -258,6 +258,9 @@ export class SecretRotator {
     }
     this.#requirePlan(context, plan);
     if (plan.requestedBy !== context.principalId) throw denied("the plan is somebody else's");
+    if (plan.manifestDigest !== MANIFEST.digest) {
+      throw new ConnectorError("plan_mismatch", "the plan was made with another manifest");
+    }
     if (clock.now() >= Date.parse(plan.expiresAt)) {
       throw new ConnectorError("approval_invalid", "the plan has expired");
     }
@@ -445,9 +448,6 @@ export class SecretRotator {
     const isOurs =
       content.projectKey === context.projectKey && content.environment === context.environment;
     if (!isOurs) throw denied("the plan is for another project or environment");
-    if (content.manifestDigest !== MANIFEST.digest) {
-      throw new ConnectorError("plan_mismatch", "the plan was made with another manifest");
-    }
     if (this.#registered(context, content).name !== content.name) {
       throw new ConnectorError("stale_state", "the secret was registered anew");
     }

@@ -336,8 +336,8 @@ void test("changing a plan or request while it is used has no effect", async () 
   }
 });
 
-void test("a plan of another manifest neither runs nor is settled or undone", async () => {
-  const { rotator, context, approve, channel } = world();
+void test("a plan of another manifest does not run, and what it began can be settled", async () => {
+  const { rotator, context, approve, channel, provider } = world();
   const { digest: _, ...content } = await rotator.plan(context, request);
   const other = { ...content, manifestDigest: structuredDigest("x/v1", {}) };
   const plan: RotationPlan = {
@@ -347,7 +347,8 @@ void test("a plan of another manifest neither runs nor is settled or undone", as
   const before = channel.reads;
   const refused = code("plan_mismatch", /another manifest/);
   await assert.rejects(rotator.run(context, plan, approve(plan)), refused);
-  await assert.rejects(rotator.settle(context, plan, "apr_owner"), refused);
-  await assert.rejects(rotator.undo(context, plan), refused);
   assert.deepEqual([channel.puts, channel.reads], [0, before]);
+  // An open change blocks its Worker, so an update of the manifest must not leave it open.
+  provider.set("MAIL_KEY", NEW);
+  assert.equal((await rotator.settle(context, plan, "apr_owner")).status, "rotated");
 });
