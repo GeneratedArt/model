@@ -14,6 +14,13 @@ const SECRETS = [
   // Words joined by hyphens are a name, such as the Worker in "Token: rotation-worker".
   /token[\\"']*\s*[:=]\s*[\\"']*(?![a-z]+(?:-[a-z]+)+(?:[\s\\"',;]|$))[^\s\\"',;]{8,}/i,
   /authorization[\\"']*\s*[:=]\s*[\\"']*(?:basic|bearer|token)\s+\S{8,}/i,
+  // Any other scheme. Its value has a digit or a sign that a word does not have.
+  /authorization[\\"']*\s*[:=]\s*[\\"']*[a-z][\w-]*\s+(?=\S*[0-9=+/])\S{8,}/i,
+  /\b(?:pass|passwd|passphrase|pwd)[\\"']*\s*[:=]\s*[\\"']*(?=\S*[0-9A-Z])[^\s\\"',;]{8,}/,
+  // An origin CA key of Cloudflare.
+  /\bv1\.0-[0-9a-f]{16,}-[0-9a-f]{32,}/i,
+  // An API token of Cloudflare without its newer prefix: 40 characters of all three sorts.
+  /(?<![\w-])(?=[\w-]{40}(?![\w-]))(?=[\w-]*[A-Z])(?=[\w-]*[a-z])(?=[\w-]*[0-9])[\w-]{40}/,
   /cf_(?:authorization|appsession)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
   /\bcookie[\\"']*\s*[:=]\s*[\\"']*[^\s=;]+=[^\s;]{8,}/i,
   // Signed URLs.
@@ -56,4 +63,21 @@ export function sanitize(value: unknown): { value: unknown; hidden: number } | n
   };
   const copy = visit(value);
   return found.length > 0 ? null : { value: copy, hidden };
+}
+
+/**
+ * A copy of a sanitized answer without the `items` in which something was hidden, or null if
+ * something was hidden elsewhere. Only `items` are independent of each other. The steps of a plan
+ * are not, and nobody may approve a plan that lacks one.
+ */
+export function withoutHidden(value: unknown): unknown {
+  const holds = (node: unknown): boolean => {
+    if (typeof node === "string") return node.includes(HIDDEN_ID);
+    if (typeof node !== "object" || node === null) return false;
+    return Object.entries(node).some(([key, inner]) => key.includes(HIDDEN_ID) || holds(inner));
+  };
+  if (typeof value !== "object" || value === null) return null;
+  const { items, ...rest } = value as Readonly<Record<string, unknown>>;
+  if (!Array.isArray(items) || holds(rest)) return null;
+  return { ...rest, items: items.filter((entry) => !holds(entry)) };
 }
