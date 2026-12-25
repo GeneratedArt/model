@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ActivityEvent } from "../../../src/core/contracts/index.ts";
 import { type Drill, DRILLS, sendRaw, truthOf } from "../../../src/qualification/recovery/index.ts";
 import { ConnectedBench } from "../identity.ts";
 
@@ -92,32 +93,44 @@ for (const [point, status, count] of [
   });
 }
 
-// The log has the intent, and nothing was ever signed. Meanwhile somebody else may have acted.
-for (const [what, status, isFree] of [
-  ["nothing", "failed", true],
-  // The log refuses to call this a success, and the planner has no other answer. It should end
-  // as not applied. Until it does, the target stays locked, which is safe and needs a person.
-  ["the same change", "unknown", false],
-  ["another change", "unknown", false],
-] as const) {
-  test(`crash before_sign, and somebody else made ${what}: it is not called a success`, async () => {
-    const one = drill("drill.setting");
-    const bench = await ConnectedBench.open(one);
-    const stored = await bench.plan(one);
-    await assert.rejects(bench.run(stored, { point: "before_sign", step: 0 }));
-    const [step] = one.steps;
-    assert.ok(step);
-    if (what === "the same change") await sendRaw(bench.mock, step.raw(bench.mock));
-    if (what === "another change") await sendRaw(bench.mock, step.foreign(bench.mock));
-    const before = truthOf(bench.mock);
-    await bench.mock.clock.sleep(400_000);
-    assert.equal((await bench.reconcile(stored.ref)).status, status);
-    assert.deepEqual([bench.sent, truthOf(bench.mock)], [[], before]);
-    assert.deepEqual(bench.world.identity.log.verify("atlas").problems, []);
-    if (!isFree) return;
-    assert.equal((await bench.run(await bench.plan(one))).status, "succeeded");
-  });
-}
+// Nothing was ever signed, and the log can prove it. Meanwhile somebody else may have acted.
+for (const what of ["nothing", "the same change", "another change"] as const)
+  for (const isLate of [false, true]) {
+    const where = isLate ? "before the log had its intent" : "before_sign";
+    test(`crash ${where}, and somebody else made ${what}: it was never sent`, async () => {
+      const one = drill("drill.setting");
+      const bench = await ConnectedBench.open(one);
+      const { log } = bench.world.identity;
+      const append = log.append.bind(log);
+      const held: ActivityEvent[] = [];
+      if (isLate)
+        log.append = (event) => {
+          if (event.kind !== "intent" || held.length > 0) return append(event);
+          held.push(event);
+          return Promise.resolve({ eventId: "evt_lost", digest: event.argumentDigest });
+        };
+      const stored = await bench.plan(one);
+      await assert.rejects(bench.run(stored, { point: "before_sign", step: 0 }));
+      const [step] = one.steps;
+      assert.ok(step);
+      if (what === "the same change") await sendRaw(bench.mock, step.raw(bench.mock));
+      if (what === "another change") await sendRaw(bench.mock, step.foreign(bench.mock));
+      const before = truthOf(bench.mock);
+      await bench.mock.clock.sleep(400_000);
+      const receipt = await bench.reconcile(stored.ref);
+      assert.equal(receipt.status, "failed", "whatever the target looks like now");
+      assert.ok(receipt.steps.every(({ state }) => state !== "verified"));
+      assert.deepEqual([bench.sent, truthOf(bench.mock)], [[], before]);
+
+      // The intent was only slow. If the log took it now, a request could still be signed.
+      const [late] = held;
+      assert.equal(late !== undefined, isLate);
+      if (late !== undefined) await assert.rejects(append(late));
+      assert.deepEqual([log.open("atlas"), log.verify("atlas").problems], [[], []]);
+      if (what === "the same change") return;
+      assert.equal((await bench.run(await bench.plan(one))).status, "succeeded", "it is free");
+    });
+  }
 
 for (const [name, interfere] of Object.entries({
   "the approval is revoked": (bench: ConnectedBench, approvalRef: string) => {
