@@ -55,6 +55,8 @@ export const DEFAULT_CORRELATION: CorrelationRules = {
   skewMs: 120_000,
 };
 const MAX_TIMELINE = 60;
+/** Entries of each other list, so that one report always fits the answer of a tool. */
+const MAX_LISTED = 50;
 
 export function buildReport({
   detected: { incident, onset, evidence },
@@ -92,22 +94,29 @@ export function buildReport({
   const previous = related.find(
     ({ change, relation }) => change.kind === "deployment" && relation === "before",
   );
+  const concurrent = all
+    .filter(
+      ({ incident: other }) =>
+        other.fingerprint !== incident.fingerprint &&
+        toMs(other.firstSeen) < toMs(incident.lastSeen) &&
+        toMs(other.lastSeen) > toMs(incident.firstSeen),
+    )
+    .map(({ incident: other }) => other.fingerprint);
+  const more = (what: string, count: number, max: number) =>
+    count > max ? [`${what}: ${count - max} more`] : [];
   const body = {
     version: 1 as const,
     incident: full,
     timeline: entries.slice(0, MAX_TIMELINE),
-    related,
-    concurrent: all
-      .filter(
-        ({ incident: other }) =>
-          other.fingerprint !== incident.fingerprint &&
-          toMs(other.firstSeen) < toMs(incident.lastSeen) &&
-          toMs(other.lastSeen) > toMs(incident.firstSeen),
-      )
-      .map(({ incident: other }) => other.fingerprint),
+    // All were weighed. The first ones are nearest to the onset.
+    related: related.slice(0, MAX_LISTED),
+    concurrent: concurrent.slice(0, MAX_LISTED),
     missing: [
-      ...gaps,
-      ...(entries.length > MAX_TIMELINE ? [`timeline: ${entries.length - MAX_TIMELINE} more`] : []),
+      ...gaps.slice(0, MAX_LISTED),
+      ...more("gaps", gaps.length, MAX_LISTED),
+      ...more("timeline", entries.length, MAX_TIMELINE),
+      ...more("related", related.length, MAX_LISTED),
+      ...more("concurrent", concurrent.length, MAX_LISTED),
       ...(evidence.length > incident.signals.length
         ? [`signals: ${evidence.length - incident.signals.length} not named`]
         : []),

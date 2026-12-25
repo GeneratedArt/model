@@ -12,6 +12,7 @@ Windows are whole UTC days, up to 31. The host supplies two more ports: `ownsAcc
 ## Shared accounts
 
 - **Usage** is grouped by zone. Only zones granted to the project are shown. The rest is `hasUnassigned: true`, without a number.
+- The answer about the whole account reaches this process before it is filtered. So the host has to run this connector where that is acceptable, and give the credential only there.
 - **Cost** cannot be grouped by zone. For a shared account it is refused before a request is sent. It is not divided by a guess.
 
 ## Amounts

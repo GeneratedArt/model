@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileSchema, ConnectorError } from "@generatedart/cloudflare";
 import {
+  incidentFingerprint,
+  parseChange,
   signalDigest,
   signalGaps,
   windowOf,
@@ -18,6 +20,7 @@ import {
   inspectIncident,
   noteFromModel,
   PACKET_OUTCOME_SCHEMA,
+  PACKET_SCHEMA,
   PACKETS_OUTCOME_SCHEMA,
   type DetectionRule,
   type IncidentPacket,
@@ -28,6 +31,7 @@ import { SCENARIOS, stage, TIMEOUT, WINDOW, type Minute, type Scenario } from ".
 const query = { scopeAlias: "main", window: WINDOW };
 const checkPackets = compileSchema(PACKETS_OUTCOME_SCHEMA, "malformed_response");
 const checkPacket = compileSchema(PACKET_OUTCOME_SCHEMA, "malformed_response");
+const checkPacketData = compileSchema(PACKET_SCHEMA, "malformed_response");
 
 async function investigate(scenario: Scenario) {
   const p = stage(scenario);
@@ -1102,6 +1106,13 @@ void test("a report with many incidents stays small and names what it leaves out
   assert.ok(outcome.provenance.coverage.missing.includes("older incidents: left out"));
   assert.ok(packets.length > 0 && left.length > 0, `${packets.length} ${left.length}`);
   assert.equal(outcome.status, "partial");
+  // As many as fit into 200 KiB and not one more.
+  const size = (list: readonly IncidentPacket[]) =>
+    list.reduce((sum, packet) => sum + Buffer.byteLength(JSON.stringify(packet)), 0);
+  const next = await inspectIncident(p, context(), { incidentRef: left.at(-1) });
+  assert.ok(next.data);
+  assert.ok(size(packets) <= 200 * 1024);
+  assert.ok(size([next.data, ...packets]) > 200 * 1024);
   // The newest are kept, and the others can still be read.
   for (const incidentRef of left) {
     const one = await inspectIncident(p, context(), { incidentRef });
@@ -1129,4 +1140,55 @@ void test("a long incident names its first and last signals", () => {
     correlation: DEFAULT_CORRELATION,
   });
   assert.ok(report.missing.includes("signals: 200 not named"));
+});
+
+void test("the largest report fits, and says what it does not list", () => {
+  const long = (n: number) => `${"r".repeat(59)}${String(n).padStart(4, "0")}`;
+  const now = NOW + 1200 * MIN;
+  const signals = run(
+    Array.from({ length: 1200 }, () => 123_456_789),
+    { observedAt: new Date(now).toISOString(), scopeAlias: long(0) },
+  );
+  const [found] = detect(long(1), signals, now, [rule]);
+  assert.ok(found);
+  const { project, environment, firstSeen } = found.incident;
+  const changes = Array.from({ length: 300 }, (_, n) =>
+    parseChange({
+      ...{ version: 1, project, environment, kind: "deployment", alias: long(n) },
+      ...{ revision: "a".repeat(40), at: new Date(Date.parse(firstSeen) - n * MIN).toISOString() },
+      ...{ status: "succeeded", log: "unavailable", receiptRef: `sha256:${"b".repeat(64)}` },
+      evidenceClass: "synthetic",
+    }),
+  );
+  const others = Array.from({ length: 300 }, (_, n) => ({
+    ...found,
+    incident: {
+      ...found.incident,
+      fingerprint: `sha256:${String(n).padStart(64, "0")}` as const,
+    },
+  }));
+  const gaps = Array.from({ length: 300 }, (_, n) => `logs ${long(n)}: deadline_exceeded`);
+  const conditions = CANDIDATES.flatMap((one) => (one.conditions === "any" ? [] : one.conditions));
+  for (const condition of new Set(conditions)) {
+    const incident = { ...found.incident, condition };
+    const detected = {
+      ...found,
+      incident: { ...incident, fingerprint: incidentFingerprint(incident) },
+    };
+    const report = buildReport({
+      ...{ detected, all: [detected, ...others], signals, changes, gaps },
+      correlation: DEFAULT_CORRELATION,
+    });
+    const packet = { report, draft: draftIssue(report) };
+    checkPacketData(JSON.parse(JSON.stringify(packet)));
+    const size = Buffer.byteLength(JSON.stringify(packet));
+    assert.ok(size < 200 * 1024, `${size}`);
+    assert.deepEqual(report.missing.slice(-5), [
+      ...["gaps: 250 more", "timeline: 1440 more", "related: 250 more"],
+      ...["concurrent: 250 more", "signals: 200 not named"],
+    ]);
+    // The nearest to the onset.
+    assert.equal(report.related[0]?.change.alias, long(0));
+    assert.equal(report.related.at(-1)?.change.alias, long(49));
+  }
 });
