@@ -54,6 +54,11 @@ function world() {
     answer: "stored" as "stored" | "refused" | "unknown" | "throw",
     onPut: () => undefined as unknown,
     names: () => Promise.resolve([...provider.keys()]),
+    inUse: () => {
+      const [ref = null] =
+        [...values].find(([, value]) => value === provider.get("MAIL_KEY")) ?? [];
+      return Promise.resolve(ref);
+    },
     put: async (
       _context: unknown,
       call: { worker: ResourceRef; name: string; vaultRef: string },
