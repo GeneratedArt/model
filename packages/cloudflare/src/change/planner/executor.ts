@@ -82,6 +82,12 @@ export interface AttemptReceipt {
   readonly planRef: string;
   readonly planDigest: Sha256;
   readonly recovers: string | null;
+  readonly projectKey: string;
+  readonly environment: Plan["environment"];
+  readonly policyRevision: string;
+  readonly grantRevision: string;
+  /** Names the operations with their permissions and the revision of the API they follow. */
+  readonly manifestDigest: Sha256;
   readonly status: PlanStatus;
   readonly reason: string | null;
   readonly approvalRef: string | null;
@@ -123,6 +129,9 @@ export function receiptOf({ ref, plan, status, events }: StoredPlan): AttemptRec
   const iso = (at: number) => new Date(at).toISOString();
   return {
     ...{ planRef: ref, planDigest: plan.digest, recovers: plan.recovers, status },
+    ...{ projectKey: plan.projectKey, environment: plan.environment },
+    ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
+    manifestDigest: plan.manifestDigest,
     reason: last?.kind === "status" ? last.reason : null,
     approvalRef: approval?.kind === "approval" ? approval.approvalRef : null,
     steps: plan.steps.map((step) => {

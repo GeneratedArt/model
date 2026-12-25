@@ -20,6 +20,7 @@ import {
 import { MANIFEST, type OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { CloudflareTransport, requireSignable } from "@generatedart/cloudflare/core/transport";
 import {
+  parseReceipt,
   approvalUse,
   ChangePlanner,
   PlanExecutor,
@@ -255,9 +256,11 @@ export function setup(
     approvals.allow(approvalUse(content, name));
     return { planRef: ref, approvalRef: name };
   };
-  const run = (stored: StoredPlan, fields: Partial<Context> = {}) =>
-    clock.drive(executor.execute(context(fields), approve(stored)));
-  const reconcile = (ref: string) => clock.drive(executor.reconcile(context(), ref));
+  // Every receipt that a test sees also has to fit the published schema.
+  const run = async (stored: StoredPlan, fields: Partial<Context> = {}) =>
+    parseReceipt(await clock.drive(executor.execute(context(fields), approve(stored))));
+  const reconcile = async (ref: string) =>
+    parseReceipt(await clock.drive(executor.reconcile(context(), ref)));
   const recover = async (ref: string) => clock.drive(planner.planRecovery(context(), ref));
   return {
     ...{ cloud, clock, audit, broker, authorizer, approvals, directory, client, journal },

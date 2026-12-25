@@ -35,6 +35,12 @@ A kind can also have a `recheck` for what no observer sees, such as the proof of
 
 An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. A recovery does not stop for it: once the former state is back, the recovery `succeeded`, its reason names the problem, and the resources are free for another plan. An observer always returns the same fields, with null for what is not set.
 
+## Shapes
+
+`PLAN_SCHEMA`, `RECEIPT_SCHEMA` and `INTENT_SCHEMA` are closed JSON Schemas. `parsePlan` also checks the digest, and that each step has the recovery that its class asks for. The journal checks every plan with it before storing it. `parseReceipt` checks the shape of a receipt, but nobody signs one, so it proves nothing. What is in `desiredSpec`, `params`, `body` and a state is up to the change kind and the manifest. [`examples.v1.json`](../../../test/change/planner/examples.v1.json) has one of each, and the tests say what is refused.
+
+A receipt names the project, the environment, the policy and grant revisions and `manifestDigest`. The manifest behind that digest has the permissions of each operation and the revision of the provider's API description it was reviewed against.
+
 ## States
 
 | Status                               | Meaning                                              | Next                                                                       |
