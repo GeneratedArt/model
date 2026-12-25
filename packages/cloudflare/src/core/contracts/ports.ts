@@ -3,6 +3,7 @@ import type { Context } from "./context.ts";
 import type { OperationDescriptor, Risk } from "./descriptor.ts";
 import type { ErrorCode, OutcomeStatus } from "./errors.ts";
 import type { Outcome } from "./outcome.ts";
+import type { ProposedCall } from "./proposal.ts";
 import type { ResourceKind, ResourceRef } from "./resource.ts";
 
 // Every part of the connector that touches something outside it. The host injects them, and
@@ -69,6 +70,27 @@ export interface AliasDirectory {
   ): ResourceRef | null;
 }
 
+/** What an inventory asks beyond single lookups. It too answers only from the caller's grant. */
+export interface GrantDirectory extends AliasDirectory {
+  /**
+   * Every reference of a kind. A null scope means all of them. A zone is its own scope, but here
+   * the alias of an account gives the zones in that account. An alias that an account and a zone
+   * share gives both that zone and the zones in the account.
+   */
+  granted(context: Context, kind: ResourceKind, scopeAlias: string | null): readonly ResourceRef[];
+  /**
+   * For places where the provider or Wrangler gives a name and no ID, such as a queue. Scopes
+   * are those of `granted`. Null means that nothing of this name is granted. Throws
+   * `operation_disabled` if that cannot be told, because a name is missing or fits two things.
+   */
+  aliasOfName(
+    context: Context,
+    kind: ResourceKind,
+    scopeAlias: string,
+    name: string,
+  ): ResourceRef | null;
+}
+
 export interface AuthorizationRequest {
   readonly context: Context;
   readonly descriptor: OperationDescriptor;
@@ -101,7 +123,12 @@ export interface ApprovalBinding {
   readonly environment: Context["environment"];
   readonly risk: Risk;
   /** Every operation and target of the plan, in order. */
-  readonly steps: readonly { readonly operationId: string; readonly target: ResourceRef }[];
+  readonly steps: readonly {
+    readonly operationId: string;
+    readonly target: ResourceRef;
+    /** From `requestDigest`, over the call with its placeholders. */
+    readonly requestDigest: Sha256;
+  }[];
   readonly policyRevision: string;
   readonly grantRevision: string;
   readonly expiresAt: string;
@@ -126,8 +153,12 @@ export interface CredentialLease {
   readonly generation: string;
   /** Aborts when the credential is revoked or replaced. */
   readonly revoked: AbortSignal;
-  /** The headers that authenticate exactly this request. */
-  sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>;
+  /**
+   * The headers that authenticate exactly this request. For a change it also gets the approved
+   * call, and `requireSignable` of `core/transport` tells whether the two belong together. For a
+   * read that is null.
+   */
+  sign(request: HttpRequest, call: MutationCall | null): Promise<Readonly<Record<string, string>>>;
 }
 
 export interface CredentialBroker {
@@ -166,6 +197,24 @@ export interface ActivityEvent {
 /** Resolves once the event is durable. If it throws, nothing may be changed. */
 export interface AuditSink {
   append(event: ActivityEvent): Promise<{ readonly eventId: string; readonly digest: Sha256 }>;
+  /**
+   * For a change whose sender was interrupted. True only if the log proves that no request was
+   * signed for it, and that none can be from now on: in one step it closes an intent that is
+   * still open. Also true if the intent was closed like that before. If it never arrived, the log
+   * must store a mark that refuses it later, or a sender with a slow clock could still use it.
+   * False if one was signed. A log that cannot tell throws, or leaves this method out.
+   */
+  closeUnsent?(change: UnsentChange): Promise<boolean>;
+}
+
+/** One step of an approved plan, as its intent names it. */
+export interface UnsentChange {
+  readonly context: Context;
+  readonly approvalRef: string;
+  readonly planDigest: Sha256;
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly beforeDigest: Sha256 | null;
 }
 
 // Calling the provider (#76 implements, the other lanes use)
@@ -194,6 +243,8 @@ export interface MutationCall {
   readonly body?: Readonly<Record<string, unknown>>;
   readonly files?: readonly UploadFile[];
   readonly approval: ApprovalUse;
+  /** The same call as it was approved. Only its placeholders may differ. */
+  readonly proposed: ProposedCall;
   /** Digest of the state that was read before the change. Null if nothing existed. */
   readonly beforeDigest: Sha256 | null;
 }
@@ -205,6 +256,10 @@ export interface MutationCall {
 export interface MutationClient {
   /** False while the provider is a fixture. Nothing in this phase accepts `true`. */
   readonly live: boolean;
+  /**
+   * `signal` stops a change that is not signed yet, and then nothing was sent. A signed one goes
+   * on: to cut it off would only leave its outcome in doubt.
+   */
   mutate(context: Context, call: MutationCall, signal?: AbortSignal): Promise<Outcome<unknown>>;
 }
 
