@@ -1042,6 +1042,20 @@ describe("the rules", () => {
     });
   });
 
+  it("take the higher token only for the request and the operation that need it", async () => {
+    const world = await ready();
+    const { policy, log } = world.identity;
+    const options = { by: "owner", principalId: "ops-a" } as const;
+    const wish = { ...configure, use: world.approve(configure, { risk: "HIGH" }, options) };
+    const context = world.ops();
+    assert.equal(policy.riskOf(context, ops.update), "DEV_WRITE");
+    await policy.consume(context, wish.use);
+    await log.append(world.event(context, wish, { kind: "intent", status: "pending" }));
+    assert.equal(policy.riskOf(context, ops.update), "HIGH");
+    assert.equal(policy.riskOf(context, ops.createDb), "DEV_WRITE");
+    assert.equal(policy.riskOf(world.ops({ requestId: "request-2" }), ops.update), "DEV_WRITE");
+  });
+
   it("do not sign with a token that another process put in the place of the leased one", async () => {
     await withFile(async (path) => {
       const world = await ready({ path });
