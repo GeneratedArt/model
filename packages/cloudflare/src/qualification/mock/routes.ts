@@ -1287,7 +1287,8 @@ export function checkArguments(
     return "query.since";
   }
   if (route.body === null) return body === undefined ? undefined : "body";
-  const isOptional = Object.keys(route.body).every((name) => name.endsWith("?"));
+  // A read may go without its filter. A change without a body has lost it.
+  const isOptional = !route.mutation && Object.keys(route.body).every((name) => name.endsWith("?"));
   if (body === undefined && isOptional) return undefined;
   if (!isObject(body)) return "body";
   const names = new Set(Object.keys(route.body).map((name) => name.replace(/\?$/u, "")));

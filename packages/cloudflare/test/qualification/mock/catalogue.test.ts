@@ -384,6 +384,12 @@ test("usage of a whole period is one record, and what the mock cannot filter it 
   const path = `/accounts/${alpha.id}/billable/usage`;
   const bare = await ask(mock, path, { method: "POST", as: "alpha-owner" });
   assert.equal(bare.status, 200, "every field is optional, and so is the body");
+  const zone = alpha.zones[0]?.id ?? "";
+  const [record] = mock.store.listLatest("dns_record", "alpha", zone);
+  const dns = `/zones/${zone}/dns_records/${word(record?.document ?? {}, "id")}`;
+  await assert.rejects(ask(mock, dns, { method: "PATCH", as: "alpha-dev" }), {
+    rule: "unexpected_argument",
+  });
 });
 
 test("a new database has no tables", async () => {
