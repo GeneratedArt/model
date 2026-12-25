@@ -86,16 +86,16 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 
 Compare a stored snapshot with the required profile.
 
-|          |                                                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Version  | 2                                                                                                                        |
-| Risk     | `READ`                                                                                                                   |
-| Approval | none                                                                                                                     |
-| Scope    | project                                                                                                                  |
-| Live     | connected, for fixtures only                                                                                             |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                               |
-| Cursor   | no                                                                                                                       |
-| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `observedFrom`, `observedTo`, `evaluatedAt`, `findings`, `coverage` |
+|          |                                                                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                          |
+| Risk     | `READ`                                                                                                     |
+| Approval | none                                                                                                       |
+| Scope    | project                                                                                                    |
+| Live     | connected, for fixtures only                                                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                 |
+| Cursor   | no                                                                                                         |
+| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `evaluatedAt`, `observedFrom`, `findings`, `coverage` |
 
 Sends nothing. Local algorithm `findings.audit`.
 
@@ -215,16 +215,16 @@ Sends nothing. Local algorithm `incidents.report`.
 
 Turn a finding into a reviewable plan. Changes nothing.
 
-|          |                                                                                                                                                                                                                                                    |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Version  | 2                                                                                                                                                                                                                                                  |
-| Risk     | `PLAN`                                                                                                                                                                                                                                             |
-| Approval | none                                                                                                                                                                                                                                               |
-| Scope    | project                                                                                                                                                                                                                                            |
-| Live     | connected, for fixtures only                                                                                                                                                                                                                       |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                                                                                                                                                         |
-| Cursor   | no                                                                                                                                                                                                                                                 |
-| Returns  | `findingRef`, `snapshotDigest`, `observedAt`, `resourceKind`, `resourceAlias`, `scopeAlias`, `by`, `risk`, `actual`, `expected`, `moreItems`, `summary`, `steps`, `alternatives`, `affects`, `rollback`, `change`, `unsupportedChange`, `audience` |
+|          |                                                                                                                                                                                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                                                                                                                                                                                   |
+| Risk     | `PLAN`                                                                                                                                                                                                                                                              |
+| Approval | none                                                                                                                                                                                                                                                                |
+| Scope    | project                                                                                                                                                                                                                                                             |
+| Live     | connected, for fixtures only                                                                                                                                                                                                                                        |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                                                                                                                                                                          |
+| Cursor   | no                                                                                                                                                                                                                                                                  |
+| Returns  | `findingRef`, `snapshotDigest`, `profileDigest`, `observedAt`, `resourceKind`, `resourceAlias`, `scopeAlias`, `by`, `risk`, `actual`, `expected`, `moreItems`, `summary`, `steps`, `alternatives`, `affects`, `rollback`, `change`, `unsupportedChange`, `audience` |
 
 Sends nothing. Local algorithm `remediation.plan`.
 
@@ -310,16 +310,16 @@ Sends nothing. Local algorithm `change.plan.worker_deploy`.
 
 Run a versioned rule set over a stored snapshot.
 
-|          |                                                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Version  | 2                                                                                                                        |
-| Risk     | `READ`                                                                                                                   |
-| Approval | none                                                                                                                     |
-| Scope    | project                                                                                                                  |
-| Live     | connected, for fixtures only                                                                                             |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                               |
-| Cursor   | no                                                                                                                       |
-| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `observedFrom`, `observedTo`, `evaluatedAt`, `findings`, `coverage` |
+|          |                                                                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                          |
+| Risk     | `READ`                                                                                                     |
+| Approval | none                                                                                                       |
+| Scope    | project                                                                                                    |
+| Live     | connected, for fixtures only                                                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                 |
+| Cursor   | no                                                                                                         |
+| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `evaluatedAt`, `observedFrom`, `findings`, `coverage` |
 
 Sends nothing. Local algorithm `findings.evaluate`.
 
@@ -995,7 +995,7 @@ List the security findings of one scope.
 | Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `findings`                                                                 |
+| Returns  | `evaluatedAt`, `observedFrom`, `findings`                                  |
 
 Sends nothing. Local algorithm `findings.list`.
 

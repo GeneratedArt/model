@@ -1,3 +1,5 @@
+import { structuredDigest } from "@generatedart/contracts";
+import { FOREIGN } from "../../change/planner/index.ts";
 import {
   type Clock,
   ConnectorError,
@@ -7,6 +9,7 @@ import {
   type Outcome,
   partial,
   type Provenance,
+  type ResourceKind,
   type ResourceRef,
   type Schema,
   succeed,
@@ -15,15 +18,22 @@ import {
 } from "../../core/contracts/index.ts";
 import {
   EVALUATE,
+  expire,
   type Finding,
   FindingsService,
+  INSPECT,
+  MAX_AGE_MS,
+  NOT_GRANTED,
   type FindingsStore,
   type Observed,
   parseSnapshot,
   type Report,
+  type RuleCoverage,
   type RuleSet,
+  saysTheSame,
   SEVERITIES,
   type Severity,
+  type Value,
   type Values,
 } from "../../findings/engine/index.ts";
 import { propose, type Proposal } from "../../findings/remediation/index.ts";
@@ -49,6 +59,8 @@ import { findingOf, findingRefFor, Room, shown, VALUE } from "./plan-view.ts";
 export interface FindingsSource extends FindingsStore<SecurityProfile> {
   /** The newest snapshot and the profile in force, for a call that names none. */
   current(context: Context): { readonly snapshot: string; readonly profile: string } | null;
+  /** The last report that the stored findings were carried on with. Null if there was none. */
+  report(context: Context): Report | null;
 }
 export interface FindingsHost {
   readonly store: FindingsSource;
@@ -76,12 +88,15 @@ const common = {
 };
 const REPORT = object({
   ...{ ruleSetVersion: digest, snapshotDigest: digest, profileDigest: digest },
-  ...{ observedFrom: orNull(instant), observedTo: orNull(instant), evaluatedAt: instant },
-  findings: list(object({ ...common, result: oneOf("fail", "unknown") }), MOST),
+  ...{ evaluatedAt: instant, observedFrom: orNull(instant) },
+  findings: list(
+    object({ ...common, result: oneOf("fail", "unknown"), acceptedUntil: orNull(instant) }),
+    MOST,
+  ),
   coverage: list(
     object({
       ...{ rule: text(80), scopeAlias: orNull(alias), state: oneOf("complete", "partial", "none") },
-      missing: list(word, 12),
+      ...{ missing: list(word, 12), observedFrom: orNull(instant) },
     }),
     MOST,
   ),
@@ -96,6 +111,7 @@ const TOOLS: Readonly<Record<string, { readonly input: Schema; readonly output: 
       ...{ "limit?": page.limit, "cursor?": page.cursor },
     }),
     output: object({
+      ...{ evaluatedAt: orNull(instant), observedFrom: orNull(instant) },
       findings: list(
         object({
           ...{ ...common, status: oneOf("open", "unknown", "accepted", "resolved") },
@@ -116,7 +132,7 @@ const TOOLS: Readonly<Record<string, { readonly input: Schema; readonly output: 
   create_remediation_plan: {
     input: object({ scopeAlias: alias, findingRef: ref, ...evidence }),
     output: object({
-      ...{ findingRef: ref, snapshotDigest: digest, observedAt: instant },
+      ...{ findingRef: ref, snapshotDigest: digest, profileDigest: digest, observedAt: instant },
       ...{ resourceKind: text(40), resourceAlias: alias, scopeAlias: alias },
       ...{ by: oneOf("change", "repository", "person", "none"), risk: text(40) },
       ...{ actual: values, expected: values, moreItems: count },
@@ -151,29 +167,75 @@ interface Input {
   readonly ruleSetVersion?: string;
 }
 
-const pairs = (room: Room, all: Values) =>
-  room.list(Object.entries(all), FIELDS, "finding/values").map(([name, value]) => ({
-    name: room.text(name, "finding/values"),
-    value: room.text(shown(value), "finding/values", name),
-  }));
-const described = (room: Room, one: Omit<Observed, "result">) => ({
-  ...{
-    findingRef: findingRefFor(one.findingRef),
-    rule: one.rule.id,
-    ruleVersion: one.rule.version,
-  },
-  condition: room.text(one.condition, "finding/condition"),
-  ...{ resourceKind: one.resource.kind, resourceAlias: one.resource.alias },
-  ...{ scopeAlias: one.scopeAlias, severity: one.severity, confidence: one.confidence },
-  why: room.text(one.why, "finding/why"),
-  ...{ actual: pairs(room, one.actual), expected: pairs(room, one.expected) },
-  moreItems: one.others.length,
-  evidence: room
-    .list(one.evidence, 12, "finding/evidence")
-    .map(({ section, observedAt }) => ({ section, observedAt })),
-});
-const listed = (room: Room, one: Finding) => ({
-  ...{ ...described(room, one), status: one.status },
+/** What a kind of binding points at. The target of any other kind is not shown. */
+const BOUND: Readonly<Record<string, ResourceKind>> = {
+  ...{ d1: "d1_database", kv_namespace: "kv_namespace", r2_bucket: "r2_bucket", queue: "queue" },
+  ...{ durable_object_namespace: "durable_object_namespace", service: "worker" },
+  ...{ vectorize: "vectorize_index", workflow: "workflow" },
+};
+type Shown = Pick<Observed, "resource" | "scopeAlias" | "actual">;
+/** The kind of another resource that a value names. Null if it names none. */
+function namedKind({ resource, actual }: Shown, name: string): ResourceKind | "unknown" | null {
+  if (name === "app") return "access_app";
+  if (name === "ruleset") return "ruleset";
+  // The target of a DNS record is an approved origin and not a resource.
+  if (name !== "target" || resource.kind !== "worker") return null;
+  const kind = String(actual["kind"]);
+  return (Object.hasOwn(BOUND, kind) ? BOUND[kind] : undefined) ?? "unknown";
+}
+
+/** What one caller may be shown of a finding. */
+class View {
+  readonly room: Room;
+  readonly #holds: (ref: ResourceRef) => boolean;
+  constructor(room: Room, holds: (ref: ResourceRef) => boolean) {
+    this.room = room;
+    this.#holds = holds;
+  }
+
+  pairs(one: Shown, all: Values) {
+    const { room } = this;
+    return room.list(Object.entries(all), FIELDS, "finding/values").map(([name, value]) => ({
+      name: room.text(name, "finding/values"),
+      value: this.#isHidden(one, name, value)
+        ? this.#hide()
+        : room.text(shown(value), "finding/values", name),
+    }));
+  }
+  described(one: Omit<Observed, "result">) {
+    const { room } = this;
+    return {
+      ...{ findingRef: findingRefFor(one.findingRef), rule: one.rule.id },
+      ...{
+        ruleVersion: one.rule.version,
+        condition: room.text(one.condition, "finding/condition"),
+      },
+      ...{ resourceKind: one.resource.kind, resourceAlias: one.resource.alias },
+      ...{ scopeAlias: one.scopeAlias, severity: one.severity, confidence: one.confidence },
+      why: room.text(one.why, "finding/why"),
+      ...{ actual: this.pairs(one, one.actual), expected: this.pairs(one, one.expected) },
+      moreItems: one.others.length,
+      evidence: room
+        .list(one.evidence, 12, "finding/evidence")
+        .map(({ section, observedAt }) => ({ section, observedAt })),
+    };
+  }
+
+  #isHidden(one: Shown, name: string, value: Value): boolean {
+    const kind = namedKind(one, name);
+    if (kind === null || typeof value !== "string" || value === NOT_GRANTED) return false;
+    const { scopeAlias, resource } = one;
+    const { environment } = resource;
+    return kind === "unknown" || !this.#holds({ kind, alias: value, scopeAlias, environment });
+  }
+  #hide(): string {
+    this.room.missing.add("finding/names");
+    return FOREIGN;
+  }
+}
+
+const listed = (view: View, one: Finding) => ({
+  ...{ ...view.described(one), status: one.status },
   ...{ firstSeenAt: one.firstSeenAt, lastSeenAt: one.lastSeenAt },
   acceptedUntil: one.disposition?.expiresAt ?? null,
 });
@@ -185,41 +247,61 @@ const worstFirst = (a: Observed, b: Observed) =>
   SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
   (a.findingRef < b.findingRef ? -1 : 1);
 
-function reported(room: Room, report: Report) {
-  const { ruleSetVersion, snapshotDigest, profileDigest } = report;
+/** `known` are the stored findings, which know what somebody has accepted. */
+function reported(view: View, report: Report, known: readonly Finding[]) {
+  const { ruleSetVersion, snapshotDigest, profileDigest, evaluatedAt } = report;
+  const { room } = view;
+  // An acceptance is for what was there then, and for nothing else.
+  const acceptedUntil = (one: Observed) => {
+    const found = known.find((k) => k.findingRef === one.findingRef);
+    const isSame = found !== undefined && saysTheSame({ ...found, result: "fail" }, one);
+    return isSame ? (found.disposition?.expiresAt ?? null) : null;
+  };
   return {
-    ...{ ruleSetVersion, snapshotDigest, profileDigest },
-    ...{ observedFrom: report.observedFrom, observedTo: report.observedTo },
-    evaluatedAt: report.evaluatedAt,
+    ...{ ruleSetVersion, snapshotDigest, profileDigest, evaluatedAt },
+    observedFrom: oldest(report.coverage),
     findings: room
       .list(report.findings.toSorted(worstFirst), MOST, "report/findings")
-      .map((one) => ({ ...described(room, one), result: one.result })),
+      .map((one) => ({
+        ...{ ...view.described(one), result: one.result, acceptedUntil: acceptedUntil(one) },
+      })),
     coverage: room
       .list(report.coverage, MOST, "report/coverage")
-      .map(({ ruleId, scopeAlias, state, missing }) => ({
-        ...{ rule: ruleId, scopeAlias, state },
+      .map(({ ruleId, scopeAlias, state, missing, observedFrom }) => ({
+        ...{ rule: ruleId, scopeAlias, state, observedFrom },
         missing: room.list(missing, 12, "report/coverage").map(asPart),
       })),
   };
 }
+/** The oldest reading behind these rows, so that nothing looks newer than it is. */
+const oldest = (coverage: readonly RuleCoverage[]): string | null =>
+  coverage.flatMap(({ observedFrom }) => observedFrom ?? []).sort()[0] ?? null;
 
-const proposed = (room: Room, proposal: Proposal) => {
-  const { intent, target, baseline, finding } = proposal;
+function proposed(view: View, proposal: Proposal) {
+  const { intent, target, baseline, finding, scopeAlias, actual } = proposal;
+  const { room } = view;
   const say = (line: string) => room.text(line, "proposal/text");
   const all = (some: readonly string[]) => room.list(some, 20, "proposal/text").map(say);
+  const one = { resource: target, scopeAlias, actual };
+  // Somebody else chose the name of a package. In quotes nobody takes it for our words.
+  const name = actual["package"];
+  const summary =
+    typeof name === "string"
+      ? proposal.summary.replace(` ${name} `, () => ` ${JSON.stringify(name)} `)
+      : proposal.summary;
   return {
     ...{ findingRef: findingRefFor(finding.findingRef), snapshotDigest: baseline.snapshotDigest },
-    ...{ observedAt: baseline.observedAt, resourceKind: target.kind },
-    ...{ resourceAlias: target.alias, scopeAlias: target.scopeAlias },
+    ...{ profileDigest: proposal.profileDigest, observedAt: baseline.observedAt },
+    ...{ resourceKind: target.kind, resourceAlias: target.alias, scopeAlias },
     ...{ by: proposal.by, risk: proposal.risk, moreItems: proposal.others.length },
-    ...{ actual: pairs(room, proposal.actual), expected: pairs(room, proposal.expected) },
-    ...{ summary: say(proposal.summary), steps: all(proposal.steps) },
+    ...{ actual: view.pairs(one, actual), expected: view.pairs(one, proposal.expected) },
+    ...{ summary: say(summary), steps: all(proposal.steps) },
     ...{ alternatives: all(proposal.alternatives), affects: all(proposal.affects) },
     rollback: say(proposal.rollback),
     change: intent && { kind: intent.changeKind, to: intent.desiredSpec },
     ...{ unsupportedChange: proposal.unsupportedChange, audience: "private" },
   };
-};
+}
 
 /** The registry lets only names pass, so a gap such as `a rule: dns: stale` becomes one. */
 const asPart = (part: string): string => {
@@ -227,12 +309,73 @@ const asPart = (part: string): string => {
   return rest.length === 0 ? first : `${first}: ${rest.join("/")}`;
 };
 
+/** Something was left out. How much is not said. */
+const HIDDEN = "resources: not_granted";
+type Result =
+  | { readonly outcome: Outcome<unknown> }
+  | {
+      readonly outcome: Outcome<unknown>;
+      readonly data: unknown;
+      readonly items: number;
+      readonly missing: readonly string[];
+    };
+
 /** One adapter for each of these tools. They read what is stored and send nothing. */
 export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter | undefined {
   const { store, directory, clock } = host;
   const rules = host.rules ?? RULES;
-  const service = new FindingsService({ ...host, rules });
   const kinds = new Set(host.changeKinds.filter((kind) => CONFIGURABLE.includes(kind)));
+  const kindOf = new Map(rules.rules.map(({ id, scope }) => [id, scope]));
+
+  const holds = (context: Context, one: ResourceRef) => directory.resolve(context, one) !== null;
+  const isIn = (scope: ResourceRef, ruleId: string, alias: string | null) =>
+    (kindOf.get(ruleId) ?? scope.kind) === scope.kind && (alias === null || alias === scope.alias);
+  /** The stored findings of a scope that the caller may see, and whether there are others. */
+  const stored = (context: Context, scope: ResourceRef) => {
+    const { projectKey, environment } = context;
+    const all = store
+      .findings(context)
+      .filter((one) => one.projectKey === projectKey && one.environment === environment)
+      .filter((one) => isIn(scope, one.rule.id, one.scopeAlias));
+    // The engine shows whatever lies in a granted zone or account. An agent sees only what the
+    // other tools show it too: resources that the grant names.
+    const findings = all
+      .filter((one) => holds(context, one.resource))
+      .map((one) => expire(one, clock.now(), "time"));
+    return { findings, isHidden: findings.length !== all.length };
+  };
+  /** The part of a report about one scope, and everything that nobody looked at there. */
+  const partOf = (context: Context, scope: ResourceRef, report: Report) => {
+    const all = report.findings.filter((one) => isIn(scope, one.rule.id, one.scopeAlias));
+    const findings = all.filter((one) => holds(context, one.resource));
+    const coverage = report.coverage.filter((one) => isIn(scope, one.ruleId, one.scopeAlias));
+    const covered = new Set(coverage.map(({ ruleId }) => ruleId));
+    const missing = coverage.flatMap(({ ruleId, missing: gaps }) =>
+      gaps.map((gap) => `${ruleId}: ${gap}`),
+    );
+    // No row means that nobody asked. That is not the same as nothing found.
+    if ([...kindOf].some(([id, kind]) => kind === scope.kind && !covered.has(id)))
+      missing.push("scope: not_checked");
+    if (findings.length !== all.length) missing.push(HIDDEN);
+    return { report: { ...report, findings, coverage }, missing };
+  };
+  /** What the last evaluation behind the stored findings did not see. */
+  const lastReport = (context: Context, scope: ResourceRef) => {
+    const none = { evaluatedAt: null, observedFrom: null };
+    const last = store.report(context);
+    if (last === null) return { ...none, missing: ["evaluation: none"] };
+    const { digest: own, ...content } = last;
+    const isOurs =
+      last.projectKey === context.projectKey &&
+      last.environment === context.environment &&
+      structuredDigest("cloudflare-security-report/v1", content) === own;
+    if (!isOurs) return { ...none, missing: ["evaluation: not_usable"] };
+    const { report, missing } = partOf(context, scope, last);
+    const age = clock.now() - Date.parse(last.evaluatedAt);
+    if (age < 0 || age > MAX_AGE_MS) missing.push("evaluation: stale");
+    if (last.ruleSetVersion !== rules.version) missing.push("evaluation: other_rules");
+    return { evaluatedAt: last.evaluatedAt, observedFrom: oldest(report.coverage), missing };
+  };
 
   /** The zone or the account of this name. Without a grant for either, policy refuses the zone. */
   const scopeOf = (context: Context, name: string): ResourceRef => {
@@ -242,66 +385,85 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
     })) as [ResourceRef, ResourceRef];
     return directory.resolve(context, account) === null ? zone : account;
   };
-  const evaluated = async (context: Context, input: Input) => {
+  const service = new FindingsService({ ...host, rules });
+  const evaluated = async (context: Context, scope: ResourceRef, input: Input) => {
     const { snapshotDigest: snapshot, profileDigest: profile } = input;
     const now = store.current(context);
     const refs = { snapshot: snapshot ?? now?.snapshot, profile: profile ?? now?.profile };
     if (refs.snapshot === undefined || refs.profile === undefined)
       throw new ConnectorError("not_found", "no_evidence");
     const outcome = await service.evaluate(context, {
-      ...{ scope: scopeOf(context, input.scopeAlias), snapshotRef: refs.snapshot },
-      ...{ profileRef: refs.profile, ruleSetVersion: input.ruleSetVersion ?? rules.version },
+      ...{ scope, snapshotRef: refs.snapshot, profileRef: refs.profile },
+      ruleSetVersion: input.ruleSetVersion ?? rules.version,
     });
     if (outcome.data !== null && profile !== undefined && outcome.data.profileDigest !== profile)
       throw new ConnectorError("conflict", "another_profile");
     return { outcome, refs: { snapshot: refs.snapshot, profile: refs.profile } };
   };
-  type Run = (context: Context, input: Input, room: Room) => Promise<Outcome<unknown>>;
-  const evaluating: Run = async (context, input, room) => {
-    const { outcome } = await evaluated(context, input);
-    if (outcome.data === null) return outcome;
-    // The engine reports on all that the caller holds. Only this scope was asked for.
-    const isHere = (one: string | null) => one === null || one === input.scopeAlias;
-    const findings = outcome.data.findings.filter((one) => isHere(one.scopeAlias));
-    const coverage = outcome.data.coverage.filter((one) => isHere(one.scopeAlias));
-    const { provenance } = outcome;
-    // What it names without a rule is about the whole report, such as something out of sight.
-    const missing = [
-      ...provenance.coverage.missing.filter((part) => !part.includes(": ")),
-      ...coverage.flatMap(({ ruleId, missing: gaps }) => gaps.map((gap) => `${ruleId}: ${gap}`)),
-    ];
-    const seen = { complete: missing.length === 0, items: findings.length, pages: null, missing };
-    const from = { ...provenance, coverage: seen };
-    const data = reported(room, { ...outcome.data, findings, coverage });
-    return missing.length === 0 ? succeed(data, from) : partial(data, from, "not_observed");
+  type Run = (context: Context, input: Input, view: View) => Promise<Result>;
+  const evaluating: Run = async (context, input, view) => {
+    const scope = scopeOf(context, input.scopeAlias);
+    const { outcome } = await evaluated(context, scope, input);
+    if (outcome.data === null) return { outcome };
+    const { report, missing } = partOf(context, scope, outcome.data);
+    const data = reported(view, report, stored(context, scope).findings);
+    return { outcome, data, items: report.findings.length, missing };
   };
   const runs: Readonly<Record<string, Run>> = {
-    inspect_security_findings: async (context, input, room) => {
+    inspect_security_findings: async (context, input, view) => {
       const { scopeAlias, severity: least = "low", limit = 50, cursor = null } = input;
       const scope = scopeOf(context, scopeAlias);
-      const outcome = await service.inspect(context, { scope, severity: least, limit, cursor });
-      if (outcome.data === null) return outcome;
-      const findings = outcome.data.findings.map((one) => listed(room, one));
-      return { ...outcome, data: { findings } };
+      const missing: string[] = [];
+      // Filtered before the pages are cut, so that a short page does not count what is hidden.
+      const findings = (): readonly Finding[] => {
+        const own = stored(context, scope);
+        if (own.isHidden) missing.push(HIDDEN);
+        if (own.findings.some(({ status }) => status === "unknown"))
+          missing.push("findings: unknown");
+        return own.findings;
+      };
+      const seen = new FindingsService({
+        ...{ ...host, rules },
+        store: {
+          ...{ findings, snapshot: () => null, profile: () => null },
+        },
+      });
+      const outcome = await seen.inspect(context, { scope, severity: least, limit, cursor });
+      if (outcome.data === null) return { outcome };
+      const { missing: gaps, ...last } = lastReport(context, scope);
+      const rows = outcome.data.findings.map((one) => listed(view, one));
+      const data = { ...last, findings: rows };
+      return { outcome, data, items: rows.length, missing: [...missing, ...gaps] };
     },
     evaluate_security_snapshot: evaluating,
     audit_security_configuration: evaluating,
-    create_remediation_plan: async (context, input, room) => {
+    create_remediation_plan: async (context, input, view) => {
       const findingRef = findingOf(input.findingRef ?? "");
-      // Whoever may not see a finding is told the same as if there were none.
-      const { outcome, refs } = await evaluated(context, input);
-      if (outcome.data === null) return outcome;
-      const isSeen = outcome.data.findings.some((one) => one.findingRef === findingRef);
-      const finding = store.findings(context).find((one) => one.findingRef === findingRef);
+      const scope = scopeOf(context, input.scopeAlias);
+      const { outcome, refs } = await evaluated(context, scope, input);
+      if (outcome.data === null) return { outcome };
+      const isIt = (one: { readonly findingRef: string }) => one.findingRef === findingRef;
+      const finding = stored(context, scope).findings.find(isIt);
       const profile = store.profile(context, refs.profile);
-      if (!isSeen || finding === undefined || profile === null)
+      // Whoever may not see a finding is told the same as if there were none.
+      if (finding === undefined || profile === null)
         throw new ConnectorError("not_found", "no_such_finding");
+      if (finding.status !== "open") throw new ConnectorError("conflict", "finding_not_open");
+      const { report } = partOf(context, scope, outcome.data);
+      const observed = report.findings.find(isIt);
+      if (observed?.result !== "fail") {
+        const row = report.coverage.find(({ ruleId }) => ruleId === finding.rule.id);
+        const isAnswered = observed === undefined && row?.state === "complete";
+        const reason = isAnswered ? "finding_not_shown" : "evidence_old_or_missing";
+        throw new ConnectorError("stale_state", reason);
+      }
+      if (!saysTheSame({ ...finding, result: "fail" }, observed))
+        throw new ConnectorError("stale_state", "finding_changed");
       const snapshot = parseSnapshot(store.snapshot(context, refs.snapshot));
       const proof = { snapshot, profile, rules, now: clock.now() };
       const proposal = propose(context, finding, proof, kinds);
       // What the whole report lacks says nothing about this finding, which was seen.
-      const provenance = { ...outcome.provenance, coverage: { ...WHOLE, items: 1 } };
-      return succeed(proposed(room, proposal), provenance);
+      return { outcome, data: proposed(view, proposal), items: 1, missing: [] };
     },
   };
 
@@ -310,21 +472,31 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
     if (!run) return undefined;
     return async ({ context, input }) => {
       const room = new Room(host.evidenceClass);
+      const view = new View(room, (one) => holds(context, one));
+      const none = { ...WHOLE, complete: false, missing: ["result"] };
       try {
-        const outcome = await run(context, input as unknown as Input, room);
-        if (outcome.data === null) return outcome;
-        const { provenance, nextCursor } = outcome;
-        const { coverage } = provenance;
-        const missing = [...new Set([...coverage.missing.map(asPart), ...room.missing])].sort();
-        if (missing.length === 0) return outcome;
-        const full = { ...provenance, coverage: { ...coverage, complete: false, missing } };
-        return partial(outcome.data, full, "not_observed", nextCursor);
+        const result = await run(context, input as unknown as Input, view);
+        const { provenance, nextCursor } = result.outcome;
+        if (!("data" in result)) {
+          const { evidenceClass } = host;
+          return {
+            ...result.outcome,
+            provenance: { ...provenance, evidenceClass, coverage: none },
+          };
+        }
+        const { data, items } = result;
+        const missing = [...new Set([...result.missing.map(asPart), ...room.missing])].sort();
+        const complete = missing.length === 0;
+        const from = { ...provenance, coverage: { ...WHOLE, complete, items, missing } };
+        return complete
+          ? succeed(data, from, nextCursor)
+          : partial(data, from, "not_observed", nextCursor);
       } catch (error) {
         return fail(error, {
-          ...{ operationId: EVALUATE.id, operationVersion: 1, manifestDigest: null },
+          operationId: toolId === "inspect_security_findings" ? INSPECT.id : EVALUATE.id,
+          ...{ operationVersion: 1, manifestDigest: null, coverage: none },
           ...{ evidenceClass: host.evidenceClass, requests: 0, providerRequestId: null },
           observedAt: new Date(clock.now()).toISOString(),
-          coverage: { ...WHOLE, complete: false, missing: ["result"] },
         });
       }
     };

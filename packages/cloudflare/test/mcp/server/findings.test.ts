@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { structuredDigest } from "@generatedart/contracts";
 import { PlanJournal } from "../../../src/change/planner/index.ts";
 import { networkKinds } from "../../../src/change/network/index.ts";
-import type { Outcome } from "../../../src/core/contracts/index.ts";
+import type { Outcome, ResourceRef } from "../../../src/core/contracts/index.ts";
 import {
   advance,
   evaluate,
@@ -13,15 +14,18 @@ import {
   snapshotDigest,
 } from "../../../src/findings/engine/index.ts";
 import { parseProfile, RULES, type SecurityProfile } from "../../../src/findings/rules/index.ts";
+import type { ResourceMap } from "../../../src/identity/grants/index.ts";
 import { CATALOGUE, schemaProblems } from "../../../src/mcp/registry/index.ts";
 import {
   CHANGE_TOOL_IDS,
+  connectorPorts,
   FINDING_TOOL_IDS,
   findingRefFor,
   type FindingsSource,
   withFindings,
 } from "../../../src/mcp/server/index.ts";
-import { PROFILE, set, snapshot, type Spoil } from "../../findings/engine/world.ts";
+import { planOf } from "../../../src/mcp/server/plan-view.ts";
+import { add, PROFILE, set, snapshot, type Spoil } from "../../findings/engine/world.ts";
 import { answer, grant, id, ref } from "../../identity/grants/world.ts";
 import { setUp } from "./hosted.ts";
 
@@ -34,13 +38,35 @@ const ours = (value: unknown): unknown =>
       .replaceAll('"atlas"', '"alpha"')
       .replaceAll('"shop"', '"main-zone"')
       .replaceAll('"main"', '"shared"')
+      // Another resource of these grants has that name.
+      .replaceAll('"alias":"api"', '"alias":"api-host"')
       .replaceAll("2026-01-10T", "2026-12-01T"),
   );
 const profile = parseProfile(ours(PROFILE));
+const AT = Date.parse("2026-12-01T12:00:00.000Z");
+type Mapped = ResourceMap["resources"][number];
+const mapped = (one: ResourceRef): Mapped => ({
+  ...{ ...one, name: null },
+  path: [{ name: "own_id", id: `own-${one.alias}` }],
+});
+/** Everything that the evidence names, once. `www` is in the map already. */
+const known = (spoil: Spoil): Mapped[] => {
+  const { sections } = parseSnapshot(ours(snapshot(spoil)));
+  const refs = sections.flatMap(({ items }) => items.map(({ resource }) => resource));
+  const own = refs.filter(({ kind, alias }) => kind !== "account" && alias !== "www");
+  const orders = ref({ kind: "d1_database", alias: "orders" });
+  return [...new Map([...own, orders].map((one) => [one.alias, mapped(one)])).values()];
+};
+const second = {
+  ...{ alias: "second-zone", accountAlias: "shared" },
+  ...{ id: id("zone second"), name: "second.example" },
+};
 
+type Value = { name: string; value: string };
 interface Row {
   findingRef: string;
   rule: string;
+  condition: string;
   resourceAlias: string;
   scopeAlias: string;
   severity: string;
@@ -48,9 +74,11 @@ interface Row {
   acceptedUntil?: string | null;
   moreItems: number;
   result?: string;
-  actual: { name: string; value: string }[];
+  actual: Value[];
+  expected: Value[];
 }
 interface Report {
+  observedFrom: string | null;
   snapshotDigest: string;
   profileDigest: string;
   ruleSetVersion: string;
@@ -59,6 +87,9 @@ interface Report {
 }
 interface Proposal {
   by: string;
+  summary: string;
+  profileDigest: string;
+  moreItems: number;
   audience: string;
   resourceAlias: string;
   change: { kind: string; to: object } | null;
@@ -87,12 +118,13 @@ async function world(spoil: Spoil = weak, over: Parameters<typeof grant>[0] = {}
   const kept = new Map([[snapshotDigest(evidence), evidence]]);
   const profiles = new Map<string, SecurityProfile>([[profileDigest(profile), profile]]);
   let isEmpty = false;
-  const at = Date.parse("2026-12-01T12:00:00.000Z");
-  let findings: readonly Finding[] = advance([], evaluate(evidence, profile, RULES, at));
+  let last: ReturnType<FindingsSource["report"]> = evaluate(evidence, profile, RULES, AT);
+  let findings: readonly Finding[] = advance([], last);
   const store: FindingsSource = {
     snapshot: (_, digest) => kept.get(digest) ?? null,
     profile: (_, digest) => profiles.get(digest) ?? null,
     findings: () => findings,
+    report: () => last,
     current: () =>
       isEmpty ? null : { snapshot: snapshotDigest(evidence), profile: profileDigest(profile) },
   };
@@ -102,10 +134,17 @@ async function world(spoil: Spoil = weak, over: Parameters<typeof grant>[0] = {}
     records: [{ ref: record, label: "www", type: "CNAME" }],
     targets: [{ alias: "web-origin", type: "CNAME", value: "origin.example.test" }],
   });
-  const host = await setUp({ ...WANTED, ...over }, [], {
+  const journal = new PlanJournal(":memory:");
+  const resources = known(spoil);
+  const wanted = {
+    ...{ ...WANTED, zoneAliases: ["main-zone", "second-zone"] },
+    resourceAliases: ["api-dev", "www", ...resources.map(({ alias }) => alias)],
+  };
+  const host = await setUp({ ...wanted, ...over }, resources, {
+    zones: [second],
     permissions: ["DNS Read", "Zone Read", "Workers Routes Read"],
     findings: { store },
-    changes: { kinds, journal: new PlanJournal(":memory:") },
+    changes: { kinds, journal },
   });
   return {
     ...host,
@@ -116,6 +155,9 @@ async function world(spoil: Spoil = weak, over: Parameters<typeof grant>[0] = {}
       kept.set(snapshotDigest(next), next);
     },
     profiles,
+    ...{ store, journal },
+    setReport: (next: typeof last) => void (last = next),
+    resources: wanted.resourceAliases,
     forget: () => void (isEmpty = true),
   };
 }
@@ -194,6 +236,8 @@ test("a snapshot is checked again, and what was not seen is a gap", async () => 
   ] as const) {
     const refused = await w.invoke("evaluate_security_snapshot", { ...same, ...change });
     assert.deepEqual([refused.data, refused.error?.code], [null, code]);
+    const { complete, missing: gaps } = refused.provenance.coverage;
+    assert.deepEqual([complete, gaps], [false, ["result"]]);
   }
 });
 
@@ -253,13 +297,11 @@ test("a clean project has no finding, and says that everything was seen", async 
 });
 
 test("a caller sees only what the grant holds", async () => {
-  // No zone, so one of the two scopes is out of sight.
-  const w = await world(weak, { zoneAliases: [], resourceAliases: ["api-dev"] });
+  const w = await world(weak, { zoneAliases: [] });
   const refused = await w.invoke("inspect_security_findings", zone);
   assert.deepEqual([refused.data, refused.error?.code], [null, "policy_denied"]);
   const got = await w.invoke("audit_security_configuration", account);
-  assert.equal(got.status, "partial");
-  assert.deepEqual(got.provenance.coverage.missing, ["resources_outside_the_grant"]);
+  assert.equal(got.status, "ok", JSON.stringify(got.provenance));
   assert.doesNotMatch(JSON.stringify(got), /main-zone|flexible|web-origin/);
   // A finding of the zone does not exist for this caller.
   const hidden = w.findings().find((one) => one.scopeAlias === "main-zone")!;
@@ -318,6 +360,10 @@ test("a finding leads to a proposal, and that to a plan that nobody approved", a
   const made = await w.invoke("configure_resource", { ...at, baselineRef, findingRef, change });
   const plan = dataOf(made) as { state: string; planDigest: string };
   assert.equal(plan.state, "validated");
+  // The planner keeps the reference that the findings themselves use.
+  const { planRef } = dataOf(made) as { planRef: string };
+  const { plan: kept } = w.journal.load("alpha", planOf(planRef))!;
+  assert.equal(kept.intent?.findingRef, exposed.findingRef);
   assert.ok(w.http.requests.every(({ method }) => method === "GET"));
 
   // This host plans no such change, so the proposal says it and offers nothing.
@@ -340,12 +386,336 @@ test("a proposal needs an open finding that the evidence still shows", async () 
   assert.equal(await code(), "not_found");
   w.setFindings([ssl]);
   w.setEvidence(parseSnapshot(ours(snapshot({}))));
-  assert.equal(await code(), "not_found");
+  assert.equal(await code(), "stale_state");
   assert.equal(
     (await w.invoke("create_remediation_plan", { ...zone, findingRef: "plan_AAAAAAAA" })).error
       ?.code,
     "invalid_request",
   );
+});
+
+const gapsOf = (outcome: Outcome<unknown>) => outcome.provenance.coverage.missing;
+
+test("a zone that nobody checked is a gap and not a clean result", async () => {
+  const w = await world();
+  const unchecked = { scopeAlias: "second-zone" };
+  for (const tool of ["audit_security_configuration", "inspect_security_findings"]) {
+    const got = await w.invoke(tool, unchecked);
+    assert.equal(got.status, "partial", tool);
+    assert.deepEqual(gapsOf(got), ["scope: not_checked"]);
+    assert.deepEqual(rowsOf(got), []);
+    // The other zone was read, and that says nothing about this one.
+    assert.equal((dataOf(got) as Report).observedFrom, null);
+  }
+});
+
+test("a list of findings says what the evaluation behind it did not see", async () => {
+  const w = await world({
+    states: { dns_records: "denied", zone_settings: "denied", waf_rules: "denied" },
+  });
+  const all = await w.invoke("inspect_security_findings", zone);
+  assert.ok(rowsOf(all).every(({ status }) => status === "unknown"));
+  // Most of them are below this severity, and the gap stays.
+  const worst = await w.invoke("inspect_security_findings", { ...zone, severity: "critical" });
+  assert.equal(rowsOf(worst).length, 0);
+  for (const got of [all, worst]) {
+    assert.equal(got.status, "partial");
+    assert.ok(gapsOf(got).includes("findings: unknown"));
+    assert.ok(gapsOf(got).includes("cf.tls.ssl_mode: zone_settings/denied"));
+  }
+  assert.equal((await w.invoke("inspect_security_findings", account)).status, "ok");
+
+  const clean = await world({});
+  const inspect = async () => {
+    const got = await clean.invoke("inspect_security_findings", zone);
+    return [got.status, ...gapsOf(got)];
+  };
+  assert.deepEqual(await inspect(), ["ok"]);
+  const good = clean.store.report(clean.world.context())!;
+  const { digest: _, ...content } = good;
+  const sealed = (over: object) => {
+    const next = { ...content, ...over };
+    return { ...next, digest: structuredDigest("cloudflare-security-report/v1", next) };
+  };
+  for (const [report, gap] of [
+    [null, "evaluation: none"],
+    [{ ...good, findings: [], coverage: [] }, "evaluation: not_usable"],
+    [sealed({ projectKey: "beta" }), "evaluation: not_usable"],
+    [sealed({ environment: "production" }), "evaluation: not_usable"],
+    [sealed({ evaluatedAt: "2026-11-30T11:59:59.000Z" }), "evaluation: stale"],
+    [sealed({ evaluatedAt: "2026-12-02T12:00:00.000Z" }), "evaluation: stale"],
+    [sealed({ ruleSetVersion: `sha256:${"0".repeat(64)}` }), "evaluation: other_rules"],
+  ] as const) {
+    clean.setReport(report);
+    assert.deepEqual(await inspect(), ["partial", gap]);
+  }
+});
+
+test("a resource that the grant does not name stays out of every answer", async () => {
+  const spoil: Spoil = {
+    rows: (rows) => {
+      weak.rows?.(rows);
+      set("worker_bindings", "shop-api", { target: "demo-db" })(rows);
+      set("access_policies", "admin-staff", { include: ["email"] })(rows);
+    },
+  };
+  const all = await world(spoil);
+  const open = all.findings().find((one) => one.resource.alias === "images")!;
+  const names = (hidden: string[]) => all.resources.filter((one) => !hidden.includes(one));
+  const w = await world(spoil, {
+    resourceAliases: names(["images", "ssl", "orders", "admin"]),
+  });
+  for (const tool of ["inspect_security_findings", "audit_security_configuration"]) {
+    for (const scope of [zone, account]) {
+      const got = await w.invoke(tool, scope);
+      assert.equal(got.status, "partial");
+      assert.ok(gapsOf(got).includes("resources: not_granted"));
+      assert.ok(gapsOf(got).includes("finding/names"));
+      assert.doesNotMatch(JSON.stringify(got), /"(?:images|ssl|flexible|orders|demo-db|admin)"/);
+      assert.ok(rowsOf(got).length > 0);
+    }
+    const target = rowsOf(await w.invoke(tool, account)).find(({ condition }) =>
+      condition.endsWith("_other_target"),
+    )!;
+    assert.deepEqual(target.actual.at(-1), { name: "target", value: "(not granted)" });
+    assert.deepEqual(target.expected, [{ name: "target", value: "(not granted)" }]);
+  }
+  // The stored findings alone say it too, whatever the report behind them was.
+  w.setReport(null);
+  const bare = await w.invoke("inspect_security_findings", account);
+  assert.ok(gapsOf(bare).includes("resources: not_granted"));
+  // A page is full although something in between is hidden.
+  const page = await w.invoke("inspect_security_findings", { ...account, limit: 1 });
+  assert.equal(rowsOf(page).length, 1);
+  const hidden = { ...account, findingRef: findingRefFor(open.findingRef) };
+  const refused = await w.invoke("create_remediation_plan", hidden);
+  assert.deepEqual([refused.data, refused.error?.reason], [null, "no_such_finding"]);
+  // With the grant, the same names are there.
+  const seen = JSON.stringify(await all.invoke("audit_security_configuration", account));
+  assert.match(seen, /"images"/);
+  assert.match(seen, /"orders"/);
+});
+
+test("a name in a value is shown only if its kind is known and granted", async () => {
+  const spoil: Spoil = {
+    rows: (rows) => {
+      set("worker_bindings", "shop-api", { kind: "novel", target: "orders" })(rows);
+      set("worker_bindings", "shop-api", { kind: "d1", target: "not_granted" }, 1)(rows);
+      set("waf_rules", "managed", { action: "skip" })(rows);
+    },
+  };
+  const target = async (w: Awaited<ReturnType<typeof world>>, end: string) => {
+    const rows = rowsOf(await w.invoke("audit_security_configuration", account));
+    const row = rows.find((one) => one.condition.endsWith(end));
+    return row?.actual.find(({ name }) => name === "target")?.value;
+  };
+  const profileOf = (w: Awaited<ReturnType<typeof world>>) => {
+    const text = JSON.stringify(profile).replace('"target":"orders"', '"target":"other-db"');
+    const next = parseProfile(JSON.parse(text));
+    w.profiles.set(profileDigest(next), next);
+    return { ...account, profileDigest: profileDigest(next) };
+  };
+  const w = await world(spoil);
+  assert.equal(await target(w, "MODE_leaves_project"), "not_granted");
+  // `orders` is granted, but nobody knows what this kind points at.
+  const other = await w.invoke("audit_security_configuration", profileOf(w));
+  const novel = rowsOf(other).find(({ condition }) => condition === "binding_DB_other_target");
+  assert.deepEqual(novel?.actual.at(-1), { name: "target", value: "(not granted)" });
+
+  const skip = async (from: typeof w) =>
+    rowsOf(await from.invoke("audit_security_configuration", zone))
+      .find(({ rule }) => rule === "cf.waf.unapproved_skip")
+      ?.actual.find(({ name }) => name === "ruleset")?.value;
+  assert.equal(await skip(w), "managed");
+  // The rule is granted, and the ruleset that it belongs to is not.
+  const foreign = await world({
+    rows: (rows) => {
+      spoil.rows?.(rows);
+      set("waf_rules", "managed", { ruleset: "strange" })(rows);
+    },
+  });
+  assert.equal(await skip(foreign), "(not granted)");
+});
+
+test("a rule about accounts says nothing about a zone", async () => {
+  const w = await world({});
+  const { sections, ...rest } = parseSnapshot(ours(snapshot({})));
+  const only = { ...rest, sections: sections.filter((one) => one.scopeAlias === "main-zone") };
+  w.setEvidence(parseSnapshot(only));
+  const zones = parseProfile({ ...profile, accounts: [] });
+  w.profiles.set(profileDigest(zones), zones);
+  const wish = { ...zone, profileDigest: profileDigest(zones) };
+  const got = await w.invoke("audit_security_configuration", wish);
+  assert.deepEqual([got.status, ...gapsOf(got)], ["ok"]);
+  // The account has rules, and none of them had anything to look at.
+  const none = await w.invoke("audit_security_configuration", { ...wish, ...account });
+  assert.equal(none.status, "partial");
+});
+
+const accept = (finding: Finding, expiresAt: string): Finding => ({
+  ...{ ...finding, status: "accepted" },
+  disposition: {
+    ...{ decision: "accepted_risk", source: "person", by: "person:owner", reason: "planned" },
+    ...{ evidenceRef: "ref_example01", decidedAt: "2026-11-01T00:00:00.000Z", expiresAt },
+  },
+});
+
+test("an acceptance is shown in the audit, and ends on its day", async () => {
+  const w = await world();
+  const ssl = w.findings().find((one) => one.rule.id === "cf.tls.ssl_mode")!;
+  const input = { ...zone, findingRef: findingRefFor(ssl.findingRef) };
+  const until = async () => {
+    const rows = rowsOf(await w.invoke("audit_security_configuration", zone));
+    assert.ok(rows.every((one) => one.rule === ssl.rule.id || one.acceptedUntil === null));
+    return rows.find((one) => one.rule === ssl.rule.id)?.acceptedUntil;
+  };
+  const later = "2026-12-31T00:00:00.000Z";
+  w.setFindings([accept(ssl, later)]);
+  assert.equal(await until(), later);
+  const refused = await w.invoke("create_remediation_plan", input);
+  assert.deepEqual([refused.error?.code, refused.error?.reason], ["conflict", "finding_not_open"]);
+  // Somebody accepted another value than the one that is there now.
+  w.setFindings([accept({ ...ssl, actual: { ssl: "full" } }, later)]);
+  assert.equal(await until(), null);
+  w.setFindings([accept(ssl, "2026-12-01T11:00:00.000Z")]);
+  assert.equal(await until(), null);
+  assert.equal((await w.invoke("create_remediation_plan", input)).status, "ok");
+});
+
+test("a proposal says why there is none", async () => {
+  const w = await world();
+  const ssl = w.findings().find((one) => one.rule.id === "cf.tls.ssl_mode")!;
+  const input = { ...zone, findingRef: findingRefFor(ssl.findingRef) };
+  const reason = async (over: object = {}) => {
+    const got = await w.invoke("create_remediation_plan", { ...input, ...over });
+    // A refusal never says that everything was seen.
+    assert.deepEqual([got.provenance.coverage.complete, gapsOf(got)], [false, ["result"]]);
+    return got.error?.reason;
+  };
+  assert.equal(await reason({ scopeAlias: "second-zone" }), "no_such_finding");
+  assert.equal(await reason(account), "no_such_finding");
+  const day = 24 * 3_600_000;
+  const START = Date.parse("2026-01-10T12:00:00.000Z");
+  const old = { ...weak, times: { zone_settings: START - 2 * day } };
+  for (const [spoil, why] of [
+    [old, "evidence_old_or_missing"],
+    [{ ...weak, states: { zone_settings: "failed" } }, "evidence_old_or_missing"],
+    [{ states: { zone_settings: "partial" } }, "evidence_old_or_missing"],
+    [{}, "finding_not_shown"],
+    [{ rows: (rows) => set("zone_settings", "ssl", { value: "off" })(rows) }, "finding_changed"],
+  ] as [Spoil, string][]) {
+    const text = JSON.stringify(ours(snapshot(spoil))).replaceAll("2026-01-08T", "2026-11-29T");
+    w.setEvidence(parseSnapshot(JSON.parse(text)));
+    assert.equal(await reason(), why);
+  }
+  for (const tool of ["audit_security_configuration", "inspect_security_findings"]) {
+    const { provenance } = await w.invoke(tool, { scopeAlias: "nowhere" });
+    assert.deepEqual(
+      [provenance.coverage.complete, provenance.coverage.missing],
+      [false, ["result"]],
+    );
+  }
+});
+
+test("a report says how old the oldest reading of its own scope is", async () => {
+  const START = Date.parse("2026-01-10T12:00:00.000Z");
+  const w = await world({
+    times: { zone_settings: START - 11 * 3_600_000, r2_buckets: START - 60_000 },
+  });
+  const from = async (tool: string, scope: object) =>
+    (dataOf(await w.invoke(tool, scope)) as Report).observedFrom;
+  for (const tool of ["audit_security_configuration", "inspect_security_findings"]) {
+    assert.equal(await from(tool, zone), "2026-12-01T01:00:00.000Z");
+    assert.equal(await from(tool, account), "2026-12-01T11:00:00.000Z");
+  }
+});
+
+test("a proposal names its profile and quotes a name that is not ours", async () => {
+  const w = await world({
+    rows: (rows) => {
+      set("dependencies", "shop-api", { package: "a", version: "3.0.1" })(rows);
+      set("dependencies", "shop-api", { package: "a", version: "3.0.0" }, 1)(rows);
+      set("advisories", "main", { package: "a" })(rows);
+    },
+  });
+  const [finding] = w.findings();
+  assert.equal(finding?.rule.id, "cf.deps.known_advisory");
+  const input = { ...account, findingRef: findingRefFor(finding.findingRef) };
+  const proposal = dataOf(await w.invoke("create_remediation_plan", input)) as Proposal;
+  assert.equal(proposal.summary, 'Update "a" to a version outside the advisory.');
+  assert.equal(proposal.profileDigest, profileDigest(profile));
+  assert.equal(proposal.moreItems, 1);
+});
+
+test("a long report shows 100 findings and says that there are more", async () => {
+  const count = 130;
+  const w = await world({
+    rows: (rows) => {
+      for (let i = 0; i < count; i++) {
+        const own = { ...ref({ kind: "dns_record", alias: `extra-${i}` }), scopeAlias: "shop" };
+        add("dns_records", own, { type: "TXT", proxied: false, target: "elsewhere" })(rows);
+      }
+    },
+  });
+  const got = await w.invoke("audit_security_configuration", zone);
+  assert.equal(rowsOf(got).length, 100);
+  assert.equal(got.provenance.coverage.items, count);
+  assert.deepEqual([got.status, ...gapsOf(got)], ["partial", "report/findings"]);
+});
+
+test("the text of a stored finding is cleaned before it is shown", async () => {
+  const w = await world();
+  const ssl = w.findings().find((one) => one.rule.id === "cf.tls.ssl_mode")!;
+  const secret = `Bearer ${"Ab3".repeat(14)}`;
+  w.setFindings([{ ...ssl, why: `why ${secret}`, actual: { ssl: secret } }]);
+  const got = await w.invoke("inspect_security_findings", zone);
+  assert.doesNotMatch(JSON.stringify(got), /Ab3Ab3/);
+  assert.ok(gapsOf(got).includes("finding/why") && gapsOf(got).includes("finding/values"));
+  // Without a severity, all are listed.
+  w.setFindings([{ ...ssl, severity: "low" }]);
+  assert.equal(rowsOf(await w.invoke("inspect_security_findings", zone)).length, 1);
+});
+
+test("a finding of another project or environment does not count, and a broken store is a refusal", async () => {
+  const w = await world();
+  const own = w.findings();
+  const before = rowsOf(await w.invoke("inspect_security_findings", zone)).length;
+  const ssl = own.find((one) => one.rule.id === "cf.tls.ssl_mode")!;
+  const input = { ...zone, findingRef: findingRefFor(ssl.findingRef) };
+  for (const over of [{ projectKey: "beta" }, { environment: "production" }] as const) {
+    // It is open, so that only its origin keeps it out.
+    w.setFindings([{ ...ssl, ...over }]);
+    const refused = await w.invoke("create_remediation_plan", input);
+    assert.equal(refused.error?.reason, "no_such_finding");
+  }
+  w.setFindings(own);
+  assert.ok(before > 0);
+  Object.assign(w.store, {
+    report: () => {
+      throw new Error("the disk is gone");
+    },
+  });
+  const got = await w.invoke("inspect_security_findings", zone);
+  assert.deepEqual([got.data, got.error?.code], [null, "internal_error"]);
+  assert.equal(got.provenance.operationId, "findings.inspect");
+  assert.doesNotMatch(JSON.stringify(got), /disk/);
+});
+
+test("a refusal is labelled as the host is", async () => {
+  const w = await world();
+  for (const synthetic of [true, false]) {
+    const http = { synthetic, send: () => Promise.reject(new Error("nothing is sent")) };
+    const ports = connectorPorts({
+      ...{ identity: w.identity, http, log: () => undefined, clock: w.world.clock },
+      ...{ random: () => 1, findings: { store: w.store } },
+    });
+    const run = ports.adapterFor("audit_security_configuration")!;
+    const context = w.world.context({ projectKey: "beta" });
+    const signal = new AbortController().signal;
+    const outcome = await run({ context, input: zone } as never, signal);
+    assert.equal(outcome.data, null);
+    assert.equal(outcome.provenance.evidenceClass, synthetic ? "synthetic" : "observed");
+  }
 });
 
 test("without a store of findings the host offers no such tool", async () => {

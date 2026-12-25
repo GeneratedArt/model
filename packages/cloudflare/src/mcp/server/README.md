@@ -80,8 +80,12 @@ With `findings: { store }` in `HostParts`, the host offers four more tools. They
 - `createIdentity` needs `INSPECT` and `EVALUATE` of `findings/engine` among its `localOperations`, and the grant needs `findings.inspect` and `findings.evaluate`.
 - Without `snapshotDigest` and `profileDigest`, the store says which ones are current. The answer names both.
 - The `change` of a proposal is the `change` that `configure_resource` takes, with the same `findingRef`. That tool reads the present state and makes a plan. If this host cannot plan the change, `change` is null and `unsupportedChange` names it.
+- An agent sees a finding only if its grant names the resource itself. A granted zone or account is not enough, because the other tools do not show such a resource either. The outcome is then `partial` with `resources: not_granted`, and does not say how many. Another resource inside a value is shown as "(not granted)". The alias of a DNS origin stays, because it is not a resource.
 - A finding that the caller may not see is `not_found`, like one that does not exist.
-- What was not read, is old or contradicts itself is a gap, and the outcome is `partial`. So an empty list with the outcome `ok` means that every rule of this scope could look. At most 100 findings are shown, the worst first.
+- What was not read, is old or contradicts itself is a gap, and the outcome is `partial`. So is a scope that not every rule was asked about (`scope: not_checked`). Only an empty list with the outcome `ok` means that every rule of this scope looked and found nothing.
+- `inspect_security_findings` also needs `report` of the store: the last evaluation behind the findings. Without it, or if it is older than a day or was made with other rules, the outcome is `partial`.
+- `observedFrom` is the oldest reading of this scope. At most 100 findings are in a report, the worst first.
+- `acceptedUntil` in a report says that somebody accepted exactly this for a time.
 - The text describes weaknesses that are still there. A host must keep it private.
 - Nothing fills a snapshot from the provider yet (#78, #79, #81).
 

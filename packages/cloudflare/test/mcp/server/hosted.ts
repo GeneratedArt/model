@@ -92,10 +92,12 @@ export async function setUp(
   queues: ResourceMap["resources"] = [],
   {
     permissions = READS,
+    zones = [],
     ...parts
   }: Partial<
     Pick<HostParts, "manifest" | "systemOf" | "ownsAccount" | "changes" | "findings"> & {
       permissions: string[];
+      zones: ResourceMap["zones"];
     }
   > = {},
 ) {
@@ -114,7 +116,11 @@ export async function setUp(
     planIsCurrent: () => Promise.resolve(true),
   });
   Object.assign(world, { identity });
-  const alpha = { ...maps.alpha, resources: [...maps.alpha.resources, ...queues] };
+  const alpha = {
+    ...maps.alpha,
+    zones: [...maps.alpha.zones, ...zones],
+    resources: [...maps.alpha.resources, ...queues],
+  };
   for (const map of [alpha, maps.beta, maps.gamma])
     identity.grants.loadMap(keys.issuer.seal("resource-map", map));
   const allowed = { allowedToolIds: TOOLS, allowedOperationIds: OPERATIONS };
