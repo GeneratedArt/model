@@ -50,7 +50,7 @@ There is no tool that forwards a search, a request or code.
 4. The grant did not change while policy decided, and policy decided on this grant.
 5. The adapter runs.
 6. Grant and policy are asked again. A permission lost meanwhile withholds the answer.
-7. The answer fits the envelope and the tool's schema, is at most 256 KiB, and holds nothing that looks like a secret. Provider IDs are replaced and counted.
+7. The answer fits the envelope and the tool's schema, is at most 256 KiB, and holds nothing that looks like a secret. Provider IDs are replaced and counted. If a read then no longer fits the schema, because a host name held such an ID, the entry is left out of its list. The answer is `partial` and names `entries: identifier_in_name`.
 
 A call stopped in steps 1 to 4 sends nothing. For a write, any doubt after step 5 is reported as `unknown`, with `retry: "after_reading"`.
 

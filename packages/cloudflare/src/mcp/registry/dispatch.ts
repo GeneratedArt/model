@@ -9,13 +9,14 @@ import {
   type Outcome,
   outcomeSchema,
   parseOutcome,
+  partial,
   type Provenance,
   requireContext,
 } from "../../core/contracts/index.ts";
 import type { ToolDescriptor } from "./descriptor.ts";
 import { refuse, type Rule } from "./envelope.ts";
 import type { GrantView, Registry, Tool } from "./registry.ts";
-import { sanitize } from "./sanitize.ts";
+import { sanitize, withoutHidden } from "./sanitize.ts";
 import { aliasesIn } from "./schema.ts";
 
 export const MAX_INPUT_BYTES = 64 * 1024;
@@ -39,6 +40,8 @@ export interface AdmittedCall {
   readonly input: Readonly<Record<string, unknown>>;
   readonly inputDigest: Sha256;
   readonly aliases: readonly string[];
+  readonly policyRevision: string | null;
+  readonly grantRevision: string | null;
 }
 export type Adapter = (call: AdmittedCall, signal: AbortSignal) => Promise<Outcome<unknown>>;
 
@@ -78,6 +81,33 @@ export interface DispatchResult {
   readonly hidden: number;
 }
 
+/** The outcome of a call that a rule stopped. */
+export function refusal(
+  rule: Rule,
+  { registry, clock, evidenceClass }: Pick<DispatchPorts, "registry" | "clock" | "evidenceClass">,
+  toolId: string,
+  after: { reachedAdapter: boolean; provenance: Provenance | null } | null = null,
+): Outcome<never> {
+  const tool = registry.get(toolId)?.descriptor;
+  // Requests that nobody reported are named as unknown. Zero would be a claim.
+  const uncounted = after !== null && after.reachedAdapter && after.provenance === null;
+  return refuse(rule, {
+    operationId: tool ? `tool.${tool.id}` : "tool.unknown",
+    operationVersion: tool?.version ?? 1,
+    manifestDigest: registry.manifestDigest,
+    evidenceClass,
+    observedAt: new Date(clock.now()).toISOString(),
+    coverage: {
+      complete: false,
+      items: null,
+      pages: null,
+      missing: uncounted ? ["result", "request_count"] : ["result"],
+    },
+    requests: after?.provenance?.requests ?? 0,
+    providerRequestId: after?.provenance?.providerRequestId ?? null,
+  });
+}
+
 /** The checks around every call, in order. Nothing reaches the adapter until all have passed. */
 export async function dispatch(
   ports: DispatchPorts,
@@ -97,24 +127,11 @@ export async function dispatch(
     hidden: 0,
   };
   const stop = (rule: Rule, answer?: Outcome<unknown>): DispatchResult => {
-    const { provenance } = answer ?? { provenance: null };
-    const own: Provenance = {
-      operationId: tool ? `tool.${tool.descriptor.id}` : "tool.unknown",
-      operationVersion: tool?.descriptor.version ?? 1,
-      manifestDigest: registry.manifestDigest,
-      evidenceClass: ports.evidenceClass,
-      observedAt: new Date(clock.now()).toISOString(),
-      // Requests that nobody reported are named as unknown. Zero would be a claim.
-      coverage: {
-        complete: false,
-        items: null,
-        pages: null,
-        missing: seen.reachedAdapter && !provenance ? ["result", "request_count"] : ["result"],
-      },
-      requests: provenance?.requests ?? 0,
-      providerRequestId: provenance?.providerRequestId ?? null,
-    };
-    return { outcome: refuse(rule, own), rule, ...seen };
+    const outcome = refusal(rule, ports, request.tool, {
+      reachedAdapter: seen.reachedAdapter,
+      provenance: answer?.provenance ?? null,
+    });
+    return { outcome, rule, ...seen };
   };
 
   let context: Context;
@@ -193,7 +210,8 @@ export async function dispatch(
   let raw: unknown;
   seen.reachedAdapter = true;
   try {
-    const call = { tool, context, input, inputDigest, aliases: seen.aliases };
+    const { aliases, policyRevision, grantRevision } = seen;
+    const call = { tool, context, input, inputDigest, aliases, policyRevision, grantRevision };
     raw = await untilAborted(() => adapter(call, signal), signal);
   } catch {
     return stop(lost(abortRule(signal) ?? "adapter_failed"));
@@ -221,13 +239,22 @@ export async function dispatch(
     return stop(lost("output_blocked"), answer);
   }
   seen.hidden = clean.hidden;
-  const outcome = plainly({ ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>);
-  if (outcome.data !== null) {
+  let outcome = plainly({ ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>);
+  const fits = (data: unknown) => {
     try {
-      tool.checkOutput(outcome.data);
+      tool.checkOutput(data);
+      return true;
     } catch {
-      return stop(lost("malformed_output"), answer);
+      return false;
     }
+  };
+  if (outcome.data !== null && !fits(outcome.data)) {
+    // A name such as that of a certificate check holds what looks like an identifier. Hidden, it
+    // is no name any more. Then that entry is left out of its list, and not the whole answer.
+    const data = clean.hidden > 0 ? withoutHidden(outcome.data) : null;
+    if (isMutation(tool.descriptor.risk) || data === null || !fits(data))
+      return stop(lost("malformed_output"), answer);
+    outcome = shortened(outcome, data);
   }
   return { outcome, rule: null, ...seen };
 }
@@ -266,7 +293,17 @@ const checkAnswer = compileSchema<Outcome<unknown>>(
   "malformed_response",
 );
 
-const NAME = "(?!.*//)[\\w./-]{1,80}";
+/** The same answer with less data, which says so. */
+function shortened(outcome: Outcome<unknown>, data: unknown): Outcome<unknown> {
+  const { provenance, nextCursor } = outcome;
+  const { coverage } = provenance;
+  const missing = [...new Set([...coverage.missing, "entries: identifier_in_name"])];
+  const less = { ...provenance, coverage: { ...coverage, complete: false, missing } };
+  return partial(data, less, outcome.error?.reason ?? "left_out", nextCursor);
+}
+
+/** Long enough for a kind with the alias of a resource and that of its scope. */
+const NAME = "(?!.*//)[\\w./-]{1,160}";
 /** A rule, a place, a place with a rule, or an HTTP status with the provider's code numbers. */
 const NAMED = new RegExp(
   `^(?:${NAME}(?:: ${NAME})?|status \\d{3}(?:, provider codes[ \\d]{1,60})?)$`,
