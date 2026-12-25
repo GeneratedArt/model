@@ -400,6 +400,44 @@ void test("a consumer that would lose or misroute messages is refused", async ()
   assert.match(stored.plan.impact.notes[0] ?? "", /not known whether/);
 });
 
+void test("what a consumer needs must still be there when it is sent", async () => {
+  type W = ReturnType<typeof world>;
+  const consumer = (w: W, id: number, more: Item = {}) =>
+    w
+      .find(hex(id))
+      .consumers.push({ type: "worker", script_name: "api", consumer_id: hex(6), ...more });
+  const cases: [string, ErrorCode, RegExp, boolean, (w: W) => unknown][] = [
+    ["no Worker", "conflict", /Worker/, false, (w) => (w.state.scripts = [])],
+    [
+      ...(["no handler", "conflict", /handler/, false] as const),
+      (w) => (w.state.scripts = [{ id: "api", handlers: ["fetch"] }]),
+    ],
+    // The provider would create it without a word.
+    ["no dead letter queue", "conflict", /dead letter/, false, (w) => w.state.queues.splice(1, 1)],
+    ["a circle", "conflict", /circle/, false, (w) => consumer(w, 4, { dead_letter_queue: "jobs" })],
+    ["changed, no Worker", "conflict", /Worker/, true, (w) => (w.state.scripts = [])],
+    [
+      ...(["a new setting", "conflict", /settings/, true] as const),
+      (w) => Object.assign(w.find(hex(3)).consumers[0] ?? {}, { settings: { new_setting: 1 } }),
+    ],
+    [
+      ...(["another consumer", "stale_state", /changed/, true] as const),
+      (w) => Object.assign(w.find(hex(3)).consumers[0] ?? {}, { consumer_id: hex(7) }),
+    ],
+  ];
+  for (const [name, expected, reason, isThere, change] of cases) {
+    const w = world();
+    if (isThere) consumer(w, 3);
+    const stored = await w.plan("queue.consumer", queue, CONSUMER);
+    change(w);
+    let asked = 0;
+    w.approvals.onAsk = () => (asked += 1);
+    await assert.rejects(w.run(stored), code(expected, reason), name);
+    assert.deepEqual(w.cloud.changes, [], name);
+    assert.equal(asked, 0, name);
+  }
+});
+
 void test("queue settings are changed and restored, and shorter retention is high risk", async () => {
   const w = world();
   const spec = { deliveryDelay: 5, paused: true, retentionSeconds: DAY };
