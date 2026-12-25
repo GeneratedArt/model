@@ -83,6 +83,7 @@ void test("anything missing, old, failed or changed makes it ineligible", async 
     ["a restore test without a date", { report: dryRun({ restoredAt: null }) }, /test restore/],
     ["the same person", { change: { author: "alice", approvedBy: "Alice " } }, /author approved/],
     ["the same login", { change: { author: "@alice", approvedBy: "a\u200blice" } }, /author app/],
+    ["a filler", { change: { author: "alice", approvedBy: "alice\u3164" } }, /author approved/],
     ["the same name", { change: { author: "A  B", approvedBy: "a b" } }, /author approved/],
     ["no change", { change: null }, /repository change/],
     ["a branch as commit", { change: { commit: "main" } }, /repository change/],

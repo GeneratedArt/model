@@ -19,6 +19,7 @@ import {
   type Provenance,
   type ResourceKind,
   type ResourceRef,
+  type UnsentChange,
 } from "../contracts/index.ts";
 
 // Small in-memory stand-ins for the ports, so that a lane can be built before the real ones.
@@ -214,8 +215,10 @@ export class FixtureDirectory implements GrantDirectory {
 
   aliasOfName(context: Context, kind: ResourceKind, scopeAlias: string, name: string) {
     const rows = this.#within(context, kind, scopeAlias);
-    const found = rows.filter((row) => (row.name ?? row.providerId) === name);
-    const isUnnamed = rows.some((row) => row.name === null && OPAQUE_ID.test(row.providerId));
+    const nameOf = ({ name: own, providerId }: Row) =>
+      own ?? (OPAQUE_ID.test(providerId) ? null : providerId);
+    const found = rows.filter((row) => nameOf(row) === name);
+    const isUnnamed = rows.some((row) => nameOf(row) === null);
     if (found.length > 1 || (found.length === 0 && isUnnamed)) {
       throw new ConnectorError("operation_disabled", "the table does not tell these apart");
     }
@@ -321,6 +324,15 @@ export class FixtureBroker implements CredentialBroker {
 export class FixtureAudit implements AuditSink {
   readonly events: ActivityEvent[] = [];
   broken = false;
+  /** What the log knows about a change without a result. Null means that it cannot tell. */
+  isUnsent: boolean | null = false;
+  readonly asked: UnsentChange[] = [];
+
+  closeUnsent(change: UnsentChange): Promise<boolean> {
+    this.asked.push(change);
+    if (this.isUnsent !== null) return Promise.resolve(this.isUnsent);
+    return Promise.reject(new ConnectorError("audit_unavailable", "fixture log cannot tell"));
+  }
 
   append(event: ActivityEvent) {
     if (this.broken) {

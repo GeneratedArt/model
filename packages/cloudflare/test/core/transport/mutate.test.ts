@@ -162,7 +162,7 @@ void test("only a clear refusal proves that nothing changed", async () => {
   }
 });
 
-void test("a change that is cut off by the deadline or the caller is uncertain", async () => {
+void test("a change that is cut off by the deadline is uncertain", async () => {
   const late = setup();
   late.http.onSend = () => "hang";
   const deadline = "2026-01-01T00:00:01.000Z";
@@ -170,19 +170,44 @@ void test("a change that is cut off by the deadline or the caller is uncertain",
     late.client.mutate(fixtureContext({ deadline }), change()),
   );
   assert.equal(code(outcome), "mutation_uncertain");
+});
 
-  const cancelled = setup();
-  const stop = new AbortController();
-  cancelled.http.onSend = () => {
-    setImmediate(() => {
+void test("the caller can stop a change until it is signed, and not after", async () => {
+  for (const when of ["before", "record", "policy", "signing", "sent"] as const) {
+    const env = setup();
+    const stop = new AbortController();
+    const stopNow = () => {
       stop.abort();
-    });
-    return "hang";
-  };
-  const other = await cancelled.clock.drive(
-    cancelled.client.mutate(fixtureContext(), change(), stop.signal),
-  );
-  assert.equal(code(other), "mutation_uncertain");
+    };
+    let signed = 0;
+    env.broker.onSign = () => {
+      signed += 1;
+      if (when === "signing") stopNow();
+    };
+    const append = env.audit.append.bind(env.audit);
+    env.audit.append = (event) => {
+      if (when === "record" && event.kind === "intent") stopNow();
+      return append(event);
+    };
+    let asked = 0;
+    const { rule } = env.authorizer;
+    env.authorizer.rule = (request) => {
+      if ((asked += 1) === 2 && when === "policy") stopNow();
+      return rule(request);
+    };
+    env.http.onSend = () => {
+      if (when === "sent") stopNow();
+      return ok({});
+    };
+    if (when === "before") stopNow();
+    const running = env.client.mutate(fixtureContext(), change(), stop.signal);
+    const outcome = await env.clock.drive(running);
+    const isLate = when === "signing" || when === "sent";
+    assert.equal(stop.signal.aborted, true, when);
+    assert.equal(code(outcome), isLate ? null : "cancelled", when);
+    assert.deepEqual([signed, env.http.requests.length], isLate ? [1, 1] : [0, 0], when);
+    assert.equal(env.clock.pending, 0);
+  }
 });
 
 void test("without a place for receipts nothing is changed", async () => {
