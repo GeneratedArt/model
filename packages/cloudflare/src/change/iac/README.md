@@ -69,11 +69,17 @@ The result names each resource, its kind, action, alias, the settings that chang
 
 A review is never applicable. The change is planned again with the connector's own planner. `reviewRef(review)` goes into the intent as its reason, so the digest of that plan covers the review, and with it the source and the lockfile.
 
+### With the provider's schema
+
+`providerSchemaDigest` names a second file that the same person reviewed: what `terraform providers schema -json` or `pulumi package get-schema` prints, cut down to the types in the plan. With it, these block the plan too: a type or setting the provider does not have, a required setting that is missing, and a value of another form. An export that shows a value the provider calls secret is refused as a whole, also if nobody marked it.
+
+Without it, `providerSchemaDigest` is `null` in the review, and settings are listed and not judged. Terraform's schema does not name its version, so that it belongs to `providerVersion` is up to the reviewer. Pulumi's does, and must fit.
+
 ## Limits
 
 - That two people were involved is a check for mistakes. It sees through case, spaces, a leading `@` and invisible characters, but not through a second name or look-alike letters.
-- Exported plans are taken as the two people left them. A secret under an innocent name that nobody marked is not recognised, in a plan or in a file. A short one in a comment is not either.
+- Exported plans are taken as the two people left them. A secret under an innocent name that nobody marked is not recognised in a file, nor in a plan without a provider schema. A short one in a comment is not either.
 - A plan that binds a queue is blocked, because the export has only its name. So is one that binds something it also creates.
-- Only names of supported resources are known, not their full provider schemas. An unknown setting is listed, not judged.
+- No provider schema comes with this package. The types of single values, and numbers and choices in them, are not compared.
 - `compare` depends on an inventory that the host registers. If it is incomplete, what is absent is `unknown`.
 - Neither Wrangler, Terraform nor Pulumi was run. The fixtures follow their public documentation and source.
