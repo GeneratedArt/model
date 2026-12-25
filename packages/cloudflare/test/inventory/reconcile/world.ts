@@ -72,6 +72,7 @@ export const consumer = {
   dead_letter_queue: "render-jobs-dlq",
   settings: { batch_size: 4, max_retries: 3, max_wait_time_ms: 10_000 },
 };
+const QUEUE_SETTINGS = { delivery_paused: false, message_retention_period: 345_600 };
 export function setQueue(
   h: TestHost,
   index: number,
@@ -80,7 +81,10 @@ export function setQueue(
 ) {
   const id = QUEUES[index] ?? "";
   const counts = { consumers_total_count: consumers.length };
-  h.client.answers.set(`${A}/queues/${id}`, single({ queue_id: id, producers, ...counts }));
+  h.client.answers.set(
+    `${A}/queues/${id}`,
+    single({ queue_id: id, producers, settings: QUEUE_SETTINGS, ...counts }),
+  );
   h.client.answers.set(`${A}/queues/${id}/consumers`, single(consumers));
 }
 export const setSettings = (h: TestHost, script: string, change: object): void => {
@@ -98,7 +102,9 @@ export function world(from: SourceSnapshot = source(), rows: Row[] = baseRows())
   const { answers } = host.client;
   answers.set(
     "/zones",
-    single([{ id: ZONE, name: "example.test", account: { id: ACCOUNT }, status: "active" }]),
+    single([
+      { id: ZONE, name: "example.test", account: { id: ACCOUNT }, status: "active", paused: false },
+    ]),
   );
   answers.set(
     `${A}/workers/scripts`,

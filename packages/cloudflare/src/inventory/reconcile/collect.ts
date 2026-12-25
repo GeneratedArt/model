@@ -84,16 +84,71 @@ const LISTS: [ResourceKind, ListTool][] = [
   ["gateway_rule", inspectZeroTrust],
 ];
 
-/** The plain values of a summary. Null means that the provider did not say, or we could not read. */
-function attributesOf(summary: object): Record<string, Attribute> {
-  return Object.fromEntries(
-    Object.entries(summary).filter(
-      ([, value]) =>
-        value === null ||
-        ["string", "number", "boolean"].includes(typeof value) ||
-        (Array.isArray(value) && value.every((v) => typeof v === "string")),
-    ),
+/** Text that a person chose, and `buildsId`, which says whether we know that ID. */
+const FREE = ["buildsId", "className", "name", "variables"];
+/** How something behaves. The provider always has a value, so an answer without one is not whole. */
+const OPERATIONAL = [
+  ...["deliveryPaused", "paused", "requiresAuthentication", "retentionSeconds", "storesRequests"],
+  // Null when the Worker is not granted, and then it may be another one each time.
+  "worker",
+];
+const isReference = (value: object): value is ResourceRef => "alias" in value && "kind" in value;
+const isPlain = (value: unknown): value is Attribute =>
+  value === null ||
+  ["string", "number", "boolean"].includes(typeof value) ||
+  (Array.isArray(value) && value.every((v) => typeof v === "string"));
+
+/** Whether an adapter says in here that it could not, or may not, tell. */
+function isOpen(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) {
+    return value === null || value === "unknown" || value === "not_granted";
+  }
+  return !isReference(value) && Object.values(value).some(isOpen);
+}
+/** One line for a value that has parts, so that a change in any of them is seen. */
+function lineOf(value: unknown): string {
+  const text = JSON.stringify(value, (_, part: unknown) =>
+    typeof part === "object" && part !== null && isReference(part) ? keyOf(part) : part,
   );
+  return text.length > 400 ? short(text) : text;
+}
+
+interface Facts {
+  attributes: Record<string, Attribute>;
+  /** Fields that cannot be compared, whatever stands in them. */
+  unread: string[];
+}
+/**
+ * Everything that an adapter reports, except what `elsewhere` names. Nothing may be dropped
+ * silently, because a change in it would then look like a match.
+ */
+function factsOf(summary: object, elsewhere: readonly string[] = []): Facts {
+  const attributes: Facts["attributes"] = {};
+  const unread: string[] = [];
+  for (const [field, value] of Object.entries(summary) as [string, unknown][]) {
+    if (field === "ref" || elsewhere.includes(field)) continue;
+    if (!isPlain(value)) {
+      attributes[field] = Array.isArray(value) ? value.map(lineOf) : lineOf(value);
+      if (isOpen(value)) unread.push(field);
+      continue;
+    }
+    // Adapters say `unknown` for any value they do not recognise, so two of them may differ.
+    const vague = !FREE.includes(field) && [value].flat().includes("unknown");
+    attributes[field] = vague ? null : value;
+    if (vague || (value === null && OPERATIONAL.includes(field))) unread.push(field);
+  }
+  return { attributes, unread };
+}
+
+/** What an adapter withholds on purpose. If it can change unseen, nobody may call it equal. */
+function withheld({ kind }: ResourceRef, { attributes }: Facts): string[] {
+  const conditions = ["hasTraffic", "hasIdentity", "hasDevicePosture"];
+  if (kind === "access_app") return ["conditions"];
+  if (kind === "gateway_rule") {
+    return conditions.some((field) => attributes[field] === true) ? ["conditions"] : [];
+  }
+  // The time of the last change speaks for the content.
+  return kind === "dns_record" && attributes["modifiedAt"] === null ? ["content"] : [];
 }
 
 const codeOf = (outcome: Outcome<unknown>): string => outcome.error?.code ?? "incomplete";
@@ -110,6 +165,8 @@ const BINDING_KIND: Partial<Record<string, ResourceKind>> = {
   service: "worker",
   vectorize: "vectorize_index",
 };
+
+const isPlatform = ({ type }: Binding): boolean => type === "browser" || type === "ai";
 
 class Collector {
   readonly #host: InventoryHost;
@@ -151,14 +208,10 @@ class Collector {
   }
 
   /** Adds what one tool said about a resource to what others said. */
-  #observe(ref: ResourceRef, said: Record<string, Attribute>, from: Evidence, at: string) {
+  #observe(ref: ResourceRef, facts: Facts, from: Evidence, at: string) {
     const key = keyOf(ref);
-    const attributes = { ...said };
-    for (const [field, value] of Object.entries(said)) {
-      // `buildsId` says whether we know that ID. It is no value of the provider.
-      if (field === "buildsId" || ![value].flat().includes("unknown")) continue;
-      // Adapters say this for any value they do not recognise, so two of them may differ.
-      attributes[field] = null;
+    const { attributes } = facts;
+    for (const field of [...facts.unread, ...withheld(ref, facts)]) {
       this.unread.add(`${key}#${field}`);
     }
     const known = this.#nodes.get(key);
@@ -221,7 +274,7 @@ class Collector {
       const { observedAt, coverage } = outcome.provenance;
       for (const item of outcome.data ?? []) {
         left.delete(keyOf(item.ref));
-        this.#observe(item.ref, attributesOf(item), evidence, observedAt);
+        this.#observe(item.ref, factsOf(item), evidence, observedAt);
       }
       cursor = outcome.nextCursor;
       if (cursor !== null && outcome.status === "ok") continue;
@@ -244,10 +297,16 @@ class Collector {
       const { observedAt, coverage } = provenance;
       const lost = (...parts: string[]) =>
         coverage.missing.some((m) => parts.some((part) => m.startsWith(`${part}: `)));
-      const attributes = attributesOf(data);
+      // These become links. A binding that points at nothing we follow stays a field.
+      const facts = factsOf(data, ["bindings", "routes", "domains"]);
+      const { attributes } = facts;
+      attributes["otherBindings"] = data.bindings
+        .filter((b) => b.targetState === "none" && !isPlatform(b))
+        .map(({ name, type }) => `${name}: ${type}`)
+        .sort();
       if (lost("binding", "workers.settings.get")) {
         // Half a list would look like a different one.
-        for (const field of ["variables", "compatibilityFlags"]) {
+        for (const field of ["variables", "compatibilityFlags", "secrets", "otherBindings"]) {
           attributes[field] = null;
           this.unread.add(`${key}#${field}`);
         }
@@ -255,22 +314,27 @@ class Collector {
         this.complete.add(`${key}#bindings`);
       }
       if (data.crons === null) this.unread.add(`${key}#crons`);
-      this.#observe(ref, attributes, evidence, observedAt);
+      this.#observe(ref, facts, evidence, observedAt);
       for (const binding of data.bindings) this.#binding(key, binding, evidence, observedAt);
       const places = [
-        ...(data.routes ?? []).map(({ zone, pattern }) => ({ zone, ...routeOf(pattern) })),
-        ...(data.domains ?? []).map(({ zone, hostname }) => ({
+        ...(data.routes ?? []).map(({ zone, pattern }) => ({
+          zone,
+          ...routeOf(pattern),
+          more: {},
+        })),
+        ...(data.domains ?? []).map(({ zone, hostname, enabled }) => ({
           ...{ zone, hostname: hostname.toLowerCase(), pattern: CUSTOM_DOMAIN },
+          more: { enabled },
         })),
       ];
-      for (const { zone, hostname, pattern } of places) {
+      for (const { zone, hostname, pattern, more } of places) {
         const route = routeKey(hostname);
         this.#nodes.set(route, {
           ...{ key: route, kind: "worker_route", ref: null, parent: key, origin: "provider" },
           ...{ state: "observed", reason: null, attributes: { hostname }, evidence: [evidence] },
           observedAt,
         });
-        this.#edge(route, "routes_to", key, evidence, { via: pattern });
+        this.#edge(route, "routes_to", key, evidence, { via: pattern, attributes: more });
         this.#edge(keyOf(zone), "has_route", route, evidence);
       }
       const { directory } = this.#host;
@@ -297,7 +361,7 @@ class Collector {
           this.missing.push(`${inspectWorkerDeployment.name} ${ref.alias}: version number`);
         }
       }
-      this.#observe(ref, { traffic, versions: shares }, served.evidence, at);
+      this.#observe(ref, factsOf({ traffic, versions: shares }), served.evidence, at);
       // The provider names versions. Nothing it returned says which commit they come from.
       const issue = { subjects: [key], evidence: [served.evidence] };
       this.#issues.push({ code: "release_unknown", ...issue });
@@ -310,8 +374,8 @@ class Collector {
     const { name, type, target, targetState } = binding;
     const edge = BINDING_EDGE[type] ?? "uses";
     if (targetState === "none") {
-      if (type !== "browser" && type !== "ai") return;
-      const part = platformPart(type === "ai" ? "workers_ai" : type, from);
+      if (!isPlatform(binding)) return;
+      const part = platformPart(type === "ai" ? "workers_ai" : "browser", from);
       this.#nodes.set(part.key, {
         ...{ ...part, parent: from, origin: "provider", state: "observed", reason: null },
         ...{ attributes: {}, evidence: [evidence], observedAt: at },
@@ -345,13 +409,23 @@ class Collector {
       this.#unread(ref, codeOf(outcome), evidence);
       return;
     }
-    const cut = /^(consumers|queues\.consumers\.list|queues\.get): /;
-    const whole = !provenance.coverage.missing.some((m) => cut.test(m));
-    // The length of a list that was cut off is not how many there are.
-    const consumers = whole ? (data.consumers?.length ?? null) : null;
-    this.#observe(ref, { ...attributesOf(data), consumers }, evidence, provenance.observedAt);
-    if (consumers === null) this.unread.add(`${key}#consumers`);
-    else this.complete.add(`${key}#consumers`);
+    const lost = /^(consumers|queues\.consumers\.list|queues\.get): /;
+    const whole = !provenance.coverage.missing.some((m) => lost.test(m));
+    // Without the parts that do not apply, whatever is still null was left out.
+    const consumers = data.consumers?.map(({ worker, deadLetterQueue, ...rest }) => ({
+      ...rest,
+      ...(rest.type === "worker" ? { worker } : {}),
+      ...(rest.deadLetter === "granted" ? { deadLetterQueue } : {}),
+    }));
+    const facts = factsOf({ ...data, consumers: whole ? (consumers ?? null) : null });
+    for (const field of ["consumers", "producers"]) {
+      const lines = facts.attributes[field];
+      if (Array.isArray(lines)) lines.sort();
+      const cut = provenance.coverage.missing.some((m) => m.startsWith(`${field}: `));
+      if (lines === null || cut) facts.unread.push(field);
+    }
+    this.#observe(ref, facts, evidence, provenance.observedAt);
+    if (whole && data.consumers !== null) this.complete.add(`${key}#consumers`);
     for (const { worker, deadLetterQueue, batchSize, maxWaitMs, maxRetries } of data.consumers ??
       []) {
       if (worker !== null) {
@@ -375,7 +449,12 @@ class Collector {
       );
       this.#unread(ref, gone ? "not_listed" : codeOf(outcome), evidence);
     } else {
-      this.#observe(ref, attributesOf(outcome.data), evidence, outcome.provenance.observedAt);
+      const facts = factsOf(outcome.data);
+      if (outcome.status !== "ok" || outcome.nextCursor !== null) {
+        facts.unread.push(tool.name);
+        if (outcome.nextCursor !== null) this.missing.push(`${tool.name} ${ref.alias}: more pages`);
+      }
+      this.#observe(ref, facts, evidence, outcome.provenance.observedAt);
     }
   }
 }
@@ -410,7 +489,10 @@ export async function collect(host: InventoryHost, context: Context): Promise<Ob
     await collector.detail(ref, inspectDurableObject, { namespaceAlias: ref.alias });
   }
   for (const ref of all("access_app")) {
-    await collector.detail(ref, inspectAccessPolicies, { applicationAlias: ref.alias });
+    await collector.detail(ref, inspectAccessPolicies, {
+      applicationAlias: ref.alias,
+      limit: MAX_LIMIT,
+    });
   }
   if (revisionNow() !== grantRevision) {
     throw new ConnectorError("stale_state", "the grant changed while the inventory was read");
