@@ -133,6 +133,12 @@ void test("a plan is shown, approved, carried out and undone", async () => {
 
   const receipt = await w.run(stored);
   assert.equal(receipt.status, "succeeded");
+  for (const field of [
+    ...(["projectKey", "environment", "policyRevision", "grantRevision"] as const),
+    ...(["manifestDigest", "evidenceClass"] as const),
+  ]) {
+    assert.equal(receipt[field], stored.plan[field], field);
+  }
   assert.deepEqual(states(receipt), ["verified", "verified"]);
   assert.deepEqual(w.now(), [5, 6]);
   assert.equal(w.cloud.commits.length, 2);
