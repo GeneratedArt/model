@@ -6,6 +6,7 @@ import {
   isMutation,
   parseDescriptor,
   parseResourceRef,
+  placeholdersIn,
   refKey,
   requireContext,
   RESOURCE_REF_SCHEMA,
@@ -16,6 +17,7 @@ import {
   type Check,
   type Clock,
   type Context,
+  type ErrorCode,
   type OperationClient,
   type OperationDescriptor,
   type ResourceRef,
@@ -28,6 +30,7 @@ import {
   differences,
   isObject,
   planDigest,
+  planRef,
   stateDigest,
   type ChangeIntent,
   type ChangeKind,
@@ -40,9 +43,11 @@ import {
   type StepCall,
   type StepDraft,
 } from "./model.ts";
-import { PlanReader } from "./reader.ts";
+import { contained, PlanReader } from "./reader.ts";
 
 const MAX_STEPS = 20;
+/** The target, or the proof that a kind of change needs, is not what it was. */
+const CHANGED: ReadonlySet<ErrorCode> = new Set(["stale_state", "conflict"]);
 export const DEFAULT_PLAN_MS = 60 * 60 * 1000;
 
 /** Making a plan is a local operation that policy must allow, like any other. */
@@ -133,10 +138,10 @@ export class ChangePlanner {
     target: ResourceRef,
   ): Promise<{ readonly state: State; readonly baselineRef: Sha256 | null }> {
     const kind = this.kind(changeKind);
-    await this.#authorize(context, target);
+    await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
     const state = await this.reader(context, kind).observe(kind.baseline, target);
-    await this.#authorize(context, target);
+    await this.authorize(context, target);
     return { state, baselineRef: stateDigest(state) };
   }
 
@@ -146,7 +151,7 @@ export class ChangePlanner {
     const kind = this.kind(intent.changeKind);
     const spec = this.#kinds.get(intent.changeKind)?.check(intent.desiredSpec) ?? {};
     const target = parseResourceRef(intent.target);
-    const decision = await this.#authorize(context, target);
+    const decision = await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
 
     const reader = this.reader(context, kind);
@@ -154,7 +159,9 @@ export class ChangePlanner {
     if (stateDigest(before) !== intent.baselineRef) {
       throw new ConnectorError("stale_state", "the target changed since the baseline");
     }
-    const draft = await kind.plan({ target, spec, before, reader });
+    const draft = await contained("the plan could not be made", () =>
+      kind.plan({ target, spec, before, reader }),
+    );
     if (draft.steps.length === 0) {
       throw new ConnectorError("invalid_request", "the target already has this configuration");
     }
@@ -184,7 +191,7 @@ export class ChangePlanner {
     }
     const first = plan.steps[0];
     if (first === undefined) throw wrong("?", "a plan has steps");
-    const decision = await this.#authorize(context, first.target);
+    const decision = await this.authorize(context, first.target);
     const reader = this.reader(context, this.kind(first.changeKind));
     const known = new Map<string, State>();
     const drafts: StepDraft[] = [];
@@ -244,6 +251,77 @@ export class ChangePlanner {
     return this.#store(context, decision, reader, { intent: null, recovers: ref, draft, steps });
   }
 
+  /** Checks before every step whose starting state the plan names. See `requireBefore`. */
+  async requireUnchanged(context: Context, plan: Plan): Promise<void> {
+    for (const step of plan.steps) {
+      if ("digest" in step.before) {
+        await this.requireBefore(context, plan, step, step.before.digest);
+      }
+    }
+  }
+
+  /**
+   * Throws `stale_state` unless the state is the one a step starts from, and whatever the kind
+   * throws if something that no observer sees does not hold any more.
+   */
+  async requireBefore(
+    context: Context,
+    { intent }: Plan,
+    { id, changeKind, observer, target: seenAt }: PlanStep,
+    digest: Sha256 | null,
+  ): Promise<void> {
+    const kind = this.kind(changeKind);
+    const reader = this.reader(context, kind);
+    const state = await reader.observe(observer, seenAt);
+    if (stateDigest(state) !== digest) {
+      throw new ConnectorError("stale_state", `step ${id}: the state changed since the plan`);
+    }
+    if (intent === null) return;
+    const { target, desiredSpec: spec } = intent;
+    await contained(`step ${id}: the last check failed`, () =>
+      kind.recheck?.({ target, spec, state, reader }),
+    );
+  }
+
+  /**
+   * Whether a plan could be started now, for an approver to ask right before deciding: it is
+   * known, nobody tried it, it has not expired, and its targets are unchanged. Throws if the
+   * provider or policy gives no clear answer, which is not a yes.
+   */
+  async planIsCurrent(context: Context, digest: Sha256): Promise<boolean> {
+    requireContext(context);
+    const { journal, clock, manifest } = this.#ports;
+    const stored = journal.load(context.projectKey, planRef(digest));
+    const [first] = stored?.plan.steps ?? [];
+    if (stored === null || first === undefined) return false;
+    const { plan, status } = stored;
+    const isOpen = () => clock.now() < Date.parse(plan.expiresAt);
+    if (
+      plan.digest !== digest ||
+      plan.environment !== context.environment ||
+      status !== "validated" ||
+      plan.manifestDigest !== manifest.digest ||
+      !isOpen()
+    ) {
+      return false;
+    }
+    const decision = await this.authorize(context, first.target);
+    if (
+      decision.policyRevision !== plan.policyRevision ||
+      decision.grantRevision !== plan.grantRevision
+    ) {
+      return false;
+    }
+    try {
+      await this.requireUnchanged(context, plan);
+    } catch (error) {
+      if (error instanceof ConnectorError && CHANGED.has(error.code)) return false;
+      throw error;
+    }
+    await this.authorize(context, first.target);
+    return isOpen();
+  }
+
   #requireTarget(context: Context, kind: ChangeKind, target: ResourceRef): void {
     if (target.environment !== context.environment) {
       throw new ConnectorError("policy_denied", "the target is in another environment");
@@ -253,7 +331,8 @@ export class ChangePlanner {
     }
   }
 
-  async #authorize(context: Context, target: ResourceRef): Promise<AuthorizationDecision> {
+  /** Asks policy whether the caller may plan changes of this target. */
+  async authorize(context: Context, target: ResourceRef): Promise<AuthorizationDecision> {
     let decision: AuthorizationDecision;
     try {
       decision = await this.#ports.authorizer.authorize({
@@ -262,7 +341,7 @@ export class ChangePlanner {
     } catch {
       throw new ConnectorError("policy_denied", "policy did not answer");
     }
-    if ((decision.allowed as unknown) !== true) {
+    if (((decision as AuthorizationDecision | undefined)?.allowed as unknown) !== true) {
       throw new ConnectorError("policy_denied", "policy refused");
     }
     return decision;
@@ -342,6 +421,10 @@ export class ChangePlanner {
     }
     if (target.kind !== descriptor.targetKind) throw wrong(id, "its target has the wrong kind");
     this.#ports.manifest.checkQuery(call.operationId, call.params);
+    const isElsewhere = [...placeholdersIn(call.params), ...placeholdersIn(call.body)].some(
+      ({ of }) => of.environment !== context.environment,
+    );
+    if (isElsewhere) throw wrong(id, "it uses something of another environment");
     if (Object.keys(call.body).some((name) => !(body?.fields.includes(name) ?? false))) {
       throw wrong(id, "a body field is not allowed");
     }
@@ -384,7 +467,7 @@ export class ChangePlanner {
       throw new ConnectorError("internal_error", "a plan contains a provider ID");
     }
     // The grant or the policy may have changed while the provider was read.
-    const again = await this.#authorize(context, intent?.target ?? first.target);
+    const again = await this.authorize(context, intent?.target ?? first.target);
     if (
       again.policyRevision !== decision.policyRevision ||
       again.grantRevision !== decision.grantRevision

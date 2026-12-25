@@ -90,7 +90,7 @@ const PATH = "/accounts/{account_id}/widgets";
 const select = (fields: Partial<Selection> = {}): Selection => ({
   ...{ id: "widgets.list", version: 1, method: "GET", path: PATH, risk: "READ" },
   ...{ targetKind: null, dataClass: "metadata", list: true, query: ["name"], bodyFields: [] },
-  maxPageSize: null,
+  ...{ maxPageSize: null, maxItems: null },
   ...{ fixedBody: null, anyToken: false, confine: null, disabled: null },
   ...fields,
 });
@@ -151,6 +151,7 @@ void test("a selection that the schema contradicts does not build", () => {
     [{ list: false }, /comes in pages/],
     [{ bodyFields: ["name"] }, /no field name/],
     [{ anyToken: true }, /does ask for a permission/],
+    [{ maxItems: 500 }, /pages the provider sizes/],
   ] as const) {
     assert.throws(() => createManifest([select(fields)], pin), message);
   }
@@ -339,7 +340,7 @@ void test("only operations whose access is unknown or deprecated are off", () =>
     [
       ...["accounts.list", "billing.usage.get", "containers.applications.list"],
       ...["r2.lifecycle.get", "r2.lifecycle.update", "telemetry.events.query"],
-      ...["workers.builds.list", "workers.builds.logs.list"],
+      ...["workers.builds.get", "workers.builds.list", "workers.builds.logs.list"],
     ],
   );
 });
@@ -352,7 +353,9 @@ void test("no operation reads stored data or takes SQL, a URL or a credential", 
     }
     assert.doesNotMatch(descriptor.path ?? "", /\/(raw|export|import|values|messages)\b/);
     if (descriptor.method === "POST" && !isMutation(descriptor.risk)) {
-      assert.ok(["d1.schema.inspect", "telemetry.events.query"].includes(descriptor.id));
+      const reviewed = ["d1.schema.inspect", "telemetry.events.query", "billing.usage.query"];
+      assert.ok(reviewed.includes(descriptor.id), descriptor.id);
+      assert.ok(descriptor.permissionCandidates.some((name) => /\bRead$/.test(name)));
     }
   }
 });

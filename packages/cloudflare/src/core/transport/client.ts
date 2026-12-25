@@ -10,6 +10,7 @@ import {
   partial,
   refKey,
   requireContext,
+  requireProposed,
   succeed,
   type ActivityEvent,
   type AliasDirectory,
@@ -36,7 +37,8 @@ import {
 import type { ManifestEntry, OperationManifest } from "../operations/index.ts";
 import { decode, statusError, type Page } from "./decode.ts";
 import { backoff, Pacer, parseRetryAfter, sleep } from "./pace.ts";
-import { buildRequest, placeholders, plainCopy, type RequestInput } from "./request.ts";
+import { buildRequest, plainCopy, type RequestInput } from "./request.ts";
+import { pathOwner } from "./verify.ts";
 
 export interface TransportLimits {
   /** Requests at once for one credential and scope. */
@@ -152,8 +154,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       if (!isList && (call.limit !== undefined || call.cursor !== undefined)) {
         throw new ConnectorError("invalid_request", "this operation returns one thing");
       }
-      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
-        throw new ConnectorError("invalid_request", `the limit is 1 to ${MAX_PAGE}`);
+      const most = entry.maxItems ?? MAX_PAGE;
+      if (!Number.isInteger(limit) || limit < 1 || limit > most) {
+        throw new ConnectorError("invalid_request", `the limit is 1 to ${most}`);
       }
       const params = plainCopy(call.params ?? {});
       const input = this.#splitParams(entry, params);
@@ -226,14 +229,15 @@ export class CloudflareTransport implements OperationClient, MutationClient {
         ...{ body: call.body ?? {}, files: call.files ?? [] },
       };
       await this.#authorize(state);
+      requireProposed(call, (ref) => this.#ports.directory.resolve(context, ref));
       // Built once before anything is recorded, so that a bad argument leaves no intent.
       buildRequest({ entry, pathIds: this.#resolve(state).pathIds, ...input });
 
-      return this.#within(state, signal, async (lease, stop) => {
+      return this.#within(state, signal, async (lease, stop, letGo) => {
         await this.#record(state, "intent", "pending", null);
         let outcome: Outcome<unknown>;
         try {
-          const page = await this.#once(state, lease, stop, input);
+          const page = await this.#once(state, lease, stop, input, call, letGo);
           outcome = succeed(page.data, this.#provenance(state, COMPLETE));
           if (page.incomplete !== null) throw new ConnectorError("malformed_response", "errors");
         } catch (error) {
@@ -348,16 +352,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   }
 
   #resolve({ context, entry, target, decision }: Call): ResolvedTarget {
-    const { path, scope, transport } = entry.descriptor;
-    // Something that is about to be created has no ID yet, so only its scope is resolved.
-    const inPath = transport === "rest" ? placeholders(path ?? "") : ["target"];
-    const { confine } = entry.body ?? {};
-    const names = confine === undefined ? inPath : [...inPath, confine.targetId];
-    const isScopeOnly = names.every((name) => name === "account_id" || name === "zone_id");
-    const ref =
-      isScopeOnly && scope !== "none"
-        ? { ...target, kind: scope, alias: target.scopeAlias }
-        : target;
+    const ref = pathOwner(entry, target);
     const resolved = this.#ports.directory.resolve(context, ref);
     if (resolved === null) throw denied("the target is not granted");
     if (resolved.grantRevision !== decision?.grantRevision) {
@@ -366,11 +361,14 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     return resolved;
   }
 
-  /** Runs `work` with a credential and a signal that ends it for any reason. */
+  /**
+   * Runs `work` with a credential and a signal that ends it for any reason. After `letGo` the
+   * caller can no longer end it.
+   */
   async #within<T>(
     { context, entry }: Call,
     signal: AbortSignal | undefined,
-    work: (lease: CredentialLease, stop: AbortSignal) => Promise<T>,
+    work: (lease: CredentialLease, stop: AbortSignal, letGo: () => void) => Promise<T>,
   ): Promise<T> {
     const { clock, broker } = this.#ports;
     const remaining = Date.parse(context.deadline) - clock.now();
@@ -387,11 +385,13 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       ends.push([one, stop]);
     };
     const cancelTimer = clock.after(remaining, end("deadline_exceeded"));
-    if (signal !== undefined) watch(signal, end("cancelled"));
+    const cancel = end("cancelled");
+    if (signal !== undefined) watch(signal, cancel);
+    const letGo = () => signal?.removeEventListener("abort", cancel);
     try {
       const lease = await race(broker.acquire(context, entry.descriptor), controller.signal);
       watch(lease.revoked, end("credential_unavailable"));
-      return await work(lease, controller.signal);
+      return await work(lease, controller.signal, letGo);
     } catch (error) {
       // Whatever broke first because of the signal, the reason of the signal is the cause.
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -412,7 +412,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     const { attempts, requests, waitMs } = this.#limits;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.#once(state, lease, stop, input);
+        return await this.#once(state, lease, stop, input, null);
       } catch (error) {
         const known = asError(error);
         const wait = known.retryAfterMs ?? backoff(attempt, this.#random);
@@ -437,6 +437,8 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     lease: CredentialLease,
     stop: AbortSignal,
     input: Omit<RequestInput, "entry" | "pathIds">,
+    call: MutationCall | null,
+    letGo: () => void = () => undefined,
   ): Promise<Page> {
     const { http, clock } = this.#ports;
     const lane = canonicalize([
@@ -450,7 +452,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       await race(this.#authorize(state), stop);
       const { pathIds } = this.#resolve(state);
       const unsigned = buildRequest({ entry: state.entry, pathIds, ...input });
-      const signature = await race(lease.sign(unsigned), stop);
+      stop.throwIfAborted();
+      letGo();
+      const signature = await race(lease.sign(unsigned, call), stop);
       stop.throwIfAborted();
       const request = { ...unsigned, headers: { ...signature, ...unsigned.headers } };
       state.requests += 1;
