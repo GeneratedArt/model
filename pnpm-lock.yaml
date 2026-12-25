@@ -93,6 +93,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/ipfs-provenance
 
+  bench/operations:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
   evaluation/protocol:
     dependencies:
       '@generatedart/contracts':
@@ -128,15 +140,24 @@ importers:
 
   packages/artwork-sandbox:
     dependencies:
+      '@generatedart/ci-receipts':
+        specifier: workspace:*
+        version: link:../ci-receipts
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
 
   packages/ci-receipts:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
 
   packages/contracts:
     dependencies:
@@ -204,6 +225,19 @@ importers:
         specifier: workspace:*
         version: link:../evidence-store
 
+  packages/render-jobs:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+    devDependencies:
+      '@generatedart/artwork-sandbox':
+        specifier: workspace:*
+        version: link:../artwork-sandbox
+
   packages/repo-graph:
     dependencies:
       '@generatedart/contracts':
@@ -227,6 +261,13 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+    devDependencies:
+      '@generatedart/ci-receipts':
+        specifier: workspace:*
+        version: link:../ci-receipts
 
   packages/telemetry:
     dependencies:

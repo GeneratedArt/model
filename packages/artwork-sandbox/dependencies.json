@@ -1,0 +1,5 @@
+{
+  "schema": "generatedart.artwork-dependencies/v1",
+  "note": "Library bytes a reviewer has accepted, by digest. A file name or a version string is not evidence. The list is empty because no library has been reviewed yet.",
+  "libraries": []
+}
