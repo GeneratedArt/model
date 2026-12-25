@@ -211,7 +211,7 @@ void test("no incident and no data are different answers", async () => {
 
 const rule: DetectionRule = {
   ...{ id: "test_rule", kind: "queue.dead_lettered", per: null, activity: null },
-  ...{ demand: [], unless: null, maxIdleMs: null, minEvents: 0 },
+  ...{ demand: [], unless: null, trend: null, maxIdleMs: null, minEvents: 0 },
   ...{ open: 5, close: 2, openAfter: 2, closeAfter: 2, maxAgeMs: 60 * MIN, contiguous: true },
 };
 const seen = (signals: Signal[], one: Partial<DetectionRule> = {}, now = NOW) =>
@@ -892,5 +892,83 @@ void test("two slow minutes far apart are not one delay", async () => {
     const { packets } = await investigate({ ...SCENARIOS.revived, minute });
     return incidentsOf(packets).filter((i) => i.condition === "queue_delay").length;
   };
-  assert.deepEqual([await delays(11), await delays(12), await delays(50)], [1, 0, 0]);
+  // The 90 s that the second message had waited do not count.
+  assert.deepEqual([await delays(12), await delays(13), await delays(50)], [1, 0, 0]);
+});
+
+const opened = async (minute: Scenario["minute"]) => {
+  const { packets } = await investigate({ ...SCENARIOS.revived, minute });
+  return incidentsOf(packets);
+};
+const conditions = async (minute: Scenario["minute"]) =>
+  (await opened(minute)).map((i) => `${i.condition} ${i.status}`).sort();
+
+void test("a backlog that keeps growing is noticed although some messages are finished", async () => {
+  for (const every of [2, 3, 4, 5]) {
+    for (const lagMs of [2000, 3_600_000]) {
+      const growing = await opened((n) =>
+        n < 20
+          ? { written: 1, consumed: 1, lagMs: 2000, backlog: 0 }
+          : { written: 60, consumed: n % every === 0 ? 1 : 0, lagMs, backlog: 60 * (n - 19) },
+      );
+      const found = growing.find((i) => i.condition === "queue_growing");
+      assert.deepEqual([found?.status, found?.firstSeen.slice(11, 16)], ["open", "10:10"]);
+      const isLate = growing.some((i) => i.condition === "queue_delay");
+      assert.equal(isLate, lagMs > 60_000, `every ${every}`);
+    }
+  }
+  const slow = (n: number) => ({ written: 60, consumed: 5, lagMs: 50_000, backlog: 55 * n });
+  assert.deepEqual(await conditions(slow), ["queue_growing open"]);
+});
+
+void test("one message now and then ends no stall while more and more wait", async () => {
+  const minute = (until: number) => (n: number) => {
+    if (n < 10) return {};
+    const working = n >= 40;
+    const backlog = n < until ? 10 * (n - 9) : Math.max(0, 10 * (until - 9) - 100 * (n - until));
+    return { written: 10, consumed: working ? (n < until ? 1 : 110) : 0, lagMs: 2000, backlog };
+  };
+  const still = await conditions(minute(1000));
+  assert.equal(still.length, 2);
+  assert.ok(still.every((one) => !one.endsWith("recovered")));
+  assert.deepEqual(await conditions(minute(60)), [
+    "queue_growing recovered",
+    "queue_stalled recovered",
+  ]);
+});
+
+void test("a queue that keeps up is not growing", async () => {
+  const work = { written: 60, consumed: 60, lagMs: 2000 };
+  const healthy: Record<string, Scenario["minute"]> = {
+    level: () => ({ ...work, backlog: 500 }),
+    wavering: (n) => ({ ...work, backlog: 50 + 40 * (n % 3) }),
+    "in batches": (n) => ({ ...work, backlog: 60 * (n % 8) }),
+    "one burst": (n) => ({ ...work, backlog: n < 20 ? 0 : Math.max(0, 3000 - 60 * (n - 20)) }),
+    // Uneven traffic moves the backlog up for a while.
+    "a busy half hour": (n) => ({
+      ...{ ...work, written: n >= 40 && n < 70 ? 75 : 60 },
+      backlog: n < 40 ? 5 : Math.max(5, n < 70 ? 5 + 15 * (n - 40) : 455 - 20 * (n - 70)),
+    }),
+    "a little more": (n) => ({ ...work, backlog: n < 60 ? 2 : 6 }),
+  };
+  for (const [name, minute] of Object.entries(healthy)) {
+    assert.deepEqual(await conditions(minute), [], name);
+  }
+});
+
+void test("minutes without a row for the backlog do not hide a full stop", async () => {
+  const minute = (n: number) =>
+    n < 10 ? {} : { written: 6, consumed: 0, lagMs: 0, backlog: n % 2 === 0 ? 6 * (n - 9) : -1 };
+  const found = await opened(minute);
+  assert.deepEqual(found.map((i) => i.condition).sort(), ["queue_growing", "queue_stalled"]);
+});
+
+void test("a quiet queue whose every message is late is delayed", async () => {
+  const minute = (n: number) =>
+    n % 12 === 0
+      ? { written: 1, consumed: 0, lagMs: 0, backlog: 1 }
+      : n % 12 === 10
+        ? { written: 0, consumed: 1, lagMs: 600_000, backlog: -1 }
+        : { silent: true };
+  assert.ok((await opened(minute)).some((i) => i.condition === "queue_delay"));
 });
