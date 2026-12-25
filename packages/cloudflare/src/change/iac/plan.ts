@@ -103,6 +103,8 @@ const BINDINGS: Readonly<Record<string, readonly string[]>> = {
 };
 /** Settings in which a resource names itself. */
 const OWN_NAMES: Partial<Record<ResourceKind, string>> = { queue: "queue_name" };
+/** These can belong to an account or to a zone. */
+const IN_EITHER = new Set<ResourceKind>(["ruleset", "access_app", "access_policy"]);
 const IN_ZONE = new Set<ResourceKind>(["dns_record", "zone_setting", "worker_route"]);
 /** A mistake in one of these is felt by everybody at once. */
 const HIGH = new Set<ResourceKind>([
@@ -547,19 +549,39 @@ export class PlanInspector extends ReviewDesk {
       [after, true],
     ] as const) {
       if (state === null) continue;
-      for (const key of ["account_id", "zone_id"] as const) {
-        const id = state[key] ?? null;
-        if (isNew && unknown.includes(key)) report(`its ${key} is not known yet`);
+      const nested = isTable(state["account"]) ? state["account"]["id"] : null;
+      const isIn = (key: string) => (state[key] ?? null) !== null || unknown.includes(key);
+      const hasAccount =
+        isIn("account_id") || (nested ?? null) !== null || unknown.includes("account");
+      const isPlaced = IN_ZONE.has(kind)
+        ? isIn("zone_id")
+        : hasAccount || (IN_EITHER.has(kind) && isIn("zone_id"));
+      const isIdle = action === "none" || action === "read";
+      if (isNew && !isIdle && kind !== "account" && !isPlaced) {
+        report("it does not say which account or zone it is in");
+      }
+      for (const [key, value] of [
+        ["account_id", state["account_id"]],
+        ["account", nested],
+        ["zone_id", state["zone_id"]],
+      ] as const) {
+        const id = value ?? null;
+        const isPending = key === "account" ? id === null || id === PULUMI_UNKNOWN : true;
+        if (isNew && unknown.includes(key) && isPending) report(`its ${key} is not known yet`);
         else if (id === null) continue;
-        else if (key === "account_id" && id !== accountId) report("it is in another account");
-        else if (key === "zone_id") {
+        else if (key !== "zone_id") {
+          if (id !== accountId) report("it is in another account");
+        } else {
           const zone = zoneOfId(id);
           if (zone === undefined) report("it is in a zone that is not granted");
           else if (IN_ZONE.has(kind)) scope = zone.ref.alias;
         }
       }
     }
-    if (action === "create") return null;
+    if (action === "create") {
+      if (kind === "account") report("it is in another account");
+      return null;
+    }
     const id = before?.["id"] ?? before?.[NAMED[kind] ?? "id"];
     const alias =
       typeof id === "string" ? directory.aliasOf(context, kind, scope, id)?.alias : undefined;

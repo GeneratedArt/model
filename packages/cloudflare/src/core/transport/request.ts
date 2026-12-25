@@ -1,3 +1,4 @@
+import { deserialize, serialize } from "node:v8";
 import { isPlainObject, sha256 } from "@generatedart/contracts";
 import { ConnectorError, type HttpRequest, type UploadFile } from "../contracts/index.ts";
 import type { Confinement, ManifestEntry } from "../operations/index.ts";
@@ -31,11 +32,12 @@ const refuse = (reason: string) => new ConnectorError("invalid_request", reason)
 
 /**
  * A copy that nobody else holds. It keeps only plain data and bytes: getters are read once, and
- * methods such as `toJSON`, hidden or not, are left behind or refused.
+ * methods such as `toJSON`, hidden or not, are left behind or refused. `structuredClone` would go
+ * on sharing the memory of a `SharedArrayBuffer`, while this copies bytes that lie in one.
  */
 export function plainCopy<T>(value: T): T {
   try {
-    return structuredClone(value);
+    return deserialize(serialize(value)) as T;
   } catch {
     throw refuse("the call is not plain data");
   }

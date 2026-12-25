@@ -50,11 +50,16 @@ function world() {
   const channel = {
     live: false,
     puts: 0,
+    workers: [] as string[],
     answer: "stored" as "stored" | "refused" | "unknown" | "throw",
     onPut: () => undefined as unknown,
     names: () => Promise.resolve([...provider.keys()]),
-    put: async (_context: unknown, call: { name: string; vaultRef: string }) => {
+    put: async (
+      _context: unknown,
+      call: { worker: ResourceRef; name: string; vaultRef: string },
+    ) => {
       channel.puts += 1;
+      channel.workers.push(call.worker.alias);
       await channel.onPut();
       if (channel.answer !== "refused") provider.set(call.name, values.get(call.vaultRef) ?? "");
       if (channel.answer === "stored") {
@@ -288,4 +293,27 @@ void test("an approval of a rotation names which value it is about", async () =>
     rotationApproval({ ...plan, ...fields }, "apr_x").binding.steps[0]?.requestDigest;
   const all = [{}, { vaultRef: "vlt_new2" }, { secretAlias: "other" }].map(digest);
   assert.equal(new Set(all).size, 3);
+});
+
+void test("changing a plan or request while it is used has no effect", async () => {
+  const other = "site";
+  for (const when of ["check", "intent"] as const) {
+    const env = world();
+    const mine = { ...request, worker: { ...worker } };
+    const asked = env.rotator.plan(env.context, mine);
+    mine.worker.alias = other;
+    const plan = structuredClone(await asked);
+    assert.equal(plan.worker.alias, "api");
+    const change = () => Object.assign(plan.worker, { alias: other });
+    const append = env.audit.append.bind(env.audit);
+    env.audit.append = (event) => {
+      if (when === "intent") change();
+      return append(event);
+    };
+    const running = env.rotator.run(env.context, plan, env.approve(structuredClone(plan)));
+    if (when === "check") change();
+    assert.equal((await running).status, "rotated");
+    assert.deepEqual(env.channel.workers, ["api"], when);
+    assert.ok(!JSON.stringify(env.audit.events).includes(other));
+  }
 });

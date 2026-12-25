@@ -1,6 +1,7 @@
-import { sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
+import { canonicalize, sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
 import type { Context } from "../../core/contracts/index.ts";
-import { parseSource } from "./parse.ts";
+import { shown } from "../workers/index.ts";
+import { parseSource, type Value } from "./parse.ts";
 import {
   ConfigReviewer,
   invalid,
@@ -94,7 +95,8 @@ export class SourceProposer extends ConfigReviewer {
           const proposal: Omit<SourceProposal, "digest"> = {
             ...{ schema: "SourceProposal", version: 1, path: source.path, commit: source.commit },
             ...{ beforeDigest: source.digest, afterDigest: sha256(text) },
-            ...{ diff: lineDiff(before, text).map(show), warnings: review.warnings },
+            diff: lineDiff(before, text).map(show),
+            warnings: [...review.warnings, ...this.#elsewhere(source, before, text)],
             reviewDigest: review.digest,
             test: "run the checks of the project and validate the file at its new commit",
             rollback: "revert the commit; a deployment made from it is undone by its own plan",
@@ -104,6 +106,32 @@ export class SourceProposer extends ConfigReviewer {
         },
       };
     });
+  }
+
+  /** Parts of the file that change too. Only the chosen environment was checked against the grant. */
+  #elsewhere({ path, section }: ConfigSource, before: string, text: string): Problem[] {
+    const parts = (one: string): Map<string | null, string> => {
+      const { env = {}, ...top } = parseSource(path, one) as Record<string, Value>;
+      const list = Object.entries(env as Record<string, Value>);
+      return new Map([
+        [null, canonicalize(top)],
+        ...list.map(([name, part]) => [name, canonicalize(part)] as const),
+      ]);
+    };
+    const now = parts(text);
+    let former: ReturnType<typeof parts>;
+    try {
+      former = parts(before);
+    } catch {
+      // It cannot be read, so everything counts as new.
+      former = new Map();
+    }
+    return [...new Set([...now.keys(), ...former.keys()])]
+      .filter((name) => name !== section && now.get(name) !== former.get(name))
+      .map((name) => ({
+        at: name === null ? "/" : `/env/${shown(name)}`,
+        what: "this part changes too; what it leads to was not checked against the grant",
+      }));
   }
 
   /** Whether the former text can be shown. A secret may span lines, so one hides them all. */
