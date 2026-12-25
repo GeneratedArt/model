@@ -169,6 +169,12 @@ export const SELECTIONS: readonly Selection[] = [
   get("r2.buckets.get", `${R2}/{bucket_name}`, "r2_bucket"),
   get("r2.lifecycle.get", `${R2}/{bucket_name}/lifecycle`, "r2_bucket", configuration),
   get("r2.public_access.get", `${R2}/{bucket_name}/domains/managed`, "r2_bucket", configuration),
+  listOf(
+    "r2.custom_domains.list",
+    `${R2}/{bucket_name}/domains/custom`,
+    "r2_bucket",
+    configuration,
+  ),
   list("kv.namespaces.list", KV),
   get("kv.namespaces.get", `${KV}/{namespace_id}`, "kv_namespace"),
   list("queues.list", QUEUES),
