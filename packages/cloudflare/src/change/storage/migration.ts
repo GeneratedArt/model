@@ -1,8 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { decodeUtf8, sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
 import { ConnectorError, type ResourceRef } from "../../core/contracts/index.ts";
-import type { Reader } from "../planner/index.ts";
-import { conflict, DAY, row, rows, type Row } from "./shared.ts";
+import { conflict, DAY, row, rows, type Reader, type Row } from "../planner/index.ts";
 
 // What a reviewed D1 migration would do. It is worked out on an empty copy of the schema in
 // memory. Nothing here can run SQL at the provider.

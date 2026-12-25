@@ -6,8 +6,20 @@ import {
   type ResourceRef,
   type Schema,
 } from "../../core/contracts/index.ts";
-import type { ChangeKind, JsonObject, Observer } from "../planner/index.ts";
-import { accountOf, conflict, DAY, row, rows, type Row } from "./shared.ts";
+import {
+  accountOf,
+  closed,
+  conflict,
+  DAY,
+  impact,
+  NOTHING,
+  row,
+  rows,
+  type ChangeKind,
+  type JsonObject,
+  type Observer,
+  type Row,
+} from "../planner/index.ts";
 
 const PREFIX: Readonly<Record<Environment, string>> = {
   development: "ga-dev-",
@@ -125,10 +137,7 @@ export function createKinds(registered: readonly ResourceRef[]): readonly Change
     return {
       ...{ kind: product.kind, targetKind: product.targetKind, baseline: "by_name" },
       observers: { by_name: byName },
-      spec: {
-        ...{ type: "object", additionalProperties: false, properties: product.spec },
-        required: Object.keys(product.spec),
-      },
+      spec: closed(product.spec),
       async plan({ target, spec, before, reader }) {
         if (target.environment === "production" || !allowed.has(refKey(target))) {
           throw new ConnectorError("policy_denied", "this resource is not registered for creation");
@@ -138,7 +147,7 @@ export function createKinds(registered: readonly ResourceRef[]): readonly Change
         if (before !== null) {
           const isSame = Object.entries(expected).every(([key, value]) => before[key] === value);
           if (!isSame) throw conflict("a resource with this name exists with other settings");
-          return { steps: [], impact: noImpact([]), recoveryLimits: [] };
+          return NOTHING;
         }
         const all = rows(await reader.read(product.list, accountOf(target)));
         const isTaken = all.some(
@@ -154,7 +163,7 @@ export function createKinds(registered: readonly ResourceRef[]): readonly Change
               ...{ summary: `create ${name}`, recoverability: "forward_only", recovery: null },
             },
           ],
-          impact: noImpact([
+          impact: impact([
             `${all.length} exist in this account; its limit and the price are not known`,
             "the alias can be used after the grant names the new resource",
             ...product.notes,
@@ -165,7 +174,3 @@ export function createKinds(registered: readonly ResourceRef[]): readonly Change
     };
   });
 }
-
-export const noImpact = (notes: readonly string[], affects: readonly ResourceRef[] = []) => ({
-  ...{ affects, notes, quota: null, cost: null },
-});

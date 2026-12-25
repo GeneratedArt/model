@@ -1,13 +1,18 @@
 import { isPlainObject, type Sha256 } from "@generatedart/contracts";
 import { ALIAS_SCHEMA, ConnectorError, type ResourceRef } from "../../core/contracts/index.ts";
-import type {
-  ChangeKind,
-  JsonObject,
-  Observer,
-  PlanDraft,
-  Reader,
-  State,
-  StepCall,
+import {
+  accountOf,
+  conflict,
+  row,
+  rows,
+  type ChangeKind,
+  type JsonObject,
+  type Observer,
+  type PlanDraft,
+  type Reader,
+  type State,
+  type StepCall,
+  type Row,
 } from "../planner/index.ts";
 import {
   KIND_OF,
@@ -26,18 +31,8 @@ export type HealthCheck = (
 ) => Promise<"healthy" | "unhealthy" | "unknown">;
 
 type Share = { readonly version: string; readonly percent: number };
-type Row = Readonly<Record<string, unknown>>;
 
 const malformed = (what: string) => new ConnectorError("malformed_response", what);
-const conflict = (what: string) => new ConnectorError("conflict", what);
-const row = (value: unknown): Row => {
-  if (!isPlainObject(value)) throw malformed("a Worker answer is not an object");
-  return value;
-};
-const rows = (value: unknown): Row[] => {
-  if (!Array.isArray(value)) throw malformed("a Worker answer is not a list");
-  return value.map(row);
-};
 /** Stands for a deployed version that the list of versions does not have. */
 const GONE = "gone";
 /** Only this many of the newest versions can get traffic. */
@@ -188,7 +183,7 @@ function share(before: readonly Share[], label: string, percent: number): readon
 
 /** The tag of the last Durable Object migration that was applied. */
 async function migrationTag(reader: Reader, target: ResourceRef): Promise<string | null> {
-  const scope: ResourceRef = { ...target, kind: "account", alias: target.scopeAlias };
+  const scope = accountOf(target);
   const scripts = rows(await reader.read("workers.scripts.list", scope));
   const script = scripts.find(
     ({ id }) =>
@@ -224,7 +219,7 @@ async function requireResources(
   target: ResourceRef,
   bindings: readonly Row[],
 ): Promise<void> {
-  const scope: ResourceRef = { ...target, kind: "account", alias: target.scopeAlias };
+  const scope = accountOf(target);
   for (const [type, [operation, field, id]] of Object.entries(RESOURCES)) {
     const wanted = bindings.filter((binding) => binding["type"] === type);
     if (wanted.length === 0) continue;
@@ -635,7 +630,7 @@ async function requireInherited(
   }
   const queues = release.bindings.filter((one) => one.type === "queue");
   if (queues.length === 0) return;
-  const scope: ResourceRef = { ...target, kind: "account", alias: target.scopeAlias };
+  const scope = accountOf(target);
   const existing = rows(await reader.read("queues.list", scope));
   for (const { queueName } of queues) {
     const queue = existing.find((one) => one["queue_name"] === queueName);

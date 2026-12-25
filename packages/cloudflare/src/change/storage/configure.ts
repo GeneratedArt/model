@@ -1,46 +1,30 @@
+import { ALIAS_SCHEMA, ConnectorError, type ResourceRef } from "../../core/contracts/index.ts";
 import {
-  ALIAS_SCHEMA,
-  ConnectorError,
-  type ResourceRef,
-  type Schema,
-} from "../../core/contracts/index.ts";
-import type {
-  ChangeKind,
-  JsonObject,
-  Observer,
-  Reader,
-  State,
-  StepCall,
+  accountOf,
+  call,
+  closed,
+  conflict,
+  DAY,
+  FOREIGN,
+  impact as impactOf,
+  integer,
+  NOTHING,
+  orNull,
+  requireState,
+  row,
+  rows,
+  type ChangeKind,
+  type JsonObject,
+  type Observer,
+  type Reader,
+  type Row,
 } from "../planner/index.ts";
-import { noImpact, queueSettings, RETENTION } from "./create.ts";
-import { accountOf, conflict, DAY, row, rows, type Row } from "./shared.ts";
+import { queueSettings, RETENTION } from "./create.ts";
 
-const closed = (properties: Record<string, Schema>): Schema => ({
-  ...{ type: "object", additionalProperties: false, properties },
-  required: Object.keys(properties),
-});
-const integer = (minimum: number, maximum: number): Schema => ({
-  ...{ type: "integer", minimum, maximum },
-});
-const orNull = (schema: Schema): Schema => ({ anyOf: [schema, { type: "null" }] });
-const call = (
-  operationId: string,
-  target: ResourceRef,
-  body: JsonObject,
-  observer: string,
-  expected: State,
-  summary: string,
-): StepCall => ({ operationId, target, params: {}, body, files: [], observer, expected, summary });
-
-const requireState = (state: State): JsonObject => {
-  if (state === null) throw conflict("the resource does not exist");
-  return state;
-};
-const isSame = (a: JsonObject, b: JsonObject) => Object.keys(b).every((key) => a[key] === b[key]);
 /** Whether everything in it is something that a plan can put back. */
 const hasOnly = (one: Row, known: readonly string[]) =>
   Object.keys(one).every((key) => known.includes(key));
-const NOTHING = { steps: [], impact: noImpact([]), recoveryLimits: [] };
+const isSame = (a: JsonObject, b: JsonObject) => Object.keys(b).every((key) => a[key] === b[key]);
 
 // Queues
 
@@ -91,7 +75,7 @@ const queueConfigure: ChangeKind<QueueSettings> = {
           ...{ recoverability: "compensable", recovery, ...risk },
         },
       ],
-      impact: noImpact(notes),
+      impact: impactOf(notes),
       recoveryLimits: ["messages that expired or were delivered meanwhile do not come back"],
     });
   },
@@ -108,8 +92,6 @@ type Consumer = {
   /** Null discards what cannot be delivered. */
   deadLetter: string | null;
 };
-/** Something that this grant has no alias for. No alias looks like this. */
-const FOREIGN = "(not granted)";
 
 /** Queues of the account by provider name. */
 async function queues(reader: Reader, target: ResourceRef) {
@@ -203,7 +185,7 @@ const queueConsumer: ChangeKind<Consumer> = {
       },
     });
     const risk = lossOf(spec).risk === undefined ? {} : { risk: "HIGH" as const };
-    const impact = noImpact(notes, [{ ...target, kind: "worker", alias: spec.worker }]);
+    const impact = impactOf(notes, [{ ...target, kind: "worker", alias: spec.worker }]);
     if (old === null) {
       const create = call("queues.consumers.create", target, body(spec), "consumer", spec, "");
       return {
@@ -321,7 +303,7 @@ const bucketPublic: ChangeKind<{ enabled: boolean }> = {
           recoverability: enabled ? "compensable" : "reversible",
         },
       ],
-      impact: noImpact(notesOf(enabled)),
+      impact: impactOf(notesOf(enabled)),
       recoveryLimits: enabled ? ["what was read or copied meanwhile stays public"] : [],
     });
   },
@@ -456,7 +438,7 @@ const bucketLifecycle: ChangeKind<{ rules: Rule[] }> = {
           ...{ recoverability: "compensable", recovery, ...risk },
         },
       ],
-      impact: noImpact(notes),
+      impact: impactOf(notes),
       recoveryLimits: ["objects that a rule deleted or moved are not brought back"],
     });
   },
@@ -495,7 +477,7 @@ const databaseConfigure: ChangeKind<{ readReplication: boolean }> = {
           recovery: { ...set(!readReplication), notes: REPLICA_NOTES },
         },
       ],
-      impact: noImpact(REPLICA_NOTES),
+      impact: impactOf(REPLICA_NOTES),
       recoveryLimits: [],
     });
   },
