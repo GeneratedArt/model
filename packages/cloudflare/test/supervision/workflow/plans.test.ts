@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sha256 } from "@generatedart/contracts";
 import type {
   ChangeKind,
   JsonObject,
@@ -10,6 +11,7 @@ import {
   type ApprovalBinding,
   ConnectorError,
   type Context,
+  refKey,
 } from "../../../src/core/contracts/index.ts";
 import { fixtureContext, fixtureRef } from "../../../src/core/fixtures/index.ts";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
@@ -34,8 +36,10 @@ import { type Fault, FixtureCloud, setup } from "../../change/support/cloud.ts";
 const queue = fixtureRef({ kind: "queue", alias: "render", environment: "preview" });
 const other = fixtureRef({ kind: "queue", alias: "spare", environment: "preview" });
 const PATCH = "PATCH /accounts";
+let requests = 0;
 const as = (role: string, fields: Partial<Context> = {}) =>
   fixtureContext({
+    requestId: `req_plans_${String((requests += 1)).padStart(4, "0")}`,
     ...{ principalId: `agent:${role}`, environment: "preview" },
     ...{ deadline: "2026-01-01T02:00:00.000Z", ...fields },
   });
@@ -110,7 +114,7 @@ function world() {
   const flow = new Workflow(ports);
   const { drive } = { drive: <T>(work: Promise<T>) => clock.drive(work) };
 
-  const cloudPlan = async (name = "queue.both", context = as("planner"), target = queue) => {
+  const cloudPlan = async (name = "queue.both", context = as("executor"), target = queue) => {
     const { baselineRef } = await drive(planner.baseline(context, name, target));
     const intent = { changeKind: name, target, desiredSpec: {}, baselineRef, findingRef: null };
     return (await drive(planner.plan(context, intent))).ref;
@@ -183,9 +187,9 @@ test("the way back is a plan of its own, with an approval of its own", async () 
   assert.deepEqual(brief(await t.run(id, first)), ["recovery_needed", "check_failed"]);
   assert.deepEqual(t.now(), [5, 90], "nothing is undone without a person");
   await rejects(t.run(id, first), "conflict");
-  await rejects(t.flow.planRecovery(as("executor"), id), "policy_denied");
+  await rejects(t.flow.planRecovery(as("planner"), id), "policy_denied");
 
-  const planned = await t.drive(t.flow.planRecovery(as("planner"), id));
+  const planned = await t.drive(t.flow.planRecovery(as("executor"), id));
   assert.equal(planned.state, "recovery_planned");
   assert.match(planned.recoveryRef ?? "", /^pln_/);
   assert.equal(t.cloud.changes.length, 2);
@@ -211,7 +215,8 @@ test("the workflow takes only a cloud plan that fits the incident and its author
   await rejects(plan(await t.cloudPlan("queue.risky")), "policy_denied", /another risk/);
   await rejects(plan(await t.cloudPlan("queue.final")), "policy_denied", /no way back/);
   await rejects(plan(await t.cloudPlan("queue.elsewhere")), "policy_denied", /another resource/);
-  await rejects(plan(await t.cloudPlan("queue.both", as("observer"))), "policy_denied", /else/);
+  for (const role of ["observer", "planner", "reviewer", "nobody"])
+    await rejects(plan(await t.cloudPlan("queue.both", as(role))), "policy_denied", /executor has/);
   await rejects(plan("pln_x"), "invalid_request");
   assert.equal(t.flow.list(as("planner"))[0]?.state, "diagnosed");
 
@@ -245,7 +250,7 @@ test("a plan that was tried, or that undoes another, starts no change", async ()
   const ref = await t.cloudPlan();
   const { id, state } = await t.run(await t.reviewed(ref));
   assert.equal(state, "resolved");
-  const undo = await t.drive(t.changes.planRecovery(as("planner"), ref));
+  const undo = await t.drive(t.changes.planRecovery(as("executor"), ref));
   const next = await t.diagnosed();
   assert.notEqual(next, id);
   const plan = (one: string) => t.flow.plan(as("planner"), next, t.input(one));
@@ -275,7 +280,7 @@ test("every end of the planner has one end here", async () => {
       [{ on: PATCH, kind: "status", status: 400, skip: 1 }],
       ...(["recovery_needed", "change_incomplete", 2] as const),
     ],
-    [[{ on: PATCH, kind: "lost_before" }], "needs_person", "step_result_unknown", 1],
+    [[{ on: PATCH, kind: "lost_before" }], "in_doubt", "step_result_unknown", 1],
     // The answer was lost, but reading back shows the effect.
     [[{ on: PATCH, kind: "lost_after" }], "resolved", "checks_passed", 2],
   ];
@@ -295,7 +300,7 @@ test("a stop holds back the next request", async () => {
   assert.deepEqual(brief(await t.run(id)), ["recovery_needed", "stopped"]);
   assert.deepEqual(t.now(), [5, 60]);
   // A new run is not stopped by the old signal.
-  await t.drive(t.flow.planRecovery(as("planner"), id));
+  await t.drive(t.flow.planRecovery(as("executor"), id));
   assert.equal((await t.run(id)).state, "recovered");
   assert.deepEqual(t.now(), [0, 60]);
 });
@@ -339,7 +344,204 @@ test("a plan that another executor holds is not called unstarted", async () => {
   const flow = new Workflow({ ...t.ports, changes: busy }, t.log.events);
   await rejects(flow.execute(as("executor"), id, t.approve(id)), "conflict");
   assert.equal(flow.list(as("planner"))[0]?.state, "executing");
-  assert.equal((await t.drive(flow.settle(as("executor"), id))).state, "reviewed");
+});
+
+test("settling ends a plan that nobody has begun, and waits for one that somebody holds", async () => {
+  // One process is about to begin, and another one settles at that moment.
+  const t = world();
+  const id = await t.reviewed();
+  const approval = t.approve(id);
+  let meanwhile: Promise<unknown> = Promise.resolve();
+  const other = () => new Workflow(t.ports, t.log.events);
+  const run = () => {
+    meanwhile = rejects(other().settle(as("executor"), id), "conflict", /being executed/);
+  };
+  t.cloud.faults.push({ on: "GET /accounts", kind: "run", run });
+  assert.equal((await t.run(id, approval)).state, "resolved");
+  await meanwhile;
+  assert.equal(other().list(as("planner"))[0]?.state, "resolved", "the log is whole");
+
+  // The first process hangs before it reaches the planner, and goes on after the other settled.
+  const late = world();
+  const one = await late.reviewed();
+  let goOn = (): void => undefined;
+  const held = new Promise<void>((resolve) => (goOn = resolve));
+  const slow: typeof late.changes = {
+    ...late.changes,
+    execute: async (...args) => {
+      await held;
+      return late.changes.execute(...args);
+    },
+  };
+  const first = new Workflow({ ...late.ports, changes: slow }, late.log.events);
+  const running = first.execute(as("executor"), one, late.approve(one));
+  while (late.log.events.at(-1)?.happened.kind !== "execution_started") await Promise.resolve();
+  const second = new Workflow(late.ports, late.log.events);
+  assert.equal((await second.settle(as("executor"), one)).state, "diagnosed");
+  goOn();
+  await rejects(late.drive(running), "conflict");
+  assert.deepEqual(late.cloud.changes, []);
+  // With a new plan and a new review it goes on.
+  await second.plan(as("planner"), one, late.input(await late.cloudPlan()));
+  assert.equal((await second.takeBranch(as("executor"), one)).state, "branch_ready");
+});
+
+test("settling before the way back has begun asks for another plan of it", async () => {
+  const t = world();
+  t.executor.checks.set("steps:smoke", "failed");
+  const id = await t.reviewed();
+  await t.run(id);
+  const same = as("executor");
+  await t.drive(t.flow.planRecovery(same, id));
+  const dying = { ...t.changes, execute: () => new Promise<never>(() => undefined) };
+  const first = new Workflow({ ...t.ports, changes: dying }, t.log.events);
+  void first.execute(as("executor"), id, t.approve(id));
+  while (t.log.events.at(-1)?.happened.kind !== "execution_started") await Promise.resolve();
+  const second = new Workflow(t.ports, t.log.events);
+  const settled = await second.settle(as("executor"), id);
+  assert.deepEqual([settled.state, settled.recoveryRef], ["recovery_needed", null]);
+  // The same request leads to the same plan, and that one has ended.
+  await rejects(t.drive(second.planRecovery(same, id)), "conflict", /tried before/);
+  assert.equal(second.list(as("planner"))[0]?.state, "recovery_needed");
+  await t.drive(second.planRecovery(as("executor"), id));
+  const end = await t.drive(second.execute(as("executor"), id, t.approve(id, second)));
+  assert.equal(end.state, "recovered");
+  assert.deepEqual(t.now(), [0, 60]);
+});
+
+test("a run that was stopped is never a success, and can be asked about again", async () => {
+  // The stop comes when the last request is already on its way.
+  const t = world();
+  const id = await t.reviewed();
+  const stop = () => t.flow.stop(as("observer"), id);
+  t.cloud.faults.push({ on: PATCH, kind: "run", skip: 1, run: stop });
+  assert.deepEqual(brief(await t.run(id)), ["in_doubt", "stopped"]);
+  assert.deepEqual(t.now(), [5, 90]);
+  assert.equal((await t.drive(t.flow.settle(as("executor"), id))).state, "resolved");
+
+  // A check that never answers does not hold the change for ever either.
+  const slow = world();
+  const other = await slow.reviewed();
+  slow.executor.check = () => {
+    slow.flow.stop(as("observer"), other);
+    return new Promise(() => undefined);
+  };
+  assert.deepEqual(brief(await slow.run(other)), ["in_doubt", "stopped"]);
+  slow.executor.check = () => {
+    setImmediate(() => slow.flow.stop(as("observer"), other));
+    return new Promise(() => undefined);
+  };
+  const again = await slow.flow.settle(as("executor"), other);
+  assert.deepEqual(brief(again), ["in_doubt", "stopped"]);
+});
+
+test("what is in doubt stays open until somebody knows", async () => {
+  // Nobody can say whether the change is good. It can be checked again or undone.
+  for (const goOn of ["settle", "undo"]) {
+    const t = world();
+    t.executor.checks.set("steps:smoke", "unknown");
+    const id = await t.reviewed();
+    assert.deepEqual(brief(await t.run(id)), ["in_doubt", "check_not_known"]);
+    t.executor.checks.set("steps:smoke", "passed");
+    if (goOn === "settle") {
+      assert.equal((await t.drive(t.flow.settle(as("executor"), id))).state, "resolved");
+      continue;
+    }
+    await t.drive(t.flow.planRecovery(as("executor"), id));
+    t.executor.checks.set("recovery:smoke", "unknown");
+    assert.deepEqual(brief(await t.run(id)), ["in_doubt", "check_not_known"]);
+    // The way back is not undone. It is checked again.
+    await rejects(t.flow.planRecovery(as("executor"), id), "conflict", /settle/);
+    t.executor.checks.delete("recovery:smoke");
+    assert.equal((await t.drive(t.flow.settle(as("executor"), id))).state, "recovered");
+  }
+  // Nobody knows whether the request arrived. First that has to be found out.
+  const t = world();
+  const id = await t.reviewed();
+  t.cloud.faults.push({ on: PATCH, kind: "lost_before" });
+  await t.run(id);
+  await rejects(t.flow.planRecovery(as("executor"), id), "conflict", /settle/);
+  t.clock.advance(300_000);
+  const end = await t.drive(t.flow.settle(as("executor"), id));
+  assert.deepEqual(brief(end), ["needs_person", "nothing_in_place"]);
+});
+
+test("only the one who asked carries a cloud plan out, and never reviews it", async () => {
+  const t = world();
+  const roles = new Map<string, "executor" | "reviewer">([["agent:second", "executor"]]);
+  const roleOf = (context: Context) => roles.get(context.principalId) ?? t.ports.roleOf(context);
+  const id = await t.diagnosed();
+  const flow = new Workflow({ ...t.ports, roleOf }, t.log.events);
+  await flow.plan(as("planner"), id, t.input(await t.cloudPlan("queue.both", as("second"))));
+  await flow.takeBranch(as("executor"), id);
+  const { changeDigest } = await flow.submit(as("executor"), id);
+  const checks = ["unit", "types"].map((name) => ({ name, status: "passed" as const }));
+  const review = { verdict: "approve" as const, changeDigest: changeDigest!, checks };
+  roles.set("agent:second", "reviewer");
+  await rejects(flow.review(as("second"), id, review), "policy_denied", /a part in/);
+  roles.set("agent:second", "executor");
+  await flow.review(as("reviewer"), id, review);
+  const approval = t.approve(id, flow);
+  await rejects(t.drive(flow.execute(as("executor"), id, approval)), "policy_denied", /asked for/);
+  assert.equal((await t.drive(flow.execute(as("second"), id, approval))).state, "resolved");
+});
+
+test("closing a plan keeps what the stopped plan holds, and ends no plan that was begun", async () => {
+  const t = world();
+  t.cloud.faults.push({ on: PATCH, kind: "status", status: 400, skip: 1 });
+  const [ref, spare] = [await t.cloudPlan(), await t.cloudPlan()];
+  await t.run(await t.reviewed(ref));
+  const other = t.changes.load(as("executor"), spare)!;
+  const back = await t.drive(t.changes.planRecovery(as("executor"), ref));
+  // An executor takes the way back up and is gone before its first step.
+  const at = `atlas/${refKey(queue)}`;
+  t.w.journal.acquire(back, [at], t.clock.now(), t.clock.now() + 1000, ref);
+  assert.throws(() => t.changes.close(as("executor"), back.ref), /being executed/);
+  t.clock.advance(1001);
+  t.changes.close(as("executor"), back.ref);
+  assert.equal(t.changes.load(as("executor"), back.ref)?.status, "failed");
+
+  t.approvals.allow({ approvalRef: "apr_other", binding: bindingOf(other) });
+  const use = { planRef: other.ref, approvalRef: "apr_other" };
+  const run = t.drive(t.changes.execute(as("executor"), use, new AbortController().signal));
+  await rejects(run, "conflict", /holds one of the resources/);
+  assert.throws(() => t.changes.close(as("executor"), ref), /not waiting/);
+  assert.throws(() => t.changes.close(as("executor"), `pln_${"0".repeat(32)}`), /not waiting/);
+});
+
+test("a cloud plan stays with one incident", async () => {
+  const t = world();
+  const id = await t.diagnosed();
+  const ref = await t.cloudPlan();
+  await t.flow.plan(as("planner"), id, t.input(ref));
+  await t.flow.plan(as("planner"), id, t.input(await t.cloudPlan()));
+  const fields = { resource: queue, fingerprint: sha256("another") };
+  const incident = syntheticIncident(t.clock.now(), fields);
+  const other = await t.flow.open(as("observer"), incident);
+  const receipts = incident.evidence.map((e) => e.digest);
+  const later = new Workflow(t.ports, t.log.events);
+  await later.diagnose(as("observer"), other.id, syntheticDiagnosis(receipts));
+  await rejects(later.plan(as("planner"), other.id, t.input(ref)), "conflict", /another incident/);
+  // The same incident may come back to it.
+  assert.equal((await later.plan(as("planner"), id, t.input(ref))).state, "planned");
+});
+
+test("a check with two answers has not passed, and any failure counts", async () => {
+  for (const [checks, state] of [
+    [["error_rate:passed", "smoke:unknown", "smoke:passed"], "in_doubt"],
+    [["error_rate:passed", "smoke:passed", "smoke:passed"], "in_doubt"],
+    [["error_rate:passed", "smoke:failed", "smoke:passed"], "recovery_needed"],
+    [["error_rate:passed", "smoke:passed", "extra:failed"], "recovery_needed"],
+    [["error_rate:passed", "smoke:passed", "extra:passed"], "resolved"],
+  ] as const) {
+    const t = world();
+    const answers = checks.map((one) => {
+      const [name = "", status] = one.split(":");
+      return { name, status: status as "passed" };
+    });
+    t.executor.check = () => Promise.resolve(answers);
+    assert.equal((await t.run(await t.reviewed())).state, state, checks.join());
+  }
 });
 
 test("a stop before the first request does not use the approval up", async () => {
@@ -369,7 +571,7 @@ test("a way back that is not there or fails goes to a person", async () => {
     t.executor.checks.set("steps:smoke", "failed");
     const id = await t.reviewed();
     await t.run(id);
-    return { t, id, plan: () => t.drive(t.flow.planRecovery(as("planner"), id)) };
+    return { t, id, plan: () => t.drive(t.flow.planRecovery(as("executor"), id)) };
   };
   const changed = await start();
   changed.t.queues["q1"]!.delivery_delay = 77;
@@ -409,11 +611,12 @@ test("after a crash the planner says what happened, and nothing is sent twice", 
     const id = await t.reviewed();
     if (during === "recovery") {
       await t.run(id);
-      await t.drive(t.flow.planRecovery(as("planner"), id));
+      await t.drive(t.flow.planRecovery(as("executor"), id));
     }
     await t.run(id);
     const cut = t.log.events.findLastIndex((e) => e.happened.kind === kindOf);
-    const after = new Workflow(t.ports, t.log.events.slice(0, cut + 1));
+    t.log.events.splice(cut + 1);
+    const after = new Workflow(t.ports, t.log.events);
     const sent = t.cloud.changes.length;
     const end = await t.drive(after.settle(as("executor"), id));
     assert.equal(t.cloud.changes.length, sent);
@@ -423,19 +626,6 @@ test("after a crash the planner says what happened, and nothing is sent twice", 
   assert.deepEqual(await crashAt("checked"), ["resolved", "checks_passed"]);
   const back = ["recovered", "previous_state_restored"];
   assert.deepEqual(await crashAt("execution_started", "recovery"), back);
-
-  // The process ended before the planner had begun.
-  const t = world();
-  const id = await t.reviewed();
-  const approval = t.approve(id);
-  const dying = { ...t.changes, execute: () => new Promise<never>(() => undefined) };
-  const first = new Workflow({ ...t.ports, changes: dying }, t.log.events);
-  void first.execute(as("executor"), id, approval);
-  while (t.log.events.at(-1)?.happened.kind !== "execution_started") await Promise.resolve();
-  const second = new Workflow(t.ports, t.log.events);
-  assert.equal((await t.drive(second.settle(as("executor"), id))).state, "reviewed");
-  assert.deepEqual(t.cloud.changes, []);
-  assert.equal((await t.drive(second.execute(as("executor"), id, approval))).state, "resolved");
 });
 
 test("the tool runs the plan and its way back, and calls neither done too early", async () => {
@@ -457,6 +647,6 @@ test("the tool runs the plan and its way back, and calls neither done too early"
     return t.drive(tools["execute_remediation"]!(admitted as unknown as AdmittedCall, signal));
   };
   assert.equal((await call()).error?.code, "mutation_uncertain");
-  await t.drive(t.flow.planRecovery(as("planner"), id));
+  await t.drive(t.flow.planRecovery(as("executor"), id));
   assert.equal(((await call()).data as { state?: string } | null)?.state, "recovered");
 });

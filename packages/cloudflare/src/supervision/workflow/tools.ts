@@ -76,9 +76,9 @@ export function workflowAdapters(
         const { state, reason, attemptRef } = await workflow.execute(context, id, approval, signal);
         if (state === "resolved") return { attemptRef, state: "succeeded" };
         if (state === "recovered") return { attemptRef, state };
-        // Something is in place. A person has to approve the way back, which is no failure yet.
-        if (state === "recovery_needed")
-          throw new ConnectorError("mutation_uncertain", "the change needs a recovery");
+        // Something may be in place, and a person has to say how it goes on.
+        if (state === "recovery_needed" || state === "in_doubt")
+          throw new ConnectorError("mutation_uncertain", state);
         if (reason === "step_result_unknown" || reason === "check_not_known")
           throw new ConnectorError("mutation_uncertain", reason);
         return { attemptRef, state: "failed" };

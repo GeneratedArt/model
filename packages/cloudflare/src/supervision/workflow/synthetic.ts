@@ -20,6 +20,7 @@ export class MemoryLog implements EventLog {
   full = Infinity;
   append(event: WorkflowEvent): Promise<void> {
     if (this.events.length >= this.full) return Promise.reject(new Error("full"));
+    if (event.sequence !== this.events.length) return Promise.reject(new Error("taken"));
     this.events.push(structuredClone(event));
     return Promise.resolve();
   }

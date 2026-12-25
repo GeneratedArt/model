@@ -1,9 +1,10 @@
 import type { Sha256 } from "@generatedart/contracts";
-import type {
-  ApprovalBinding,
-  ApprovalGate,
-  AuthorizationDecision,
-  Context,
+import {
+  type ApprovalBinding,
+  type ApprovalGate,
+  type AuthorizationDecision,
+  ConnectorError,
+  type Context,
 } from "../../core/contracts/index.ts";
 import {
   approvalUse,
@@ -22,8 +23,8 @@ export interface PlannedChanges {
   /** Null for a plan that is unknown or belongs to another project or environment. */
   load(context: Context, planRef: string): StoredPlan | null;
   /**
-   * Throws if nothing was tried. Once `signal` is aborted, no further step begins. One whose last
-   * question was already answered is still sent.
+   * Throws if nothing was tried. Once `signal` is aborted, no further step begins. The one whose
+   * approval was just confirmed can still go out: to break it off could leave it half known.
    */
   execute(
     context: Context,
@@ -32,6 +33,11 @@ export interface PlannedChanges {
   ): Promise<AttemptReceipt>;
   /** Finds out what became of an interrupted plan. It only reads. */
   reconcile(context: Context, planRef: string): Promise<AttemptReceipt>;
+  /**
+   * Ends a plan that nobody has begun, for good, so that no process can begin it later. Throws a
+   * `conflict` while somebody holds it or if it was begun after all.
+   */
+  close(context: Context, planRef: string): void;
   /** Plans the way back from the state that is there now. It needs an approval of its own. */
   planRecovery(context: Context, planRef: string): Promise<StoredPlan>;
 }
@@ -40,10 +46,11 @@ export interface PlannedChanges {
 export const bindingOf = ({ plan }: StoredPlan): ApprovalBinding => approvalUse(plan, "").binding;
 
 const STOPPED = "the run was stopped";
+const CLOSE_MS = 10_000;
 
 /** The planner and an executor of its own, which asks for a stop right before each step. */
 export function plannedChanges(ports: ExecutorPorts): PlannedChanges {
-  const { approvals, journal, planner } = ports;
+  const { approvals, clock, journal, planner } = ports;
   const running = new Map<Sha256, Set<AbortSignal>>();
   const unlessStopped =
     (ask: ApprovalGate["confirm"]): ApprovalGate["confirm"] =>
@@ -89,6 +96,17 @@ export function plannedChanges(ports: ExecutorPorts): PlannedChanges {
       }
     },
     reconcile: (context, planRef) => executor.reconcile(context, planRef),
+    close(context, planRef) {
+      const stored = load(context, planRef);
+      if (stored?.status !== "validated")
+        throw new ConnectorError("conflict", "the plan is not waiting to begin");
+      const { recovers } = stored.plan;
+      // Whoever wants to begin it needs the same lease, or sees that the plan has ended.
+      const lease = journal.acquire(stored, [], clock.now(), clock.now() + CLOSE_MS, recovers);
+      const isOpen = recovers !== null && load(context, recovers)?.status === "recovery_required";
+      const returnTo = isOpen ? recovers : null;
+      journal.finish(lease, clock.now(), "failed", "closed before it began", returnTo);
+    },
     planRecovery: (context, planRef) => planner.planRecovery(context, planRef),
   };
 }

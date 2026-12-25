@@ -56,7 +56,7 @@ export const ACTIONS = {
   "branch.write": "executor",
   "change.review": "reviewer",
   "change.execute": "executor",
-  "recovery.write": "planner",
+  "recovery.write": "executor",
   "issue.publish": "planner",
 } as const satisfies Record<string, Role>;
 export type Action = keyof typeof ACTIONS;
@@ -135,6 +135,7 @@ export type State =
   /** Only with a cloud plan, whose way back needs an approval of its own. */
   | "recovery_needed"
   | "recovery_planned"
+  | "in_doubt"
   | End;
 
 interface Item {
@@ -212,6 +213,8 @@ export class Workflow {
   readonly #stops = new Map<string, AbortController>();
   /** The dates of every receipt in the log, also of those that no incident holds any more. */
   readonly #receipts = new Map<Sha256, Pick<Evidence, "observedAt" | "expiresAt">>();
+  /** The incident of every cloud plan that was ever named. An approval cannot move to another. */
+  readonly #cloudPlans = new Map<string, string>();
   #sequence = 0;
   #last: Sha256 | null = null;
   #queue: Promise<unknown> = Promise.resolve();
@@ -285,7 +288,10 @@ export class Workflow {
       await this.#may(context, "plan.write", id);
       const given = checkPlan(input);
       this.#current(item);
-      const plan = given.cloudPlan === null ? given : this.#fromPlanner(context, given);
+      const { plan, cloudPlanBy } =
+        given.cloudPlan === null
+          ? { plan: given, cloudPlanBy: null }
+          : this.#fromPlanner(context, id, given);
       const repository = plan.repository.toLowerCase();
       if (READ_ONLY.includes(repository) || !this.#ports.repositories.has(plan.repository))
         throw refuse("policy_denied", "the repository is not open to changes");
@@ -303,7 +309,7 @@ export class Workflow {
       }
       this.#risksOf(plan);
       const planDigest = planDigestOf(id, item.incident.resource.environment, plan);
-      return this.#record(context, id, { kind: "planned", plan, planDigest });
+      return this.#record(context, id, { kind: "planned", plan, planDigest, cloudPlanBy });
     });
   }
 
@@ -411,17 +417,22 @@ export class Workflow {
    */
   planRecovery(context: Context, id: string): Promise<ItemView> {
     return this.#one(async () => {
-      const { plan } = this.#at(id, "recovery_needed", "recovery_planned");
+      const item = this.#at(id, "recovery_needed", "recovery_planned", "in_doubt");
+      const { plan, state, reason, recoveryRef: earlier } = item;
       await this.#may(context, "recovery.write", id);
       if (plan?.cloudPlan == null) throw refuse("conflict", "there is no cloud plan");
+      if (state === "in_doubt" && (earlier !== null || reason === "step_result_unknown"))
+        throw refuse("conflict", "first find out what happened, with `settle`");
+      let recoveryRef: string;
       try {
-        const { ref } = await this.#changes().planRecovery(context, plan.cloudPlan);
-        return await this.#record(context, id, { kind: "recovery_planned", recoveryRef: ref });
+        recoveryRef = (await this.#changes().planRecovery(context, plan.cloudPlan)).ref;
       } catch (error) {
         const code = error instanceof ConnectorError ? error.code : null;
         if (code !== "conflict" && code !== "stale_state") throw error;
         return this.#end(context, id, "needs_person", "recovery_not_possible");
       }
+      this.#untried(context, recoveryRef);
+      return this.#record(context, id, { kind: "recovery_planned", recoveryRef });
     });
   }
 
@@ -454,6 +465,9 @@ export class Workflow {
         planRef === null
           ? this.#binding(item, approval.expiresAt)
           : bindingOf(this.#untried(context, planRef));
+      // An approval is for the one who asked, and cannot be passed on.
+      if (planRef !== null && binding.requestedBy !== context.principalId)
+        throw refuse("policy_denied", "somebody else asked for the cloud plan");
       const { approvalRef } = approval;
       if (!(this.#ports.clock.now() < Date.parse(binding.expiresAt)))
         throw refuse("approval_invalid", "the approval has expired");
@@ -490,7 +504,10 @@ export class Workflow {
     }
   }
 
-  /** Stops a running simulation before its next step. Needs no role, only the project. */
+  /**
+   * Stops a running simulation before its next step. Needs no role, only the project. A step that
+   * is on its way out is not broken off. A run that was stopped never ends as a success.
+   */
   stop(context: Context, id: string): boolean {
     this.#own(context);
     const running = this.#stops.get(id);
@@ -502,11 +519,13 @@ export class Workflow {
    * After a restart in the middle of a simulation. Reads what each started step did and never
    * runs one again. Unless all of them took effect, a person has to go on. If the check after
    * them fails, the recovery runs, as long as nobody stops it and the approval still holds.
+   *
+   * With a cloud plan it can also be asked again while the outcome is in doubt. It only reads.
    */
   async settle(context: Context, id: string): Promise<ItemView> {
     const stop = new AbortController();
     const item = await this.#one(async () => {
-      const found = this.#at(id, "executing");
+      const found = this.#at(id, "executing", "in_doubt");
       await this.#may(context, "change.execute", id);
       if (this.#stops.has(id)) throw refuse("conflict", "the simulation is still running");
       this.#stops.set(id, stop);
@@ -524,8 +543,9 @@ export class Workflow {
     const planRef = this.#nextPlan(item);
     if (planRef !== null) {
       if (this.#changes().load(context, planRef)?.status === "validated") {
-        // The process ended before the planner had begun, so nothing was sent.
-        return this.#one(() => this.#record(context, id, { kind: "not_started" }));
+        // Nothing was sent. The process that wanted to may still be alive, so this ends the plan.
+        this.#changes().close(context, planRef);
+        return this.#one(() => this.#record(context, id, { kind: "plan_closed" }));
       }
       const receipt = await this.#changes().reconcile(context, planRef);
       return this.#afterPlan(context, item, receipt, signal);
@@ -572,21 +592,24 @@ export class Workflow {
   }
 
   /** Takes the steps from the planner, so that nobody can describe a plan as something else. */
-  #fromPlanner(context: Context, given: PlanInput): PlanInput {
+  #fromPlanner(context: Context, id: string, given: PlanInput) {
     if (given.steps.length > 0 || given.recovery.length > 0)
       throw refuse("invalid_request", "the steps come from the cloud plan");
-    const { plan } = this.#untried(context, given.cloudPlan ?? "");
+    const { ref, plan } = this.#untried(context, given.cloudPlan ?? "");
+    if ((this.#cloudPlans.get(ref) ?? id) !== id)
+      throw refuse("conflict", "the cloud plan belongs to another incident");
     if (plan.recovers !== null) throw refuse("invalid_request", "the cloud plan undoes another");
-    if (plan.requestedBy !== context.principalId)
-      throw refuse("policy_denied", "somebody else asked for the cloud plan");
+    const { requestedBy } = plan;
+    if (this.#ports.roleOf({ ...context, principalId: requestedBy }) !== "executor")
+      throw refuse("policy_denied", "the executor has to ask for the cloud plan");
     if (plan.risk !== given.risk) throw refuse("policy_denied", "the cloud plan has another risk");
     if (plan.steps.some((s) => ["forward_only", "irreversible"].includes(s.recoverability)))
       throw refuse("policy_denied", "a step of the cloud plan has no way back");
     const bare = ({ operationId, target }: Step): Step => ({ operationId, target });
+    const recovery = plan.steps.flatMap((s) => (s.recovery === null ? [] : [bare(s.recovery)]));
     return {
-      ...given,
-      steps: plan.steps.map(bare),
-      recovery: plan.steps.flatMap(({ recovery }) => (recovery === null ? [] : [bare(recovery)])),
+      plan: { ...given, steps: plan.steps.map(bare), recovery },
+      cloudPlanBy: requestedBy,
     };
   }
 
@@ -624,11 +647,17 @@ export class Workflow {
       if (isBack && reason !== null) return this.#stopFor(context, id, "restored_not_healthy");
       return this.#verify(context, item, isBack ? "recovery" : "steps", signal);
     }
-    if (status === "unknown") return this.#stopFor(context, id, "step_result_unknown");
+    if (status === "unknown") return this.#doubt(context, item, "step_result_unknown");
     if (isBack) return this.#stopFor(context, id, "recovery_failed");
     if (status === "failed") return this.#stopFor(context, id, "nothing_in_place");
     if (status !== "recovery_required") throw refuse("conflict", "the cloud plan is still running");
     return this.#needRecovery(context, id, signal.aborted ? "stopped" : "change_incomplete");
+  }
+
+  /** With a cloud plan the way stays open: the planner can still find out or plan the way back. */
+  #doubt(context: Context, { id, plan }: Item, reason: string): Promise<ItemView> {
+    if (plan?.cloudPlan == null) return this.#stopFor(context, id, reason);
+    return this.#one(() => this.#record(context, id, { kind: "in_doubt", reason }));
   }
 
   #needRecovery(context: Context, id: string, reason: string): Promise<ItemView> {
@@ -739,14 +768,20 @@ export class Workflow {
   ): Promise<ItemView> {
     const { id, plan } = item;
     const names = plan?.postchecks ?? [];
-    const checks = await this.#ports.executor.check(names, after).catch(() => []);
-    const status = new Map(checks.map((c) => [c.name, c.status]));
-    const failed = names.some((name) => status.get(name) === "failed");
-    const passed = names.length > 0 && names.every((name) => status.get(name) === "passed");
+    const checks = await this.#unlessStopped(this.#ports.executor.check(names, after), signal);
+    // A stopped run is not called a success, even if every step had already gone out.
+    if (checks === null) return this.#doubt(context, item, "stopped");
+    // A failure counts, whoever asked for the check. Two answers to one name are no answer.
+    const failed = checks.some((c) => c.status === "failed");
+    const hasPassed = (name: string) => {
+      const found = checks.filter((c) => c.name === name);
+      return found.length === 1 && found[0]?.status === "passed";
+    };
+    const passed = names.length > 0 && names.every(hasPassed);
     // Anything between passed and failed is not known, and that is not a pass.
     const verdict = failed ? false : passed ? true : null;
     await this.#one(() => this.#record(context, id, { kind: "checked", after, passed: verdict }));
-    if (verdict === null) return this.#stopFor(context, id, "check_not_known");
+    if (verdict === null) return this.#doubt(context, item, "check_not_known");
     if (after === "recovery") {
       if (!verdict) return this.#stopFor(context, id, "recovery_failed");
       return this.#one(() => this.#end(context, id, "recovered", "previous_state_restored"));
@@ -754,6 +789,28 @@ export class Workflow {
     if (verdict) return this.#one(() => this.#end(context, id, "resolved", "checks_passed"));
     if (plan?.cloudPlan != null) return this.#needRecovery(context, id, "check_failed");
     return this.#recover(context, item, (plan?.steps.length ?? 0) - 1, signal);
+  }
+
+  /** The checks, none of them if they cannot be made, or null after a stop. */
+  async #unlessStopped(
+    work: Promise<readonly Check[]>,
+    signal: AbortSignal,
+  ): Promise<readonly Check[] | null> {
+    let onStop = (): void => undefined;
+    const stopped = new Promise<null>((resolve) => {
+      onStop = () => {
+        resolve(null);
+      };
+      signal.addEventListener("abort", onStop, { once: true });
+    });
+    try {
+      const answer = work.catch(() => []);
+      // The stop can have come before anybody listened for it.
+      const checks = signal.aborted ? null : await Promise.race([answer, stopped]);
+      return signal.aborted ? null : checks;
+    } finally {
+      signal.removeEventListener("abort", onStop);
+    }
   }
 
   #stopFor(context: Context, id: string, reason: string): Promise<ItemView> {
@@ -909,7 +966,8 @@ export class Workflow {
         ...{ id, incident: h.incident, follows: h.follows, state: "open", reason: null },
         ...{ sightings: 1, existingIssue: h.incident.existingIssue, issueRequested: false },
         ...{ makers: new Set([principalId]), diagnosis: null, plan: null, planDigest: null },
-        ...{ plannedBy: null, leaseRef: null, oldLeaseRef: null, patch: null, changeDigest: null },
+        ...{ plannedBy: null, leaseRef: null, oldLeaseRef: null, patch: null },
+        changeDigest: null,
         ...{ reviewedBy: null, attemptRef: null, recoveryRef: null, approval: null, ran: [] },
       });
       return;
@@ -942,6 +1000,8 @@ export class Workflow {
           ...{ leaseRef: null, patch: null, changeDigest: null, reviewedBy: null },
         });
         item.makers.add(principalId);
+        if (h.cloudPlanBy !== null) item.makers.add(h.cloudPlanBy);
+        if (h.plan.cloudPlan !== null) this.#cloudPlans.set(h.plan.cloudPlan, id);
         break;
       case "branch_taken":
         Object.assign(item, { state: "branch_ready", leaseRef: h.leaseRef, oldLeaseRef: null });
@@ -975,6 +1035,21 @@ export class Workflow {
       case "not_started":
         item.state = item.recoveryRef === null ? "reviewed" : "recovery_planned";
         Object.assign(item, { attemptRef: null, approval: null });
+        break;
+      case "plan_closed":
+        Object.assign(item, { attemptRef: null, approval: null });
+        if (item.recoveryRef !== null) {
+          Object.assign(item, { state: "recovery_needed", recoveryRef: null });
+          break;
+        }
+        item.oldLeaseRef = item.leaseRef ?? item.oldLeaseRef;
+        Object.assign(item, {
+          ...{ state: "diagnosed", plan: null, planDigest: null, plannedBy: null },
+          ...{ leaseRef: null, patch: null, changeDigest: null, reviewedBy: null },
+        });
+        break;
+      case "in_doubt":
+        Object.assign(item, { state: "in_doubt", reason: h.reason });
         break;
       case "recovery_needed":
         Object.assign(item, { state: "recovery_needed", reason: h.reason });
