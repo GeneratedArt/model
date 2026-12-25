@@ -447,8 +447,11 @@ function usage(call: Call) {
   if (Granularity !== "DAILY" && Granularity !== "PERIOD")
     throw new ApiError(400, 990_607, "The granularity is not known.");
   // The mock does not know what they would give. To ignore them would be a wrong answer.
-  if (FilterBy !== undefined || (Array.isArray(GroupBy) && GroupBy.length > 0))
-    throw new ApiError(400, 990_608, "No filter or grouping in this mock.");
+  const keys = Array.isArray(GroupBy) ? GroupBy : [];
+  const isZone = (key: unknown) =>
+    isObject(key) && key["Type"] === "DIMENSION" && key["Key"] === "zone_id";
+  if (FilterBy !== undefined || keys.length > 1 || !keys.every(isZone))
+    throw new ApiError(400, 990_608, "No such filter or grouping in this mock.");
   const period = call.body["TimePeriod"];
   const time = (name: string) =>
     Date.parse((isObject(period) ? text(period, name) : null) ?? "") || null;
@@ -466,14 +469,28 @@ function usage(call: Call) {
     { id: "r2_storage", unit: "GB-month", quantity: 4, cost: 0 },
   ];
   const isCost = call.body["Metric"] === "cost";
+  // Requests are shared among the zones. Storage belongs to none, and then the zone is null.
+  const parts = (metric: string) => {
+    const { zones } = call.account;
+    if (keys.length === 0) return [{ share: 1, zone: {} }];
+    if (metric !== "workers_requests") return [{ share: 1, zone: { x_ZoneId: null } }];
+    return zones.map(({ id }) => ({ share: 1 / zones.length, zone: { x_ZoneId: id } }));
+  };
   const records = Array.from({ length: days }, (_, day) =>
-    metrics.map(({ id, unit, quantity, cost }) => ({
-      ...{ ChargeCategory: "Usage", ChargeFrequency: "Usage-Based", ChargeDescription: id },
-      ChargePeriodStart: new Date(start + day * DAY).toISOString(),
-      ChargePeriodEnd: new Date(start + (day + 1) * length * DAY).toISOString(),
-      ...{ ConsumedQuantity: quantity * length, ConsumedUnit: unit, x_BillableMetricId: id },
-      ...(isCost ? { BilledCost: cost * length, BillingCurrency: "USD" } : {}),
-    })),
+    metrics.flatMap(({ id, unit, quantity, cost }) =>
+      parts(id).map(({ share, zone }) => ({
+        ...{ ChargeCategory: "Usage", ChargeFrequency: "Usage-Based", ChargeDescription: id },
+        ChargePeriodStart: new Date(start + day * DAY).toISOString(),
+        ChargePeriodEnd: new Date(start + (day + 1) * length * DAY).toISOString(),
+        ...{
+          ConsumedQuantity: quantity * length * share,
+          ConsumedUnit: unit,
+          x_BillableMetricId: id,
+        },
+        ...(isCost ? { BilledCost: cost * length * share, BillingCurrency: "USD" } : {}),
+        ...zone,
+      })),
+    ),
   );
   return value(records.flat());
 }

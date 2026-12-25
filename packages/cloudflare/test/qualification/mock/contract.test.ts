@@ -362,6 +362,13 @@ void test("fetch reaches the mock and nothing else", async () => {
   form.set("worker.js", new Blob(["export default {}"]), "worker.js");
   const put = await fetch(`${base}${SCRIPTS}/uploaded`, { method: "PUT", headers, body: form });
   assert.equal(put.status, 200);
+  const settings = `${base}${SCRIPTS}/uploaded/settings`;
+  const change = new FormData();
+  change.set("settings", JSON.stringify({ compatibility_date: "2026-01-01" }));
+  const patched = await fetch(settings, { method: "PATCH", headers, body: change });
+  assert.equal(patched.status, 200);
+  const bare = { method: "PATCH", headers, body: JSON.stringify({ settings: {} }) };
+  await assert.rejects(fetch(settings, bare), MockViolation);
   const head = await fetch(
     `https://${alpha.id}.r2.cloudflarestorage.com/gallery-assets/works/000.png`,
     {

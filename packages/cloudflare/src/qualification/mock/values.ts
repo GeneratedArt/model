@@ -20,7 +20,7 @@ const isTransportSecurity = (value: Json): boolean => {
     isObject(inside) &&
     Object.entries(inside).every(([key, one]) =>
       key === "max_age"
-        ? whole(one, 0, 31_536_000)
+        ? whole(one, 0, Number.MAX_SAFE_INTEGER)
         : flags.includes(key) && typeof one === "boolean",
     )
   );
@@ -39,7 +39,7 @@ const SETTINGS: Readonly<Record<string, (value: Json) => boolean>> = {
 };
 export const isSettingValue = (id: string, value: Json): boolean => SETTINGS[id]?.(value) === true;
 
-const HOST = /^(?=.{1,253}$)(?:[\p{L}\d_*-]{1,63}\.)+[\p{L}\d-]{1,63}$/u;
+const HOST = /^(?=.{1,254}$)(?:[\p{L}\d_*-]{1,63}\.)+[\p{L}\d-]{1,63}\.?$/u;
 /** Of these types a name has only one kind: addresses, or one alias, or name servers. */
 const FAMILY: Readonly<Record<string, string>> = { A: "ip", AAAA: "ip", CNAME: "alias", NS: "ns" };
 
@@ -81,6 +81,7 @@ export function recordProblem(
 
 export const isBucket = ({ name, locationHint, storageClass }: JsonObject): boolean =>
   typeof name === "string" &&
+  // The guide says 63. The schema would allow 64, and the stricter one is safe.
   /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(name) &&
   (locationHint === undefined ||
     oneOf("apac", "eeur", "enam", "weur", "wnam", "oc")(locationHint)) &&

@@ -188,7 +188,7 @@ test("a value that the provider would refuse is refused here too", async () => {
     [
       "PATCH",
       `${zone}/settings/security_header`,
-      { value: { strict_transport_security: { enabled: true, max_age: 0 } } },
+      { value: { strict_transport_security: { enabled: true, max_age: 63_072_000 } } },
     ],
     ["PATCH", old, { content: "192.0.2.200" }],
     ["POST", deployments, split([ids[0], 0.5], [ids[1], 99.5])],
@@ -295,10 +295,18 @@ test("traces are found in other spellings, and a misplaced token is not kept", a
     "be7a-gallery-assets",
     "artwork beta-0",
     beta.id.toUpperCase(),
+    ...[`${alpha.id}-${beta.id}`, `20251201-${beta.id}`, "deadbeef-be7a-gallery-assets"],
+    "be7a0000-1111-4000-8000-000000000000",
+    "be7a%252Dgallery-assets",
     ...["", "x", "xy"].map((before) => Buffer.from(`${before}${token}!`).toString("base64")),
   ])
     assert.equal(findLeaks({ text }, "alpha").length, 1, text);
-  for (const text of ["be7a and a be7a.txt", "a1fa0000-be7a-4000-8000-000000000000", "1.0-beta-1"])
+  for (const text of [
+    "be7a and a be7a.txt",
+    "a1fa0000-be7a-4000-8000-000000000000",
+    "a1fa0000-1111-be7a-8000-000000000000",
+    "1.0-beta-1",
+  ])
     assert.deepEqual(findLeaks({ text }, "alpha"), [], text);
 
   const mock = new MockCloudflare();
@@ -360,9 +368,22 @@ test("usage of a whole period is one record, and what the mock cannot filter it 
   for (const body of [
     { Granularity: "HOURLY" },
     { FilterBy: { Dimensions: {} } },
-    { GroupBy: [{ Type: "DIMENSION", Key: "zone_id" }] },
+    { GroupBy: [{ Type: "DIMENSION", Key: "colour" }] },
+    { GroupBy: [{ Type: "TAG", Key: "zone_id" }] },
   ])
     assert.equal((await read(body)).status, 400);
+
+  const GroupBy = [{ Type: "DIMENSION", Key: "zone_id" }];
+  const byZone = list(await read({ TimePeriod, GroupBy }));
+  assert.equal(sum(byZone), sum(daily), "nothing is lost or counted twice");
+  assert.deepEqual(
+    new Set(byZone.map((one) => one["x_ZoneId"])),
+    new Set([...alpha.zones.map(({ id }) => id), null]),
+  );
+  assert.ok(daily.every((one) => !("x_ZoneId" in one)));
+  const path = `/accounts/${alpha.id}/billable/usage`;
+  const bare = await ask(mock, path, { method: "POST", as: "alpha-owner" });
+  assert.equal(bare.status, 200, "every field is optional, and so is the body");
 });
 
 test("a new database has no tables", async () => {

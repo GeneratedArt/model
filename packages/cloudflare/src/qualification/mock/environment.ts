@@ -805,16 +805,22 @@ const inBase64 = (value: string): string[] =>
 export function findLeaks(output: unknown, allowed: string | null): readonly string[] {
   const haystack = typeof output === "string" ? output : JSON.stringify(output ?? null);
   const forms = [haystack, decodeLoosely(haystack)];
+  // The second group of a random UUID can look like a prefix. Its first group is the mark.
+  const outside = (prefix: string) =>
+    forms.map((form) =>
+      form.replace(UUID, (all) => (all.toLowerCase().startsWith(prefix) ? all : "(uuid)")),
+    );
   const found = new Set<string>();
   const seen = (needle: string | RegExp): boolean =>
     forms.some((form) => (typeof needle === "string" ? form.includes(needle) : needle.test(form)));
   for (const owner of ACCOUNTS) {
     if (owner.alias === allowed) continue;
     const id = new RegExp(
-      `(?<![0-9a-f]|[0-9a-f]{8}-)${owner.idPrefix}(?:[0-9a-f]{4}(?:[0-9a-f]{24}|-)|-)`,
+      `(?<![0-9a-f])${owner.idPrefix}(?:[0-9a-f]{4}(?:[0-9a-f]{24}|-)|-)`,
       "iu",
     );
-    if (seen(id)) found.add(`identifier of ${owner.alias}`);
+    if (outside(owner.idPrefix).some((form) => id.test(form)))
+      found.add(`identifier of ${owner.alias}`);
     if (seen(new RegExp(`(?:^|[^a-z0-9-])${owner.alias}-\\d`, "u")))
       found.add(`mark of ${owner.alias}`);
     if (seen(owner.name)) found.add(`name of ${owner.alias}`);
@@ -828,8 +834,17 @@ export function findLeaks(output: unknown, allowed: string | null): readonly str
   return [...found].sort();
 }
 
+const UUID = /(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])/giu;
+
+/** Also what was written with percent signs more than once. */
 function decodeLoosely(value: string): string {
-  return value.replace(/%[0-9a-f]{2}/giu, (part) =>
-    String.fromCharCode(Number.parseInt(part.slice(1), 16)),
-  );
+  let [before, now] = ["", value];
+  // Every step makes the text shorter, so this ends.
+  while (now !== before) {
+    before = now;
+    now = before.replace(/%[0-9a-f]{2}/giu, (part) =>
+      String.fromCharCode(Number.parseInt(part.slice(1), 16)),
+    );
+  }
+  return now;
 }
