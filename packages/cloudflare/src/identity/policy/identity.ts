@@ -51,11 +51,7 @@ export function createIdentity(options: IdentityOptions) {
   const store = new IdentityStore(path);
   const grants = new GrantRegistry(store, keys, clock);
   const approvals = new ApprovalStore(store, keys, clock);
-  const host = {
-    approvals,
-    evidenceClass: http.synthetic ? "synthetic" : "observed",
-    signs: (operationId: string) => operations.get(operationId)?.dataClass !== "secret",
-  } as const;
+  const host = { approvals, evidenceClass: http.synthetic ? "synthetic" : "observed" } as const;
   const log = new ActivityLog(store, grants, clock, host, cursors ?? new CursorSealer());
   const policy = new Policy({
     ...{ store, grants, approvals, log, clock, planIsCurrent },
