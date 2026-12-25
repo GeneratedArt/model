@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256 } from "@generatedart/contracts";
-import { ConnectorError, type ErrorCode, type ResourceRef } from "@generatedart/cloudflare";
+import { ConnectorError, type ErrorCode } from "@generatedart/cloudflare";
 import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
+import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import {
   dryRunMigration,
+  parseMigrationReport,
   splitSql,
   type MigrationFile,
+  type MigrationInput,
   type RestoreTest,
 } from "@generatedart/cloudflare/change/storage";
+import { FixtureCloud, Refusal, setup } from "../support/cloud.ts";
 
 const NOW = Date.parse("2026-01-10T00:00:00.000Z");
 const database = fixtureRef({ kind: "d1_database", alias: "catalogue" });
@@ -37,24 +41,32 @@ const file = (name: string, sql: string): MigrationFile => {
 const FIRST = file("0001_start.sql", "CREATE TABLE works (id INTEGER PRIMARY KEY, title TEXT);");
 const store = { get: (digest: string) => files.get(digest) ?? Buffer.from("other") };
 
-const asked: string[] = [];
+/** The real transport and policy question in front of a fixture provider. */
+function world(schema: () => object[] = () => SCHEMA, bookmark: unknown = "canary-bookmark") {
+  const cloud = new FixtureCloud({
+    "POST /accounts/*/d1/database/*/query": () => [{ results: schema() }],
+    "GET /accounts/*/d1/database/*/time_travel/bookmark": () => {
+      if (bookmark instanceof Error) throw new Refusal(400);
+      return { bookmark };
+    },
+  });
+  const w = setup([], cloud);
+  w.clock.advance(NOW - w.clock.now());
+  w.directory.add("atlas", database, "database_id", "canary-database");
+  const { planner, clock } = w;
+  const dryRun = (input: object, context = w.context()) =>
+    clock.drive(dryRunMigration(context, input as MigrationInput, { planner, store, clock }));
+  return { ...w, dryRun };
+}
 const run = (
   sql: string,
   options: { bookmark?: unknown; restoreTest?: RestoreTest | null; schema?: object[] } = {},
 ) => {
-  const read = (operation: string, target: ResourceRef) => {
-    asked.push(`${operation} ${target.alias}`);
-    if (operation === "d1.schema.inspect") {
-      return Promise.resolve([{ results: options.schema ?? SCHEMA }]);
-    }
-    const { bookmark = "canary-bookmark" } = options;
-    return bookmark instanceof Error ? Promise.reject(bookmark) : Promise.resolve({ bookmark });
-  };
   const input = {
     ...{ database, files: [FIRST, file("0002_next.sql", sql)], applied: [FIRST] },
     restoreTest: options.restoreTest ?? null,
   };
-  return dryRunMigration(input, { reader: { read }, store, now: NOW });
+  return world(() => options.schema ?? SCHEMA, options.bookmark).dryRun(input);
 };
 
 void test("a migration that adds something is described and eligible", async () => {
@@ -77,10 +89,7 @@ void test("a migration that adds something is described and eligible", async () 
   assert.deepEqual([Date.parse(report.inspectedAt), report.restoredAt], [NOW, null]);
   assert.ok(!JSON.stringify(report).includes("canary"));
   assert.ok(report.notes.some((note) => note.includes("ON CONFLICT REPLACE")));
-  assert.deepEqual(
-    new Set(asked),
-    new Set(["d1.schema.inspect catalogue", "d1.bookmark.get catalogue"]),
-  );
+  assert.deepEqual(parseMigrationReport(report), report);
   const again = await run("CREATE TABLE other (id INTEGER)");
   assert.notEqual(again.digest, report.digest);
   assert.equal(again.schemaDigest, report.schemaDigest);
@@ -93,7 +102,6 @@ void test("a migration that removes something needs a recent test restore", asyn
     ["proven", PROOF, "x", true, "proven"],
     ["too old", { ...PROOF, restoredAt: "2026-01-02T00:00:00.000Z" }, "x", false, "unproven"],
     ["future", { ...PROOF, restoredAt: "2026-01-11T00:00:00.000Z" }, "x", false, "unproven"],
-    ["not a time", { ...PROOF, restoredAt: "yesterday" }, "x", false, "unproven"],
     ["other database", { ...PROOF, database: { ...database, alias: "b" } }, "x", false, "unproven"],
     ["no restore point", PROOF, null, false, "unavailable"],
     ["provider fails", PROOF, new Error("canary"), false, "unavailable"],
@@ -183,12 +191,11 @@ void test("a migration that fails on the present schema is not eligible", async 
 
 void test("only the reviewed files in the reviewed order are looked at", async () => {
   const next = file("0002_next.sql", "CREATE TABLE a (b)");
-  const reader = { read: () => Promise.reject(new Error("must not be asked")) };
   const base = { database, files: [FIRST, next], applied: [FIRST], restoreTest: null };
   const changed = { ...FIRST, digest: sha256("changed") };
   const huge = file("0002_next.sql", `CREATE TABLE a (b); -- ${"x".repeat(100_000)}`);
   const many = file("0002_next.sql", "CREATE TABLE a (b);".repeat(201));
-  const cases: [string, Partial<typeof base>, ErrorCode][] = [
+  const cases: [string, object, ErrorCode][] = [
     ["an applied one changed", { applied: [changed] }, "conflict"],
     ["another was applied", { applied: [next] }, "conflict"],
     ["more applied than known", { files: [FIRST], applied: [FIRST, next] }, "conflict"],
@@ -199,14 +206,71 @@ void test("only the reviewed files in the reviewed order are looked at", async (
     ["other bytes", { files: [FIRST, { ...next, digest: sha256("x") }] }, "plan_mismatch"],
     ["too large", { files: [FIRST, huge] }, "invalid_request"],
     ["too many statements", { files: [FIRST, many] }, "invalid_request"],
+    ["unknown field", { sql: "DROP TABLE works" }, "invalid_request"],
+    ["files that are no list", { files: "0001_start.sql" }, "invalid_request"],
+    ["a file without a digest", { files: [{ name: FIRST.name }] }, "invalid_request"],
+    ["nothing known about the restore test", { restoreTest: {} }, "invalid_request"],
+    [
+      "a restore test without a real time",
+      { restoreTest: { ...PROOF, restoredAt: "yesterday" } },
+      "invalid_request",
+    ],
+    ["a provider ID", { database: { ...database, alias: "0".repeat(32) } }, "invalid_request"],
+    ["another kind", { database: { ...database, kind: "queue" } }, "invalid_request"],
+    ["another environment", { database: { ...database, environment: "preview" } }, "policy_denied"],
+    ["not granted", { database: { ...database, alias: "other" } }, "policy_denied"],
   ];
   for (const [name, change, expected] of cases) {
-    await assert.rejects(
-      dryRunMigration({ ...base, ...change }, { reader, store, now: NOW }),
-      code(expected),
-      name,
-    );
+    const w = world();
+    await assert.rejects(w.dryRun({ ...base, ...change }), code(expected), name);
+    assert.deepEqual(w.cloud.requests, [], name);
   }
+});
+
+void test("a dry run says where it comes from, and policy is asked first and last", async () => {
+  const next = file("0002_next.sql", "CREATE TABLE a (b)");
+  const input = { database, files: [FIRST, next], applied: [FIRST], restoreTest: null };
+  const w = world();
+  const report = await w.dryRun(input);
+  assert.deepEqual(
+    [report.projectKey, report.policyRevision, report.grantRevision, report.evidenceClass],
+    ["atlas", "policy-1", "grant-1", "synthetic"],
+  );
+  assert.equal(report.manifestDigest, MANIFEST.digest);
+  // One request for each operation it names, and none that could change something.
+  const sent = w.audit.events.filter(({ kind }) => kind === "result");
+  assert.deepEqual(
+    sent.map(({ operationId }) => operationId),
+    report.operations,
+  );
+  assert.equal(w.cloud.requests.length, 2);
+  assert.deepEqual(w.cloud.changes, []);
+
+  for (const [name, change] of [
+    ["other content", { isDestructive: true }],
+    ["another field", { note: "x" }],
+    ["another version", { version: 1 }],
+  ] as const) {
+    assert.throws(() => parseMigrationReport({ ...report, ...change }), ConnectorError, name);
+  }
+
+  const refused = world();
+  refused.authorizer.rule = ({ descriptor }) => descriptor.id !== "change.plan";
+  await assert.rejects(refused.dryRun(input), code("policy_denied"));
+  assert.deepEqual(refused.cloud.requests, []);
+  const foreign = world();
+  const context = foreign.context({ projectKey: "borealis" });
+  await assert.rejects(foreign.dryRun(input, context), code("policy_denied"));
+  assert.deepEqual(foreign.cloud.requests, []);
+
+  const changing = world(() => {
+    changing.authorizer.policyRevision = "policy-2";
+    return SCHEMA;
+  });
+  await assert.rejects(changing.dryRun(input), code("policy_denied"));
+  const observed = world();
+  observed.cloud.synthetic = false;
+  assert.equal((await observed.dryRun(input)).evidenceClass, "observed");
 });
 
 void test("SQL is split where statements end", () => {

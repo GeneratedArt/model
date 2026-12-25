@@ -53,7 +53,7 @@ A model may see the plan. The vault references are the operator's input and neve
 
 ## Migrations
 
-`simulateMigration` judges a [dry run](../storage/README.md). `isEligible` needs an approved repository change with exactly these files, whose author did not approve it, and a dry run, a test restore and a rehearsal on a restored copy that are each at most 7 days old and whose questions about the rows all passed. `isApplied` is always `false`: no operation of the connector applies a migration.
+`simulateMigration` judges a [dry run](../storage/README.md). `isEligible` needs an approved repository change with exactly these files, whose author did not approve it, and a dry run, a test restore and a rehearsal on a restored copy that are each at most 7 days old and whose questions about the rows all passed. `isApplied` is always `false`: no operation of the connector applies a migration. That is also why it takes no approval. It refuses a dry run of another project or environment, asks policy whether the caller may plan changes of the database, and counts a grant or policy that changed since the dry run as a problem.
 
 ## Tools
 
