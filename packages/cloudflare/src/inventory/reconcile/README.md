@@ -33,7 +33,8 @@ The tools send nothing. Only `refresh` does, through the adapters. `kind` is nee
 - A field that only one side reports, or that one side could not read, makes the result `unknown` with the reason `not_compared`, and is listed. If a whole tool gave no answer, its name stands there. With `source` as baseline this holds only for fields that the repository sets.
 - A descriptive field that the provider left out both times does not stop a `match`. A consumer limit, a version number, or a setting such as whether a queue is paused does.
 - Everything that an adapter reports becomes a field or a link. A value with parts becomes one line of text for each item.
-- What an adapter withholds can change unseen. So an Access application is never a `match` with an earlier snapshot, nor is a Gateway rule with conditions, or a DNS record without the time of its last change. The fields `conditions` and `content` stand for that. Values of variables and secrets are never compared. A new version shows that a Worker changed.
+- What an adapter withholds can change unseen. So an Access application is never a `match` with an earlier snapshot, nor is a Gateway rule with conditions, or a DNS record without the time of its last change. The fields `conditions` and `content` stand for that. Values of variables and secrets are never compared, nor is what a binding in `otherBindings` points at, such as an Analytics Engine dataset. Only a new version shows such a change.
+- A list that was cut off is unread as a whole, because part of it would look like a change.
 - A resource that the grant does not cover is shown as not granted. It may be another one each time, so the field is unread.
 - A value that an adapter does not recognise is unread, because two of them may differ.
 - If the repository could not be read whole, `coverage.missing` says so.

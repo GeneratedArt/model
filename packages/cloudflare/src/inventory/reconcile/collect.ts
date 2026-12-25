@@ -419,10 +419,12 @@ class Collector {
     }));
     const facts = factsOf({ ...data, consumers: whole ? (consumers ?? null) : null });
     for (const field of ["consumers", "producers"]) {
+      const cut = provenance.coverage.missing.some((m) => m.startsWith(`${field}: `));
+      // Part of a list would look like a different one.
+      if (cut) facts.attributes[field] = null;
       const lines = facts.attributes[field];
       if (Array.isArray(lines)) lines.sort();
-      const cut = provenance.coverage.missing.some((m) => m.startsWith(`${field}: `));
-      if (lines === null || cut) facts.unread.push(field);
+      else facts.unread.push(field);
     }
     this.#observe(ref, facts, evidence, provenance.observedAt);
     if (whole && data.consumers !== null) this.complete.add(`${key}#consumers`);
@@ -450,9 +452,15 @@ class Collector {
       this.#unread(ref, gone ? "not_listed" : codeOf(outcome), evidence);
     } else {
       const facts = factsOf(outcome.data);
-      if (outcome.status !== "ok" || outcome.nextCursor !== null) {
-        facts.unread.push(tool.name);
-        if (outcome.nextCursor !== null) this.missing.push(`${tool.name} ${ref.alias}: more pages`);
+      const more = outcome.nextCursor !== null;
+      if (more) this.missing.push(`${tool.name} ${ref.alias}: more pages`);
+      const { missing } = outcome.provenance.coverage;
+      if (more || missing.some((m) => !m.startsWith("application type: "))) {
+        for (const [field, value] of Object.entries(facts.attributes)) {
+          if (!Array.isArray(value)) continue;
+          facts.attributes[field] = null;
+          facts.unread.push(field);
+        }
       }
       this.#observe(ref, facts, evidence, outcome.provenance.observedAt);
     }

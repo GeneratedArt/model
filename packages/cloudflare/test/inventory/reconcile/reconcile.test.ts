@@ -717,7 +717,35 @@ describe("snapshots", () => {
       () => set(w, "allow", mail("a"), cut),
       () => set(w, "allow", mail("a"), cut),
     );
-    assert.equal(partial, "unknown inspect_access_policies,conditions");
+    assert.equal(partial, "unknown policies,conditions");
+    const lost = await twice(
+      w,
+      subject,
+      () => {
+        const policy = { decision: "allow", include: [mail("a")] };
+        const path = `${A}/access/apps/${app.id}/policies`;
+        w.host.client.answers.set(path, single([policy, { ...policy, decision: "deny" }]));
+      },
+      () => set(w, "allow", mail("a"), cut),
+    );
+    assert.equal(lost, "unknown policies,conditions");
+    const unreadable = () => {
+      const path = `${A}/access/apps/${app.id}/policies`;
+      const policies = [
+        { decision: "allow", include: [mail("a")] },
+        { decision: "deny", include: 7 },
+      ];
+      w.host.client.answers.set(path, single(policies));
+    };
+    assert.equal(await twice(w, subject, unreadable, unreadable), "unknown policies,conditions");
+    w.host.client.answers.set(`${A}/access/apps`, [{ error: "forbidden" }]);
+    const typeless = await twice(
+      w,
+      subject,
+      () => set(w, "allow", mail("a")),
+      () => set(w, "bypass", { everyone: {} }),
+    );
+    assert.equal(typeless, "mismatch policies");
   });
 
   it("does not take a record for equal when nothing says when it changed", async () => {
@@ -752,11 +780,19 @@ describe("snapshots", () => {
     const [page] = single({
       ...{ queue_id: id, producers: [{ type: "worker", script: "demo-api" }] },
       ...{ producers_total_count: 5, consumers_total_count: 0 },
-      settings: { delivery_paused: false, message_retention_period: 60 },
+      settings: { delivery_paused: false, message_retention_period: 345_600 },
     });
     assert.ok(page !== undefined);
     const some = () => w.host.client.answers.set(`${A}/queues/${id}`, [page]);
     assert.equal(await twice(w, "main/queue/render-dlq", some, some), "unknown producers");
+    const all = () =>
+      setQueue(
+        w.host,
+        1,
+        [],
+        ["demo-api", "demo-bot"].map((script) => ({ type: "worker", script })),
+      );
+    assert.equal(await twice(w, "main/queue/render-dlq", all, some), "unknown producers");
   });
 
   it("does not take a Gateway rule with conditions for equal", async () => {
