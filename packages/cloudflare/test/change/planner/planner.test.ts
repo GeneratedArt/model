@@ -1357,6 +1357,33 @@ void test("a plan is closed only while nobody runs it and nothing of it began", 
   assert.equal((await w.run(fourth)).status, "succeeded");
 });
 
+void test("a stopped plan keeps its resources if the lease ends while it is looked at", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  const other = await w.plan("queue.one", queueRef, { delay: 6 });
+  w.cloud.faults.push({ on: PATCH, skip: 1, kind: "status", status: 403 });
+  assert.equal((await w.run(stored)).status, "recovery_required");
+  // A person brings the first target back. The process then sleeps right after it has read that.
+  w.delays.set("queue-1", 0);
+  const settle = w.journal.settle.bind(w.journal);
+  w.journal.settle = (ref, by, now, lease) => {
+    settle(ref, by, now + 200_000, lease);
+  };
+  await assert.rejects(w.reconcile(stored.ref), code("conflict"));
+  w.journal.settle = settle;
+  assert.equal(w.executor.receipt(w.context(), stored.ref).status, "recovery_required");
+  await assert.rejects(w.run(other), code("conflict"));
+  assert.equal((await w.reconcile(stored.ref)).status, "failed");
+  assert.equal((await w.run(other)).status, "succeeded");
+});
+
+void test("a policy without an answer is a refusal", async () => {
+  const w = world();
+  const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+  w.authorizer.authorize = () => Promise.resolve(undefined as never);
+  await assert.rejects(w.executor.close(w.context(), stored.ref), code("policy_denied"));
+});
+
 void test("an executor that was overtaken frees nothing of its successor", async () => {
   const w = world();
   const stored = await w.plan("queue.pair", queueRef, { delay: 5 });

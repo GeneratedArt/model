@@ -341,7 +341,7 @@ export class ChangePlanner {
     } catch {
       throw new ConnectorError("policy_denied", "policy did not answer");
     }
-    if ((decision.allowed as unknown) !== true) {
+    if (((decision as AuthorizationDecision | undefined)?.allowed as unknown) !== true) {
       throw new ConnectorError("policy_denied", "policy refused");
     }
     return decision;

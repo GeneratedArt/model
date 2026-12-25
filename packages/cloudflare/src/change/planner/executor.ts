@@ -287,12 +287,15 @@ export class PlanExecutor {
     if (plan.recovers !== null) return receiptOf(stored);
     // Held while looking, so that no attempt to undo the plan starts or ends in between.
     const lease = this.#acquire(context, stored);
-    let isGone = false;
+    let isSettled = false;
     try {
-      isGone = await this.#isGone(context, plan, events);
-      if (isGone) journal.settle(ref, null, clock.now(), lease);
+      if (await this.#isGone(context, plan, events)) {
+        // It throws if the lease ran out while looking. Then the plan still needs its resources.
+        journal.settle(ref, null, clock.now(), lease);
+        isSettled = true;
+      }
     } finally {
-      journal.release(lease, isGone ? null : ref);
+      journal.release(lease, isSettled ? null : ref);
     }
     return receiptOf(this.#load(context, ref));
   }
