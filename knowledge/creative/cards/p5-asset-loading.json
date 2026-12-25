@@ -1,0 +1,72 @@
+{
+  "schema": "method-card/1",
+  "id": "p5-asset-loading",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Loading assets in p5.js",
+  "family": "p5",
+  "topics": {
+    "mathematics": [],
+    "graphics": ["sketch life cycle"],
+    "aesthetics": [],
+    "preservation": ["library version pinning"]
+  },
+  "history": "p5 1.x paused a sketch until preload() finished. Version 2 uses JavaScript promises instead.",
+  "specification": "Assets must be ready before the first draw. How to say so depends on the major version of p5.",
+  "parameters": [
+    {
+      "name": "p5 version",
+      "domain": "1.x or 2.x"
+    }
+  ],
+  "complexity": "Bounded by the slowest asset.",
+  "precision": "Not applicable.",
+  "expected": ["The first frame already shows the asset."],
+  "failures": [
+    "A 1.x sketch on 2.x never runs its preload().",
+    "A sketch without a pinned p5 changes behaviour when the default version moves."
+  ],
+  "limitations": ["Never run here. Behaviour with p5 add-ons is unknown."],
+  "implementation": {
+    "status": "specified",
+    "targets": ["p5"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "p5-1-11-10",
+      "role": "documentation"
+    },
+    {
+      "id": "p5-2-4-0",
+      "role": "documentation"
+    }
+  ],
+  "versions": [
+    {
+      "library": "p5",
+      "from": "1.0.0",
+      "before": "2.0.0",
+      "statement": "Load assets in preload(). setup() starts when they are ready.",
+      "source": "p5-1-11-10"
+    },
+    {
+      "library": "p5",
+      "from": "2.0.0",
+      "before": null,
+      "statement": "preload() was removed. Declare setup() as async and await each load call.",
+      "source": "p5-2-4-0"
+    }
+  ],
+  "oracle": {
+    "kind": "procedure",
+    "checks": "Open one sketch with a slow local image under both versions, and record whether frame 1 shows the image.",
+    "independence": "A person or a screenshot judges the frame and not the library’s own state.",
+    "counterexample": "The 1.x sketch run on 2.x must fail the check."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Two pinned p5 builds and a local image served with a one-second delay."
+  }
+}

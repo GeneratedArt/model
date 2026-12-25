@@ -35,6 +35,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@generatedart/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
+      '@generatedart/repo-graph':
+        specifier: workspace:*
+        version: link:../../packages/repo-graph
 
   apps/review:
     dependencies:
@@ -167,6 +173,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      '@generatedart/research-inventory':
+        specifier: workspace:*
+        version: link:../../research/inventory
 
   packages/ipfs-provenance:
     dependencies:
@@ -179,6 +191,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
 
   packages/orchestrator:
     dependencies:
@@ -194,6 +209,18 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      '@solidity-parser/parser':
+        specifier: 0.20.2
+        version: 0.20.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   packages/runner:
     dependencies:
@@ -316,6 +343,9 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@solidity-parser/parser@0.20.2':
+    resolution: {integrity: sha512-rbu0bzwNvMcwAjH86hiEAcOeRI2EeK8zCkHDrFykh/Al8mvJeFmjy3UrE7GYQjNwOgbGUUtCn5/k8CB8zIu7QA==}
 
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
@@ -710,6 +740,11 @@ packages:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   yocto-queue@0.1.0:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
@@ -795,6 +830,8 @@ snapshots:
       keyv: 5.6.0
 
   '@keyv/serialize@1.1.1': {}
+
+  '@solidity-parser/parser@0.20.2': {}
 
   '@types/estree@1.0.11': {}
 
@@ -1207,5 +1244,7 @@ snapshots:
       isexe: 2.0.0
 
   word-wrap@1.2.5: {}
+
+  yaml@2.9.1: {}
 
   yocto-queue@0.1.0: {}

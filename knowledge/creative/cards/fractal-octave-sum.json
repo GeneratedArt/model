@@ -1,0 +1,69 @@
+{
+  "schema": "method-card/1",
+  "id": "fractal-octave-sum",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Fractal sum of octaves",
+  "family": "noise",
+  "topics": {
+    "mathematics": ["spectral synthesis"],
+    "graphics": ["terrain", "clouds"],
+    "aesthetics": ["multi-scale detail"],
+    "preservation": []
+  },
+  "history": "Mandelbrot and Van Ness (1968) named fractional Brownian motion. Computer graphics borrowed the idea as a finite sum of noise octaves.",
+  "specification": "f(x) = Σ gainⁱ · noise(lacunarityⁱ · x) for i = 0 … octaves − 1.",
+  "parameters": [
+    {
+      "name": "octaves",
+      "domain": "whole number ≥ 1"
+    },
+    {
+      "name": "lacunarity",
+      "domain": "> 1, usually 2"
+    },
+    {
+      "name": "gain",
+      "domain": "0 < gain < 1"
+    }
+  ],
+  "complexity": "O(octaves) noise calls per sample.",
+  "precision": "High octaves multiply the coordinate and so bring forward the precision limit of the base noise.",
+  "expected": ["|f| ≤ (1 − gain^octaves) / (1 − gain) · max|noise|."],
+  "failures": [
+    "Not normalising the sum clips when it is mapped to a colour.",
+    "Octaves above half the sampling rate alias."
+  ],
+  "limitations": [
+    "A finite sum is not fractional Brownian motion. It only resembles it over a range of scales.",
+    "A lacunarity of exactly 2 lines up lattice zeros across octaves.",
+    "Defined after the octave loop inside p5’s noise(). p5 starts at amplitude ½ where this starts at 1."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "mandelbrot-van-ness-1968",
+      "role": "history"
+    },
+    {
+      "id": "p5-2-4-0",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "With a cosine base the sum equals a Weierstrass partial sum. A constant and a ramp cover other settings and the second axis.",
+    "independence": "Replacing the base noise turns the sum into one with a known value.",
+    "counterexample": "A gain that is ignored."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Eight octaves over a cosine base, compared with the written-out sum."
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "schema": "method-card/1",
+  "id": "delaunay-triangulation",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Delaunay triangulation (Bowyer–Watson)",
+  "family": "computational-geometry",
+  "topics": {
+    "mathematics": ["Voronoi diagram"],
+    "graphics": ["meshing", "low-poly images"],
+    "aesthetics": ["faceting"],
+    "preservation": []
+  },
+  "history": "Bowyer and Watson published the method independently in the same 1981 journal issue.",
+  "specification": "Insert points one at a time. Remove every triangle whose circumcircle contains the new point and join the rim of the hole to it.",
+  "parameters": [
+    {
+      "name": "points",
+      "domain": "≥ 3, distinct, not all on a line"
+    }
+  ],
+  "complexity": "O(n²) as written. Practical versions locate triangles faster.",
+  "precision": "The in-circle test loses its sign for nearly cocircular points. Exact or adaptive arithmetic is needed there.",
+  "expected": [
+    "No point lies inside any circumcircle.",
+    "n points with h on the hull give 2n − 2 − h triangles."
+  ],
+  "failures": [
+    "Points on a grid are cocircular, so the result is valid but not unique.",
+    "A starting triangle that is too small loses hull edges.",
+    "A fixed tolerance in the in-circle test fails for small coordinates, because the determinant scales with the fourth power of length."
+  ],
+  "limitations": [
+    "The outer triangle is finite, so nearly flat hulls can lose slivers.",
+    "The in-circle margin scales with the terms, so nearly cocircular points may be joined either way."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "bowyer-1981",
+      "role": "definition"
+    },
+    {
+      "id": "watson-1981",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The empty-circle property by brute force, the triangle count, and total area against the hull. The same points at other sizes and places must give the same triangles.",
+    "independence": "Circumcentres are solved directly and the hull comes from gift wrapping.",
+    "counterexample": "A strip triangulation that ignores the circle test."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "60 seeded points, plus a 5 × 5 grid where only validity is checked."
+  }
+}

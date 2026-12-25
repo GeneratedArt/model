@@ -1,0 +1,65 @@
+{
+  "schema": "method-card/1",
+  "id": "gradient-noise",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Gradient noise with a fifth-degree fade",
+  "family": "noise",
+  "topics": {
+    "mathematics": ["interpolation"],
+    "graphics": ["procedural texture"],
+    "aesthetics": ["organic variation"],
+    "preservation": []
+  },
+  "history": "Perlin introduced the method in 1985 and in 2002 replaced the fade curve and the gradient set.",
+  "specification": "Give each lattice point one of eight unit gradients 45° apart, chosen pseudo-randomly. At a point, take the dot product of each corner’s gradient with the offset from that corner, and blend with 6t⁵ − 15t⁴ + 10t³.",
+  "parameters": [
+    {
+      "name": "x, y",
+      "domain": "real. The pattern repeats every 256 units"
+    },
+    {
+      "name": "seed",
+      "domain": "32-bit whole number"
+    }
+  ],
+  "complexity": "O(2ᵈ) per sample in d dimensions.",
+  "precision": "Loses detail once |x| × 2⁻⁵² nears the feature size. Binary32 shaders degrade from about |x| = 1e4.",
+  "expected": [
+    "Zero at every lattice point.",
+    "First and second derivatives are continuous.",
+    "In two dimensions with unit gradients |n| ≤ √½."
+  ],
+  "failures": [
+    "Sampling at whole numbers only returns zero everywhere.",
+    "A linear fade shows creases along the lattice."
+  ],
+  "limitations": [
+    "This is not p5’s noise(), which blends random values.",
+    "Results differ from Perlin’s reference because the permutation is seeded here.",
+    "Axis-aligned bias is visible at low octave counts."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "perlin-2002",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Zeros and unit slopes on the lattice, the eight gradients, the range bound, smoothness to second order across cell borders, the period, and repeatability.",
+    "independence": "These are properties of the definition and need no reference picture.",
+    "counterexample": "A linear fade."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 64 × 64 grid of values stored as binary64, plus a derivative check across one border."
+  }
+}

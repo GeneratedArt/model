@@ -1,0 +1,61 @@
+{
+  "schema": "method-card/1",
+  "id": "poisson-disc",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Poisson-disc sampling (Bridson)",
+  "family": "computational-geometry",
+  "topics": {
+    "mathematics": ["point processes"],
+    "graphics": ["blue noise", "stippling"],
+    "aesthetics": ["even but irregular spacing"],
+    "preservation": []
+  },
+  "history": "Bridson’s 2007 sketch gave a simple linear-time method.",
+  "specification": "Keep a grid of cells of side r/√2. Around a random active point try up to 30 candidates in the ring from r to 2r. Accept one that is at least r from its neighbours. Retire the point when all fail.",
+  "parameters": [
+    {
+      "name": "r",
+      "domain": "> 0 and below the box size"
+    },
+    {
+      "name": "tries",
+      "domain": "30 is usual"
+    }
+  ],
+  "complexity": "O(n) with the grid.",
+  "precision": "Distances are compared directly with no tolerance.",
+  "expected": ["No two points are closer than r."],
+  "failures": [
+    "Checking only adjacent cells accepts points that are too close.",
+    "Picking the ring distance uniformly crowds the inner edge."
+  ],
+  "limitations": [
+    "The result is not guaranteed to be maximal: small gaps can remain.",
+    "The oracle does not check how candidates are spread over the ring.",
+    "The order of random draws is part of the result, so any change alters every point."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "bridson-2007",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "All pairs are compared, points stay in the box, and the count is high enough to rule out a handful of tries.",
+    "independence": "The pairwise check uses no grid.",
+    "counterexample": "A grid search of adjacent cells only."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A unit square with r = 0.05 from four seeds."
+  }
+}

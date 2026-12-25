@@ -1,0 +1,64 @@
+{
+  "schema": "method-card/1",
+  "id": "srgb-transfer",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "sRGB transfer function",
+  "family": "color",
+  "topics": {
+    "mathematics": ["piecewise functions"],
+    "graphics": ["colour management"],
+    "aesthetics": [],
+    "preservation": ["stable colour"]
+  },
+  "history": "sRGB comes from the late 1990s and remains the default colour space of the web.",
+  "specification": "Decode with c / 12.92 up to 0.04045 and ((c + 0.055) / 1.055)^2.4 above it. Encode with the inverse.",
+  "parameters": [
+    {
+      "name": "c",
+      "domain": "0 to 1. Negative values are mirrored"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "The two pieces meet to within about 1e-7. Eight-bit storage must hold encoded values, not linear ones.",
+  "expected": ["128/255 decodes to about 0.2159.", "Decoding then encoding returns the input."],
+  "failures": [
+    "A plain power of 2.2 is close but wrong, most of all in dark tones.",
+    "Blending encoded values darkens mixes."
+  ],
+  "limitations": [
+    "Published texts differ on whether the threshold belongs to the lower piece. The effect is far below 8 bits.",
+    "Older texts switch at 0.03928 instead of 0.04045. No 8-bit value lies between the two, so 8-bit tests cannot tell them apart."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "css-color-4",
+      "role": "definition"
+    },
+    {
+      "id": "three-0-188-0",
+      "role": "reference-values"
+    },
+    {
+      "id": "colorjs-0-6-1",
+      "role": "reference-values"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Values printed by three and color.js, all 256 round trips, continuity, and a point between the old and the new threshold.",
+    "independence": "Two unrelated libraries supply the values.",
+    "counterexample": "A power of 2.2."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 256-entry table and a mid-grey blend read back from a canvas."
+  }
+}

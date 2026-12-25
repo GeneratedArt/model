@@ -1,0 +1,60 @@
+{
+  "schema": "method-card/1",
+  "id": "fair-shuffle",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Fair shuffle (Fisher–Yates)",
+  "family": "randomness",
+  "topics": {
+    "mathematics": ["permutations"],
+    "graphics": [],
+    "aesthetics": ["order without bias"],
+    "preservation": []
+  },
+  "history": "Durstenfeld’s 1964 Algorithm 235 gave the in-place form.",
+  "specification": "For i from the last place down to 1, swap item i with item j picked evenly from 0 to i.",
+  "parameters": [
+    {
+      "name": "items",
+      "domain": "any list"
+    },
+    {
+      "name": "pick(n)",
+      "domain": "even whole number from 0 to n − 1"
+    }
+  ],
+  "complexity": "O(n) time.",
+  "precision": "A pick made with a modulo is slightly uneven unless n divides the generator’s range.",
+  "expected": ["Each of the n! orders is equally likely."],
+  "failures": [
+    "Picking j from the whole list each time favours some orders.",
+    "Sorting by a random comparison is uneven and depends on the engine."
+  ],
+  "limitations": [
+    "Fairness is only as good as pick.",
+    "A generator with little state cannot reach every order of a long list."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "durstenfeld-1964",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Every sequence of picks for four items is run and each order must appear equally often.",
+    "independence": "The count is exhaustive, so no statistics are involved.",
+    "counterexample": "Swapping with any place."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "All 24 orders of four items."
+  }
+}

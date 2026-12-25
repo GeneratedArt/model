@@ -1,0 +1,62 @@
+{
+  "schema": "method-card/1",
+  "id": "gray-scott",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Gray–Scott reaction–diffusion",
+  "family": "simulation",
+  "topics": {
+    "mathematics": ["partial differential equations"],
+    "graphics": ["ping-pong textures"],
+    "aesthetics": ["spots and stripes"],
+    "preservation": []
+  },
+  "history": "Pearson’s 1993 paper mapped the patterns this model forms.",
+  "specification": "u ← u + dt(Dᵤ∇²u − uv² + F(1 − u)) and v ← v + dt(Dᵥ∇²v + uv² − (F + k)v), with a five-point Laplacian.",
+  "parameters": [
+    {
+      "name": "Dᵤ, Dᵥ",
+      "domain": "> 0, with dt · D · 4 ≤ 1 for stability"
+    },
+    {
+      "name": "F, k",
+      "domain": "≥ 0"
+    },
+    {
+      "name": "dt",
+      "domain": "> 0"
+    }
+  ],
+  "complexity": "O(cells) per step. Patterns need thousands of steps.",
+  "precision": "Chaotic regimes amplify rounding, so CPU and GPU pictures diverge even when both are right.",
+  "expected": ["u = 1, v = 0 never changes.", "Total mass changes only through feed and removal."],
+  "failures": ["Updating u before v uses mixed time levels.", "A large dt blows up."],
+  "limitations": [
+    "Grid spacing is 1, so Dᵤ and Dᵥ here stand for D · dt / h². Changing the spacing alters the size of a pattern in cells and leaves F and k as they are. A coarse grid can still shift where patterns change type.",
+    "The settings in the oracle are test values and not Pearson’s. His paper was not read here.",
+    "Eight-bit textures are too coarse for the state."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any", "webgl-glsl", "webgpu-wgsl"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "pearson-1993",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "A mass balance, the empty state, a uniform state worked by hand, and the decay of a cosine wave along each axis for each field, on a grid that is not square.",
+    "independence": "Each case has a known result without simulating.",
+    "counterexample": "The second field reads the updated first field."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 64 × 64 grid for 100 steps, compared by mass and by a tolerance per cell."
+  }
+}

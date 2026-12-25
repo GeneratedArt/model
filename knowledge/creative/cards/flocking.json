@@ -1,0 +1,64 @@
+{
+  "schema": "method-card/1",
+  "id": "flocking",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Flocking (boids)",
+  "family": "simulation",
+  "topics": {
+    "mathematics": ["agent systems"],
+    "graphics": ["instanced drawing"],
+    "aesthetics": ["collective motion"],
+    "preservation": []
+  },
+  "history": "Reynolds presented the model at SIGGRAPH 1987.",
+  "specification": "Each boid reacts to neighbours within a radius with cohesion, alignment and separation. All three use positions and velocities relative to the boid. The force is the mean over those neighbours, d apart: 0.05 · d + 0.1 · Δv − 0.2 · d / |d|². Then v ← v + dt · force and x ← x + dt · v, for all boids together.",
+  "parameters": [
+    {
+      "name": "radius",
+      "domain": "> 0"
+    },
+    {
+      "name": "weights",
+      "domain": "≥ 0. The example fixes 0.05, 0.1 and 0.2"
+    },
+    {
+      "name": "dt",
+      "domain": "> 0"
+    }
+  ],
+  "complexity": "O(n²) as written, or about O(n) with a spatial grid.",
+  "precision": "Sums depend on the order of neighbours in the last bits.",
+  "expected": ["Moving or turning the whole world changes nothing.", "A lone boid flies straight."],
+  "failures": [
+    "Using a neighbour’s position as a direction pulls the flock towards the origin.",
+    "Updating boids in turn makes the result depend on their order."
+  ],
+  "limitations": [
+    "The weights are choices made here and are not Reynolds’ values.",
+    "No speed limit, field of view or obstacles."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "reynolds-1987",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Each rule by itself on a pair of boids, and the mean over two near neighbours with a third out of reach, worked by hand. Also a moved and turned world, a changed order, and a lone boid.",
+    "independence": "The pair results are arithmetic on the stated weights, and symmetry has to hold for any weights.",
+    "counterexample": "Cohesion that uses absolute positions."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "12 seeded boids for 100 steps in two frames of reference."
+  }
+}

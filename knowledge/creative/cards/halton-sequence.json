@@ -1,0 +1,57 @@
+{
+  "schema": "method-card/1",
+  "id": "halton-sequence",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Halton sequence",
+  "family": "randomness",
+  "topics": {
+    "mathematics": ["low discrepancy"],
+    "graphics": ["sampling", "anti-aliasing"],
+    "aesthetics": ["even coverage"],
+    "preservation": []
+  },
+  "history": "Halton’s 1960 paper studied such points for numerical integration.",
+  "specification": "The value for index i in base b is i written in base b with its digits mirrored about the point. Use a different prime for each dimension.",
+  "parameters": [
+    {
+      "name": "i",
+      "domain": "whole number ≥ 0"
+    },
+    {
+      "name": "b",
+      "domain": "prime ≥ 2"
+    }
+  ],
+  "complexity": "O(log i) per value.",
+  "precision": "Binary64 sums are exact in base 2 up to 2⁵³ and rounded in other bases.",
+  "expected": ["Every block of bᵏ values puts one in each interval of width b⁻ᵏ."],
+  "failures": [
+    "Large bases line up in high dimensions.",
+    "Starting at 0 puts a point on the corner."
+  ],
+  "limitations": ["It is not random, so it must not be used where independence matters."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "halton-1960",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "The first values in base 2, digits reversed as text, and one value per interval.",
+    "independence": "Reversal is done on strings and not by arithmetic.",
+    "counterexample": "Digits that are not mirrored."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "256 points in bases 2 and 3, with their interval counts."
+  }
+}

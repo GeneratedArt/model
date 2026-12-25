@@ -1,0 +1,632 @@
+[
+  {
+    "id": "mandelbrot-1980",
+    "title": "Fractal aspects of the iteration of z → λz(1 − z) for complex λ and z",
+    "authors": "B. B. Mandelbrot",
+    "published": "1980",
+    "version": null,
+    "locator": "https://people.ucsc.edu/~rmont/classes/chao/2013/Orig_Papers/Mandelbrot.pdf",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "hutchinson-1981",
+    "title": "Fractals and self similarity",
+    "authors": "J. E. Hutchinson",
+    "published": "1981",
+    "version": null,
+    "locator": "https://doi.org/10.1512/iumj.1981.30.30055",
+    "doi": "10.1512/iumj.1981.30.30055",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "barnsley-demko-1985",
+    "title": "Iterated function systems and the global construction of fractals",
+    "authors": "M. F. Barnsley, S. Demko",
+    "published": "1985",
+    "version": null,
+    "locator": "https://scilit.com/publications/609384c8faed644b9add1cba935dba50",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "perlin-2002",
+    "title": "Improving noise",
+    "authors": "K. Perlin",
+    "published": "2002",
+    "version": null,
+    "locator": "https://cs.nyu.edu/~perlin/noise/",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The paper was not read. Its fade curve was confirmed through a listing of the same author’s GPU Gems chapter."
+    }
+  },
+  {
+    "id": "mandelbrot-van-ness-1968",
+    "title": "Fractional Brownian motions, fractional noises and applications",
+    "authors": "B. B. Mandelbrot, J. W. Van Ness",
+    "published": "1968",
+    "version": null,
+    "locator": "https://doi.org/10.1137/1010093",
+    "doi": "10.1137/1010093",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "worley-1996",
+    "title": "A cellular texture basis function",
+    "authors": "S. Worley",
+    "published": "1996",
+    "version": null,
+    "locator": "https://doi.org/10.1145/237170.237267",
+    "doi": "10.1145/237170.237267",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "wolfram-1983",
+    "title": "Statistical mechanics of cellular automata",
+    "authors": "S. Wolfram",
+    "published": "1983-07",
+    "version": null,
+    "locator": "https://doi.org/10.1103/RevModPhys.55.601",
+    "doi": "10.1103/RevModPhys.55.601",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "gardner-1970",
+    "title": "The fantastic combinations of John Conway’s new solitaire game “life”",
+    "authors": "M. Gardner",
+    "published": "1970-10",
+    "version": null,
+    "locator": "https://www.scientificamerican.com/article/mathematical-games-1970-10",
+    "doi": "10.1038/scientificamerican1070-120",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "lindenmayer-1968",
+    "title": "Mathematical models for cellular interactions in development",
+    "authors": "A. Lindenmayer",
+    "published": "1968",
+    "version": null,
+    "locator": "https://algorithmicbotany.org/papers/Lindenmayer2025.html",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The locator is a 2025 retrospective of the paper. The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "abop-1990",
+    "title": "The Algorithmic Beauty of Plants",
+    "authors": "P. Prusinkiewicz, A. Lindenmayer",
+    "published": "1990",
+    "version": null,
+    "locator": "https://algorithmicbotany.org/papers/abop/abop-ch1.pdf",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "bowyer-1981",
+    "title": "Computing Dirichlet tessellations",
+    "authors": "A. Bowyer",
+    "published": "1981",
+    "version": null,
+    "locator": "https://doi.org/10.1093/comjnl/24.2.162",
+    "doi": "10.1093/comjnl/24.2.162",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "watson-1981",
+    "title": "Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes",
+    "authors": "D. F. Watson",
+    "published": "1981",
+    "version": null,
+    "locator": "https://researchr.org/publication/Watson81-0",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "andrew-1979",
+    "title": "Another efficient algorithm for convex hulls in two dimensions",
+    "authors": "A. M. Andrew",
+    "published": "1979-12",
+    "version": null,
+    "locator": "https://doi.org/10.1016/0020-0190(79)90072-3",
+    "doi": "10.1016/0020-0190(79)90072-3",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "bridson-2007",
+    "title": "Fast Poisson disk sampling in arbitrary dimensions",
+    "authors": "R. Bridson",
+    "published": "2007",
+    "version": null,
+    "locator": "https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "boehm-muller-1999",
+    "title": "On de Casteljau’s algorithm",
+    "authors": "W. Boehm, A. Müller",
+    "published": "1999",
+    "version": null,
+    "locator": "https://doi.org/10.1016/S0167-8396(99)00023-0",
+    "doi": "10.1016/S0167-8396(99)00023-0",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "porter-duff-1984",
+    "title": "Compositing digital images",
+    "authors": "T. Porter, T. Duff",
+    "published": "1984",
+    "version": null,
+    "locator": "https://graphics.pixar.com/library/Compositing/paper.pdf",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "durstenfeld-1964",
+    "title": "Algorithm 235: Random permutation",
+    "authors": "R. Durstenfeld",
+    "published": "1964-07",
+    "version": null,
+    "locator": "https://doi.org/10.1145/364520.364540",
+    "doi": "10.1145/364520.364540",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "halton-1960",
+    "title": "On the efficiency of certain quasi-random sequences of points in evaluating multi-dimensional integrals",
+    "authors": "J. H. Halton",
+    "published": "1960",
+    "version": null,
+    "locator": "https://doi.org/10.1007/BF01386213",
+    "doi": "10.1007/BF01386213",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "blackman-vigna-2021",
+    "title": "Scrambled linear pseudorandom number generators",
+    "authors": "D. Blackman, S. Vigna",
+    "published": "2021",
+    "version": null,
+    "locator": "https://arxiv.org/abs/1805.01407",
+    "doi": "10.1145/3460772",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. The constants and test values were not compared with the authors’ C source, which could not be reached."
+    }
+  },
+  {
+    "id": "pearson-1993",
+    "title": "Complex patterns in a simple system",
+    "authors": "J. E. Pearson",
+    "published": "1993-07-09",
+    "version": null,
+    "locator": "https://arxiv.org/abs/patt-sol/9304003",
+    "doi": "10.1126/science.261.5118.189",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "reynolds-1987",
+    "title": "Flocks, herds, and schools: a distributed behavioral model",
+    "authors": "C. W. Reynolds",
+    "published": "1987-07",
+    "version": null,
+    "locator": "https://history.siggraph.org/?p=116056",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. No DOI could be confirmed."
+    }
+  },
+  {
+    "id": "shoemake-1985",
+    "title": "Animating rotation with quaternion curves",
+    "authors": "K. Shoemake",
+    "published": "1985-07",
+    "version": null,
+    "locator": "https://doi.org/10.1145/325165.325242",
+    "doi": "10.1145/325165.325242",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "hart-1996",
+    "title": "Sphere tracing: a geometric method for the antialiased ray tracing of implicit surfaces",
+    "authors": "J. C. Hart",
+    "published": "1996",
+    "version": null,
+    "locator": "https://doi.org/10.1007/s003710050084",
+    "doi": "10.1007/s003710050084",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "css-color-4",
+    "title": "CSS Color Module Level 4",
+    "authors": "W3C CSS Working Group",
+    "published": "2026-11-03",
+    "version": "CRD 2026-11-03",
+    "locator": "https://www.w3.org/TR/2026/CRD-css-color-4-20261103/",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read, and a newer draft may exist."
+    }
+  },
+  {
+    "id": "ottosson-2020",
+    "title": "A perceptual color space for image processing",
+    "authors": "B. Ottosson",
+    "published": "2020-12",
+    "version": null,
+    "locator": "https://bottosson.github.io/posts/oklab/",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The post could not be reached. Listings disagree on whether its code is public domain or MIT."
+    }
+  },
+  {
+    "id": "svg-2-notes",
+    "title": "Scalable Vector Graphics 2, Appendix B: Implementation Notes",
+    "authors": "W3C SVG Working Group",
+    "published": "2018-10-04",
+    "version": "CR 2018-10-04",
+    "locator": "https://www.w3.org/TR/SVG2/implnote.html",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Only the citation was confirmed."
+    }
+  },
+  {
+    "id": "html-standard",
+    "title": "HTML Standard",
+    "authors": "WHATWG",
+    "published": "living",
+    "version": null,
+    "locator": "https://html.spec.whatwg.org/multipage/canvas.html",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. Canvas defaults were confirmed through listings of MDN and older drafts."
+    }
+  },
+  {
+    "id": "webgpu-spec",
+    "title": "WebGPU",
+    "authors": "W3C GPU for the Web Working Group",
+    "published": "living",
+    "version": null,
+    "locator": "https://www.w3.org/TR/webgpu/",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. The depth range was confirmed through a listing of the Chrome guide to WebGPU."
+    }
+  },
+  {
+    "id": "wgsl-spec",
+    "title": "WebGPU Shading Language",
+    "authors": "W3C GPU for the Web Working Group",
+    "published": "living",
+    "version": null,
+    "locator": "https://www.w3.org/TR/WGSL/",
+    "doi": null,
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. The vec3 alignment was confirmed through secondary listings."
+    }
+  },
+  {
+    "id": "fips-180-4",
+    "title": "Secure Hash Standard",
+    "authors": "NIST",
+    "published": "2015-08",
+    "version": "FIPS 180-4",
+    "locator": "https://csrc.nist.gov/pubs/fips/180-4/upd1/final",
+    "doi": "10.6028/NIST.FIPS.180-4",
+    "rights": {
+      "disposition": "cite-only",
+      "licence": null
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "listing",
+      "open": "The text was not read. NIST has announced a revision."
+    }
+  },
+  {
+    "id": "p5-2-4-0",
+    "title": "p5.js",
+    "authors": "Processing Foundation and contributors",
+    "published": "living",
+    "version": "2.4.0",
+    "locator": "npm:p5@2.4.0",
+    "doi": null,
+    "rights": {
+      "disposition": "licensed",
+      "licence": "LGPL-2.1"
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "package-source",
+      "open": null
+    }
+  },
+  {
+    "id": "p5-1-11-10",
+    "title": "p5.js",
+    "authors": "Processing Foundation and contributors",
+    "published": "living",
+    "version": "1.11.10",
+    "locator": "npm:p5@1.11.10",
+    "doi": null,
+    "rights": {
+      "disposition": "licensed",
+      "licence": "LGPL-2.1"
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "package-source",
+      "open": null
+    }
+  },
+  {
+    "id": "three-0-188-0",
+    "title": "three.js",
+    "authors": "three.js authors",
+    "published": "living",
+    "version": "0.188.0",
+    "locator": "npm:three@0.188.0",
+    "doi": null,
+    "rights": {
+      "disposition": "licensed",
+      "licence": "MIT"
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "package-source",
+      "open": null
+    }
+  },
+  {
+    "id": "colorjs-0-6-1",
+    "title": "Color.js",
+    "authors": "Color.js contributors",
+    "published": "living",
+    "version": "0.6.1",
+    "locator": "npm:colorjs.io@0.6.1",
+    "doi": null,
+    "rights": {
+      "disposition": "licensed",
+      "licence": "MIT"
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "package-source",
+      "open": null
+    }
+  },
+  {
+    "id": "mdn-bcd",
+    "title": "MDN browser-compat-data",
+    "authors": "Mozilla and contributors",
+    "published": "2026-12-17",
+    "version": "8.1.14",
+    "locator": "npm:@mdn/browser-compat-data@8.1.14",
+    "doi": null,
+    "rights": {
+      "disposition": "licensed",
+      "licence": "CC0-1.0"
+    },
+    "checked": {
+      "on": "2026-12-24",
+      "how": "package-source",
+      "open": null
+    }
+  }
+]

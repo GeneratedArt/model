@@ -1,5 +1,60 @@
-# Drive inventory reconciliation, synthetic examples only
+# Drive inventory reconciliation
 
-Owned by [#3](https://github.com/GeneratedArt/model/issues/3).
+Owned by [#3](https://github.com/GeneratedArt/model/issues/3). Reconciles what was observed in
+the approved Drive tree with the historical register, and says what could not be checked.
 
-**Status: reserved.** Nothing is implemented here yet. The issue owner replaces this file.
+**The real inventory has not been verified.** On 2026-12-24 both approved folders answered
+unauthenticated requests with HTTP 401 and this environment has no Drive connector. The table
+lists the historical claims. None of them is a finding.
+
+| Historical claim                   | Status       | What is known                                        |
+| ---------------------------------- | ------------ | ---------------------------------------------------- |
+| 60 native documents                | not verified | nothing read                                         |
+| 2 spreadsheets                     | not verified | nothing read                                         |
+| 174 catalogue techniques, B6:B179  | not verified | the range spans 174 rows; blanks and repeats unknown |
+| 250 AI models, B8:B257             | not verified | the range spans 250 rows; blanks and repeats unknown |
+| CI-01 to CI-42, two separate lists | not verified | nothing read                                         |
+| Authoritative register             | not located  | `PENDING_REGISTER_LOOKUP`                            |
+
+This package is not a register. It produces a private staging file that points at one.
+
+## Use
+
+```bash
+node research/inventory/src/cli.ts research/inventory/fixtures/synthetic-observation.json
+```
+
+That prints totals for the synthetic example. With a second argument, the CLI stages the full
+inventory in that private directory and reconciles the next run against it. A directory inside a
+Git work tree is refused.
+
+An observation is JSON in the shape of `InventoryInput` in [`src/types.ts`](src/types.ts):
+a folder listing, one entry per sheet range, the register, the numbered lists and any
+attestations. `packages/ingest-drive` produces the listing.
+
+## Rules
+
+- **A failed read is not an empty result.** Counts become `not_verified` with a reason. Records
+  seen earlier stay and are marked `unreadable`.
+- **Absence needs a complete walk.** A file is only `left_approved_tree` when every page was read.
+- **Identity.** A file is its provider ID, so renames and moves keep the record. A row is its text
+  and occurrence, so inserting a row above it keeps the record. A blank is its cell.
+- **Duplicates.** Files are duplicates only when an export digest matches. A shared title is
+  listed as unresolved. A repeated name inside one range is a duplicate row.
+- **Dispositions** are `accepted`, `duplicate`, `pending`, `superseded` and `excluded`. Nothing is
+  accepted while the register is unavailable.
+- **States are independent.** Discovered, verified, rights-qualified, indexed, evaluated and
+  approved each need their own attestation for one exact version. A new revision makes them
+  `stale`. Approval needs current verification and rights, and an approver who did not verify.
+- **Lists stay separate.** The two CI lists are compared, never merged.
+
+`publicSummary` returns totals only. It numbers ranges and lists, because their names come from
+private documents, and replaces any status it does not know with `other`. The staged file holds titles and identifiers and must never
+be committed.
+
+## To finish #3
+
+Someone with access must supply a complete listing, both sheet ranges, both CI lists and the
+register location, then review the private output. No code change is needed.
+
+Rollback: revert the commit that added this package and delete the private staging directory.

@@ -1,0 +1,56 @@
+{
+  "schema": "method-card/1",
+  "id": "wgsl-struct-layout",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Struct layout in WGSL",
+  "family": "webgpu",
+  "topics": {
+    "mathematics": [],
+    "graphics": ["uniform buffers", "porting"],
+    "aesthetics": [],
+    "preservation": []
+  },
+  "history": "Shading languages pad data for hardware, and each has its own rules.",
+  "specification": "Each member starts at a multiple of its alignment. vec3f aligns to 16 but is 12 bytes long. A struct’s size is rounded up to its largest alignment.",
+  "parameters": [
+    {
+      "name": "members",
+      "domain": "f32, vec2f, vec3f, vec4f, mat3x3f, mat4x4f"
+    }
+  ],
+  "complexity": "O(members).",
+  "precision": "Exact.",
+  "expected": ["An f32 after a vec3f sits at byte 12 of the same slot.", "mat3x3f takes 48 bytes."],
+  "failures": [
+    "A tightly packed Float32Array shifts every later member.",
+    "Uniform arrays need a stride that is a multiple of 16."
+  ],
+  "limitations": [
+    "Arrays, nested structs and the align and size attributes are not covered.",
+    "Expected offsets were worked by hand. The reviewing session reported that they agree with Chromium 159. That was not rerun here."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["webgpu-wgsl"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "wgsl-spec",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Eight structs whose offsets were worked out by hand.",
+    "independence": "The offsets were written from the published table before the code ran.",
+    "counterexample": "Tight packing."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A compute shader that copies each member out, run in a pinned browser."
+  }
+}

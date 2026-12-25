@@ -1,0 +1,59 @@
+{
+  "schema": "method-card/1",
+  "id": "bundle-digest",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "One digest for an artwork bundle",
+  "family": "preservation",
+  "topics": {
+    "mathematics": ["hash functions"],
+    "graphics": [],
+    "aesthetics": [],
+    "preservation": ["fixity", "provenance"]
+  },
+  "history": "SHA-256 is specified in FIPS 180-4.",
+  "specification": "Sort files by the bytes of their names. For each, write its quoted name, length and SHA-256 on one line. Hash the lines.",
+  "parameters": [
+    {
+      "name": "files",
+      "domain": "name to bytes, names unique"
+    }
+  ],
+  "complexity": "O(total bytes).",
+  "precision": "Exact.",
+  "expected": [
+    "Any change to a name or byte changes the digest.",
+    "Listing order does not matter."
+  ],
+  "failures": [
+    "Joining names and contents without lengths lets different bundles collide.",
+    "Changing line endings changes the digest."
+  ],
+  "limitations": [
+    "This is a local format and not an IPFS CID.",
+    "It shows that files are unchanged. It says nothing about who made them or whether they still run."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": ["web-crypto-digest"],
+  "sources": [
+    {
+      "id": "fips-180-4",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Listing order, names that sort differently by bytes and by UTF-16, four near-miss bundles, and a known SHA-256 value.",
+    "independence": "One near miss collides under naive joining. The others change one thing each.",
+    "counterexample": "Names and contents joined directly."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "The digest of a small bundle, computed in Node and with Web Crypto."
+  }
+}

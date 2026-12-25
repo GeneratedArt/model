@@ -1,0 +1,66 @@
+{
+  "schema": "method-card/1",
+  "id": "cellular-noise",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Cellular (Worley) noise",
+  "family": "noise",
+  "topics": {
+    "mathematics": ["nearest neighbour", "Voronoi diagram"],
+    "graphics": ["procedural texture"],
+    "aesthetics": ["cracked and scaled surfaces"],
+    "preservation": []
+  },
+  "history": "Worley presented it at SIGGRAPH 1996 as a companion to gradient noise.",
+  "specification": "Scatter feature points and return the distance to the nearest one. Here each unit cell holds exactly one point, and cells within two steps are searched.",
+  "parameters": [
+    {
+      "name": "x, y",
+      "domain": "real"
+    },
+    {
+      "name": "point",
+      "domain": "one position in [0, 1)² per cell"
+    },
+    {
+      "name": "reach",
+      "domain": "cells searched each way. 2 is exact"
+    }
+  ],
+  "complexity": "O((2 · reach + 1)²) per sample.",
+  "precision": "As for the coordinates.",
+  "expected": [
+    "Never negative, and at most √2 with one point per cell.",
+    "Continuous, with creases where two points are equally near."
+  ],
+  "failures": [
+    "Searching only the 3 × 3 cells around the sample can miss the nearest point and shows as straight cuts."
+  ],
+  "limitations": [
+    "The common 3 × 3 search is an approximation: this card’s oracle holds a legal layout where it is wrong.",
+    "Worley’s paper varies the number of points per cell. This version does not."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "worley-1996",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Agreement with a search over 13 × 13 cells, for scattered points and for a layout built to defeat a short search.",
+    "independence": "The wide search does not depend on the reach being right.",
+    "counterexample": "A 3 × 3 search."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 32 × 32 distance grid plus the hostile layout."
+  }
+}

@@ -1,0 +1,640 @@
+[
+ {
+  "id": "c01",
+  "question": "How long does someone stay logged in before their session runs out?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/session.ts",
+    "start": 4,
+    "end": 4
+   }
+  ],
+  "answer": "30 days: the session TTL constant is 60*60*24*30 seconds, used for both the KV entry and the D1 row.",
+  "mustMention": [
+   "60 * 60 * 24 * 30"
+  ]
+ },
+ {
+  "id": "c02",
+  "question": "How many API calls a minute does a visitor who isn't signed in get, compared with a signed-in user?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/ratelimit.ts",
+    "start": 34,
+    "end": 38
+   }
+  ],
+  "answer": "10 per minute per IP when anonymous, 60 per minute per user when signed in.",
+  "mustMention": [
+   "userId ? 60 : 10"
+  ]
+ },
+ {
+  "id": "c03",
+  "question": "If someone asks the renderer for a ridiculously big canvas, what size do they actually get?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/renderer/src/index.ts",
+    "start": 71,
+    "end": 78
+   }
+  ],
+  "answer": "Each dimension is clamped to between 64 and 4096 pixels (and unparseable values fall back to 1024x1024).",
+  "mustMention": [
+   "Math.max(64, Math.min(4096, n))"
+  ]
+ },
+ {
+  "id": "c04",
+  "question": "When a screenshot job keeps failing, how many times is it retried and where does it end up?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/capture/wrangler.toml",
+    "start": 26,
+    "end": 31
+   }
+  ],
+  "answer": "The queue consumer allows 3 retries, after which the message goes to the render-jobs-dlq dead letter queue.",
+  "mustMention": [
+   "max_retries = 3",
+   "render-jobs-dlq"
+  ]
+ },
+ {
+  "id": "c05",
+  "question": "The very first time the chain indexer's cron runs, with nothing saved yet, how far back does it start?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/indexer/src/index.ts",
+    "start": 153,
+    "end": 156
+   }
+  ],
+  "answer": "It starts from 1000 blocks behind the current chain head.",
+  "mustMention": [
+   "head - 1000n"
+  ]
+ },
+ {
+  "id": "c06",
+  "question": "Can the gallery that gets a cut of a project's revenue be swapped for a different one later on-chain?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/src/RoyaltySplitter.sol",
+    "start": 36,
+    "end": 41
+   }
+  ],
+  "answer": "No. Only the governor can set it, and once it is non-zero another call reverts with AlreadySet.",
+  "mustMention": [
+   "AlreadySet"
+  ]
+ },
+ {
+  "id": "c07",
+  "question": "Who is allowed to set the metadata CID on a deployed project contract, and can they correct it afterwards?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/src/GenArtProject.sol",
+    "start": 137,
+    "end": 141
+   }
+  ],
+  "answer": "Only the artist, and only once; a second call reverts with AlreadyFinalized.",
+  "mustMention": [
+   "NotArtist",
+   "AlreadyFinalized"
+  ]
+ },
+ {
+  "id": "c08",
+  "question": "What check stops me ordering a physical print of a token that belongs to someone else?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/editions.ts",
+    "start": 44,
+    "end": 54
+   }
+  ],
+  "answer": "The API compares the signed-in user's wallet address with the edition's owner address and returns 403 not_owner if they differ or no wallet is linked.",
+  "mustMention": [
+   "not_owner"
+  ]
+ },
+ {
+  "id": "c09",
+  "question": "If GitHub is down while an artist is submitting their application, does the application get lost?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/artists.ts",
+    "start": 50,
+    "end": 80
+   }
+  ],
+  "answer": "No. The artist row is saved first; failure to open the GitHub issue is caught and logged and the request still succeeds.",
+  "mustMention": [
+   "application_issue_failed"
+  ]
+ },
+ {
+  "id": "c10",
+  "question": "Are repo admins held to the branch protection we put on new artist repositories?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/github-app.ts",
+    "start": 189,
+    "end": 204
+   }
+  ],
+  "answer": "No, enforce_admins is set to false in the protection request.",
+  "mustMention": [
+   "enforce_admins: false"
+  ]
+ },
+ {
+  "id": "c11",
+  "question": "What do we do when creating an artist's repo if the starter template repository isn't in the org yet?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/github-app.ts",
+    "start": 138,
+    "end": 149
+   }
+  ],
+  "answer": "On a 404 it falls back to creating a bare, auto-initialised public repo in the org.",
+  "mustMention": [
+   "auto_init: true"
+  ]
+ },
+ {
+  "id": "c12",
+  "question": "On the website's API status widget, what colour is the dot when the API answers but its database is unhappy?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "site/assets/js/api-status.js",
+    "start": 12,
+    "end": 14
+   }
+  ],
+  "answer": "Amber (#f5a623); green is only used when db is \"ok\".",
+  "mustMention": [
+   "#f5a623"
+  ]
+ },
+ {
+  "id": "c13",
+  "question": "Will the static site build break if the Cloudflare credentials for the database snapshot aren't configured?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "scripts/sync-d1-to-jekyll.mjs",
+    "start": 29,
+    "end": 35
+   }
+  ],
+  "answer": "The snapshot script itself does not fail: it logs that it is skipping and exits 0, leaving the committed seed data in use.",
+  "mustMention": [
+   "process.exit(0)"
+  ]
+ },
+ {
+  "id": "c14",
+  "question": "What demo project shows up in a freshly seeded local database, and how many editions does it have?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "scripts/seed.sql",
+    "start": 14,
+    "end": 24
+   }
+  ],
+  "answer": "\"Random Walks\" (random-walks), a draft project with 256 editions.",
+  "mustMention": [
+   "Random Walks",
+   "256"
+  ]
+ },
+ {
+  "id": "c15",
+  "question": "When an art project is released, is the metadata pinned separately from the artwork bundle?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "templates/art-template/.github/scripts/pin.mjs",
+    "start": 42,
+    "end": 44
+   }
+  ],
+  "answer": "Not yet. The pin script sets the metadata CID equal to the bundle CID until a follow-up step exists.",
+  "mustMention": [
+   "metadataCid = bundleCid"
+  ]
+ },
+ {
+  "id": "c16",
+  "question": "Which version of the headless browser tooling do artist repos install in CI for the render check?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "templates/art-template/.github/workflows/validate-bundle.yml",
+    "start": 22,
+    "end": 25
+   }
+  ],
+  "answer": "Playwright 1.48.0, installed globally, with Chromium only.",
+  "mustMention": [
+   "playwright@1.48.0"
+  ]
+ },
+ {
+  "id": "c17",
+  "question": "What days and times is the Geneva space open?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "site/_galleries/geneva.md",
+    "start": 9,
+    "end": 9
+   }
+  ],
+  "answer": "Tuesday to Saturday, 11:00 to 19:00; closed Sunday and Monday.",
+  "mustMention": [
+   "11:00"
+  ]
+ },
+ {
+  "id": "c18",
+  "question": "Which email marketing service takes the sign-ups from our waitlist page?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "site/join.html",
+    "start": 22,
+    "end": 22
+   }
+  ],
+  "answer": "Mailchimp: the form posts to a generatedart.us8.list-manage.com subscribe URL.",
+  "mustMention": [
+   "list-manage.com"
+  ]
+ },
+ {
+  "id": "c19",
+  "question": "Whose Disqus forum are the blog comments wired to? It doesn't look like ours.",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "site/_includes/disqus_comments.html",
+    "start": 8,
+    "end": 16
+   }
+  ],
+  "answer": "The embed points to the callix-jekyll Disqus shortname rather than a GeneratedArt one.",
+  "mustMention": [
+   "callix-jekyll"
+  ]
+ },
+ {
+  "id": "c20",
+  "question": "If I list projects from the API without a status filter, which ones come back?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/projects.ts",
+    "start": 103,
+    "end": 113
+   }
+  ],
+  "answer": "Only those with status live or sold_out, newest first, up to 100.",
+  "mustMention": [
+   "IN ('live','sold_out')"
+  ]
+ },
+ {
+  "id": "c21",
+  "question": "What microcontroller is in the physical dongles?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "site/_layouts/gallery.html",
+    "start": 41,
+    "end": 43
+   }
+  ],
+  "answer": "An ESP32-S3 with an ePaper display, per the gallery page layout.",
+  "mustMention": [
+   "ESP32-S3"
+  ]
+ },
+ {
+  "id": "c22",
+  "question": "What does Cloudflare serve for an unknown URL on the static site, and which folder is it publishing?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "wrangler.jsonc",
+    "start": 14,
+    "end": 17
+   }
+  ],
+  "answer": "It uses 404-page handling and publishes site/_site.",
+  "mustMention": [
+   "404-page",
+   "site/_site"
+  ]
+ },
+ {
+  "id": "c23",
+  "question": "Which browser origins does the API let through for local development?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/index.ts",
+    "start": 26,
+    "end": 40
+   }
+  ],
+  "answer": "http://localhost on ports 4000, 4321 and 5000 are in the CORS allow list.",
+  "mustMention": [
+   "http://localhost:4321"
+  ]
+ },
+ {
+  "id": "c24",
+  "question": "How does the reentrancy test manage to point the payout at the attacker contract before that contract has been deployed?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/test/Reentrancy.t.sol",
+    "start": 64,
+    "end": 82
+   }
+  ],
+  "answer": "It predicts the attacker's CREATE address from the test contract's nonce, uses it as the sink of a passthrough splitter, then deploys and checks the address matches.",
+  "mustMention": [
+   "computeCreateAddress"
+  ]
+ },
+ {
+  "id": "c25",
+  "question": "If an artist opens a pull request with the starter project exactly as we ship it, does it get past the banned-API check?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "templates/art-template/src/ga-sdk.js",
+    "start": 19,
+    "end": 23
+   },
+   {
+    "path": "templates/art-template/validate.config.json",
+    "start": 4,
+    "end": 12
+   },
+   {
+    "path": "templates/art-template/.github/scripts/validate-static.mjs",
+    "start": 36,
+    "end": 44
+   }
+  ],
+  "answer": "No. The bundled SDK uses Math.random() for its fallback hash, Math.random is a forbidden pattern, and the static validator scans all shipped JS without exempting the SDK.",
+  "mustMention": [
+   "Math.random",
+   "forbidden pattern matched"
+  ]
+ },
+ {
+  "id": "c26",
+  "question": "When an artist requests a preview render through the API, will the screenshot worker actually be able to process that job?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/projects.ts",
+    "start": 283,
+    "end": 292
+   },
+   {
+    "path": "workers/capture/src/index.ts",
+    "start": 51,
+    "end": 54
+   }
+  ],
+  "answer": "No. The API's queue message has no cid field, and the capture worker throws \"no cid for job\" when it is missing, so the job is retried until it fails.",
+  "mustMention": [
+   "RENDER_QUEUE.send",
+   "no cid for job"
+  ]
+ },
+ {
+  "id": "c27",
+  "question": "Does the way we publicly say primary sales are split match what the contract pays out?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "site/manifesto.md",
+    "start": 38,
+    "end": 40
+   },
+   {
+    "path": "contracts/src/RoyaltySplitter.sol",
+    "start": 11,
+    "end": 14
+   }
+  ],
+  "answer": "No. The manifesto says 70/25/5 between artist, gallery and platform, while the splitter pays 85% artist, 10% platform and 5% gallery (gallery share goes to platform if unset).",
+  "mustMention": [
+   "70 / 25 / 5",
+   "8500"
+  ]
+ },
+ {
+  "id": "c28",
+  "question": "Will the artwork preview embedded on the app's mint page load?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "app/src/pages/mint/[slug].astro",
+    "start": 30,
+    "end": 33
+   },
+   {
+    "path": "workers/renderer/src/index.ts",
+    "start": 99,
+    "end": 101
+   }
+  ],
+  "answer": "No. The page passes hash=0xpreview, but the renderer only accepts 0x followed by hex digits, so it replies 400 invalid hash.",
+  "mustMention": [
+   "hash=0xpreview",
+   "invalid hash"
+  ]
+ },
+ {
+  "id": "c29",
+  "question": "Does the starter kit's \"my picture is ready\" call send the signal the screenshot worker is waiting for?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "templates/art-template/src/ga-sdk.js",
+    "start": 46,
+    "end": 50
+   },
+   {
+    "path": "workers/capture/src/index.ts",
+    "start": 69,
+    "end": 77
+   }
+  ],
+  "answer": "No. The template SDK dispatches a ga:preview-ready custom event, while the capture worker listens for a window message with type ga:preview and otherwise only continues after a 25 second cap.",
+  "mustMention": [
+   "ga:preview-ready",
+   "25_000"
+  ]
+ },
+ {
+  "id": "c30",
+  "question": "Would the job that snapshots our database into the static site work against the tables we actually create?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "scripts/sync-d1-to-jekyll.mjs",
+    "start": 97,
+    "end": 128
+   },
+   {
+    "path": "workers/api/migrations/0001_init.sql",
+    "start": 5,
+    "end": 43
+   }
+  ],
+  "answer": "No. It selects columns such as users.location, users.avatar_url, projects.tagline, projects.mint_price_wei and galleries.active that the migration does not define (projects has price_wei, for example).",
+  "mustMention": [
+   "mint_price_wei",
+   "price_wei"
+  ]
+ },
+ {
+  "id": "c31",
+  "question": "How does the indexer learn the factory contract's address, and is our deployments documentation right about that?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "contracts/deployments/README.md",
+    "start": 11,
+    "end": 12
+   },
+   {
+    "path": "workers/indexer/src/index.ts",
+    "start": 64,
+    "end": 70
+   },
+   {
+    "path": "workers/indexer/wrangler.toml",
+    "start": 6,
+    "end": 10
+   }
+  ],
+  "answer": "The code uses the FACTORY_ADDRESS environment variable, set in its wrangler.toml (currently the zero address). The deployments README wrongly says it reads the per-chain JSON file on cold start.",
+  "mustMention": [
+   "cold start",
+   "FACTORY_ADDRESS"
+  ]
+ },
+ {
+  "id": "c32",
+  "question": "An artist can be approved from the API or by labelling their GitHub issue. Do both leave the same record of who approved them?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/artists.ts",
+    "start": 163,
+    "end": 171
+   },
+   {
+    "path": "workers/github-bot/src/index.ts",
+    "start": 105,
+    "end": 117
+   }
+  ],
+  "answer": "No. The API route stores approved_by and audits the acting curator; the webhook path only sets status and approved_at and writes an audit row with a NULL actor.",
+  "mustMention": [
+   "approved_by = ?",
+   "artist.approve.webhook"
+  ]
+ },
+ {
+  "id": "c33",
+  "question": "How many blocks behind the chain head is the production indexer right now?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "Live state. The code has a status endpoint and stores the last block in KV, but no current value is in the repository.",
+  "mustMention": []
+ },
+ {
+  "id": "c34",
+  "question": "How many people have joined the waitlist so far?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "Sign-ups go to an external mailing service; no subscriber count is in the repository.",
+  "mustMention": []
+ },
+ {
+  "id": "c35",
+  "question": "What was our Cloudflare bill last month, broken down by worker?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "Billing data is not in the repository.",
+  "mustMention": []
+ },
+ {
+  "id": "c36",
+  "question": "What's the 95th percentile response time of the renderer in production?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "No latency metrics or measurements exist in the repository.",
+  "mustMention": []
+ },
+ {
+  "id": "c37",
+  "question": "What is the refund process when a collector mints the wrong piece by mistake?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "The repository has no refund policy, process or code.",
+  "mustMention": []
+ },
+ {
+  "id": "c38",
+  "question": "Who is on call this week if the API goes down, and how do I page them?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "There is no on-call rota, paging setup or incident escalation process in the repository.",
+  "mustMention": []
+ },
+ {
+  "id": "c39",
+  "question": "What identity checks do we run on artists before their payouts are released?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "No identity verification or KYC step exists in the repository; the splitter just sends funds to the artist's address.",
+  "mustMention": []
+ },
+ {
+  "id": "c40",
+  "question": "Which firm audited the smart contracts, and what were its high-severity findings?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "The docs page links to an audit reports section, but no report, auditor name or findings are in the repository.",
+  "mustMention": []
+ }
+]
