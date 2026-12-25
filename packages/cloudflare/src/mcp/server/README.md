@@ -18,7 +18,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
-- Stored configurations, `verify_remediation` and carrying out a change have no adapter here yet and are not offered.
+- `verify_remediation` and carrying out a change have no adapter here yet and are not offered. Neither is `deploy_configuration`: the catalogue promises a plan, but a configuration alone has no built Worker. `deploy_worker` plans a release that was built and registered.
 
 ### Metrics, logs, cost and incidents
 
@@ -82,14 +82,28 @@ With `findings: { store }` in `HostParts`, the host offers four more tools. They
 - The `change` of a proposal is the `change` that `configure_resource` takes, with the same `findingRef`. That tool reads the present state and makes a plan. If this host cannot plan the change, `change` is null and `unsupportedChange` names it.
 - An agent sees a finding only if its grant names the resource itself. A granted zone or account is not enough, because the other tools do not show such a resource either. The outcome is then `partial` with `resources: not_granted`, and does not say how many. Another resource inside a value is shown as "(not granted)". The alias of a DNS origin stays, because it is not a resource.
 - What nobody entered in the resource map can never be named to an agent, for example a DNS record that somebody added by hand. The agent only learns `resources: not_granted`. A person has to look at the store.
-- An alias is unique in a resource map, and a setting has its provider's name as its alias. So the settings of a second zone cannot be mapped, and their findings stay hidden in the same way. An adapter that fills snapshots needs to know this.
+- An alias is unique in a resource map. If an adapter names the settings of two zones by the provider's name, only one zone can have them in the map, and the findings of the other stay hidden. An adapter that fills snapshots has to give them different aliases.
 - A finding that the caller may not see is `not_found`, like one that does not exist.
 - What was not read, is old or contradicts itself is a gap, and the outcome is `partial`. So is a scope that not every rule was asked about (`scope: not_checked`). Only an empty list with the outcome `ok` means that every rule of this scope looked and found nothing. With a `severity`, it means nothing of that severity or above.
-- `inspect_security_findings` also needs `report` of the store: the last evaluation behind the findings. The outcome is `partial` without it, if it or one of its readings is older than a day, if it was made with other rules, if it is not about what `current` names, or if the list lacks something that it found.
+- `inspect_security_findings` also needs `report` of the store: the last evaluation behind the findings. The outcome is `partial` without it, if it or one of its readings is older than a day, if it was made with other rules, if it is not about what `current` names, or if the list lacks something that it found or has only an older entry for a failure.
 - `observedFrom` is the oldest reading of this scope. At most 100 findings are in a report, the worst first.
 - `acceptedUntil` in a report says that somebody accepted exactly this for a time.
 - The text describes weaknesses that are still there. A host must keep it private.
 - Nothing fills a snapshot from the provider yet (#78, #79, #81).
+
+## Configurations
+
+With `configurations: { store, zones, pinned }` the host offers `validate_configuration`. It checks a registered Wrangler file with the [reviews of declared infrastructure](../../change/iac/README.md). **It runs no Wrangler, asks no provider and deploys nothing.**
+
+- `configRef` is a name that the host registered, such as `cfg_` and at least eight letters or digits. A path or an address is refused. A file of another Worker is refused like one that does not exist.
+- `result` is `valid`, `invalid` or `unknown`. A queue or a Durable Object is bound by a name that nobody can compare with the grant. So such a file is `unknown` at best, and the outcome is `partial` with `bindings: not_resolved`.
+- A file that cannot be read is `invalid`, with the line and never the text.
+- `invalid` does not always mean a mistake. A setting that the review does not support is an error too, such as `limits`, `assets`, `placement`, `ai`, `vectorize` or a variable that is a number.
+- A name that looks like a secret says "(withheld)", and the outcome is `partial`. A short secret does not look like one.
+- If the grant changes during the check, the answer is `policy_denied`.
+- An error comes before the warnings. An ID that the grant does not know is an error, and its binding says "(not granted)".
+- `createIdentity` needs `REVIEW_OPERATIONS.validate` among its `localOperations`, and the grant needs `iac.configuration.validate`.
+- Exported Terraform and Pulumi plans, comparisons with what is deployed and new texts have no tool.
 
 ## In an application
 

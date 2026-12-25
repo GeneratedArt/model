@@ -1,4 +1,5 @@
 export * from "./changes.ts";
+export * from "./configurations.ts";
 export * from "./findings.ts";
 export * from "./connector.ts";
 export * from "./log.ts";

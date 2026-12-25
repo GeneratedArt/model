@@ -12,6 +12,12 @@ import {
   type ToolDescriptor,
 } from "../registry/index.ts";
 import { CHANGE_TOOL_IDS, changeAdapters, withChanges } from "./changes.ts";
+import {
+  CONFIGURATION_TOOL_IDS,
+  configurationAdapters,
+  type ConfigurationHost,
+  withConfigurations,
+} from "./configurations.ts";
 import { FINDING_TOOL_IDS, findingAdapters, type FindingsHost, withFindings } from "./findings.ts";
 import type { ChangeHost } from "./plan-view.ts";
 import type { ConnectorPorts } from "./connector.ts";
@@ -45,6 +51,11 @@ export interface HostParts {
    * needs `INSPECT` and `EVALUATE` of the findings engine as local operations.
    */
   readonly findings?: Pick<FindingsHost, "store" | "rules">;
+  /**
+   * Registered Wrangler files. Without it `validate_configuration` is not offered. `identity`
+   * needs `REVIEW_OPERATIONS.validate` as a local operation.
+   */
+  readonly configurations?: Pick<ConfigurationHost, "store" | "zones" | "pinned">;
 }
 
 /** The provider allows few billing queries. */
@@ -52,7 +63,9 @@ const BILLING_QUERIES = 10;
 const HOUR = 60 * 60 * 1000;
 
 const toolsFor = (operations: Pick<ToolManifest, "get">) =>
-  withFindings(withChanges(withSignals(withInventory(CATALOGUE, operations), operations)));
+  withConfigurations(
+    withFindings(withChanges(withSignals(withInventory(CATALOGUE, operations), operations))),
+  );
 /** Every tool as the host registers it, with the schemas of what exists. */
 export const HOST_TOOLS: readonly ToolDescriptor[] = toolsFor(manifestView(HOST_MANIFEST));
 
@@ -62,6 +75,7 @@ export const CONNECTED: ReadonlySet<string> = new Set([
   ...SIGNAL_TOOL_IDS,
   ...CHANGE_TOOL_IDS,
   ...FINDING_TOOL_IDS,
+  ...CONFIGURATION_TOOL_IDS,
 ]);
 
 /**
@@ -107,11 +121,21 @@ export function connectorPorts(parts: HostParts): ConnectorPorts {
         evidenceClass: http.synthetic ? "synthetic" : "observed",
       })
     : () => undefined;
+  const configurations = parts.configurations
+    ? configurationAdapters({
+        ...{ ...parts.configurations, directory: grants, authorizer: policy, clock },
+        evidenceClass: http.synthetic ? "synthetic" : "observed",
+      })
+    : () => undefined;
   return {
     registry: new Registry(toolsFor(operations), operations),
     ...{ clock, log, audit: receipts },
     adapterFor: (toolId) =>
-      inventory(toolId) ?? signals(toolId) ?? changes(toolId) ?? findings(toolId),
+      inventory(toolId) ??
+      signals(toolId) ??
+      changes(toolId) ??
+      findings(toolId) ??
+      configurations(toolId),
     evidenceClass: http.synthetic ? "synthetic" : "observed",
     grant: (context) => grants.view(context),
     authorize: (query) => policy.authorizeTool(query),
