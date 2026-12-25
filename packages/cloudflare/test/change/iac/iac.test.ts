@@ -935,6 +935,16 @@ void test("a Pulumi schema must be of the pinned version, and a schema of an unk
     ...PULUMI_SCHEMA,
     resources: { [type]: { inputProperties: { settings: property } } },
   });
+  // A list can be secret as a whole, or each of its entries.
+  for (const property of [
+    { type: "array", secret: true, items: { type: "string" } },
+    { type: "array", items: { type: "string", secret: true } },
+  ]) {
+    await assert.rejects(
+      inspect({ settings: ["canary"] }, queueOf(property)),
+      code("invalid_request", /secret/),
+    );
+  }
   const wrong: [string, object, string][] = [
     ["another version", { ...PULUMI_SCHEMA, version: "6.9.0" }, "pulumi"],
     ["another provider", { ...PULUMI_SCHEMA, name: "random" }, "pulumi"],
