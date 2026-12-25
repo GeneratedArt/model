@@ -104,7 +104,9 @@ const PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]{0,59}\/)?[a-z0-9][a-z0-9._-]{0,99}$/i;
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 /** How keys of well-known providers begin, at the start of any part of a text. */
 const KEYS = [
-  /(?:^|[^a-z0-9])(?:(?:sk|pk|rk)[_-](?:live|test|proj|ant)[_-]|whsec_|dop_v1_|shpat_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|cf(?:ut|at|k)_|aiza|eyj)/i,
+  /(?:^|[^a-z0-9])(?:whsec[_-]|do[opr]_v1_|shp(?:at|ss|ca|pa)_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|cf(?:ut|at|k)_|aiza|eyj)/i,
+  // Followed by a known word, a number or something long. `sk-shop` is a harmless name.
+  /(?:^|[^a-z0-9])[spr]k[_-]+(?:(?:live|test|prod|sandbox|proj|ant|or|svcacct|admin|none|lf)[_-]|[0-9]{3}|[a-z0-9]{12})/i,
   // Written exactly like this, because `NPM_TOKEN` and `asia` are harmless.
   /(?:^|[^A-Za-z0-9])(?:npm_[A-Za-z0-9]{8}|A[KS]IA[A-Z0-9]{8})/,
 ];
