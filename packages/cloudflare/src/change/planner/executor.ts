@@ -187,8 +187,8 @@ export class PlanExecutor {
   /**
    * Starts a plan, or continues one whose executor was interrupted. A plan that stopped is not
    * tried again. Throws a `ConnectorError` if nothing was tried. After that every end, good or
-   * bad, is in the receipt. Once `signal` is aborted, no further change is signed. One that was
-   * signed already is still followed to its end.
+   * bad, is in the receipt. Once `signal` is aborted, no further change is begun. One whose
+   * signing had begun is still followed to its end.
    */
   async execute(
     context: Context,
@@ -234,10 +234,12 @@ export class PlanExecutor {
   /**
    * Ends a plan of which no step was begun, so that nobody can start it any more. Throws
    * `conflict` if somebody is running it, even if only its first reads, or if it has begun.
+   * Whoever may plan the change may close it.
    */
-  close(context: Context, ref: string): AttemptReceipt {
-    const { journal, clock } = this.#ports;
+  async close(context: Context, ref: string): Promise<AttemptReceipt> {
+    const { journal, clock, planner } = this.#ports;
     const stored = this.#load(context, ref);
+    for (const { target } of stored.plan.steps) await planner.authorize(context, target);
     if (stored.status === "failed") return receiptOf(stored);
     if (!["validated", "approved"].includes(stored.status)) {
       throw new ConnectorError("conflict", "the plan has begun; reconcile or undo it");
@@ -285,12 +287,15 @@ export class PlanExecutor {
     if (plan.recovers !== null) return receiptOf(stored);
     // Held while looking, so that no attempt to undo the plan starts or ends in between.
     const lease = this.#acquire(context, stored);
-    let isGone = false;
+    let isSettled = false;
     try {
-      isGone = await this.#isGone(context, plan, events);
-      if (isGone) journal.settle(ref, null, clock.now());
+      if (await this.#isGone(context, plan, events)) {
+        // It throws if the lease ran out while looking. Then the plan still needs its resources.
+        journal.settle(ref, null, clock.now(), lease);
+        isSettled = true;
+      }
     } finally {
-      journal.release(lease, isGone ? null : ref);
+      journal.release(lease, isSettled ? null : ref);
     }
     return receiptOf(this.#load(context, ref));
   }
