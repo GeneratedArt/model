@@ -66,6 +66,8 @@ const INVISIBLE = /[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 /** Room for the note on what was cut. */
 const NOTE = 48;
 
+const WITHHELD = "(withheld)";
+
 /** Makes text fit to be shown, and remembers what it had to leave out. */
 export class Room {
   readonly missing = new Set<string>();
@@ -80,7 +82,7 @@ export class Room {
     // A value can be a secret only because of its name.
     const clean = sanitize({ [key]: value }) === null ? null : sanitize(value);
     if (clean === null || clean.hidden > 0) this.missing.add(part);
-    if (clean === null) return "(withheld)";
+    if (clean === null) return WITHHELD;
     const visible = (clean.value as string).replace(
       INVISIBLE,
       (one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`,
@@ -102,6 +104,23 @@ export class Room {
     const digest = structuredDigest("cloudflare-rows/v1", items);
     return [...kept, rest(items.length - kept.length, digest)];
   }
+}
+
+/** An address with a password, or a key file. It can span what looks like several words. */
+const SPANNING = /:\/\/[^/\s@]*:[^/\s@]+@|-----BEGIN/;
+/** How keys of known providers begin, and long codes without a gap. */
+const CODE =
+  /(?<![A-Za-z0-9])(?:(?:[spr]k|whsec|gh[a-z]|github_pat|glpat|xox[a-z])[_-][\w-]{8}|A[KS]IA[A-Z0-9]{8}|eyJ[\w-]{8})|(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{20}/i;
+/**
+ * Somebody can write a secret where a name belongs, and names come back in the answer. The
+ * reviewer looks for that too. This does not rely on it.
+ */
+export function safe(room: Room, value: string, part: string): string {
+  const clean = SPANNING.test(value)
+    ? WITHHELD
+    : value.replace(/[^\s/]+/g, (word) => (CODE.test(word) ? WITHHELD : word));
+  if (clean !== value) room.missing.add(part);
+  return room.text(clean, part);
 }
 
 const NONE = "(none)";

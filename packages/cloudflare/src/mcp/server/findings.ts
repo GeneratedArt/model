@@ -411,13 +411,14 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
     // The list has to hold whatever the report found, also what was resolved since then. An entry
     // from before a failure was found again was not carried on.
     const entries = new Map(
-      stored(context, held, scope).findings.map((one) => [one.findingRef, one.lastSeenAt]),
+      stored(context, held, scope).findings.map((one) => [one.findingRef, one]),
     );
     const isCarried = ({ findingRef, result }: Observed) => {
-      const seenAt = entries.get(findingRef);
-      if (seenAt === undefined) return false;
-      // A doubt does not renew the entry of a known problem.
-      return result === "unknown" || seenAt >= last.evaluatedAt;
+      const entry = entries.get(findingRef);
+      if (entry === undefined) return false;
+      // A doubt does not renew the entry of a known problem. One that was resolved is known no more.
+      const isKnown = entry.status === "open" || entry.status === "accepted";
+      return (result === "unknown" && isKnown) || entry.lastSeenAt >= last.evaluatedAt;
     };
     if (!report.findings.every(isCarried)) missing.push("findings: incomplete");
     if (last.ruleSetVersion !== rules.version) missing.push("evaluation: other_rules");

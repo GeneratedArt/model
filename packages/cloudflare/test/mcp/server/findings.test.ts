@@ -495,6 +495,14 @@ test("a list that lacks what the last evaluation found is not complete", async (
   const carried = advance(before, later);
   w.setFindings(carried);
   assert.ok(!gapsOf(await inspect()).includes("findings: incomplete"));
+  const agreed = (one: Finding): Finding => ({ ...one, status: "accepted" });
+  w.setFindings(carried.map(agreed));
+  assert.ok(!gapsOf(await inspect()).includes("findings: incomplete"));
+  // A problem that was resolved, and that nobody can rule out now.
+  const done = (one: Finding): Finding =>
+    one.findingRef === ssl.findingRef ? { ...one, status: "resolved" } : one;
+  w.setFindings(carried.map(done));
+  assert.ok(gapsOf(await inspect()).includes("findings: incomplete"));
   w.setFindings(carried.filter((one) => one.findingRef !== ssl.findingRef));
   assert.ok(gapsOf(await inspect()).includes("findings: incomplete"));
   w.setReport(evaluate(parseSnapshot(ours(snapshot(weak))), profile, RULES, AT));

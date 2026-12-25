@@ -10,6 +10,7 @@ import {
   type ConfigurationHost,
   withConfigurations,
 } from "../../../src/mcp/server/index.ts";
+import { Room, safe } from "../../../src/mcp/server/plan-view.ts";
 import { grant, id, ref } from "../../identity/grants/world.ts";
 import { queue, setUp } from "./hosted.ts";
 
@@ -182,12 +183,92 @@ test("a file that cannot be read is invalid, and its text stays out", async () =
   assert.doesNotMatch(JSON.stringify([got, twice]), /canary/);
 });
 
+test("a secret in the place of a name does not come back", async () => {
+  const w = await world();
+  const code = "Ab3dEf6hIj9kLm2nOp5q";
+  // Put together here, so that no scanner takes this file for a leak.
+  const marked = ["sk", "rk", "whsec"].map((start) => `${start}_live_${code}`);
+  for (const secret of [...marked, `X${code}`, `CACHE_${code}`]) {
+    const named = await w.check(FILE.replace('"CACHE"', `"${secret}"`));
+    const listed = await w.check(`${FILE}[secrets]\nrequired = ["${secret}"]\n`);
+    const variable = await w.check(`${FILE}[vars]\n${secret} = "x"\n`);
+    for (const got of [named, listed, variable]) {
+      assert.doesNotMatch(JSON.stringify(got), new RegExp(code));
+      assert.equal(got.status, "partial");
+    }
+    assert.ok(dataOf(named).bindings.every(({ name }) => name.includes("(withheld)")));
+  }
+  // Also where the file says something wrong about it.
+  const name = `CACHE_${code}`;
+  const text = FILE.replace('"CACHE"', `"${name}"`);
+  const foreign = await w.check(text.replace(id("kv cache"), id("kv other")));
+  assert.ok(dataOf(foreign).diagnostics.some(({ at }) => at === "/(withheld)"));
+  const twice = await w.check(`${text}[vars]\n${name} = "x"\n`);
+  assert.ok(dataOf(twice).diagnostics.some(({ what }) => /\(withheld\) is defined/.test(what)));
+  assert.doesNotMatch(JSON.stringify([foreign, twice]), new RegExp(code));
+  // Ordinary names stay.
+  const usual = "DURABLE_STORAGE_FOR_ROOMS_V2";
+  const kept = await w.check(FILE.replace('"CACHE"', `"${usual}"`));
+  assert.deepEqual([kept.status, dataOf(kept).bindings[0]?.name], ["ok", usual]);
+});
+
+test("words that begin like a key are withheld without any digit", () => {
+  const word = "abcdEfghIjkl";
+  const starts = ["sk_live_", "rk_live_", "pk_live_", "whsec_", "ghp_", "github_pat_", "eyJ"];
+  for (const start of starts) {
+    const room = new Room("synthetic");
+    assert.equal(
+      safe(room, `the name ${start}${word} is odd`, "part"),
+      "the name (withheld) is odd",
+    );
+    assert.deepEqual([...room.missing], ["part"]);
+  }
+  const room = new Room("synthetic");
+  assert.equal(safe(room, `https://someone:${word}@host.example/x`, "part"), "(withheld)");
+  // What `Room` does with every text happens too.
+  assert.equal(safe(room, "a\u202eb", "part"), "a\\u{202e}b");
+  assert.equal(
+    safe(new Room("synthetic"), "/env/preview/kv_namespaces", "p"),
+    "/env/preview/kv_namespaces",
+  );
+});
+
+test("a grant that changes during the check ends it", async () => {
+  const w = await world();
+  const { policy } = w.identity;
+  const real = policy.authorize.bind(policy);
+  let asked = 0;
+  policy.authorize = async (request) => {
+    const decision = await real(request);
+    // Right after the reviewer has asked for the last time.
+    if (request.descriptor.id === "iac.configuration.validate" && ++asked === 3)
+      w.world.load(
+        grant({
+          ...{ allowedToolIds: [TOOL], allowedOperationIds: ["iac.configuration.validate"] },
+          ...{ resourceAliases: ["api-dev", "jobs-dev"], revision: 2 },
+        }),
+      );
+    return decision;
+  };
+  const got = await w.invoke(TOOL, input);
+  assert.equal(asked, 3);
+  assert.deepEqual([got.data, got.error?.code], [null, "policy_denied"]);
+  assert.doesNotMatch(JSON.stringify(got), /"cache"/);
+});
+
 test("a long list names its end", async () => {
   const w = await world();
   const vars = Array.from({ length: 230 }, (_, i) => `V${i} = "x"`).join("\n");
   const got = await w.check(`${FILE}[vars]\n${vars}\n`);
   assert.deepEqual(gapsOf(got), ["bindings"]);
   assert.equal(dataOf(got).bindings.length, 200);
+  const unknown = Array.from(
+    { length: 230 },
+    (_, i) => `[[kv_namespaces]]\nbinding = "K${i}"\nid = "${id(`kv ${i}`)}"`,
+  ).join("\n");
+  const wrong = await w.check(`${FILE}${unknown}\n`);
+  assert.deepEqual(gapsOf(wrong), ["bindings", "diagnostics"]);
+  assert.equal(dataOf(wrong).diagnostics.length, 200);
 });
 
 test("a file that is not this Worker's looks like one that does not exist", async () => {
@@ -202,6 +283,8 @@ test("a file that is not this Worker's looks like one that does not exist", asyn
   assert.equal(none?.code, "policy_denied");
   // The caller holds this Worker too, but the file is not its own.
   assert.deepEqual(await refused({ workerAlias: "jobs-dev" }), none);
+  // The right name in another scope.
+  assert.equal((await refused({ scopeAlias: "main-zone" }))?.code, "policy_denied");
   for (const worker of [ref({ environment: "production" }), ref({ kind: "queue" })]) {
     w.register(FILE, { worker });
     assert.deepEqual(await refused(), none);

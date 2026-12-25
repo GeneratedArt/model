@@ -98,6 +98,9 @@ With `configurations: { store, zones, pinned }` the host offers `validate_config
 - `configRef` is a name that the host registered, such as `cfg_` and at least eight letters or digits. A path or an address is refused. A file of another Worker is refused like one that does not exist.
 - `result` is `valid`, `invalid` or `unknown`. A queue or a Durable Object is bound by a name that nobody can compare with the grant. So such a file is `unknown` at best, and the outcome is `partial` with `bindings: not_resolved`.
 - A file that cannot be read is `invalid`, with the line and never the text.
+- `invalid` does not always mean a mistake. A setting that the review does not support is an error too, such as `limits`, `assets`, `placement`, `ai`, `vectorize` or a variable that is a number.
+- A name that looks like a secret says "(withheld)", and the outcome is `partial`. A short secret does not look like one.
+- If the grant changes during the check, the answer is `policy_denied`.
 - An error comes before the warnings. An ID that the grant does not know is an error, and its binding says "(not granted)".
 - `createIdentity` needs `REVIEW_OPERATIONS.validate` among its `localOperations`, and the grant needs `iac.configuration.validate`.
 - Exported Terraform and Pulumi plans, comparisons with what is deployed and new texts have no tool.

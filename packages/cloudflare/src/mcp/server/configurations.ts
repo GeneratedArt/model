@@ -32,7 +32,7 @@ import {
   text,
 } from "../registry/catalogue/build.ts";
 import type { Adapter, ToolDescriptor } from "../registry/index.ts";
-import { Room, VALUE } from "./plan-view.ts";
+import { Room, safe, VALUE } from "./plan-view.ts";
 
 /** What a host registers so that Wrangler files can be checked. Nothing here can apply one. */
 export interface ConfigurationHost extends Pick<ReviewPorts, "zones" | "pinned"> {
@@ -120,7 +120,12 @@ export function configurationAdapters(
     const { configRef, workerAlias, scopeAlias } = input;
     const { environment } = context;
     const worker: ResourceRef = { kind: "worker", alias: workerAlias, scopeAlias, environment };
+    const revision = () => host.directory.resolve(context, worker)?.grantRevision ?? null;
+    const before = revision();
     const { found, source } = await review(context, configRef, worker);
+    // The review names what the grant held then.
+    if (before === null || revision() !== before)
+      throw new ConnectorError("policy_denied", "not_granted");
     if (source === null) throw new ConnectorError("policy_denied", "not_granted");
     const isReadable = typeof found !== "string";
     const problems: readonly Problem[] = isReadable ? found.problems : [{ at: "/", what: found }];
@@ -138,11 +143,11 @@ export function configurationAdapters(
       ...{ sourceDigest: source.digest, lockDigest: source.lockDigest },
       reviewDigest: isReadable ? found.digest : null,
       bindings: room.list(bindings, MOST, "bindings").map(({ name, type, alias: bound }) => ({
-        ...{ name: room.text(name, "bindings"), type },
+        ...{ name: safe(room, name, "bindings"), type },
         alias: bound === null ? null : room.text(bound, "bindings"),
       })),
       diagnostics: room.list(all, MOST, "diagnostics").map(({ level, at, what }) => ({
-        ...{ level, at: room.text(at, "diagnostics"), what: room.text(what, "diagnostics") },
+        ...{ level, at: safe(room, at, "diagnostics"), what: safe(room, what, "diagnostics") },
       })),
     };
   };
