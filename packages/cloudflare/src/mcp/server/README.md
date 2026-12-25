@@ -99,7 +99,7 @@ With `configurations: { store, zones, pinned }` the host offers `validate_config
 - `result` is `valid`, `invalid` or `unknown`. A queue or a Durable Object is bound by a name that nobody can compare with the grant. So such a file is `unknown` at best, and the outcome is `partial` with `bindings: not_resolved`.
 - A file that cannot be read is `invalid`, with the line and never the text.
 - `invalid` does not always mean a mistake. A setting that the review does not support is an error too, such as `limits`, `assets`, `placement`, `ai`, `vectorize` or a variable that is a number.
-- A name that looks like a secret says "(withheld)", and the outcome is `partial`. A short secret does not look like one.
+- A name that looks like a secret says "(withheld)", and the outcome is `partial`. A short secret does not look like one, and neither does a mixed code of fewer than 24 characters without a known beginning.
 - If the grant changes during the check, the answer is `policy_denied`.
 - An error comes before the warnings. An ID that the grant does not know is an error, and its binding says "(not granted)".
 - `createIdentity` needs `REVIEW_OPERATIONS.validate` among its `localOperations`, and the grant needs `iac.configuration.validate`.

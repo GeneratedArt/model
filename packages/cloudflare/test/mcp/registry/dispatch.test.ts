@@ -17,6 +17,7 @@ import {
   Registry,
   toCallResult,
 } from "../../../src/mcp/registry/index.ts";
+import { HIDDEN_ID, withoutHidden } from "../../../src/mcp/registry/sanitize.ts";
 import {
   account,
   allows,
@@ -337,6 +338,14 @@ test("only an entry that hides an identifier is left out, and only of a read", a
     assert.equal((await run(data)).rule, "malformed_output");
   const write = harness({ adapter: async () => answer({ ...done, attemptRef: [id] }) });
   assert.equal((await write.run("execute_remediation", PLAN)).outcome.status, "unknown");
+  // The steps of a plan belong together, so no part of a plan is left out.
+  const steps = [{ name: "a" }, { name: HIDDEN_ID }];
+  assert.equal(withoutHidden({ steps }), null);
+  assert.equal(withoutHidden({ items: steps, steps }), null);
+  assert.deepEqual(withoutHidden({ items: steps, steps: [] }), {
+    items: [{ name: "a" }],
+    steps: [],
+  });
   // A kind with the longest alias is still a name.
   const part = `durable_object_namespace/${"a".repeat(63)}`;
   const coverage = { complete: false, items: 1, pages: 1, missing: [part, "b".repeat(161)] };

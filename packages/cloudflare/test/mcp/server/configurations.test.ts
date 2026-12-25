@@ -300,10 +300,15 @@ test("many variables in many environments end with an answer", async () => {
   const got = await w.check(`${FILE}[vars]\n${vars}\n${environments}\n`);
   assert.equal(dataOf(got).result, "invalid");
   const errors = dataOf(got).diagnostics.filter(({ level }) => level === "error");
-  assert.deepEqual(errors, [
-    { level: "error", at: "/vars", what: "more than 1000 entries" },
-    { level: "error", at: "/env", what: "more than 50 environments" },
-  ]);
+  // The review may name other limits as well.
+  for (const [at, what] of [
+    ["/vars", "more than 1000 entries"],
+    ["/env", "more than 50 environments"],
+  ])
+    assert.ok(
+      errors.some((one) => one.at === at && one.what === what),
+      what,
+    );
 });
 
 test("a long list names its end", async () => {

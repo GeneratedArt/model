@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sha256, type Sha256 } from "@generatedart/contracts";
 import {
   type ChangeKind,
   type JsonObject,
@@ -458,7 +459,14 @@ test("each change gets past the real policy, and a record is planned by it", asy
     ]),
   ];
   const reads = MANIFEST.list().filter(({ descriptor }) => descriptor.risk === "READ");
-  const store = { get: () => new Uint8Array() };
+  // A release that is registered for this Worker, so that nothing but the provider can refuse it.
+  const made = workerWorld();
+  const { release } = await made.build();
+  const target = ref();
+  const bytes = Buffer.from(
+    JSON.stringify({ ...release, target, environment: target.environment }),
+  );
+  const store = { get: (one: Sha256) => (one === sha256(bytes) ? bytes : made.store.get(one)) };
   const host = await setUp(
     {
       allowedToolIds: CHANGE_TOOL_IDS,
@@ -502,7 +510,7 @@ test("each change gets past the real policy, and a record is planned by it", asy
       "deploy_worker",
       {
         ...{ workerAlias: "api-dev", scopeAlias: "shared", baselineRef, trafficPercent: 10 },
-        artifactRef: artifactRefFor(`sha256:${"0".repeat(64)}`),
+        artifactRef: artifactRefFor(sha256(bytes)),
       },
     ],
     [
@@ -544,8 +552,8 @@ test("each change gets past the real policy, and a record is planned by it", asy
   const { fields } = dataOf(start) as { fields: Values[] };
   assert.deepEqual(fields[0], { path: "/pointsTo", value: "old-origin" });
   const change = { kind: "dns.record", to: wanting["dns.record"]![1] };
-  const made = await invoke("configure_resource", { ...where, baselineRef: refOf(start), change });
-  const { steps } = planIn(made);
+  const baseline = { ...where, baselineRef: refOf(start), change };
+  const { steps } = planIn(await invoke("configure_resource", baseline));
   assert.deepEqual(steps[0]?.differences, [
     { path: "/pointsTo", before: "old-origin", after: "new-origin" },
   ]);

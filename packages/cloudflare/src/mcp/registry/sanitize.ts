@@ -66,8 +66,9 @@ export function sanitize(value: unknown): { value: unknown; hidden: number } | n
 }
 
 /**
- * A copy of a sanitized value without the entries of lists in which something was hidden, or
- * null if something was hidden outside of a list. The innermost list loses the entry.
+ * A copy of a sanitized answer without the `items` in which something was hidden, or null if
+ * something was hidden elsewhere. Only `items` are independent of each other. The steps of a plan
+ * are not, and nobody may approve a plan that lacks one.
  */
 export function withoutHidden(value: unknown): unknown {
   const holds = (node: unknown): boolean => {
@@ -75,11 +76,8 @@ export function withoutHidden(value: unknown): unknown {
     if (typeof node !== "object" || node === null) return false;
     return Object.entries(node).some(([key, inner]) => key.includes(HIDDEN_ID) || holds(inner));
   };
-  const visit = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(visit).filter((entry) => !holds(entry));
-    if (typeof node !== "object" || node === null) return node;
-    return Object.fromEntries(Object.entries(node).map(([key, inner]) => [key, visit(inner)]));
-  };
-  const left = visit(value);
-  return holds(left) ? null : left;
+  if (typeof value !== "object" || value === null) return null;
+  const { items, ...rest } = value as Readonly<Record<string, unknown>>;
+  if (!Array.isArray(items) || holds(rest)) return null;
+  return { ...rest, items: items.filter((entry) => !holds(entry)) };
 }
