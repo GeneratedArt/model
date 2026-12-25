@@ -154,8 +154,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       if (!isList && (call.limit !== undefined || call.cursor !== undefined)) {
         throw new ConnectorError("invalid_request", "this operation returns one thing");
       }
-      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
-        throw new ConnectorError("invalid_request", `the limit is 1 to ${MAX_PAGE}`);
+      const most = entry.maxItems ?? MAX_PAGE;
+      if (!Number.isInteger(limit) || limit < 1 || limit > most) {
+        throw new ConnectorError("invalid_request", `the limit is 1 to ${most}`);
       }
       const params = plainCopy(call.params ?? {});
       const input = this.#splitParams(entry, params);
@@ -232,11 +233,11 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       // Built once before anything is recorded, so that a bad argument leaves no intent.
       buildRequest({ entry, pathIds: this.#resolve(state).pathIds, ...input });
 
-      return this.#within(state, signal, async (lease, stop) => {
+      return this.#within(state, signal, async (lease, stop, letGo) => {
         await this.#record(state, "intent", "pending", null);
         let outcome: Outcome<unknown>;
         try {
-          const page = await this.#once(state, lease, stop, input, call);
+          const page = await this.#once(state, lease, stop, input, call, letGo);
           outcome = succeed(page.data, this.#provenance(state, COMPLETE));
           if (page.incomplete !== null) throw new ConnectorError("malformed_response", "errors");
         } catch (error) {
@@ -360,11 +361,14 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     return resolved;
   }
 
-  /** Runs `work` with a credential and a signal that ends it for any reason. */
+  /**
+   * Runs `work` with a credential and a signal that ends it for any reason. After `letGo` the
+   * caller can no longer end it.
+   */
   async #within<T>(
     { context, entry }: Call,
     signal: AbortSignal | undefined,
-    work: (lease: CredentialLease, stop: AbortSignal) => Promise<T>,
+    work: (lease: CredentialLease, stop: AbortSignal, letGo: () => void) => Promise<T>,
   ): Promise<T> {
     const { clock, broker } = this.#ports;
     const remaining = Date.parse(context.deadline) - clock.now();
@@ -381,11 +385,13 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       ends.push([one, stop]);
     };
     const cancelTimer = clock.after(remaining, end("deadline_exceeded"));
-    if (signal !== undefined) watch(signal, end("cancelled"));
+    const cancel = end("cancelled");
+    if (signal !== undefined) watch(signal, cancel);
+    const letGo = () => signal?.removeEventListener("abort", cancel);
     try {
       const lease = await race(broker.acquire(context, entry.descriptor), controller.signal);
       watch(lease.revoked, end("credential_unavailable"));
-      return await work(lease, controller.signal);
+      return await work(lease, controller.signal, letGo);
     } catch (error) {
       // Whatever broke first because of the signal, the reason of the signal is the cause.
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -432,6 +438,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     stop: AbortSignal,
     input: Omit<RequestInput, "entry" | "pathIds">,
     call: MutationCall | null,
+    letGo: () => void = () => undefined,
   ): Promise<Page> {
     const { http, clock } = this.#ports;
     const lane = canonicalize([
@@ -445,6 +452,8 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       await race(this.#authorize(state), stop);
       const { pathIds } = this.#resolve(state);
       const unsigned = buildRequest({ entry: state.entry, pathIds, ...input });
+      stop.throwIfAborted();
+      letGo();
       const signature = await race(lease.sign(unsigned, call), stop);
       stop.throwIfAborted();
       const request = { ...unsigned, headers: { ...signature, ...unsigned.headers } };

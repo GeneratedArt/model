@@ -43,7 +43,7 @@ import {
   type StepCall,
   type StepDraft,
 } from "./model.ts";
-import { PlanReader } from "./reader.ts";
+import { contained, PlanReader } from "./reader.ts";
 
 const MAX_STEPS = 20;
 /** The target, or the proof that a kind of change needs, is not what it was. */
@@ -138,10 +138,10 @@ export class ChangePlanner {
     target: ResourceRef,
   ): Promise<{ readonly state: State; readonly baselineRef: Sha256 | null }> {
     const kind = this.kind(changeKind);
-    await this.#authorize(context, target);
+    await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
     const state = await this.reader(context, kind).observe(kind.baseline, target);
-    await this.#authorize(context, target);
+    await this.authorize(context, target);
     return { state, baselineRef: stateDigest(state) };
   }
 
@@ -151,7 +151,7 @@ export class ChangePlanner {
     const kind = this.kind(intent.changeKind);
     const spec = this.#kinds.get(intent.changeKind)?.check(intent.desiredSpec) ?? {};
     const target = parseResourceRef(intent.target);
-    const decision = await this.#authorize(context, target);
+    const decision = await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
 
     const reader = this.reader(context, kind);
@@ -159,7 +159,9 @@ export class ChangePlanner {
     if (stateDigest(before) !== intent.baselineRef) {
       throw new ConnectorError("stale_state", "the target changed since the baseline");
     }
-    const draft = await kind.plan({ target, spec, before, reader });
+    const draft = await contained("the plan could not be made", () =>
+      kind.plan({ target, spec, before, reader }),
+    );
     if (draft.steps.length === 0) {
       throw new ConnectorError("invalid_request", "the target already has this configuration");
     }
@@ -189,7 +191,7 @@ export class ChangePlanner {
     }
     const first = plan.steps[0];
     if (first === undefined) throw wrong("?", "a plan has steps");
-    const decision = await this.#authorize(context, first.target);
+    const decision = await this.authorize(context, first.target);
     const reader = this.reader(context, this.kind(first.changeKind));
     const known = new Map<string, State>();
     const drafts: StepDraft[] = [];
@@ -276,13 +278,9 @@ export class ChangePlanner {
     }
     if (intent === null) return;
     const { target, desiredSpec: spec } = intent;
-    try {
-      await kind.recheck?.({ target, spec, state, reader });
-    } catch (error) {
-      if (error instanceof ConnectorError) throw error;
-      // Its message could hold anything, so it goes no further.
-      throw new ConnectorError("internal_error", `step ${id}: the last check failed`);
-    }
+    await contained(`step ${id}: the last check failed`, () =>
+      kind.recheck?.({ target, spec, state, reader }),
+    );
   }
 
   /**
@@ -307,7 +305,7 @@ export class ChangePlanner {
     ) {
       return false;
     }
-    const decision = await this.#authorize(context, first.target);
+    const decision = await this.authorize(context, first.target);
     if (
       decision.policyRevision !== plan.policyRevision ||
       decision.grantRevision !== plan.grantRevision
@@ -320,7 +318,7 @@ export class ChangePlanner {
       if (error instanceof ConnectorError && CHANGED.has(error.code)) return false;
       throw error;
     }
-    await this.#authorize(context, first.target);
+    await this.authorize(context, first.target);
     return isOpen();
   }
 
@@ -333,7 +331,8 @@ export class ChangePlanner {
     }
   }
 
-  async #authorize(context: Context, target: ResourceRef): Promise<AuthorizationDecision> {
+  /** Asks policy whether the caller may plan changes of this target. */
+  async authorize(context: Context, target: ResourceRef): Promise<AuthorizationDecision> {
     let decision: AuthorizationDecision;
     try {
       decision = await this.#ports.authorizer.authorize({
@@ -342,7 +341,7 @@ export class ChangePlanner {
     } catch {
       throw new ConnectorError("policy_denied", "policy did not answer");
     }
-    if ((decision.allowed as unknown) !== true) {
+    if (((decision as AuthorizationDecision | undefined)?.allowed as unknown) !== true) {
       throw new ConnectorError("policy_denied", "policy refused");
     }
     return decision;
@@ -468,7 +467,7 @@ export class ChangePlanner {
       throw new ConnectorError("internal_error", "a plan contains a provider ID");
     }
     // The grant or the policy may have changed while the provider was read.
-    const again = await this.#authorize(context, intent?.target ?? first.target);
+    const again = await this.authorize(context, intent?.target ?? first.target);
     if (
       again.policyRevision !== decision.policyRevision ||
       again.grantRevision !== decision.grantRevision

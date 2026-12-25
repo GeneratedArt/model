@@ -32,6 +32,8 @@ export interface SourceProposal {
 }
 
 const MAX_LINES = 2000;
+const MAX_PARTS = 100;
+const MAX_WIDTH = 1000;
 
 /** The lines that differ, by the longest common subsequence. */
 export function lineDiff(before: string, after: string): string[] {
@@ -89,6 +91,7 @@ export class SourceProposer extends ConfigReviewer {
           const show = (line: string) => {
             const mark = /^[-+]\d+: /.exec(line)?.[0] ?? "";
             const rest = line.slice(mark.length);
+            if (rest.length > MAX_WIDTH) return `${mark}(hidden, it is too long to check)`;
             const isHidden = (!isClean && mark.startsWith("-")) || SECRET_LINE.test(rest);
             return `${mark}${isHidden ? "(hidden, it may hold a secret)" : this.#mask(context, source, rest)}`;
           };
@@ -126,12 +129,18 @@ export class SourceProposer extends ConfigReviewer {
       // It cannot be read, so everything counts as new.
       former = new Map();
     }
-    return [...new Set([...now.keys(), ...former.keys()])]
-      .filter((name) => name !== section && now.get(name) !== former.get(name))
+    const changed = [...new Set([...now.keys(), ...former.keys()])].filter(
+      (name) => name !== section && now.get(name) !== former.get(name),
+    );
+    // The new text has few parts, or it would not be valid. The former one may have had many.
+    const more = { at: "/env", what: `${changed.length - MAX_PARTS} more parts change` };
+    return changed
+      .slice(0, MAX_PARTS)
       .map((name) => ({
         at: name === null ? "/" : `/env/${shown(name)}`,
         what: "this part changes too; what it leads to was not checked against the grant",
-      }));
+      }))
+      .concat(changed.length > MAX_PARTS ? [more] : []);
   }
 
   /** Whether the former text can be shown. A secret may span lines, so one hides them all. */

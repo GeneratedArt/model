@@ -831,6 +831,18 @@ void test("a Pulumi export is read the same way", async () => {
   const nested = `urn:pulumi:dev::shop::my:own:Part$${D1_TYPE}::db`;
   const child = await inspect([{ op: "delete", urn: nested, oldState: { ...old, urn: nested } }]);
   assert.deepEqual([child.changes[0]?.kind, child.risk], ["d1_database", "DESTRUCTIVE"]);
+  // The type ends at the first `::` after it, whatever the name holds.
+  const odd = `${at}$${STACK}::x`;
+  const named = await inspect([{ op: "delete", urn: odd, oldState: { ...old, urn: odd } }]);
+  assert.equal(named.changes[0]?.kind, "d1_database");
+  for (const bad of [
+    `${at}\n`,
+    `${at}${"::x".repeat(40_000)}\n`,
+    `urn:pulumi:dev::${D1_TYPE}::db`,
+  ]) {
+    const step = { op: "delete", urn: bad, oldState: { ...old, urn: bad } };
+    await assert.rejects(inspect([step]), code("invalid_request", /resource it names/));
+  }
   const same = { op: "same", urn: at, oldState: old, newState: old };
   for (const summary of [
     ...[{ delete: 1 }, { same: 1, delete: 1 }, { replace: 1 }, { create: 1 }, { same: 1.5 }],
@@ -921,4 +933,282 @@ void test("a Terraform plan cannot call a change nothing", async () => {
     world().artifact(terraform([]), { exportedBy: "alice", reviewedBy: "Alice " }),
     code("invalid_request", /nobody else/),
   );
+});
+
+/** Invented, and of the forms that the check for secrets knows. */
+const KEYS = [
+  ["sk", "live", "canary0canary0canary"],
+  ["sk", "test", "canary0canary0canary"],
+  ["rk", "live", "canary0canary0canary"],
+  ["whsec", "canary0canary0canary"],
+  ["skcanary0canary0canary0canary"],
+  ["canary0canary0canary0canary0"],
+].map((parts) => parts.join("_"));
+
+void test("a key that is written where a name belongs is never repeated", async () => {
+  const at = TOML.indexOf("[env.preview]");
+  const add = (part: string) => `${TOML.slice(0, at)}${part}\n${TOML.slice(at)}`;
+  for (const key of KEYS) {
+    const texts = [
+      add(`[secrets]\nrequired = ["${key}"]`),
+      add(`[secrets]\nrequired = ["${key}", "${key}"]`),
+      TOML.replace("CACHE", key),
+      TOML.replaceAll("CACHE", key),
+      TOML.replace("MODE", key),
+      TOML.replaceAll("MODE", key),
+      TOML.replaceAll("env.preview", `env.${key}`),
+      `${key} = 1\n${TOML}`,
+      add(`[queues]\n${key} = 1`),
+      add(`[[queues.producers]]\nbinding = "${key}"\nqueue = "jobs"`),
+      add(`[[durable_objects.bindings]]\nname = "${key}"\nclass_name = "Room"`),
+      TOML.replace("zone_name", key),
+      TOML.replace(KV, key),
+    ];
+    for (const text of texts) {
+      const review = await world().check(text);
+      assert.ok(!JSON.stringify(review).includes("canary"), text);
+      // Only the name of another environment can be odd without being wrong.
+      assert.equal(review.isValid, text.includes(`env.${key}`), text);
+    }
+  }
+  // Names that are only long, or start with a line, are names.
+  const long = `_${"LONG_NAME_".repeat(6)}2`;
+  const review = await world().check(TOML.replaceAll("MODE", long));
+  assert.deepEqual([review.isValid, review.bindings[1]?.name], [true, long]);
+});
+
+void test("an undeclared binding of the inventory is not repeated if it looks like a key", async () => {
+  const env = world();
+  const configRef = env.register(TOML);
+  env.deployed.set("inv_api1", {
+    ...{ worker, observedAt: "2026-01-01T00:00:00.000Z", isComplete: true },
+    bindings: KEYS.map((name) => ({ name, type: "secret_text", alias: null })),
+  });
+  const { reviewer, context } = env;
+  const { undeclared } = await reviewer.compare(context, { baselineRef: "inv_api1", configRef });
+  assert.deepEqual(undeclared, Array(KEYS.length).fill("(unnamed)"));
+});
+
+void test("the work on a file and the length of its review are bounded", async () => {
+  const many = (count: number, line: (i: number) => string) =>
+    Array.from({ length: count }, (_, i) => line(i)).join("\n");
+  const head = TOML.slice(0, TOML.indexOf("[env.preview]"));
+  const cases: [string, string, RegExp][] = [
+    [
+      "environments",
+      `${head}${many(400, (i) => `V${i} = "x"`)}\n${many(2000, (i) => `[env.e${i}]`)}`,
+      /more than 50 environments/,
+    ],
+    [
+      "mistakes elsewhere",
+      `${head.replace("[vars]", `[vars]\n${many(400, (i) => `V${i} = "x"`)}`)}${many(40, (i) => `[env.e${i}]`)}`,
+      /more mistakes than are listed/,
+    ],
+    [
+      "bindings",
+      head.replace("[vars]", `[vars]\n${many(1000, (i) => `V${i} = "x"`)}`),
+      /more than 1000 entries/,
+    ],
+    ["settings", `${many(5000, (i) => `s${i} = 1`)}\n${head}`, /more is wrong than is listed/],
+    [
+      "secrets",
+      `${head}[observability]\n${many(5000, (i) => `TOKEN_${i} = "x"`)}`,
+      /more is wrong than is listed/,
+    ],
+    [
+      "routes",
+      head.replace(/routes = .*/, `routes = [${many(1001, () => '"api.example.com/*",')}]`),
+      /more than 1000 entries/,
+    ],
+    [
+      "wrong routes",
+      head.replace(/routes = .*/, `routes = [${many(900, () => '"api.example.org/*",')}]`),
+      /more is wrong than is listed/,
+    ],
+  ];
+  for (const [name, text, what] of cases) {
+    const { problems, warnings, isValid } = await world().check(text);
+    assert.equal(isValid, false, name);
+    assert.ok(
+      problems.some((one) => what.test(one.what)),
+      name,
+    );
+    assert.ok(problems.length <= 201 && warnings.length <= 210, name);
+  }
+  // At the limit everything is still looked at.
+  const full = head.replace("[vars]", `[vars]\n${many(999, (i) => `V${i} = "x"`)}`);
+  const review = await world().check(full);
+  assert.deepEqual([review.isValid, review.bindings.length], [true, 1001]);
+  const parts = await world().check(`${TOML}${many(49, (i) => `[env.e${i}]`)}`);
+  assert.equal(parts.isValid, true);
+});
+
+void test("one long value does not hold up a review, and a long line is not shown", async () => {
+  // Each of these took time that grew with the square of its length.
+  const env = world();
+  const configRef = env.register(TOML);
+  const value = "a:".repeat(100_000);
+  const text = TOML.replace("fast", `://${value}`);
+  const { diff } = await env.reviewer.propose(env.context, { configRef, text });
+  assert.deepEqual(
+    diff.map((line) => line.replace(/^(.)\d+/, "$1")),
+    ['-: MODE = "fast"', "+: (hidden, it is too long to check)"],
+  );
+  const { problems } = await env.check(TOML.replace("fast", "postgres://a:b:c@db.example/x"));
+  assert.match(problems[0]?.what ?? "", /looks like a secret/);
+});
+
+void test("a proposal over a file with very many parts names only some", async () => {
+  const env = world();
+  const parts = Array.from({ length: 300 }, (_, i) => `[env.e${i}]`).join("\n");
+  const configRef = env.register(`${TOML}${parts}\n`);
+  const { warnings } = await env.reviewer.propose(env.context, { configRef, text: TOML });
+  const changed = warnings.filter(({ what }) => /change/.test(what));
+  assert.equal(changed.length, 101);
+  assert.match(changed.at(-1)?.what ?? "", /^200 more/);
+});
+
+void test("what would be dropped or means something else is not valid", async () => {
+  const at = TOML.indexOf("[env.preview]");
+  const add = (part: string) => `${TOML.slice(0, at)}${part}\n${TOML.slice(at)}`;
+  const route = (value: string) => TOML.replace(/routes = .*/, `routes = [${value}]`);
+  const cases: [string, string, RegExp][] = [
+    ["queues", add('[[queues.producer]]\nbinding = "A"\nqueue = "a"'), /not supported/],
+    ["objects", add('[[durable_objects.binding]]\nname = "A"'), /not supported/],
+    ["secrets", add('[secrets]\nneeded = ["A"]'), /not supported/],
+    ["a name that is no text", add("[secrets]\nrequired = [1]"), /no usable name/],
+    ["preview", TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = "x"`), /for a preview/],
+    [
+      "a preview that is no text",
+      TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = 1`),
+      /not text/,
+    ],
+    ["fragment", route('"evil.example#.example.com/*"'), /malformed/],
+    ["backslash", route("'evil.example\\.example.com/*'"), /malformed/],
+    ["line break", route('"evil.example\\n.example.com/*"'), /malformed/],
+    ["user", route('"evil.example@api.example.com/*"'), /malformed/],
+    ["port", route('"api.example.com:80/*"'), /malformed/],
+    ["query", route('"api.example.com/a?b"'), /malformed/],
+    ["a star inside", route('"a*.example.com/*"'), /malformed/],
+    ["an empty label", route('"a..example.com/*"'), /malformed/],
+    ["a star before another zone", route('"*le.com/*"'), /no granted zone/],
+    ["every host", route('"*/*"'), /has to name its zone/],
+    ["every host of another", route('{ pattern = "*/*", zone_name = "x.org" }'), /no granted/],
+    [
+      "two zones",
+      route(`{ pattern = "*/*", zone_name = "example.com", zone_id = "${KV}" }`),
+      /wrong zone/,
+    ],
+    ["a flag of a route", route('{ pattern = "example.com", enabled = true }'), /enabled/],
+    [
+      "a flag that is none",
+      route('{ pattern = "example.com", custom_domain = true, enabled = "x" }'),
+      /not true or false/,
+    ],
+    ["a list for a name", add('[secrets]\nrequired = [["A"]]'), /no usable name/],
+    ["a typo", route('{ pattern = "api.example.com", zone_nmae = "x" }'), /zone_nmae/],
+    ...["api.example.com/x", "*.example.com", "https://api.example.com"].map(
+      (pattern): [string, string, RegExp] => [
+        `the domain ${pattern}`,
+        route(`{ pattern = "${pattern}", custom_domain = true }`),
+        /malformed/,
+      ],
+    ),
+    ["domain", route('{ pattern = "api.example.com", custom_domain = "no" }'), /true or false/],
+    ["routes", TOML.replace(/routes = .*/, "routes = 5"), /wrong form/],
+    ["env", `env = 5\n${TOML.slice(0, at)}`, /not a table/],
+    ["triggers", `triggers = 5\n${TOML}`, /wrong form/],
+    ["crons", `triggers = { cron = [] }\n${TOML}`, /wrong form/],
+    ["workers_dev", `workers_dev = "yes"\n${TOML}`, /wrong form/],
+    ["observability", `observability = true\n${TOML}`, /wrong form/],
+    ["date", TOML.replace("2026-01-01", "9999-99-99"), /no such day/],
+    ["day", TOML.replace("2026-01-01", "2026-02-30"), /no such day/],
+  ];
+  for (const [name, text, what] of cases) {
+    const { problems, isValid } = await world().check(text);
+    assert.equal(isValid, false, name);
+    assert.ok(
+      problems.some((one) => what.test(one.what)),
+      `${name}: ${JSON.stringify(problems)}`,
+    );
+  }
+  for (const text of [
+    TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = "${KV}"`),
+    route('"*.example.com/*"'),
+    route('"*example.com/*"'),
+    route('{ pattern = "*/*", zone_name = "example.com" }'),
+    route(`{ pattern = "*/*", zone_id = "${ZONE}" }`),
+    route('{ pattern = "example.com", custom_domain = true, previews_enabled = false }'),
+    route('"https://example.com/a%20b/*"'),
+    route('{ pattern = "API.example.com", custom_domain = true }'),
+    `workers_dev = false\ntriggers = { crons = ["0 * * * *"] }\n${TOML}`,
+  ]) {
+    assert.deepEqual((await world().check(text)).problems, [], text);
+  }
+  for (const text of ["null", "5", "[]", '"x"', "{}", '{"env":null}', '{"env":{"a":null}}']) {
+    const { isValid, problems } = await world().check(text, { path: "wrangler.json" });
+    assert.ok(!isValid && problems.length > 0, text);
+  }
+  const env = world();
+  const bytes = Buffer.from([0x7b, 0xff, 0x7d]);
+  const store = { ...env.reviewer.ports.store, bytes: () => bytes };
+  const reviewer = new SourceProposer({ ...env.reviewer.ports, store });
+  env.register(TOML, { digest: sha256(bytes) });
+  await assert.rejects(
+    reviewer.validate(env.context, "cfg_api1"),
+    code("invalid_request", /not UTF-8/),
+  );
+});
+
+void test("a word is no key, and a refused name is found by its position", async () => {
+  for (const name of [
+    ...["skip_authentication", "skipAuthentication", "skill_catalogue_url", "ghcr_registry_url"],
+    ...["ghostwriter_enabled", "rkeyboard_layout_x"],
+  ]) {
+    const text = TOML.replaceAll("MODE", name).replace("fast", "skip-authentication-now");
+    assert.deepEqual((await world().check(text)).problems, [], name);
+  }
+  const at = TOML.indexOf("[env.preview]");
+  const review = await world().check(
+    `${TOML.slice(0, at)}[[kv_namespaces]]\nbinding = "a b"\nid = "x"\n` +
+      `[secrets]\nrequired = ["A", "${KEYS[0] ?? ""}"]\n${TOML.slice(at)}`,
+  );
+  assert.deepEqual(
+    review.problems.map((one) => one.at),
+    ["/secrets/required/1", "/kv_namespaces/1/binding"],
+  );
+  const uuid = await world().check(`${TOML}[env.a${D1.slice(1)}]\nx = 1`);
+  assert.ok(!JSON.stringify(uuid).includes(D1.slice(1, 13)));
+});
+
+void test("an export with a signed token in it is refused, wherever it stands", async () => {
+  const token = ["eyJjYW5hcnkxMjM", "Y2FuYXJ5MTIz", "c2ln"].join(".");
+  for (const [text, isRefused] of [
+    ...[token, `x-${token}`, `a.b ${token}`, `(${token})`].map((one) => [one, true] as const),
+    ...[
+      "eyJjYW5hcnkxMjM.short.x",
+      "eyJjYW5hcnkxMjM.Y2FuYXJ5MTIz",
+      "eyJjYW5hcnkxMjM",
+      "eyJjYW5hcnkxMjM Y2FuYXJ5MTIz.c2ln",
+      "a.b.c",
+    ].map((one) => [one, false] as const),
+  ]) {
+    const env = world();
+    const after = { account_id: ACCOUNT, title: text };
+    const change = { actions: ["create"], before: null, after };
+    const entry = {
+      ...{ address: "cloudflare_workers_kv_namespace.a", mode: "managed", name: "a", change },
+      type: "cloudflare_workers_kv_namespace",
+      provider_name: "registry.terraform.io/cloudflare/cloudflare",
+    };
+    const root = {
+      ...{ format_version: "1.2", terraform_version: "1.14.0", complete: true },
+      resource_changes: [entry],
+    };
+    const error = await env.artifact(root).then(
+      () => null,
+      (one: unknown) => one as ConnectorError,
+    );
+    assert.equal(/removed|clean|secret/i.test(error?.reason ?? ""), isRefused, text);
+  }
 });
