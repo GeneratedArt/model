@@ -88,7 +88,8 @@ const LISTS: [ResourceKind, ListTool][] = [
 const FREE = ["buildsId", "className", "name", "variables"];
 /** How something behaves. The provider always has a value, so an answer without one is not whole. */
 const OPERATIONAL = [
-  ...["deliveryPaused", "paused", "requiresAuthentication", "retentionSeconds", "storesRequests"],
+  ...["deliveryPaused", "paused", "proxied", "requiresAuthentication", "retentionSeconds"],
+  ...["storesRequests", "ttl", "version", "workerDeleted"],
   // Null when the Worker is not granted, and then it may be another one each time.
   "worker",
 ];
@@ -134,19 +135,18 @@ function factsOf(summary: object, elsewhere: readonly string[] = []): Facts {
     }
     // Adapters say `unknown` for any value they do not recognise, so two of them may differ.
     const vague = !FREE.includes(field) && [value].flat().includes("unknown");
-    attributes[field] = vague ? null : value;
+    // The order of names means nothing. Only policies apply in order, and they have parts.
+    attributes[field] = vague ? null : Array.isArray(value) ? value.toSorted() : value;
     if (vague || (value === null && OPERATIONAL.includes(field))) unread.push(field);
   }
   return { attributes, unread };
 }
 
-/** What an adapter withholds on purpose. If it can change unseen, nobody may call it equal. */
+/** What an adapter leaves out. If it can change unseen, nobody may call the resource equal. */
 function withheld({ kind }: ResourceRef, { attributes }: Facts): string[] {
-  const conditions = ["hasTraffic", "hasIdentity", "hasDevicePosture"];
   if (kind === "access_app") return ["conditions"];
-  if (kind === "gateway_rule") {
-    return conditions.some((field) => attributes[field] === true) ? ["conditions"] : [];
-  }
+  // Neither the conditions nor the settings are reported, and no time says when they changed.
+  if (kind === "gateway_rule") return ["conditions", "settings"];
   // The time of the last change speaks for the content.
   return kind === "dns_record" && attributes["modifiedAt"] === null ? ["content"] : [];
 }
@@ -419,10 +419,12 @@ class Collector {
     }));
     const facts = factsOf({ ...data, consumers: whole ? (consumers ?? null) : null });
     for (const field of ["consumers", "producers"]) {
+      const cut = provenance.coverage.missing.some((m) => m.startsWith(`${field}: `));
+      // Part of a list would look like a different one.
+      if (cut) facts.attributes[field] = null;
       const lines = facts.attributes[field];
       if (Array.isArray(lines)) lines.sort();
-      const cut = provenance.coverage.missing.some((m) => m.startsWith(`${field}: `));
-      if (lines === null || cut) facts.unread.push(field);
+      else facts.unread.push(field);
     }
     this.#observe(ref, facts, evidence, provenance.observedAt);
     if (whole && data.consumers !== null) this.complete.add(`${key}#consumers`);
@@ -450,9 +452,15 @@ class Collector {
       this.#unread(ref, gone ? "not_listed" : codeOf(outcome), evidence);
     } else {
       const facts = factsOf(outcome.data);
-      if (outcome.status !== "ok" || outcome.nextCursor !== null) {
-        facts.unread.push(tool.name);
-        if (outcome.nextCursor !== null) this.missing.push(`${tool.name} ${ref.alias}: more pages`);
+      const more = outcome.nextCursor !== null;
+      if (more) this.missing.push(`${tool.name} ${ref.alias}: more pages`);
+      const { missing } = outcome.provenance.coverage;
+      if (more || missing.some((m) => !m.startsWith("application type: "))) {
+        for (const [field, value] of Object.entries(facts.attributes)) {
+          if (!Array.isArray(value)) continue;
+          facts.attributes[field] = null;
+          facts.unread.push(field);
+        }
       }
       this.#observe(ref, facts, evidence, outcome.provenance.observedAt);
     }

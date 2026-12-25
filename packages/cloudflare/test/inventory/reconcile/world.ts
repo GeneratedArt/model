@@ -140,7 +140,7 @@ export function world(from: SourceSnapshot = source(), rows: Row[] = baseRows())
   }
   answers.set(`/zones/${ZONE}/workers/routes`, single([]));
   answers.set(`${A}/workers/domains`, single([]));
-  answers.set(`${A}/d1/database`, single([{ uuid: D1 }]));
+  answers.set(`${A}/d1/database`, single([{ uuid: D1, version: "production" }]));
   answers.set(
     `${A}/r2/buckets`,
     single({ buckets: [{ name: "demo-assets" }, { name: "not-ours" }] }),
