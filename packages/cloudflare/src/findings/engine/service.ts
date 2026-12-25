@@ -50,6 +50,8 @@ export interface FindingsPorts<Profile> {
   readonly cursors: CursorSealer;
 }
 
+/** These describe the zone or account as a whole. */
+const OF_THE_WHOLE: readonly string[] = ["account", "zone", "zone_setting"];
 /** Says that something was left out, and not what. */
 const HIDDEN = "resources outside the grant";
 const denied = () => new ConnectorError("policy_denied", "not available to this caller");
@@ -147,11 +149,13 @@ export class FindingsService<Profile extends ProfileBase> {
     });
   }
 
-  /** A caller sees what it was granted, and what lies in a zone or account it was granted. */
+  /**
+   * A caller sees what it was granted. A zone or account shows itself and its settings, and not
+   * what lies in it: another project may own that, and every other tool hides it.
+   */
   #sees(context: Context, resource: ResourceRef, scopeAlias: string): boolean {
-    return (
-      this.#p.directory.resolve(context, resource) !== null || this.#holds(context, scopeAlias)
-    );
+    if (this.#p.directory.resolve(context, resource) !== null) return true;
+    return OF_THE_WHOLE.includes(resource.kind) && this.#holds(context, scopeAlias);
   }
 
   /** Whether the caller was granted this zone or account as a whole. */

@@ -596,7 +596,7 @@ describe("the service", () => {
         ...{ scope: zone, severity: "low", limit: 10, cursor: null },
         ...over,
       });
-    return { service, authorizer, input, state, list, time };
+    return { service, authorizer, directory, input, state, list, time };
   };
 
   it("evaluates a stored snapshot without a request", async () => {
@@ -626,6 +626,33 @@ describe("the service", () => {
     assert.ok(!JSON.stringify(got).includes("backups"));
     assert.ok(got.data.coverage.every((c) => c.scopeAlias === "shop"));
     assert.equal(got.provenance.requests, 0);
+  });
+
+  it("does not show what lies in a granted zone or account without a grant of its own", async () => {
+    const hidden = ["backups", "forgotten", "rogue"];
+    const { service, input, list } = setup(
+      {
+        rows: (rows) => {
+          weak.rows?.(rows);
+          set("r2_buckets", "backups", { managedDomain: true })(rows);
+          add("workers", ref("worker", "forgotten", "main"), { devUrl: true })(rows);
+          const record = { type: "A", proxied: true, target: null };
+          add("dns_records", ref("dns_record", "rogue"), record)(rows);
+        },
+      },
+      true,
+    );
+    const got = await service.evaluate(context(), input);
+    const kinds = (all: readonly { readonly resource: { readonly kind: string } }[] = []) =>
+      [...new Set(all.map((f) => f.resource.kind))].sort();
+    assert.deepEqual(kinds(got.data?.findings), ["zone_setting"]);
+    assert.deepEqual(got.provenance.coverage.missing, ["resources outside the grant"]);
+    const main = await list({ scope: ref("account", "main", "main") });
+    assert.deepEqual([main.status, main.data?.findings], ["partial", []]);
+    const shop = await list();
+    assert.deepEqual([shop.status, kinds(shop.data?.findings)], ["partial", ["zone_setting"]]);
+    const said = JSON.stringify([got, main, shop]);
+    for (const alias of hidden) assert.ok(!said.includes(alias), alias);
   });
 
   it("refuses strangers, changed snapshots, other rules and unknown references", async () => {
@@ -672,8 +699,11 @@ describe("the service", () => {
         }
       },
     };
-    const { list } = setup(spoil);
+    const { list, directory } = setup(spoil);
     const seen: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      directory.add("atlas", ref("dns_record", `extra-${i}`), "dns_record_id", `record-${i}`);
+    }
     let cursor: string | null = null;
     do {
       const got = await list({ limit: 3, cursor });
@@ -709,6 +739,9 @@ describe("the service", () => {
     const hidden = await list({ scope: ref("worker", "shop-api", "main") });
     assert.deepEqual([hidden.status, hidden.data?.findings], ["partial", []]);
     assert.deepEqual(hidden.provenance.coverage.missing, ["resources outside the grant"]);
+    // A setting shows only to somebody who holds its zone.
+    const elsewhere = await list({ scope: ref("zone", "other-zone", "other-zone") });
+    assert.deepEqual([elsewhere.status, elsewhere.data?.findings], ["partial", []]);
     // Granted, but not what was asked about.
     const worker = ref("worker", "shop-api", "main");
     state.findings = [{ ...own, scopeAlias: "main", resource: worker }];

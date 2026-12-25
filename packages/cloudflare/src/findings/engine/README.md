@@ -8,7 +8,7 @@ const report = evaluate(snapshot, profile, RULES, now);
 findings = applyExceptions(advance(findings, report), profile, now);
 ```
 
-`FindingsService` offers `evaluate` and `inspect` to the tool registry. It asks policy before and after the work, takes snapshots by digest only, and shows a caller what it was granted.
+`FindingsService` offers `evaluate` and `inspect` to the tool registry. It asks policy before and after the work, takes snapshots by digest only, and shows a caller what it was granted. A grant for a zone or account shows findings about its settings, but not about a Worker, bucket, record, ruleset, Access application or endpoint in it: each needs a grant of its own. If something is left out, the answer is `partial` with `resources outside the grant`. That includes a required item that does not exist and so has no grant. The host sees every finding in its store.
 
 ## The snapshot
 
