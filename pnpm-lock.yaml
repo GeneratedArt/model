@@ -159,6 +159,18 @@ importers:
         specifier: workspace:*
         version: link:../../security/policy
 
+  packages/cloudflare:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+
   packages/contracts:
     dependencies:
       ajv:
