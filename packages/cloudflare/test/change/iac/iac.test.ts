@@ -9,6 +9,7 @@ import {
   fixtureRef,
 } from "@generatedart/cloudflare/core/fixtures";
 import {
+  ConfigurationPlanner,
   lineDiff,
   parseJsonc,
   parseSource,
@@ -21,6 +22,7 @@ import {
   type PlanArtifact,
 } from "@generatedart/cloudflare/change/iac";
 import { networkKinds } from "@generatedart/cloudflare/change/network";
+import { workerKinds } from "@generatedart/cloudflare/change/workers";
 import { FixtureCloud, setup } from "../support/cloud.ts";
 import { matchBaseline } from "../../core/fixtures/baseline.ts";
 
@@ -126,7 +128,7 @@ function world() {
   const check = (text: string, fields: object = {}) =>
     reviewer.validate(context, register(text, fields));
   return {
-    ...{ files, put, configs, plans, deployed, authorizer, directory, reviewer, inspector },
+    ...{ ports, files, put, configs, plans, deployed, authorizer, directory, reviewer, inspector },
     ...{ register, check, artifact, context },
   };
 }
@@ -465,6 +467,82 @@ void test("the digest of a real plan follows from the source that was reviewed",
   assert.equal(await planned(TOML), first);
   assert.notEqual(await planned(`${TOML}# x`), first);
   assert.notEqual(await planned(TOML, "other lock"), first);
+});
+
+const withLogs = (logs: string) => TOML.replace("[vars]", `${logs}\n\n[vars]`);
+const LOGS = "logpush = false\nobservability = { enabled = true, head_sampling_rate = 0.5 }";
+
+void test("the log settings of a file become a plan that depends on the file", async () => {
+  const S = "/accounts/*/workers/scripts/*";
+  const cloud = new FixtureCloud({
+    [`GET ${S}/settings`]: () => ({ observability: { enabled: false }, logpush: false }),
+  });
+  const planned = async (text: string) => {
+    const env = world();
+    const w = setup(workerKinds({ store: { get: () => new Uint8Array() }, health }), cloud);
+    w.directory.add("atlas", worker, "script_name", "ga-api");
+    const change = await new ConfigurationPlanner(env.ports).change(
+      env.context,
+      env.register(text),
+    );
+    assert.equal(change.review.basis.operationId, "iac.configuration.change");
+    const { changeKind, target, desiredSpec, findingRef } = change;
+    const context = w.context();
+    const { baselineRef } = await w.planner.baseline(context, changeKind, target);
+    const request = { changeKind, target, desiredSpec, findingRef, baselineRef };
+    return { change, plan: (await w.planner.plan(context, request)).plan };
+  };
+  const health = () => Promise.resolve("healthy" as const);
+  const text = withLogs(LOGS);
+  const { change, plan } = await planned(text);
+  assert.deepEqual(change.desiredSpec, { observability: true, samplingRate: 0.5, logpush: false });
+  assert.deepEqual(change.target, worker);
+  assert.equal(change.findingRef, reviewRef(change.review));
+  assert.deepEqual(plan.steps[0]?.expected, change.desiredSpec);
+  // The same settings from another text.
+  assert.notEqual((await planned(`${text}# x`)).plan.digest, plan.digest);
+  assert.ok(cloud.requests.every(({ method }) => method === "GET"));
+});
+
+void test("a file that leaves a log setting open gives no change", async () => {
+  const ask = (text: string, fields: object = {}, context?: Context) => {
+    const env = world();
+    const planner = new ConfigurationPlanner(env.ports);
+    return planner.change(context ?? env.context, env.register(text, fields));
+  };
+  for (const [logs, reason] of [
+    ["", /has to set/],
+    [LOGS.replace("logpush = false\n", ""), /has to set/],
+    [LOGS.replace("enabled = true, ", ""), /has to set/],
+    [LOGS.replace(", head_sampling_rate = 0.5", ""), /has to set/],
+    [LOGS.replace("0.5", "1.5"), /from 0 to 1/],
+    [LOGS.replace("0.5", "-0.5"), /from 0 to 1/],
+    [LOGS.replace("0.5", "0.5, logs = { enabled = true }"), /does not know/],
+  ] as const) {
+    await assert.rejects(ask(withLogs(logs)), code("invalid_request", reason), logs);
+  }
+  // Another mistake in the file ends it as well.
+  const foreign = withLogs(LOGS).replace(KV, "c".repeat(32));
+  await assert.rejects(ask(foreign), code("invalid_request", /not granted/));
+
+  // An environment has its own settings, and else those of the top level.
+  const fields = { worker: { ...worker, environment: "preview" }, section: "preview" };
+  const env = world();
+  env.directory.add(
+    ...["atlas", fixtureRef({ kind: "kv_namespace", alias: "other", environment: "preview" })],
+    ...["namespace_id", KV_PREVIEW],
+  );
+  const planner = new ConfigurationPlanner(env.ports);
+  const preview = fixtureContext({ environment: "preview" });
+  const text = withLogs(LOGS).replace(/routes = .*/, "");
+  const from = async (own: string) => {
+    const file = env.register(text.replace("[env.preview]", `[env.preview]\n${own}`), fields);
+    return (await planner.change(preview, file)).desiredSpec;
+  };
+  assert.deepEqual(await from(""), { observability: true, samplingRate: 0.5, logpush: false });
+  assert.deepEqual(await from("logpush = true"), {
+    ...{ observability: true, samplingRate: 0.5, logpush: true },
+  });
 });
 
 void test("reviews send nothing, as the pinned baseline says", async (t) => {
