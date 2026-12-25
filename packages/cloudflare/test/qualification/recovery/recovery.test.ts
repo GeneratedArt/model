@@ -21,7 +21,7 @@ for (const drill of DRILLS) {
   test(`${kind}: ends as it must, whatever goes wrong at each step`, async (t) => {
     const own = RECOVERY_SCENARIOS.filter((scenario) => scenario.drill === drill);
     // A list that shrinks would pass with less evidence.
-    assert.ok(own.length >= drill.steps.length * 22 + 3, `only ${String(own.length)} scenarios`);
+    assert.ok(own.length >= drill.steps.length * 23 + 3, `only ${String(own.length)} scenarios`);
     const elapsed: number[] = [];
     let requests = 0;
     for (const scenario of own) {

@@ -89,6 +89,7 @@ export const TROUBLES: readonly Trouble[] = [
     requests: 1,
     doubt: false,
   },
+  { id: "crash before signing", crash: "before_sign", reach: "none", requests: 0, doubt: true },
   { id: "crash before sending", crash: "after_intent", reach: "none", requests: 0, doubt: true },
   { id: "crash after the change", crash: "after_commit", reach: "rest", requests: 1, doubt: false },
   // The change shows late.

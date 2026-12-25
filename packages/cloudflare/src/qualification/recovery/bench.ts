@@ -85,7 +85,8 @@ export function truthOf(mock: MockCloudflare): string {
 }
 
 /** Where a process dies. Everything it would do afterwards does not happen. */
-export type CrashPoint = "before_intent" | "after_intent" | "after_commit";
+/** `before_sign` is when the activity log has the intent and nobody has a signed request yet. */
+export type CrashPoint = "before_intent" | "before_sign" | "after_intent" | "after_commit";
 
 export interface IdentityPorts {
   readonly directory: AliasDirectory;
@@ -196,7 +197,20 @@ export class RecoveryBench {
       },
     };
     const { clock } = this;
-    const { directory, authorizer, approvals, audit, broker } = this.identity();
+    const { directory, authorizer, approvals, audit: log, broker } = this.identity();
+    const audit = new Proxy(log, {
+      get: (target, name) => {
+        const member = Reflect.get(target, name, target) as unknown;
+        if (typeof member !== "function") return member;
+        return async (...args: unknown[]): Promise<unknown> => {
+          if (dead) return die();
+          const result = await (member as (...all: unknown[]) => unknown).apply(target, args);
+          const isIntent = name === "append" && (args[0] as { kind: string }).kind === "intent";
+          const isNow = crash?.point === "before_sign" && crash.step === intents - 1;
+          return isIntent && isNow ? die() : result;
+        };
+      },
+    });
     const client = new CloudflareTransport({
       ...{ manifest: MANIFEST, http, directory, authorizer, audit, clock },
       ...{ broker, random: this.mock.random },

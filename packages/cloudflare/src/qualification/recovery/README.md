@@ -29,7 +29,7 @@ A run that stopped halfway is `recovery_required`. If nothing that matters was c
 
 ## With the real access parts
 
-`connected.test.ts` runs three drills with the real grants, broker, policy and activity log. Whoever continues a change after a crash has to use the same principal and request ID, because the approval belongs to that request. Two drills are left out: an ID that exists only after an earlier step can be neither approved nor granted in advance.
+`connected.test.ts` runs three drills with the real grants, broker, policy and activity log. Whoever continues a change after a crash has to be the same principal, because the approval belongs to them. If the process stopped before anything was signed and somebody else made the same change meanwhile, the plan stays `unknown` and keeps its lock. That is safe, but only setting the target back frees it today. Two drills are left out: an ID that exists only after an earlier step can be neither approved nor granted in advance.
 
 ## Limits
 

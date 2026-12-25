@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Drill, DRILLS, truthOf } from "../../../src/qualification/recovery/index.ts";
+import { type Drill, DRILLS, sendRaw, truthOf } from "../../../src/qualification/recovery/index.ts";
 import { ConnectedBench } from "../identity.ts";
 
 // The drills with the real grants, broker, policy and activity log. The release and queue drills
@@ -89,6 +89,33 @@ for (const [point, status, count] of [
     assert.equal((await bench.reconcile(stored.ref)).status, status);
     assert.equal(bench.sent.length, count);
     assert.deepEqual(bench.world.identity.log.open("atlas"), []);
+  });
+}
+
+// The log has the intent, and nothing was ever signed. Meanwhile somebody else may have acted.
+for (const [what, status, isFree] of [
+  ["nothing", "failed", true],
+  // The log refuses to call this a success, and the planner has no other answer. It should end
+  // as not applied. Until it does, the target stays locked, which is safe and needs a person.
+  ["the same change", "unknown", false],
+  ["another change", "unknown", false],
+] as const) {
+  test(`crash before_sign, and somebody else made ${what}: it is not called a success`, async () => {
+    const one = drill("drill.setting");
+    const bench = await ConnectedBench.open(one);
+    const stored = await bench.plan(one);
+    await assert.rejects(bench.run(stored, { point: "before_sign", step: 0 }));
+    const [step] = one.steps;
+    assert.ok(step);
+    if (what === "the same change") await sendRaw(bench.mock, step.raw(bench.mock));
+    if (what === "another change") await sendRaw(bench.mock, step.foreign(bench.mock));
+    const before = truthOf(bench.mock);
+    await bench.mock.clock.sleep(400_000);
+    assert.equal((await bench.reconcile(stored.ref)).status, status);
+    assert.deepEqual([bench.sent, truthOf(bench.mock)], [[], before]);
+    assert.deepEqual(bench.world.identity.log.verify("atlas").problems, []);
+    if (!isFree) return;
+    assert.equal((await bench.run(await bench.plan(one))).status, "succeeded");
   });
 }
 
