@@ -224,6 +224,10 @@ void test("only the reviewed files in the reviewed order are looked at", async (
     const w = world();
     await assert.rejects(w.dryRun({ ...base, ...change }), code(expected), name);
     assert.deepEqual(w.cloud.requests, [], name);
+    // Whatever is wrong with the target itself does not even get as far as policy.
+    if ("database" in change && name !== "not granted") {
+      assert.deepEqual(w.authorizer.asked, [], name);
+    }
   }
 });
 
@@ -263,11 +267,19 @@ void test("a dry run says where it comes from, and policy is asked first and las
   await assert.rejects(foreign.dryRun(input, context), code("policy_denied"));
   assert.deepEqual(foreign.cloud.requests, []);
 
-  const changing = world(() => {
-    changing.authorizer.policyRevision = "policy-2";
-    return SCHEMA;
-  });
-  await assert.rejects(changing.dryRun(input), code("policy_denied"));
+  // Each read is allowed, and the change comes after the last one.
+  for (const field of ["policyRevision", "grantRevision"] as const) {
+    const changing = world();
+    let asked = 0;
+    changing.authorizer.rule = ({ descriptor }) => {
+      if (descriptor.id === "change.plan" && (asked += 1) === 2) {
+        changing.authorizer[field] = "changed";
+      }
+      return true;
+    };
+    await assert.rejects(changing.dryRun(input), code("policy_denied", /during the dry run/));
+    assert.equal(changing.cloud.requests.length, 2);
+  }
   const observed = world();
   observed.cloud.synthetic = false;
   assert.equal((await observed.dryRun(input)).evidenceClass, "observed");
