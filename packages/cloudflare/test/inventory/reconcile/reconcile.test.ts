@@ -753,7 +753,8 @@ describe("snapshots", () => {
     const record = row("dns_record", "www", id, { scope: "site-zone" });
     const w = world(source(), [...baseRows(), record]);
     const set = (content: string, modified_on?: string) => () => {
-      const item = { id, name: "www.example.test", type: "A", content, modified_on };
+      const same = { id, name: "www.example.test", type: "A", proxied: true, ttl: 1 };
+      const item = { ...same, content, modified_on };
       w.host.client.answers.set(`/zones/${ZONE}/dns_records`, single([item]));
     };
     const subject = "site-zone/dns_record/www";
@@ -795,7 +796,7 @@ describe("snapshots", () => {
     assert.equal(await twice(w, "main/queue/render-dlq", all, some), "unknown producers");
   });
 
-  it("does not take a Gateway rule with conditions for equal", async () => {
+  it("does not take a Gateway rule for equal", async () => {
     const id = "55555555-aaaa-4aaa-8aaa-000000000005";
     const w = world(source(), [...baseRows(), row("gateway_rule", "block", id)]);
     const set = (traffic: string) => () => {
@@ -803,8 +804,19 @@ describe("snapshots", () => {
       w.host.client.answers.set(`${A}/gateway/rules`, single([item]));
     };
     const subject = "main/gateway_rule/block";
-    assert.equal(await twice(w, subject, set("a"), set("b")), "unknown conditions");
-    assert.equal(await twice(w, subject, set(""), set("")), "match");
+    assert.equal(await twice(w, subject, set("a"), set("b")), "unknown conditions,settings");
+    assert.equal(await twice(w, subject, set(""), set("")), "unknown conditions,settings");
+  });
+
+  it("takes the same handlers in another order for equal", async () => {
+    const w = world();
+    const set = (handlers: string[]) => () => {
+      const listed = [{ id: "demo-api", compatibility_date: "2025-04-01", handlers }];
+      w.host.client.answers.set(`${A}/workers/scripts`, single(listed));
+    };
+    const got = (a: string[], b: string[]) => twice(w, "main/worker/api", set(a), set(b));
+    assert.equal(await got(["fetch", "queue"], ["queue", "fetch"]), "match");
+    assert.equal(await got(["fetch"], ["queue", "fetch"]), "mismatch handlers");
   });
 
   it("takes a variable named unknown for a name", async () => {

@@ -88,7 +88,8 @@ const LISTS: [ResourceKind, ListTool][] = [
 const FREE = ["buildsId", "className", "name", "variables"];
 /** How something behaves. The provider always has a value, so an answer without one is not whole. */
 const OPERATIONAL = [
-  ...["deliveryPaused", "paused", "requiresAuthentication", "retentionSeconds", "storesRequests"],
+  ...["deliveryPaused", "paused", "proxied", "requiresAuthentication", "retentionSeconds"],
+  ...["storesRequests", "ttl", "version", "workerDeleted"],
   // Null when the Worker is not granted, and then it may be another one each time.
   "worker",
 ];
@@ -134,19 +135,18 @@ function factsOf(summary: object, elsewhere: readonly string[] = []): Facts {
     }
     // Adapters say `unknown` for any value they do not recognise, so two of them may differ.
     const vague = !FREE.includes(field) && [value].flat().includes("unknown");
-    attributes[field] = vague ? null : value;
+    // The order of names means nothing. Only policies apply in order, and they have parts.
+    attributes[field] = vague ? null : Array.isArray(value) ? value.toSorted() : value;
     if (vague || (value === null && OPERATIONAL.includes(field))) unread.push(field);
   }
   return { attributes, unread };
 }
 
-/** What an adapter withholds on purpose. If it can change unseen, nobody may call it equal. */
+/** What an adapter leaves out. If it can change unseen, nobody may call the resource equal. */
 function withheld({ kind }: ResourceRef, { attributes }: Facts): string[] {
-  const conditions = ["hasTraffic", "hasIdentity", "hasDevicePosture"];
   if (kind === "access_app") return ["conditions"];
-  if (kind === "gateway_rule") {
-    return conditions.some((field) => attributes[field] === true) ? ["conditions"] : [];
-  }
+  // Neither the conditions nor the settings are reported, and no time says when they changed.
+  if (kind === "gateway_rule") return ["conditions", "settings"];
   // The time of the last change speaks for the content.
   return kind === "dns_record" && attributes["modifiedAt"] === null ? ["content"] : [];
 }
