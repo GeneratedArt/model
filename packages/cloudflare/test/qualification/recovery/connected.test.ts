@@ -93,6 +93,25 @@ for (const [point, status, count] of [
   });
 }
 
+test("while a change is in doubt, nobody else can change the same thing", async () => {
+  const one = drill("drill.dns");
+  const bench = await ConnectedBench.open(one);
+  const [step] = one.steps;
+  assert.ok(step);
+  const [first, second] = [await bench.plan(one), await bench.plan(one)];
+  assert.notEqual(first.ref, second.ref);
+  bench.mock.fault({ fault: { kind: "connection_reset" }, operation: step.operation });
+  assert.equal((await bench.run(first)).status, "unknown");
+  const sent = bench.sent.length;
+  await assert.rejects(bench.run(second), { code: "conflict" });
+  assert.equal(bench.sent.length, sent, "the second one sent nothing");
+
+  await bench.mock.clock.sleep(400_000);
+  assert.equal((await bench.reconcile(first.ref)).status, "failed");
+  assert.equal((await bench.run(await bench.plan(one))).status, "succeeded", "it is free");
+  assert.equal(bench.sent.length, sent + 1);
+});
+
 // Nothing was ever signed, and the log can prove it. Meanwhile somebody else may have acted.
 for (const what of ["nothing", "the same change", "another change"] as const)
   for (const isLate of [false, true]) {
@@ -127,7 +146,9 @@ for (const what of ["nothing", "the same change", "another change"] as const)
       assert.equal(late !== undefined, isLate);
       if (late !== undefined) await assert.rejects(append(late));
       assert.deepEqual([log.open("atlas"), log.verify("atlas").problems], [[], []]);
-      if (what === "the same change") return;
+      if (what === "the same change")
+        // There is nothing left to change, so another change has to show that it is free.
+        await sendRaw(bench.mock, step.foreign(bench.mock));
       assert.equal((await bench.run(await bench.plan(one))).status, "succeeded", "it is free");
     });
   }
