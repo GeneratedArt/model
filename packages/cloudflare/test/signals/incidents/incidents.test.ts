@@ -1013,3 +1013,32 @@ void test("growth ends when the queue keeps up again, also with an old backlog",
   // It still falls behind.
   assert.deepEqual(await conditions(minute(55, 0)), ["queue_growing open"]);
 });
+
+void test("a lost row for arrivals ends no incident", async () => {
+  // Written below zero stands for a lost row here too: 60 arrive and 55 are finished.
+  const minute = (lost: (n: number) => boolean) => (n: number) =>
+    n < 60
+      ? { written: 60, consumed: 5, lagMs: 2000, backlog: 55 * n }
+      : {
+          ...{ consumed: 55, lagMs: 2000 },
+          ...{ written: lost(n) ? -1 : 60, backlog: lost(n) ? -1 : 3300 + 5 * (n - 60) },
+        };
+  for (const lost of [
+    (n: number) => n >= 80 && n < 82,
+    (n: number) => n >= 80 && n < 90,
+    (n: number) => n % 3 === 0,
+    (n: number) => (n * 7919) % 10 < 4,
+  ]) {
+    assert.ok(!(await conditions(minute(lost))).includes("queue_growing recovered"));
+  }
+});
+
+void test("a few messages that wait on a quiet queue are no growing backlog", async () => {
+  const minute = (n: number) => {
+    const waiting = Math.floor((n % 18) / 2);
+    const isEmptied = n % 18 === 17;
+    const row = { written: n % 2, consumed: isEmptied ? waiting + 1 : 0 };
+    return { ...row, lagMs: isEmptied ? 2000 : 0, backlog: isEmptied ? 0 : waiting };
+  };
+  assert.ok(!(await opened(minute)).some((i) => i.condition === "queue_growing"));
+});
