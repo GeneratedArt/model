@@ -185,11 +185,15 @@ export function world(options: { health?: HealthCheck; environment?: "production
       { name: "index.js.map", bytes: Buffer.from("{}") },
     ],
   };
+  /** Text is taken as the file itself. */
   const build = (config: unknown = CONFIG, more: { env?: string | null; lock?: string } = {}) =>
     buildRelease(
       w.context(),
       {
-        ...{ scopeAlias: "main", config, configDigest: sha256(JSON.stringify(config)) },
+        ...{
+          scopeAlias: "main",
+          configText: typeof config === "string" ? config : JSON.stringify(config),
+        },
         ...{ lock: more.lock ?? LOCK, commit: COMMIT },
         wranglerEnv: more.env === undefined ? "dev" : more.env,
       },
