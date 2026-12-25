@@ -1,0 +1,27 @@
+{
+  "record": {
+    "status": "succeeded, succeeded",
+    "requests": 31,
+    "changes": 2
+  },
+  "route": {
+    "status": "succeeded",
+    "requests": 18,
+    "changes": 1
+  },
+  "domain": {
+    "status": "succeeded",
+    "requests": 18,
+    "changes": 1
+  },
+  "setting": {
+    "status": "succeeded, succeeded",
+    "requests": 11,
+    "changes": 2
+  },
+  "rule": {
+    "status": "succeeded",
+    "requests": 6,
+    "changes": 1
+  }
+}

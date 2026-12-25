@@ -8,6 +8,9 @@ import {
   resolveConfig,
 } from "@generatedart/cloudflare/change/workers";
 import { COMMIT, CONFIG, KV_ID, OTHER_KV_ID, LOCK, uuid, versionRef, world } from "./provider.ts";
+import { matchBaseline, type Tally } from "../../core/fixtures/baseline.ts";
+import { ACCOUNT_ID } from "../support/cloud.ts";
+import { tally } from "../support/baseline.ts";
 
 const code =
   (expected: ErrorCode, reason = /./) =>
@@ -685,4 +688,36 @@ void test("a configuration lists a bounded number of mistakes", () => {
   assert.equal(config, null);
   assert.equal(diagnostics.length, 101);
   assert.match(diagnostics.at(-1)?.what ?? "", /more is wrong/);
+});
+
+void test("20 deployments are restored exactly, with the pinned number of requests", async (t) => {
+  const run = (older: number, percent: number, lost?: string) => async () => {
+    const w = world();
+    const shares = [
+      [1, older],
+      [2, 100 - older],
+    ].filter(([, share]) => share !== 0) as [number, number][];
+    w.state.deployments.push({
+      created_on: "2026-01-01T00:00:01Z",
+      versions: shares.map(([number, percentage]) => ({ version_id: uuid(number), percentage })),
+    });
+    const stored = await w.deploy(percent);
+    if (lost !== undefined)
+      w.cloud.faults.push({
+        on: `POST /accounts/${ACCOUNT_ID}/workers/scripts/api-dev/${lost}`,
+        kind: "lost_after",
+      });
+    const result = await tally(w, stored, true);
+    assert.deepEqual(w.live().sort(), shares);
+    return result;
+  };
+  const cases: Record<string, () => Promise<Tally>> = {};
+  for (const percent of [1, 10, 50, 90, 100]) {
+    cases[`${percent}%`] = run(0, percent);
+    cases[`${percent}%, upload unanswered`] = run(0, percent, "versions");
+    cases[`${percent}%, deployment unanswered`] = run(0, percent, "deployments");
+  }
+  for (const older of [1, 30, 50, 70, 99]) cases[`100% after ${older}% older`] = run(older, 100);
+  assert.equal(Object.keys(cases).length, 20);
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), cases);
 });

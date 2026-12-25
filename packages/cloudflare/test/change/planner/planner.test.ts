@@ -29,6 +29,8 @@ import {
 } from "@generatedart/cloudflare/change/planner";
 import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { FixtureCloud, Refusal, setup, type Fault } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 // Two invented change kinds. `queue.pair` changes two queues, one step each.
 
@@ -1399,4 +1401,26 @@ void test("an executor that was overtaken frees nothing of its successor", async
   await assert.rejects(w.run(other), code("conflict"));
   w.journal.release(second);
   assert.equal((await w.run(other)).status, "succeeded");
+});
+
+void test("requests of plans match the pinned baseline", async (t) => {
+  const PATCH = "PATCH /accounts/";
+  const run =
+    (kind: string, fault?: Fault, isUndone = false) =>
+    async () => {
+      const w = world();
+      const stored = await w.plan(kind, queueRef, { delay: 5 });
+      if (fault !== undefined) w.cloud.faults.push(fault);
+      return tally(w, stored, isUndone);
+    };
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    oneStep: run("queue.one"),
+    twoSteps: run("queue.pair"),
+    undone: run("queue.pair", undefined, true),
+    lostAnswer: run("queue.pair", { on: PATCH, kind: "lost_after" }),
+    lostRequest: run("queue.pair", { on: PATCH, kind: "lost_before" }),
+    refused: run("queue.pair", { on: PATCH, kind: "status", status: 400 }),
+    secondStepRefused: run("queue.pair", { on: PATCH, skip: 1, kind: "status", status: 400 }),
+    neverSent: run("queue.one", { on: PATCH, kind: "unsent" }),
+  });
 });

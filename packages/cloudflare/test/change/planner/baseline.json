@@ -1,0 +1,42 @@
+{
+  "oneStep": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "twoSteps": {
+    "status": "succeeded",
+    "requests": 13,
+    "changes": 2
+  },
+  "undone": {
+    "status": "succeeded, succeeded",
+    "requests": 23,
+    "changes": 4
+  },
+  "lostAnswer": {
+    "status": "succeeded",
+    "requests": 13,
+    "changes": 2
+  },
+  "lostRequest": {
+    "status": "unknown",
+    "requests": 30,
+    "changes": 1
+  },
+  "refused": {
+    "status": "failed",
+    "requests": 9,
+    "changes": 1
+  },
+  "secondStepRefused": {
+    "status": "recovery_required",
+    "requests": 12,
+    "changes": 2
+  },
+  "neverSent": {
+    "status": "failed",
+    "requests": 6,
+    "changes": 1
+  }
+}
