@@ -61,8 +61,8 @@
   },
   "consumerStopped": {
     "requests": 12,
-    "incidents": 1,
-    "digest": "sha256:df30f8f91b4fc434e8ea254c4a0392614a0ab0f1e92a37e3cd48302c0a918908"
+    "incidents": 2,
+    "digest": "sha256:1a7bb0bbf3e1c68c770a71b272376cc57898abd11eba4cf0165f75fc83513c08"
   },
   "goesDark": {
     "requests": 12,

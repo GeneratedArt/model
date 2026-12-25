@@ -492,6 +492,8 @@ void test("a category needs a line that says it happened", () => {
     "R2 put, 0 failed, exit code 412 bytes",
     "r2 put batch ok - 0 failed",
     "r2 upload succeeded=12 0 failed",
+    "r2 put 10 ok, 0 failed: done",
+    "r2 upload: 12 ok, 0 failed in 3 s",
     "storage upload finished with 0 failures",
   ]) {
     assert.equal(categorize(line), "other", line);
@@ -515,6 +517,19 @@ void test("a category needs a line that says it happened", () => {
     "r2 put part: 0 failed",
     "R2 put of batch 1, 0 failed: network error",
     "r2 put 0 failed, status code 503",
+    "R2 put preview 0 failed",
+    "R2 put image 0 failed",
+    "R2 put step 0 failed",
+    "R2 put key=a/0 failed",
+    "R2 put chunk-0 failed",
+    "R2 put part no. 0 failed",
+    "r2 put 0 failed - network error",
+    "r2 put 0 failed (network error)",
+    "r2 put done, 0 failed because of a timeout",
+    "r2 put done, 0 failed, connection reset",
+    "r2 put 0 failed with 503",
+    "r2 put, 0 failed, response 500",
+    "r2 put, 0 failed, http/1.1 503",
     "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);
@@ -548,4 +563,15 @@ void test("counts per minute add up to the page and settle one by one", async ()
     [[toIso(at), 1]],
   );
   assert.equal(minutes.filter((s) => s.coverage.reason === "settling").length, 5);
+});
+
+void test("a zero before a timeout is a name and not a count", () => {
+  for (const [line, category] of [
+    ["page render 0 timed out after 25000 ms", "render_timeout"],
+    ["render tile 0 timed out", "render_timeout"],
+    ["build 0 timed out", "build_timeout"],
+    ["build 0 exceeded time", "build_timeout"],
+  ] as const) {
+    assert.equal(categorize(line), category, line);
+  }
 });

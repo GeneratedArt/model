@@ -218,7 +218,10 @@ export const SCENARIOS = {
         ? { consumed: 0, lagMs: 0, backlog: 6 * (minute - 59), requests: 0, logs: [] }
         : { logs: ["stored"] },
     expected: {
-      incidents: [["queue_stalled", "recovered"]],
+      incidents: [
+        ["queue_stalled", "recovered"],
+        ["queue_growing", "recovered"],
+      ],
       leading: ["consumer_stopped", "medium"],
     },
   },

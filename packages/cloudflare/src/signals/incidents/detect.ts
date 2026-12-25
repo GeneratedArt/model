@@ -14,6 +14,18 @@ import {
   type Window,
 } from "../contracts/index.ts";
 
+interface Trend {
+  /** Windows of one block. */
+  readonly size: number;
+  readonly arrived: MetricKind;
+  readonly finished: MetricKind;
+  /**
+   * A rise counts only while less than this share of what arrived was finished. Any busy queue
+   * rises for a while by chance, and a smaller shortfall shows as delay.
+   */
+  readonly share: number;
+}
+
 /** Opens at one level and closes at a lower one, so that a value in between changes nothing. */
 export interface DetectionRule {
   /** The condition, for example `queue_dead_letters`. */
@@ -40,7 +52,16 @@ export interface DetectionRule {
   /** Windows in a row, not counting those in which there was nothing to do. */
   readonly openAfter: number;
   readonly closeAfter: number;
-  /** Windows further apart than this do not open an incident together. Null: any distance. */
+  /**
+   * Compares the level over three blocks of windows instead of one window. The value is
+   * then how far the lowest level rose from block to block, and it is negative when the level is
+   * zero or fell below the first block. Null: the value of the window.
+   */
+  readonly trend: Trend | null;
+  /**
+   * Windows further apart than this do not open an incident together. The time that the later
+   * messages had waited does not count. Null: any distance.
+   */
   readonly maxIdleMs: number | null;
   /** Older than this, the newest sample says nothing about now. */
   readonly maxAgeMs: number;
@@ -55,6 +76,7 @@ const series = {
   demand: [],
   unless: null,
   minEvents: 0,
+  trend: null,
   maxIdleMs: null,
   maxAgeMs: HOUR,
   contiguous: true,
@@ -83,6 +105,13 @@ export const DEFAULT_RULES: readonly DetectionRule[] = [
     ...{ open: 1, close: 0, openAfter: 5, closeAfter: 3 },
   },
   {
+    // Messages are finished, but far more arrive.
+    ...{ ...queue, activity: null, unless: "queue.consumed" },
+    trend: { size: 5, arrived: "queue.written", finished: "queue.consumed", share: 0.5 },
+    ...{ id: "queue_growing", kind: "queue.backlog" },
+    ...{ open: 10, close: -1, openAfter: 3, closeAfter: 3 },
+  },
+  {
     ...series,
     ...{ id: "worker_error_rate", kind: "worker.errors", per: "worker.requests", minEvents: 20 },
     ...{ open: 0.05, close: 0.01, openAfter: 2, closeAfter: 3 },
@@ -96,7 +125,9 @@ export const DEFAULT_RULES: readonly DetectionRule[] = [
 
 function checkRule(rule: DetectionRule): void {
   const whole = [rule.openAfter, rule.closeAfter].every((n) => Number.isSafeInteger(n) && n >= 1);
-  if (!whole || !(rule.close < rule.open) || !(rule.maxAgeMs > 0)) {
+  const isTrend =
+    rule.trend === null || (Number.isSafeInteger(rule.trend.size) && rule.trend.size >= 2);
+  if (!whole || !isTrend || !(rule.close < rule.open) || !(rule.maxAgeMs > 0)) {
     throw new TypeError(`detection rule ${rule.id} is not usable`);
   }
 }
@@ -106,33 +137,135 @@ interface Sample {
   readonly end: string;
   /** Null when this window says nothing. */
   readonly value: number | null;
-  /** There was nothing to do, or no row about it. It says and interrupts nothing. */
-  readonly isIdle: boolean;
+  /**
+   * For a window that says nothing: what it leaves alone. `always` when there was nothing to do.
+   * `opening` when work was waiting and none was finished: that is no reason to forget the trouble
+   * before it, and no part of a recovery either.
+   */
+  readonly skip: "no" | "opening" | "always";
   /** Everything of the window was seen. Only such a sample can close an incident. */
   readonly verified: boolean;
   readonly evidence: readonly Signal[];
+  /** Where the trouble began, when that is before this window. */
+  readonly lead?: { readonly since: Window; readonly evidence: readonly Signal[] };
 }
 
 type Beside = (kind: MetricKind | null) => Signal | undefined;
 
-function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: number): Sample {
+// The provider sends no row for a minute in which a queue did nothing.
+const isZero = (one: Signal | undefined): boolean =>
+  one?.coverage.reason === "no_rows" || (one?.coverage.state === "complete" && one.value === 0);
+const countOf = (one: Signal | undefined): number | null =>
+  isZero(one) ? 0 : one?.coverage.state === "complete" ? one.value : null;
+const isIdleIn = (rule: DetectionRule, beside: Beside): boolean =>
+  rule.demand.length > 0 && rule.demand.every((kind) => isZero(beside(kind)));
+
+/** The level when it is known. No row means zero only if there was no work or it was finished. */
+function levelOf(rule: DetectionRule, signal: Signal, beside: Beside): number | null {
+  if (signal.coverage.state === "complete") return signal.value;
+  if (signal.coverage.reason !== "no_rows") return null;
+  const done = beside(rule.unless);
+  const hasWorked = done?.coverage.state === "complete" && (done.value ?? 0) > 0;
+  return hasWorked || isIdleIn(rule, beside) ? 0 : null;
+}
+
+/** One sample for each window, from the levels of the three blocks that end with it. */
+function toTrend(
+  rule: DetectionRule,
+  { size, arrived, finished, share }: Trend,
+  signals: readonly Signal[],
+  besideOf: (signal: Signal) => Beside,
+  now: number,
+): Sample[] {
+  const levels = signals.map((signal) => ({
+    signal,
+    end: toMs(signal.windowEnd),
+    level:
+      freshness(signal, now, rule.maxAgeMs) === "from_future"
+        ? null
+        : levelOf(rule, signal, besideOf(signal)),
+  }));
+  return levels.map(({ signal, end, level }, index): Sample => {
+    const beside = besideOf(signal);
+    const done = beside(rule.unless);
+    const base = {
+      ...{ start: signal.windowStart, end: signal.windowEnd },
+      evidence: done === undefined ? [signal] : [signal, done],
+    };
+    if (level === null) {
+      const skip = signal.coverage.reason === "no_rows" ? "opening" : "no";
+      return { ...base, value: null, skip, verified: false };
+    }
+    if (level === 0) {
+      return signal.value === null && isIdleIn(rule, beside)
+        ? { ...base, value: null, skip: "always", verified: false }
+        : { ...base, value: -1, skip: "no", verified: true };
+    }
+    const block = size * (end - toMs(signal.windowStart));
+    const recent = levels.slice(Math.max(0, index + 1 - 3 * size), index + 1);
+    const [first = [], second = [], third = []] = [3, 2, 1].map((back) =>
+      recent.flatMap((one) =>
+        one.level !== null && one.end > end - back * block && one.end <= end - (back - 1) * block
+          ? [{ ...one, level: one.level }]
+          : [],
+      ),
+    );
+    if ([first, second, third].some((part) => part.length < Math.floor(size / 2))) {
+      return { ...base, value: null, skip: "no", verified: false };
+    }
+    const lowest = (part: typeof first) => Math.min(...part.map((one) => one.level));
+    const [a, b, c] = [lowest(first), lowest(second), lowest(third)];
+    let [come, gone] = [0, 0];
+    for (const one of recent) {
+      const [more, less] = [arrived, finished].map((kind) => countOf(besideOf(one.signal)(kind)));
+      // Only windows in which both are known can be compared.
+      if (more == null || less == null) continue;
+      come += more;
+      gone += less;
+    }
+    if (a < b && b < c && gone < come * share) {
+      const from = first.findLast((one) => one.level === a)?.end ?? end;
+      const lead = recent.filter((one) => one.end > from).map((one) => one.signal);
+      const since = lead[0] ?? signal;
+      return {
+        ...{ ...base, value: c - a, skip: "no", verified: true },
+        lead: {
+          since: { start: since.windowStart, end: since.windowEnd },
+          evidence: lead.slice(0, -1),
+        },
+      };
+    }
+    const hasFallen = Math.max(...third.map((one) => one.level)) < a;
+    return { ...base, value: hasFallen ? -1 : 0, skip: "no", verified: true };
+  });
+}
+
+/** `before` is the signal of the window before this one. */
+function toSample(
+  rule: DetectionRule,
+  signal: Signal,
+  before: Signal | undefined,
+  beside: Beside,
+  now: number,
+): Sample {
   const base = { start: signal.windowStart, end: signal.windowEnd };
   const nothing: Sample = {
-    ...{ ...base, value: null, isIdle: false, verified: false, evidence: [signal] },
+    ...{ ...base, value: null, skip: "no", verified: false, evidence: [signal] },
   };
   if (freshness(signal, now, rule.maxAgeMs) === "from_future") return nothing;
-  // The provider sends no row for a minute in which a queue did nothing.
-  const isZero = (one: Signal | undefined) =>
-    one?.coverage.reason === "no_rows" || (one?.coverage.state === "complete" && one.value === 0);
-  const isIdle = rule.demand.length > 0 && rule.demand.every((kind) => isZero(beside(kind)));
+  const isIdle = isIdleIn(rule, beside);
+  const noneFinished = isZero(beside(rule.activity ?? rule.unless));
+  const unproven = isIdle ? "always" : noneFinished ? "opening" : "no";
   const other = beside(rule.unless);
   // Work was finished, whatever is known about the rest.
   if (other?.value != null && other.value > 0) {
-    const verified = other.coverage.state === "complete";
+    // It proves that work is done, but no recovery while still more is waiting than before.
+    const isRising = signal.value !== null && signal.value > (before?.value ?? Infinity);
+    const verified = other.coverage.state === "complete" && !isRising;
     return { ...nothing, value: 0, verified, evidence: [signal, other] };
   }
   if (signal.value === null) {
-    return { ...nothing, isIdle: isIdle && signal.coverage.reason === "no_rows" };
+    return { ...nothing, skip: signal.coverage.reason === "no_rows" ? unproven : "no" };
   }
   const complete = signal.coverage.state === "complete";
   const divisor = beside(rule.per);
@@ -140,12 +273,12 @@ function toSample(rule: DetectionRule, signal: Signal, beside: Beside, now: numb
     const active = beside(rule.activity);
     if (rule.activity !== null && signal.value < rule.open) {
       const hasWorked = active?.coverage.state === "complete" && (active.value ?? 0) > 0;
-      if (!hasWorked) return { ...nothing, isIdle: isIdle && complete && isZero(active) };
+      if (!hasWorked) return { ...nothing, skip: complete && isZero(active) ? unproven : "no" };
     }
     if (rule.unless !== null && signal.value > 0) {
       // Something waits, and the provider has no row about work. That proves nothing, but it is
-      // what a quiet queue looks like between two messages, so it does not interrupt either.
-      if (complete && other?.coverage.reason === "no_rows") return { ...nothing, isIdle: true };
+      // what a quiet queue looks like between two messages, so it does not interrupt the count.
+      if (complete && other?.coverage.reason === "no_rows") return { ...nothing, skip: "opening" };
       if (other?.value == null || other.coverage.state !== "complete") return nothing;
       return complete
         ? { ...nothing, value: signal.value, verified: true, evidence: [signal, other] }
@@ -215,16 +348,18 @@ export function detect(
       else list.push(signal);
     }
     for (const [scope, list] of [...scopes].sort(([a], [b]) => compareText(a, b))) {
-      const samples = list
-        .map((s) =>
-          toSample(
-            rule,
-            s,
-            (kind) => byWindow.get([scope, s.windowStart, s.windowEnd, kind].join("|")),
-            now,
-          ),
-        )
-        .sort((a, b) => compareText(a.end, b.end) || compareText(a.start, b.start));
+      list.sort(
+        (a, b) =>
+          compareText(a.windowEnd, b.windowEnd) || compareText(a.windowStart, b.windowStart),
+      );
+      const besideOf =
+        (s: Signal): Beside =>
+        (kind) =>
+          byWindow.get([scope, s.windowStart, s.windowEnd, kind].join("|"));
+      const samples =
+        rule.trend === null
+          ? list.map((s, index) => toSample(rule, s, list[index - 1], besideOf(s), now))
+          : toTrend(rule, rule.trend, list, besideOf, now);
       found.push(...replay(systemAlias, rule, samples, list[0] as Signal, now));
     }
   }
@@ -256,7 +391,7 @@ function replay(
     previousEnd = sample.end;
     if (sample.value === null) {
       // A gap interrupts both counts. It neither proves trouble nor its end.
-      if (!sample.isIdle) run = [];
+      if (sample.skip === "no" || (sample.skip === "opening" && current !== null)) run = [];
       continue;
     }
     newest = sample;
@@ -266,10 +401,11 @@ function replay(
         continue;
       }
       const before = run.at(-1);
+      const waited = METRICS[rule.kind].unit === "milliseconds" ? sample.value : 0;
       if (
         rule.maxIdleMs !== null &&
         before !== undefined &&
-        toMs(sample.start) - toMs(before.end) > rule.maxIdleMs
+        toMs(sample.start) - waited - toMs(before.end) > rule.maxIdleMs
       ) {
         run = [];
       }
@@ -277,10 +413,11 @@ function replay(
       const [first] = run;
       if (run.length < rule.openAfter || first === undefined) continue;
       current = {
-        onset: { start: first.start, end: first.end },
+        onset: first.lead?.since ?? { start: first.start, end: first.end },
         ...{ lastSeen: sample.end, closed: false, evidence: [] },
       };
       incidents.push(current);
+      current.evidence.push(...(first.lead?.evidence ?? []));
       keep(current, run);
       run = [];
     } else if (sample.value > rule.close) {

@@ -37,33 +37,50 @@ export type LogCategory = (typeof RULES)[number][0] | "other";
 export const LOG_CATEGORIES: readonly LogCategory[] = [...RULES.map(([name]) => name), "other"];
 
 const FAULT = "(?:fail(?:ed|ures?|s)?|errors?|timed?[ -]?outs?|exceeded|expired|reached)";
-const NUMBERED =
-  "attempt|batch|chunk|file|id|index|item|job|no|number|object|page|part|request|retry|shard|try|upload|worker";
-/** "0 failed", "never timed out", "failed: 0" and "timedOut=false" report that all is well. */
+/** "never timed out", "failed: 0" and "timedOut=false" report that all is well. */
 const DENIED = [
   new RegExp(`\\b(?:no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
-  // A count, unless the word before says that it is a number, as in "attempt 0 failed", or a
-  // reason follows, as in "0 failed: network error".
-  new RegExp(`(?<!\\b(?:${NUMBERED})\\s*[#:=]?\\s*)\\b0 ${FAULT}\\b(?!\\s*:\\s*\\w)`, "gi"),
   new RegExp(
     `\\b${FAULT}["']?\\s*[:=]\\s*["']?(?:false\\b|(?:0|no|none|null)(?=["']?\\s*(?:$|[,;|)}\\]]|[\\w"']+\\s*[:=])))`,
     "gi",
   ),
 ];
 
+const GOOD =
+  "ok|passed|succeeded|successful|success|uploaded|stored|written|saved|done|finished|completed?";
+/**
+ * "0 failed" as a count. In "part 0 failed" the zero is a name, and nobody can list all names.
+ * So it is a count only after and before something that says so. Everything else stays a failure:
+ * a false alarm costs less than a hidden one. "0 timed out" is never read as good news.
+ */
+const NONE_FAILED = new RegExp(
+  `(?<=^\\s*|[,;|(]\\s*|\\b(?:with|and|summary|results?|total|${GOOD}):?\\s+(?:- )?|` +
+    `\\b(?:put|write|upload)s?:\\s*|\\b\\d+ (?:objects|files|items|images|writes|uploads)\\s+|` +
+    `\\b(?:${GOOD})=\\d+\\s+)` +
+    `0 (?:failed|failures|errors)\\b(?=\\s*(?:$|[,;.|)\\]}]|:\\s*(?:${GOOD})\\b|(?:of|in) \\d))`,
+  "gi",
+);
+/** With one of these beside it, "0 failed" is no good news either. */
+const TROUBLE =
+  /\b(?:errors?|time-?outs?|timed out|refused|reset|denied|unavailable|exceptions?|because|due to|aborted|lost)\b/i;
+
 /** Then the line reports a failure, whatever it counts. */
 const BAD_STATUS =
-  /\b(?:http|status(?:[ _-]?code)?|(?<!\bexit )code)\W{0,4}[45]\d\d\b(?! ?(?:bytes|[km]b|ms)\b)/i;
+  /\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[ _-]?code)?|response|(?<!\bexit )code)\W{0,4}[45]\d\d\b(?! ?(?:bytes|[km]b|ms)\b)/i;
 
 /** Longer lines are cut before they are matched. */
 const MAX_TEXT = 2000;
 
+function withoutGoodNews(line: string): string {
+  const rest = DENIED.reduce((text, denied) => text.replace(denied, " "), line);
+  const left = rest.replace(NONE_FAILED, " ");
+  return TROUBLE.test(left) ? rest : left;
+}
+
 export function categorize(text: unknown): LogCategory {
   if (typeof text !== "string") return "other";
   const line = text.slice(0, MAX_TEXT);
-  const head = BAD_STATUS.test(line)
-    ? line
-    : DENIED.reduce((rest, denied) => rest.replace(denied, " "), line);
+  const head = BAD_STATUS.test(line) ? line : withoutGoodNews(line);
   return RULES.find(([, pattern]) => pattern.test(head))?.[0] ?? "other";
 }
 
