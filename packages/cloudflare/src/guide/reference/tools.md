@@ -77,7 +77,7 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 | [rollback_worker](#rollback_worker)                           | `PLAN`      | connected, for fixtures only                                                                              |
 | [search_resources](#search_resources)                         | `READ`      | no adapter yet                                                                                            |
 | [submit_change_for_review](#submit_change_for_review)         | `PLAN`      | no adapter yet                                                                                            |
-| [validate_configuration](#validate_configuration)             | `READ`      | no adapter yet                                                                                            |
+| [validate_configuration](#validate_configuration)             | `READ`      | connected, for fixtures only                                                                              |
 | [verify_remediation](#verify_remediation)                     | `READ`      | no adapter yet                                                                                            |
 
 ## Tools
@@ -2020,28 +2020,30 @@ Sends nothing. Local algorithm `workflow.submit`.
 
 Check a stored configuration against a target. Changes nothing.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter yet                                                             |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `valid`, `diagnostics`                                                     |
+|          |                                                                                                                             |
+| -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                                           |
+| Risk     | `READ`                                                                                                                      |
+| Approval | none                                                                                                                        |
+| Scope    | resource                                                                                                                    |
+| Live     | connected, for fixtures only                                                                                                |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                                  |
+| Cursor   | no                                                                                                                          |
+| Returns  | `configRef`, `workerAlias`, `scopeAlias`, `result`, `sourceDigest`, `lockDigest`, `reviewDigest`, `bindings`, `diagnostics` |
 
 Sends nothing. Local algorithm `change.validate`.
 
 | Input         | Required |
 | ------------- | -------- |
 | `configRef`   | yes      |
-| `targetAlias` | yes      |
+| `workerAlias` | yes      |
+| `scopeAlias`  | yes      |
 
 ```json
 {
   "configRef": "ref_example01",
-  "targetAlias": "example"
+  "workerAlias": "example",
+  "scopeAlias": "example"
 }
 ```
 

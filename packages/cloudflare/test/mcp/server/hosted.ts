@@ -1,4 +1,5 @@
 import type { Context, HttpRequest } from "../../../src/core/contracts/index.ts";
+import { REVIEW_OPERATIONS } from "../../../src/change/iac/index.ts";
 import { PLAN_OPERATION } from "../../../src/change/planner/index.ts";
 import type { ResourceMap } from "../../../src/identity/grants/index.ts";
 import { EVALUATE, INSPECT } from "../../../src/findings/engine/index.ts";
@@ -95,7 +96,10 @@ export async function setUp(
     zones = [],
     ...parts
   }: Partial<
-    Pick<HostParts, "manifest" | "systemOf" | "ownsAccount" | "changes" | "findings"> & {
+    Pick<
+      HostParts,
+      "manifest" | "systemOf" | "ownsAccount" | "changes" | "findings" | "configurations"
+    > & {
       permissions: string[];
       zones: ResourceMap["zones"];
     }
@@ -111,6 +115,7 @@ export async function setUp(
     localOperations: [
       ...(parts.changes ? [PLAN_OPERATION] : []),
       ...(parts.findings ? [INSPECT, EVALUATE] : []),
+      ...(parts.configurations ? [REVIEW_OPERATIONS.validate] : []),
     ],
     vault: { read: (name, generation) => world.vaultRead(`${name}/${generation}`) },
     planIsCurrent: () => Promise.resolve(true),
