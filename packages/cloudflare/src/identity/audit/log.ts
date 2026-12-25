@@ -173,7 +173,7 @@ export interface UnsentChange {
 
 /** What the log needs to answer for a step that has no receipt of its own. */
 export interface AuditHost {
-  readonly approvals: Pick<ApprovalStore, "look">;
+  readonly approvals: Pick<ApprovalStore, "usedFor">;
   readonly evidenceClass: "synthetic" | "observed";
 }
 
@@ -353,8 +353,7 @@ export class ActivityLog implements AuditSink {
       } = requireContext(given.context);
       const key = refKey(target);
       return this.#store.transaction(() => {
-        const found = this.#host.approvals.look(approvalRef);
-        const binding = found.state === "consumed" ? found.approval.binding : null;
+        const binding = this.#host.approvals.usedFor(approvalRef);
         const steps = binding?.steps.filter(
           (step) => step.operationId === operationId && refKey(step.target) === key,
         );
@@ -368,8 +367,15 @@ export class ActivityLog implements AuditSink {
           throw refuse("this is not a step of a plan in use");
         }
         // The one who asked for the plan may settle it, also after the grant has ended.
-        if (binding.requestedBy !== principalId && "reason" in this.#grants.holdings(given.context))
+        // Anybody else needs a grant for this operation on this target.
+        const held = this.#grants.holdings(given.context);
+        const isGranted =
+          !("reason" in held) &&
+          held.grant.allowedOperationIds.includes(operationId) &&
+          held.items.some((item) => refKey(item.ref) === key);
+        if (binding.requestedBy !== principalId && !isGranted) {
           throw refuse("this caller has no part in the plan");
+        }
         const all = this.#store
           .all(
             `SELECT * FROM changes WHERE project = ? AND approvalRef = ? AND operationId = ?

@@ -23,7 +23,7 @@ import {
   ShapeError,
   text,
 } from "../grants/shape.ts";
-import type { IdentityStore } from "../grants/store.ts";
+import type { IdentityStore, Row } from "../grants/store.ts";
 
 /** Random, so that nobody can guess it. This is all that a model may pass on. */
 const approvalRef = text(/^apr_[0-9a-f]{32}$/);
@@ -110,7 +110,20 @@ export class ApprovalStore {
   look(ref: string): ApprovalState {
     const row = this.#store.get("SELECT * FROM approvals WHERE id = ?", ref);
     if (row === undefined) return { state: "unknown" };
-    if (row["revokedAt"] !== null) return { state: "revoked" };
+    return row["revokedAt"] === null ? this.#open(ref, row) : { state: "revoked" };
+  }
+
+  /**
+   * What an approval that was used up is about, also after it was revoked. Only for closing what
+   * it began: it allows nothing.
+   */
+  usedFor(ref: string): ApprovalBinding | null {
+    const row = this.#store.get("SELECT * FROM approvals WHERE id = ?", ref);
+    const found = row && this.#open(ref, row);
+    return found?.state === "consumed" ? found.approval.binding : null;
+  }
+
+  #open(ref: string, row: Row): ApprovalState {
     try {
       const envelope: unknown = JSON.parse(String(row["envelope"]));
       const opened = this.#keys.open("change-approval", PURPOSES, approval, envelope);

@@ -409,8 +409,29 @@ describe("a step whose sender was interrupted", () => {
     await store();
     const stranger = world.context({ principalId: "stranger" });
     await assert.rejects(close({ context: stranger }), /no part in the plan/);
+    // A grant for something else in the project is not enough.
+    const step = [configure.descriptor.id];
+    for (const [i, allowed] of [
+      { allowedOperationIds: step, resourceAliases: ["jobs-dev"] },
+      { allowedOperationIds: [readSettings.descriptor.id], resourceAliases: ["api-dev"] },
+    ].entries()) {
+      const principalId = "narrow";
+      world.load(grant({ principalId, revision: i + 1, ...allowed }));
+      await assert.rejects(close({ context: world.context({ principalId }) }), /no part/);
+    }
     world.identity.grants.revokeGrant(world.context(), "left");
     assert.equal(await close({ context: world.context({ requestId: "request-2" }) }), true);
+  });
+
+  it("can be closed after its approval was revoked, by somebody with a grant for it", async () => {
+    const { world, log, wish, store, close } = await prepare();
+    await store();
+    world.identity.approvals.revoke(wish.use?.approvalRef ?? "");
+    const principalId = "helper";
+    const allowedOperationIds = [configure.descriptor.id];
+    world.load(grant({ principalId, allowedOperationIds, resourceAliases: ["api-dev"] }));
+    assert.equal(await close({ context: world.context({ principalId }) }), true);
+    assert.deepEqual(log.open("alpha"), []);
   });
 
   it("is either signed or closed, whichever comes first", async () => {
