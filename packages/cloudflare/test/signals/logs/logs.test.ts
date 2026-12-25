@@ -497,6 +497,9 @@ void test("a category needs a line that says it happened", () => {
     '{"op":"r2 put","failed":0,"key":"a/b.png","ms":12}',
     '{"op":"r2 put","ok":true,"failed":false}',
     "r2 put failed=0 total=12 in 3 s",
+    '{"op":"r2 put","failed":0,"key":"a/b.png","status":200}',
+    '{"op":"r2 put","failed":0,"parts":["a","b"],"meta":{"content-type":"image/png","n":2}}',
+    ...["status 200", "bucket=assets", "key=a/b.png"].map((rest) => `R2 put failed: 0, ${rest}`),
     ...["3 skipped", "0 retries", "0 warnings", "took 3s", "3 seconds", "1,204 KB", "2 GB"].map(
       (rest) => `R2 put 10 ok, 0 failed, ${rest}`,
     ),
@@ -555,6 +558,13 @@ void test("a category needs a line that says it happened", () => {
     "R2 put failed: 0, quota exceeded",
     "R2 put failed: 0, 12 rejected",
     "R2 put failed: 0, exit code 1",
+    "R2 put crashed, failed: 0",
+    '{"op":"r2 put","failed":0,"message":"SlowDown"}',
+    '{"op":"r2 put","failed":0,"ok":false}',
+    ...["dropped=12", "rejected=12", "exitCode=1", "httpStatus: 503", "crashed=true"].map(
+      (rest) => `R2 put 10 ok, 0 failed, ${rest}`,
+    ),
+    "R2 put, 0 failed, success: false",
     "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);

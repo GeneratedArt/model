@@ -180,6 +180,16 @@ function levelOf(rule: DetectionRule, signal: Signal, beside: Beside): number | 
   return (hasWorked ? keptUp(beside) : isIdleIn(rule, beside)) ? 0 : null;
 }
 
+/**
+ * What must have arrived in a window without a row for arrivals, from the backlog before and after
+ * it and what was finished. Null when the backlogs do not say.
+ */
+function impliedArrivals(before: Signal | undefined, after: Signal, gone: number): number | null {
+  if (before?.windowEnd !== after.windowStart) return null;
+  const [from, to] = [known(before), known(after)];
+  return from === null || to === null ? null : Math.max(0, to - from + gone);
+}
+
 /** One sample for each window, from the levels of the three blocks that end with it. */
 function toTrend(
   rule: DetectionRule,
@@ -213,7 +223,8 @@ function toTrend(
         : { ...base, value: -1, skip: "no", verified: true };
     }
     const block = size * (end - toMs(signal.windowStart));
-    const recent = levels.slice(Math.max(0, index + 1 - 3 * size), index + 1);
+    const oldest = Math.max(0, index + 1 - 3 * size);
+    const recent = levels.slice(oldest, index + 1);
     const [first = [], second = [], third = []] = [3, 2, 1].map((back) =>
       recent.flatMap((one) =>
         one.level !== null && one.end > end - back * block && one.end <= end - (back - 1) * block
@@ -227,16 +238,18 @@ function toTrend(
     const lowest = (part: typeof first) => Math.min(...part.map((one) => one.level));
     const [a, b, c] = [lowest(first), lowest(second), lowest(third)];
     let [come, gone] = [0, 0];
-    // The same, only from windows with a row for arrivals. A recovery needs that.
+    // A recovery needs more: arrivals that were reported, or that follow from the backlog.
     let [seenCome, seenGone] = [0, 0];
-    for (const one of recent) {
+    for (const [place, one] of recent.entries()) {
       const [more, less] = [arrived, finished].map((kind) => countOf(besideOf(one.signal)(kind)));
       // Only windows in which both are known can be compared.
       if (more == null || less == null) continue;
       come += more;
       gone += less;
-      if (more === 0) continue;
-      seenCome += more;
+      const before = levels[oldest + place - 1]?.signal;
+      const real = more > 0 ? more : impliedArrivals(before, one.signal, less);
+      if (real === null) continue;
+      seenCome += real;
       seenGone += less;
     }
     if (a < b && b < c && come >= rule.minEvents && gone < come * share) {
