@@ -26,7 +26,7 @@ Each method takes a reference that the host registered in an `IacStore`. A path,
 - another version of Wrangler than the pinned one
 - a route pattern that Cloudflare would not take, or an unknown setting in a route
 - a `preview_id` or `preview_bucket_name` that the grant does not know
-- more than 50 environments, 1,000 entries in one list, or more mistakes than are listed
+- more than 50 environments, 1,000 entries in one list, 1,000 bindings with their previews, or more mistakes than are listed
 - something that looks like a secret, in any environment of the file
 
 A name in the file that looks like a key is refused as the name of a binding and shown as `(unnamed)` everywhere. So is a name with 24 or more letters and digits in a row and a digit among them, such as `notificationDeliveryQueueV2`. A diagnostic then gives the position in the list, from 0.

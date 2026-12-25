@@ -836,6 +836,8 @@ void test("a Pulumi export is read the same way", async () => {
   const named = await inspect([{ op: "delete", urn: odd, oldState: { ...old, urn: odd } }]);
   assert.equal(named.changes[0]?.kind, "d1_database");
   for (const bad of [
+    `urn:pulumi:dev::shop::${D1_TYPE}`,
+    `urn:pulumi:dev::shop::${D1_TYPE}::`,
     `${at}\n`,
     `${at}${"::x".repeat(40_000)}\n`,
     `urn:pulumi:dev::${D1_TYPE}::db`,
@@ -1000,11 +1002,6 @@ void test("the work on a file and the length of its review are bounded", async (
       /more than 50 environments/,
     ],
     [
-      "mistakes elsewhere",
-      `${head.replace("[vars]", `[vars]\n${many(400, (i) => `V${i} = "x"`)}`)}${many(40, (i) => `[env.e${i}]`)}`,
-      /more mistakes than are listed/,
-    ],
-    [
       "bindings",
       head.replace("[vars]", `[vars]\n${many(1000, (i) => `V${i} = "x"`)}`),
       /more than 1000 entries/,
@@ -1036,9 +1033,9 @@ void test("the work on a file and the length of its review are bounded", async (
     assert.ok(problems.length <= 201 && warnings.length <= 210, name);
   }
   // At the limit everything is still looked at.
-  const full = head.replace("[vars]", `[vars]\n${many(999, (i) => `V${i} = "x"`)}`);
+  const full = head.replace("[vars]", `[vars]\n${many(998, (i) => `V${i} = "x"`)}`);
   const review = await world().check(full);
-  assert.deepEqual([review.isValid, review.bindings.length], [true, 1001]);
+  assert.deepEqual([review.isValid, review.bindings.length], [true, 1000]);
   const parts = await world().check(`${TOML}${many(49, (i) => `[env.e${i}]`)}`);
   assert.equal(parts.isValid, true);
 });
@@ -1211,4 +1208,81 @@ void test("an export with a signed token in it is refused, wherever it stands", 
     );
     assert.equal(/removed|clean|secret/i.test(error?.reason ?? ""), isRefused, text);
   }
+});
+
+void test("mistakes in other environments are warnings, however many there are", async () => {
+  const head = TOML.slice(0, TOML.indexOf("[env.preview]"));
+  const variables = Array.from({ length: 60 }, (_, i) => `V${i} = "x"`).join("\n");
+  for (const [count, isCut] of [
+    [3, false],
+    [40, true],
+  ] as const) {
+    const parts = Array.from({ length: count }, (_, i) => `[env.e${i}]`).join("\n");
+    const text = `${head.replace("[vars]", `[vars]\n${variables}`)}${parts}`;
+    const { isValid, warnings } = await world().check(text);
+    assert.equal(isValid, true);
+    assert.equal(/more mistakes than are listed/.test(warnings.at(-1)?.what ?? ""), isCut);
+    assert.ok(warnings.length <= 202);
+  }
+});
+
+void test("all bindings of a file together are bounded, with their previews", async () => {
+  const head = TOML.slice(0, TOML.indexOf("[env.preview]"));
+  const rows = (count: number) =>
+    Array.from(
+      { length: count },
+      (_, i) => `[[kv_namespaces]]\nbinding = "K${i}"\nid = "${KV}"\npreview_id = "${KV}"`,
+    ).join("\n");
+  // Two bindings are there already.
+  assert.equal((await world().check(`${head}${rows(499)}`)).isValid, true);
+  const { problems } = await world().check(`${head}${rows(500)}`);
+  assert.match(problems[0]?.what ?? "", /more than 1000 bindings/);
+});
+
+void test("the zone of a route is told apart from one that is not granted", async () => {
+  const env = world();
+  const other = { ref: fixtureRef({ kind: "zone", alias: "x", scopeAlias: "x" }), name: "x.org" };
+  const zones = [other, ...env.reviewer.ports.zones];
+  const reviewer = new SourceProposer({ ...env.reviewer.ports, zones });
+  const ask = (fields: string) => {
+    const route = `routes = [{ pattern = "*/*", ${fields} }]`;
+    return reviewer.validate(env.context, env.register(TOML.replace(/routes = .*/, route)));
+  };
+  assert.deepEqual((await ask('zone_name = "example.com"')).problems, []);
+  assert.deepEqual((await ask(`zone_id = "${ZONE}"`)).problems, []);
+  assert.match((await ask('zone_name = "x.org"')).problems[0]?.what ?? "", /no granted zone/);
+  assert.match((await ask(`zone_id = "${KV}"`)).problems[0]?.what ?? "", /no granted zone/);
+});
+
+void test("an empty flag of a custom domain is not a flag", async () => {
+  for (const [enabled, isValid] of [
+    [null, false],
+    [true, true],
+  ] as const) {
+    const file = {
+      ...{ name: "ga-api", main: "src/index.ts", compatibility_date: "2026-01-01" },
+      routes: [{ pattern: "api.example.com", custom_domain: true, enabled }],
+    };
+    const review = await world().check(JSON.stringify(file), { path: "wrangler.json" });
+    assert.equal(review.isValid, isValid);
+  }
+});
+
+void test("a value that looks like a key is found under its name, which is said", async () => {
+  for (const value of [
+    `sk${"canary0".repeat(4)}`,
+    ["AKIA", "CANARYCANARY0000"].join(""),
+    ["eyJ", "jYW5hcnkxMjM0NTY"].join(""),
+  ]) {
+    const { problems } = await world().check(TOML.replace("fast", value));
+    assert.deepEqual(
+      problems.map((one) => one.at),
+      ["/vars/MODE"],
+      value,
+    );
+  }
+  const text = TOML.replace('MODE = "fast"', "MODE = 1");
+  assert.equal((await world().check(text)).problems[0]?.at, "/vars/MODE");
+  const twice = TOML.replace('binding = "CACHE"', 'binding = "MODE"');
+  assert.equal((await world().check(twice)).problems[0]?.at, "/kv_namespaces/0/binding");
 });
