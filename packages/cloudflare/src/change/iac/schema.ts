@@ -160,11 +160,12 @@ export function checkSettings(
         : setting.isMap && isPlainObject(one)
           ? Object.values(one)
           : [one];
-      for (const each of inner) {
+      const form = `its setting ${shown(name)} has another form than the provider wants`;
+      // A list in a list is wrong, and a secret could still be in it.
+      if (inner.some(Array.isArray)) problems.add(form);
+      for (const each of inner.flat(Infinity)) {
         if (isPlainObject(each)) visit(inside, each, unknown?.includes(name) === false ? [] : null);
-        else if (mark(each) === null) {
-          problems.add(`its setting ${shown(name)} has another form than the provider wants`);
-        }
+        else if (mark(each) === null) problems.add(form);
       }
     }
     // Something in here is not known yet, and nothing says what.

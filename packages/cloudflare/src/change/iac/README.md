@@ -71,7 +71,7 @@ A review is never applicable. The change is planned again with the connector's o
 
 ### With the provider's schema
 
-`providerSchemaDigest` names a second file that the same person reviewed: what `terraform providers schema -json` or `pulumi package get-schema` prints, cut down to the types in the plan. With it, these block the plan too: a type or setting the provider does not have, a required setting that is missing, and a value of another form. An export that shows a value the provider calls secret is refused as a whole, also if nobody marked it.
+`providerSchemaDigest` names a second file that the same person reviewed: what `terraform providers schema -json` or `pulumi package get-schema` prints, cut down to the types in the plan. With it, these block the plan too: a type or setting the provider does not have, a required setting that is missing, and a value of another form. An export that shows a value the provider calls secret is refused as a whole, also if nobody marked it. That holds for unsupported types and for drift too. A value under a setting that the schema does not have blocks the plan, but nothing can say whether it is secret.
 
 Without it, `providerSchemaDigest` is `null` in the review, and settings are listed and not judged. Terraform's schema does not name its version, so that it belongs to `providerVersion` is up to the reviewer. Pulumi's does, and must fit.
 

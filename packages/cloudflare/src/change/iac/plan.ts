@@ -134,6 +134,9 @@ interface Entry {
   readonly hidden: boolean;
 }
 
+/** Something that changed outside the tool, with both of its sides. */
+type Drifted = Pick<Entry, "address" | "type" | "before" | "after">;
+
 const unclean = () => invalid("the export holds state or a secret; clean it and review it again");
 
 /** The key that marks an encrypted value. */
@@ -220,7 +223,10 @@ const TERRAFORM_ACTIONS: Readonly<Record<string, IacAction>> = {
   ...{ "delete,create": "replace", "create,delete": "replace" },
 };
 
-function terraform(root: Table): { entries: Entry[]; drift: string[] } {
+const typeOf = (one: Table): string =>
+  `${one["mode"] === "data" ? "data." : ""}${String(one["type"])}`;
+
+function terraform(root: Table): { entries: Entry[]; drift: Drifted[] } {
   only(root, [
     ...["format_version", "terraform_version", "resource_changes", "resource_drift"],
     ...["complete", "errored", "applyable"],
@@ -257,14 +263,21 @@ function terraform(root: Table): { entries: Entry[]; drift: string[] } {
     const pending = orNothing(change["after_unknown"]) ?? {};
     return {
       ...{ address: String(one["address"]), action, before, after },
-      type: `${one["mode"] === "data" ? "data." : ""}${String(one["type"])}`,
+      type: typeOf(one),
       kind: isOurs ? (TERRAFORM.get(String(one["type"])) ?? null) : null,
       unknown: Object.keys(pending).filter((key) => isMarked(pending[key])),
       dependsOn: strings(one["depends_on"]),
       hidden: isMarked(change["after_sensitive"]),
     };
   });
-  return { entries, drift: tables(root["resource_drift"]).map((one) => String(one["address"])) };
+  const drift = tables(root["resource_drift"]).map((one): Drifted => {
+    const change = orNothing(one["change"]) ?? {};
+    const [before, after] = [orNothing(change["before"]), orNothing(change["after"])];
+    requireHidden(before, change["before_sensitive"]);
+    requireHidden(after, change["after_sensitive"]);
+    return { address: String(one["address"]), type: typeOf(one), before, after };
+  });
+  return { entries, drift };
 }
 
 const PULUMI_ACTIONS: Readonly<Record<string, IacAction>> = {
@@ -308,11 +321,11 @@ function requireAllSteps(root: Table): void {
   if (isShort || replaces !== isReplaced) throw invalid("the export does not have every step");
 }
 
-function pulumi(root: Table): { entries: Entry[]; drift: string[] } {
+function pulumi(root: Table): { entries: Entry[]; drift: Drifted[] } {
   only(root, ["steps", "changeSummary"]);
   requireAllSteps(root);
   const found = new Map<string, Entry>();
-  const drift: string[] = [];
+  const drift: Drifted[] = [];
   for (const step of tables(root["steps"])) {
     only(step, [
       "op",
@@ -343,7 +356,6 @@ function pulumi(root: Table): { entries: Entry[]; drift: string[] } {
       canonicalize(states[0]?.["inputs"] ?? {}) === canonicalize(states[1]?.["inputs"] ?? {});
     if (type === "pulumi:pulumi:Stack" && action !== "delete" && action !== "replace") continue;
     if (type.startsWith("pulumi:providers:") && action === "none" && isSame) continue;
-    if (step["op"] === "refresh") drift.push(urn);
     const settings = (state: Table | null): Table | null => {
       if (state === null) return null;
       const inputs = orNothing(state["inputs"]) ?? {};
@@ -351,6 +363,7 @@ function pulumi(root: Table): { entries: Entry[]; drift: string[] } {
       return { ...Object.fromEntries(names), ...("id" in state ? { id: state["id"] } : {}) };
     };
     const [before, after] = [settings(states[0]), settings(states[1])];
+    if (step["op"] === "refresh") drift.push({ address: urn, type, before, after });
     const text = JSON.stringify([before, after]);
     const entry: Entry = {
       ...{ address: urn, type, kind: PULUMI.get(type) ?? null, action, before, after },
@@ -421,12 +434,13 @@ const markOf = (value: unknown): "none" | "hidden" | "pending" | null => {
 /** Reports what does not fit the provider's schema. Says whether a secret would be set. */
 function compare(
   schema: ProviderSchema,
-  { type, action, before, after, unknown }: Entry,
+  { type, kind, action, before, after, unknown }: Entry,
   report: (what: string) => void,
 ): boolean {
   const known = schema.get(type);
   if (known === undefined) {
-    report("the provider schema does not have this type");
+    // A type that is not supported was reported already.
+    if (kind !== null) report("the provider schema does not have this type");
     return false;
   }
   // Pulumi's settings were renamed at the top, and its ID is not one of them.
@@ -477,6 +491,18 @@ export class PlanInspector extends ReviewDesk {
         ? null
         : readSchema(tool, parseJsonc(this.text(providerSchemaDigest)), artifact.providerVersion);
 
+    if (schema !== null) {
+      // Only for a secret in it. That something drifted is a problem in any case.
+      const idle = {
+        kind: null,
+        action: "none",
+        unknown: [],
+        dependsOn: [],
+        hidden: false,
+      } as const;
+      for (const one of drift) compare(schema, { ...one, ...idle }, () => undefined);
+    }
+
     const names = new Map(entries.map(({ address }, i) => [address, shown(address, i)]));
     const name = (address: string) => names.get(address) ?? "(not in the plan)";
     const problems: Problem[] = [];
@@ -494,7 +520,7 @@ export class PlanInspector extends ReviewDesk {
       // This is also where a resource that runs a command ends.
       if (kind === null) report("this type of resource is not supported");
       const alias = kind === null ? null : this.#check(context, account, entry, report);
-      const isSecret = schema !== null && kind !== null && compare(schema, entry, report);
+      const isSecret = schema !== null && compare(schema, entry, report);
       if ((entry.hidden || isSecret) && !isIdle)
         report("it sets a secret; rotate it by reference instead");
       for (const other of entry.dependsOn) {
@@ -541,7 +567,7 @@ export class PlanInspector extends ReviewDesk {
         changes,
         order: order?.map(name) ?? null,
       },
-      drift: drift.map((address, i) => names.get(address) ?? shown(address, i)),
+      drift: drift.map(({ address }, i) => names.get(address) ?? shown(address, i)),
       risk: changes
         .map((change) => change.risk)
         .reduce<Risk>((a, b) => (RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b), "READ"),

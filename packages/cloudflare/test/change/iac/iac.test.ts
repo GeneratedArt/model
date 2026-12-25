@@ -766,6 +766,15 @@ const TERRAFORM_SCHEMA = {
   provider_schemas: {
     "registry.terraform.io/cloudflare/cloudflare": {
       resource_schemas: {
+        // The connector does not support this one.
+        cloudflare_workers_secret: {
+          block: {
+            attributes: {
+              ...{ account_id: required, name: required },
+              content: attribute("string", { sensitive: true }),
+            },
+          },
+        },
         cloudflare_queue: {
           version: 0,
           block: {
@@ -845,6 +854,7 @@ void test("settings are compared with a registered schema of the provider", asyn
     ["in a map", { labels: { any: { colour: "red", text: "x" } } }, {}, /setting colour/],
     ["in a block", { timeouts: [{ remove: "1m" }] }, {}, /setting remove/],
     ["form", { settings: "fast" }, {}, /settings has another form/],
+    ["a list in a list", { settings: [[{ delay: "1" }]] }, {}, /settings has another form/],
     ["missing", { queue_name: null }, {}, /does not set queue_name/],
     ["missing inside", { settings: {} }, {}, /does not set delay/],
     ["hidden and not marked", { pin: "[secret]" }, {}, /sets a secret/],
@@ -878,6 +888,31 @@ void test("settings are compared with a registered schema of the provider", asyn
         code("invalid_request", /secret/)(error) && !error.message.includes("canary"),
     );
     assert.equal((await env.artifact(root)).schema, "IacPlanReview");
+  }
+
+  // Not in a type without support, in drift, or in a list where none belongs either.
+  const [canary, safe] = ["canary-1234", "[secret]"].map((pin) => {
+    const own = { account_id: ACCOUNT, name: "x", content: pin };
+    const drifted = { ...queue("jobs"), change: { before: { ...secret, pin }, after: null } };
+    const marked = { before: { note: pin }, before_sensitive: { note: true } };
+    return {
+      type: terraform([change("workers_secret", "x", ["create"], { after: own })]),
+      drift: terraform([], { resource_drift: [drifted] }),
+      marked: terraform([], { resource_drift: [{ ...queue("jobs"), change: marked }] }),
+      list: terraform([
+        queue("jobs", { after: { ...secret, pin: null, settings: [[{ delay: "1", pin }]] } }),
+      ]),
+    };
+  });
+  assert.ok(canary && safe);
+  for (const name of ["type", "drift", "marked", "list"] as const) {
+    await assert.rejects(
+      env.artifact(canary[name], { providerSchemaDigest }),
+      code("invalid_request", /secret/),
+      name,
+    );
+    const review = await env.artifact(safe[name], { providerSchemaDigest });
+    assert.equal(review.isBlocked, true, name);
   }
 
   const zoneData = {
