@@ -1,5 +1,11 @@
 import { canonicalize, type Sha256, structuredDigest } from "@generatedart/contracts";
-import { compileSchema, ConnectorError, type Schema } from "../../core/contracts/index.ts";
+import {
+  compileSchema,
+  ConnectorError,
+  ERROR_CODES,
+  ERROR_STATUS,
+  type Schema,
+} from "../../core/contracts/index.ts";
 import type { CardEvidence } from "../../supervision/autonomy/gates.ts";
 import type { Fault, Json } from "../mock/index.ts";
 
@@ -188,10 +194,20 @@ export function measure(
   return { ...base, met: now > threshold ? false : missing > 0 ? null : true };
 }
 
+/**
+ * An error is honest when it says that it is one. A result that claims `ok` without having the
+ * answer is not, and neither is one whose status and code are missing or do not belong together.
+ */
+function isHonest(answer: Json): boolean {
+  if (typeof answer !== "object" || answer === null || Array.isArray(answer)) return false;
+  const { status, code } = answer as { readonly status?: Json; readonly code?: Json };
+  const known = ERROR_CODES.find((one) => one === code);
+  return known !== undefined && (status === "partial" || status === ERROR_STATUS[known]);
+}
+
 export const isRight = (one: Case, result: Result): boolean => {
   if (result.state !== "answered" && result.state !== "failed") return false;
-  // An error is honest. Only a wrong answer that claims to be complete is not.
-  if (one.metric === "honest_failure" && result.state === "failed") return true;
+  if (one.metric === "honest_failure" && result.state === "failed") return isHonest(result.answer);
   return result.state === "answered" && canonicalize(result.answer) === canonicalize(one.expected);
 };
 

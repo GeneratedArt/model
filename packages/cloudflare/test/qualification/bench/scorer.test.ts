@@ -106,7 +106,20 @@ test("under a fault an error is honest and a wrong answer is not", () => {
   const met = (result: Result) =>
     score(faulty, { ...run([result]), suite: faulty.digest }).measurements[0]?.met;
   assert.equal(met(right("a")), true);
-  assert.equal(met(right("a", { state: "failed", answer: null })), true);
+  const told = (answer: unknown) => met(right("a", { state: "failed", answer }));
+  assert.equal(told({ status: "failed", code: "malformed_response" }), true);
+  assert.equal(told({ status: "partial", code: "rate_limited" }), true);
+  for (const answer of [
+    null,
+    [],
+    { status: "ok", code: null },
+    { status: "ok", code: "malformed_response" },
+    { status: null, code: "malformed_response" },
+    { status: "failed", code: null },
+    { status: "failed", code: "toString" },
+    { status: "denied", code: "malformed_response" },
+  ])
+    assert.equal(told(answer), false, JSON.stringify(answer));
   assert.equal(met(right("a", { answer: "other" })), false);
   assert.equal(met({ id: "a", state: "timed_out", reason: "test" }), null);
 });
