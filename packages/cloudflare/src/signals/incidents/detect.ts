@@ -55,7 +55,7 @@ export interface DetectionRule {
   /**
    * Compares the level over three blocks of windows instead of one window. The value is
    * then how far the lowest level rose from block to block, and it is negative when the level is
-   * zero or fell below the first block. Null: the value of the window.
+   * zero, fell below the first block, or stays while as much is finished as arrives. Null: the value of the window.
    */
   readonly trend: Trend | null;
   /**
@@ -240,7 +240,9 @@ function toTrend(
       };
     }
     const hasFallen = Math.max(...third.map((one) => one.level)) < a;
-    return { ...base, value: hasFallen ? -1 : 0, skip: "no", verified: true };
+    // Or the queue keeps up again, although the old backlog still waits.
+    const keepsUp = c <= a && gone > 0 && gone >= come;
+    return { ...base, value: hasFallen || keepsUp ? -1 : 0, skip: "no", verified: true };
   });
 }
 

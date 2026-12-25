@@ -1002,3 +1002,14 @@ void test("a missing backlog is unknown while less is finished than arrives", as
   });
   assert.equal((await opened(sparse))[0]?.condition, "queue_growing");
 });
+
+void test("growth ends when the queue keeps up again, also with an old backlog", async () => {
+  const minute = (finished: number, noise: number) => (n: number) => {
+    const backlog = n < 60 ? 55 * n : 3300 - (finished - 60) * (n - 60) + noise * (n % 3);
+    return { written: 60, consumed: n < 60 ? 5 : finished, lagMs: 2000, backlog };
+  };
+  assert.deepEqual(await conditions(minute(60, 0)), ["queue_growing recovered"]);
+  assert.deepEqual(await conditions(minute(62, 30)), ["queue_growing recovered"]);
+  // It still falls behind.
+  assert.deepEqual(await conditions(minute(55, 0)), ["queue_growing open"]);
+});

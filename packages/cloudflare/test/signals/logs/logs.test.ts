@@ -537,6 +537,13 @@ void test("a category needs a line that says it happened", () => {
     "r2 put saved, 0 failed, 12 not stored",
     "r2 put (0 failed) cancelled",
     "r2 put done, 0 failed, storage unreachable",
+    "R2 put, 0 failed, 5xx from storage",
+    "R2 put done: 0 failed, network dropped",
+    "R2 put total 0 failed, 12 rejected",
+    "R2 put ok, 0 failed, quota exceeded",
+    "R2 put, 0 failed, SlowDown",
+    "R2 put (0 failed) crashed",
+    "R2 put failed: 0, network error",
     "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);

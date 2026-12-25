@@ -36,15 +36,20 @@ const RULES = [
 export type LogCategory = (typeof RULES)[number][0] | "other";
 export const LOG_CATEGORIES: readonly LogCategory[] = [...RULES.map(([name]) => name), "other"];
 
-const FAULT = "(?:fail(?:ed|ures?|s)?|errors?|timed?[ -]?outs?|exceeded|expired|reached)";
-/** "never timed out", "failed: 0" and "timedOut=false" report that all is well. */
-const DENIED = [
-  new RegExp(`\\b(?:no|not|never|without)(?: (?:yet|any|been|be))? ${FAULT}\\b`, "gi"),
+const LATE = "timed?[ -]?outs?|exceeded|expired|reached";
+const FAILED = "fail(?:ed|ures?|s)?|errors?";
+const isNothing = (fault: string) =>
   new RegExp(
-    `\\b${FAULT}["']?\\s*[:=]\\s*["']?(?:false\\b|(?:0|no|none|null)(?=["']?\\s*(?:$|[,;|)}\\]]|[\\w"']+\\s*[:=])))`,
+    `\\b(?:${fault})["']?\\s*[:=]\\s*["']?(?:false\\b|(?:0|no|none|null)(?=["']?\\s*(?:$|[,;|)}\\]]|[\\w"']+\\s*[:=])))`,
     "gi",
-  ),
+  );
+/** "never timed out" and "timedOut=false" report that all is well. */
+const DENIED = [
+  new RegExp(`\\b(?:no|not|never|without)(?: (?:yet|any|been|be))? (?:${FAILED}|${LATE})\\b`, "gi"),
+  isNothing(LATE),
 ];
+/** "failed: 0" and "failed=false". */
+const FAILED_NOTHING = isNothing(FAILED);
 
 const GOOD =
   "ok|passed|succeeded|successful|success|uploaded|stored|written|saved|done|finished|completed?";
@@ -65,7 +70,7 @@ const NONE_FAILED = new RegExp(
     `0 (?:failed|failures|errors)\\b(?=${QUIET_END})`,
   "gi",
 );
-/** With one of these beside it, "0 failed" is no good news either. */
+/** With one of these beside it, "0 failed" or "failed: 0" is no good news either. */
 const TROUBLE =
   /\b(?:errors?|time-?outs?|timed out|refused|reset|denied|unavailable|exceptions?|because|due to|aborted|lost|cancell?ed|unreachable)\b/i;
 
@@ -78,7 +83,7 @@ const MAX_TEXT = 2000;
 
 function withoutGoodNews(line: string): string {
   const rest = DENIED.reduce((text, denied) => text.replace(denied, " "), line);
-  const left = rest.replace(NONE_FAILED, " ");
+  const left = rest.replace(FAILED_NOTHING, " ").replace(NONE_FAILED, " ");
   return TROUBLE.test(left) ? rest : left;
 }
 
