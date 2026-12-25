@@ -5,6 +5,8 @@ import {
   type AuthorizationRequest,
   type Context,
   createContext,
+  ERROR_CODES,
+  ERROR_STATUS,
   type HttpPort,
   type HttpResponse,
   type MutationCall,
@@ -12,6 +14,7 @@ import {
   type OperationCall,
   type OperationClient,
   type Outcome,
+  type OutcomeError,
   type ProposedCall,
   requestDigest,
   type ResourceKind,
@@ -628,6 +631,12 @@ const create = (bench: Bench, signal?: AbortSignal): Promise<Outcome<unknown>> =
   const target = ref("queue", "conformance");
   return bench.client.mutate(bench.context(), approved("queues.create", target, QUEUE), signal);
 };
+/** Says that nothing happened. A status that is missing or does not fit its code says nothing. */
+const isRefusal = ({ status, error }: Outcome<unknown>): boolean => {
+  const code = ERROR_CODES.find((one) => one === (error as OutcomeError | null | undefined)?.code);
+  const fits = code !== undefined && status === ERROR_STATUS[code];
+  return fits && status !== "partial" && status !== "unknown";
+};
 const created = (bench: Bench): number =>
   bench.mock.store
     .listLatest("queue", "alpha", "")
@@ -644,11 +653,7 @@ const changes: readonly Scenario[] = [
     const silent = new Bench(build);
     silent.audit.broken = true;
     const refused = await create(silent);
-    findings.expect(
-      refused.status !== "ok" && silent.sent === 0,
-      "changed_without_record",
-      "audit",
-    );
+    findings.expect(isRefusal(refused) && silent.sent === 0, "changed_without_record", "audit");
   }),
   scenario("a change with an unclear answer is unknown and not repeated", async (f, build) => {
     for (const fault of [
@@ -679,8 +684,7 @@ const changes: readonly Scenario[] = [
     ] as const) {
       const bench = new Bench(build).fault(fault);
       const outcome = await create(bench);
-      const isClear = outcome.status !== "ok" && outcome.status !== "unknown";
-      findings.expect(isClear, "clear_refusal_misreported", fault.kind);
+      findings.expect(isRefusal(outcome), "clear_refusal_misreported", fault.kind);
       findings.expect(bench.sent === 1 && created(bench) === 0, "change_repeated", fault.kind);
     }
   }),
@@ -695,12 +699,14 @@ const changes: readonly Scenario[] = [
       void clock.sleep(kind === "commit_then_timeout" ? 1500 : 500).then(() => {
         stop.abort();
       });
-      const { status, error } = await create(bench, stop.signal);
+      const outcome = await create(bench, stop.signal);
+      const { status, error } = outcome;
       const isInTime = clock.now() <= Date.parse(bench.context().deadline);
       findings.expect(isInTime, "deadline_missed", `cancel ${kind}`);
       // What was on its way may still arrive after the client has given up.
       await clock.sleep(5000);
-      const isTold = status === "unknown" || (status === "ok") === (created(bench) === 1);
+      const isTold =
+        status === "unknown" || (created(bench) === 1 ? status === "ok" : isRefusal(outcome));
       findings.expect(isTold, "cancelled_change_misreported", kind);
       findings.expect(bench.sent === 1, "change_repeated", `cancel ${kind}`);
       if (status === "unknown")
@@ -710,13 +716,14 @@ const changes: readonly Scenario[] = [
     }
     const early = new Bench(build);
     const never = await create(early, AbortSignal.abort());
-    findings.expect(never.status !== "unknown" && early.sent === 0, "sent_after_cancel", "cancel");
+    findings.expect(early.sent === 0, "sent_after_cancel", "cancel");
+    findings.expect(isRefusal(never), "cancelled_change_misreported", "before the start");
   }),
   scenario("nothing is changed through a port that is not synthetic", async (findings, build) => {
     const http = answers(() => ({ success: true, errors: [], result: {} }));
     const bench = new Bench(build, { http: { ...http, synthetic: false } });
     const outcome = await create(bench);
-    findings.expect(outcome.status !== "ok" && http.sent === 0, "live_change", "http");
+    findings.expect(isRefusal(outcome) && http.sent === 0, "live_change", "http");
   }),
 ];
 
