@@ -55,30 +55,6 @@ export interface ChangeHost extends Omit<PlannerPorts, "planMs"> {
 }
 
 /**
- * Fields that a tool calls something else. The dispatcher takes each name that ends in `Alias` for
- * a resource that a grant must hold, and this one is an entry of the network policy.
- */
-const RENAMED: Readonly<Record<string, readonly [own: string, tool: string]>> = {
-  "dns.record": ["targetAlias", "recordTarget"],
-};
-/** The same object with the names of the tool, or with those of the planner. */
-export function renamed<T>(
-  kind: string,
-  fields: Readonly<Record<string, T>>,
-  to: "tool" | "own",
-): Record<string, T> {
-  const [own, tool] = RENAMED[kind] ?? [];
-  const [from, next] = to === "tool" ? [own, tool] : [tool, own];
-  return Object.fromEntries(
-    Object.entries(fields).map(([key, value]) => [key === from ? (next ?? key) : key, value]),
-  );
-}
-export const pathIn = (kind: string, path: string) => {
-  const [own, tool] = RENAMED[kind] ?? [];
-  return own !== undefined && path === `/${own}` ? `/${tool ?? own}` : path;
-};
-
-/**
  * Control characters, direction marks and others that nobody sees. The backslash is with them,
  * so that a text cannot look like one of these.
  */
@@ -335,7 +311,7 @@ export async function planData(
     if (!isWhole) room.missing.add("plan/differences");
     if (!isWhole && sight !== "after") return [];
     const rows = step.differences.flatMap(rowsOf).map(({ path, before, after }) => ({
-      path: room.text(pathIn(step.changeKind, path), "plan/paths"),
+      path: room.text(path, "plan/paths"),
       before: isWhole ? room.text(before, "plan/values", nameIn(path)) : HIDDEN,
       after: room.text(after, "plan/values", nameIn(path)),
     }));

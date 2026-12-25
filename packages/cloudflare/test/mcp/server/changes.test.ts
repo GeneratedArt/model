@@ -409,7 +409,7 @@ test("each change gets past the real policy, and a record is planned by it", asy
     "worker.configure": ["api-dev", { observability: true, samplingRate: 1, logpush: false }],
     "worker.route": ["api-route", { worker: "api-dev" }, zone],
     "worker.domain": ["api-domain", { worker: "api-dev" }],
-    "dns.record": ["www", { recordTarget: "new-origin", ttl: 300, proxied: false }, zone],
+    "dns.record": ["www", { pointsTo: "new-origin", ttl: 300, proxied: false }, zone],
     "zone.setting": ["min-tls", { value: "1.2" }, zone],
     "waf.rule": ["firewall", { rule: "bots" }, zone],
     "access.policy": ["staff-only", { include: ["staff"], exclude: [], require: [] }],
@@ -536,12 +536,12 @@ test("each change gets past the real policy, and a record is planned by it", asy
   const where = { ...zone, resourceAlias: "www" };
   const start = await invoke("get_change_baseline", { ...where, changeKind: "dns.record" });
   const { fields } = dataOf(start) as { fields: Values[] };
-  assert.deepEqual(fields[0], { path: "/recordTarget", value: "old-origin" });
+  assert.deepEqual(fields[0], { path: "/pointsTo", value: "old-origin" });
   const change = { kind: "dns.record", to: wanting["dns.record"]![1] };
   const made = await invoke("configure_resource", { ...where, baselineRef: refOf(start), change });
   const { steps } = planIn(made);
   assert.deepEqual(steps[0]?.differences, [
-    { path: "/recordTarget", before: "old-origin", after: "new-origin" },
+    { path: "/pointsTo", before: "old-origin", after: "new-origin" },
   ]);
 });
 
