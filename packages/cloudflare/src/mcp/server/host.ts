@@ -12,6 +12,7 @@ import {
   type ToolDescriptor,
 } from "../registry/index.ts";
 import { CHANGE_TOOL_IDS, changeAdapters, withChanges } from "./changes.ts";
+import { FINDING_TOOL_IDS, findingAdapters, type FindingsHost, withFindings } from "./findings.ts";
 import type { ChangeHost } from "./plan-view.ts";
 import type { ConnectorPorts } from "./connector.ts";
 import { directoryOf, INVENTORY, inventoryAdapters, withInventory } from "./inventory.ts";
@@ -39,6 +40,11 @@ export interface HostParts {
    * `identity` needs `PLAN_OPERATION` as a local operation.
    */
   readonly changes?: Pick<ChangeHost, "kinds" | "journal">;
+  /**
+   * Stored evidence, profile and findings. Without it no findings tool is offered. `identity`
+   * needs `INSPECT` and `EVALUATE` of the findings engine as local operations.
+   */
+  readonly findings?: Pick<FindingsHost, "store" | "rules">;
 }
 
 /** The provider allows few billing queries. */
@@ -46,7 +52,7 @@ const BILLING_QUERIES = 10;
 const HOUR = 60 * 60 * 1000;
 
 const toolsFor = (operations: Pick<ToolManifest, "get">) =>
-  withChanges(withSignals(withInventory(CATALOGUE, operations), operations));
+  withFindings(withChanges(withSignals(withInventory(CATALOGUE, operations), operations)));
 /** Every tool as the host registers it, with the schemas of what exists. */
 export const HOST_TOOLS: readonly ToolDescriptor[] = toolsFor(manifestView(HOST_MANIFEST));
 
@@ -55,6 +61,7 @@ export const CONNECTED: ReadonlySet<string> = new Set([
   ...INVENTORY.map((tool) => tool.name),
   ...SIGNAL_TOOL_IDS,
   ...CHANGE_TOOL_IDS,
+  ...FINDING_TOOL_IDS,
 ]);
 
 /**
@@ -93,10 +100,18 @@ export function connectorPorts(parts: HostParts): ConnectorPorts {
         ...{ manifest, clock, evidenceClass: http.synthetic ? "synthetic" : "observed" },
       })
     : () => undefined;
+  const findings = parts.findings
+    ? findingAdapters({
+        ...{ ...parts.findings, directory: grants, authorizer: policy, clock, cursors },
+        changeKinds: parts.changes?.kinds.map(({ kind }) => kind) ?? [],
+        evidenceClass: http.synthetic ? "synthetic" : "observed",
+      })
+    : () => undefined;
   return {
     registry: new Registry(toolsFor(operations), operations),
     ...{ clock, log, audit: receipts },
-    adapterFor: (toolId) => inventory(toolId) ?? signals(toolId) ?? changes(toolId),
+    adapterFor: (toolId) =>
+      inventory(toolId) ?? signals(toolId) ?? changes(toolId) ?? findings(toolId),
     evidenceClass: http.synthetic ? "synthetic" : "observed",
     grant: (context) => grants.view(context),
     authorize: (query) => policy.authorizeTool(query),

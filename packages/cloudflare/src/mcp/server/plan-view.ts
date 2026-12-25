@@ -43,6 +43,10 @@ export const stateRefFor = (state: Sha256 | null) =>
   state === null ? ABSENT : encoded("state", state.slice(7));
 export const stateOf = (value: string) =>
   value === ABSENT ? null : (`sha256:${decoded("state", 64, value)}` as const);
+/** A finding is named by hexadecimal digits too. */
+export const findingRefFor = (findingRef: string): string =>
+  encoded("finding", findingRef.slice(4));
+export const findingOf = (value: string) => `fnd_${decoded("finding", 32, value)}`;
 /** What a tool calls a release. Whoever registers one gives this to the agent. */
 export const artifactRefFor = (releaseRef: Sha256): string =>
   encoded("release", releaseRef.slice(7));

@@ -18,7 +18,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
-- Findings, stored configurations and carrying out a change have no adapter here yet and are not offered.
+- Stored configurations, `verify_remediation` and carrying out a change have no adapter here yet and are not offered.
 
 ### Metrics, logs, cost and incidents
 
@@ -65,6 +65,31 @@ With `changes: { kinds, journal }` the host offers six tools on top of the [chan
 - A plan can hold names and values that somebody typed at the provider, such as the prefix of a lifecycle rule. They are data.
 - A plan that was cancelled at the last moment can still be stored. Nobody has approved it, and it ends after an hour.
 - Plans are never deleted, and nothing limits how many a caller makes. A plan takes no lock.
+
+## Findings
+
+With `findings: { store }` in `HostParts`, the host offers four more tools. They work on evidence that the host has stored, and send nothing. **None of them ends a finding or changes anything.**
+
+| Tool                           | What it does                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| `inspect_security_findings`    | Lists the known findings of a zone or account                                    |
+| `audit_security_configuration` | Compares a stored snapshot with what the project requires                        |
+| `evaluate_security_snapshot`   | The same, but only with the version of the rules that the caller names           |
+| `create_remediation_plan`      | Proposes a fix for an open finding that the evidence still shows. Stores nothing |
+
+- `createIdentity` needs `INSPECT` and `EVALUATE` of `findings/engine` among its `localOperations`, and the grant needs `findings.inspect` and `findings.evaluate`.
+- Without `snapshotDigest` and `profileDigest`, the store says which ones are current. The answer names both.
+- The `change` of a proposal is the `change` that `configure_resource` takes, with the same `findingRef`. That tool reads the present state and makes a plan. If this host cannot plan the change, `change` is null and `unsupportedChange` names it.
+- An agent sees a finding only if its grant names the resource itself. A granted zone or account is not enough, because the other tools do not show such a resource either. The outcome is then `partial` with `resources: not_granted`, and does not say how many. Another resource inside a value is shown as "(not granted)". The alias of a DNS origin stays, because it is not a resource.
+- What nobody entered in the resource map can never be named to an agent, for example a DNS record that somebody added by hand. The agent only learns `resources: not_granted`. A person has to look at the store.
+- An alias is unique in a resource map, and a setting has its provider's name as its alias. So the settings of a second zone cannot be mapped, and their findings stay hidden in the same way. An adapter that fills snapshots needs to know this.
+- A finding that the caller may not see is `not_found`, like one that does not exist.
+- What was not read, is old or contradicts itself is a gap, and the outcome is `partial`. So is a scope that not every rule was asked about (`scope: not_checked`). Only an empty list with the outcome `ok` means that every rule of this scope looked and found nothing. With a `severity`, it means nothing of that severity or above.
+- `inspect_security_findings` also needs `report` of the store: the last evaluation behind the findings. The outcome is `partial` without it, if it or one of its readings is older than a day, if it was made with other rules, if it is not about what `current` names, or if the list lacks something that it found.
+- `observedFrom` is the oldest reading of this scope. At most 100 findings are in a report, the worst first.
+- `acceptedUntil` in a report says that somebody accepted exactly this for a time.
+- The text describes weaknesses that are still there. A host must keep it private.
+- Nothing fills a snapshot from the provider yet (#78, #79, #81).
 
 ## In an application
 

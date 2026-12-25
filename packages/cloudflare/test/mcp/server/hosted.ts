@@ -1,6 +1,7 @@
 import type { Context, HttpRequest } from "../../../src/core/contracts/index.ts";
 import { PLAN_OPERATION } from "../../../src/change/planner/index.ts";
 import type { ResourceMap } from "../../../src/identity/grants/index.ts";
+import { EVALUATE, INSPECT } from "../../../src/findings/engine/index.ts";
 import { createIdentity } from "../../../src/identity/policy/index.ts";
 import {
   Connector,
@@ -91,9 +92,13 @@ export async function setUp(
   queues: ResourceMap["resources"] = [],
   {
     permissions = READS,
+    zones = [],
     ...parts
   }: Partial<
-    Pick<HostParts, "manifest" | "systemOf" | "ownsAccount" | "changes"> & { permissions: string[] }
+    Pick<HostParts, "manifest" | "systemOf" | "ownsAccount" | "changes" | "findings"> & {
+      permissions: string[];
+      zones: ResourceMap["zones"];
+    }
   > = {},
 ) {
   const http = new Recorder();
@@ -103,12 +108,19 @@ export async function setUp(
     ...{ path: ":memory:", http, clock: world.clock },
     keys: [keys.issuer.trusted],
     manifest: parts.manifest ?? HOST_MANIFEST,
-    localOperations: parts.changes ? [PLAN_OPERATION] : [],
+    localOperations: [
+      ...(parts.changes ? [PLAN_OPERATION] : []),
+      ...(parts.findings ? [INSPECT, EVALUATE] : []),
+    ],
     vault: { read: (name, generation) => world.vaultRead(`${name}/${generation}`) },
     planIsCurrent: () => Promise.resolve(true),
   });
   Object.assign(world, { identity });
-  const alpha = { ...maps.alpha, resources: [...maps.alpha.resources, ...queues] };
+  const alpha = {
+    ...maps.alpha,
+    zones: [...maps.alpha.zones, ...zones],
+    resources: [...maps.alpha.resources, ...queues],
+  };
   for (const map of [alpha, maps.beta, maps.gamma])
     identity.grants.loadMap(keys.issuer.seal("resource-map", map));
   const allowed = { allowedToolIds: TOOLS, allowedOperationIds: OPERATIONS };
