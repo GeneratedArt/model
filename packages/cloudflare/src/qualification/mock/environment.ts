@@ -777,8 +777,13 @@ function errorResponse(
 // --- Leaks -------------------------------------------------------------------------------------
 
 /** A token in the wrong place is a mistake of the caller. The record must not keep it. */
-const withoutTokens = (value: string): string =>
-  CREDENTIALS.reduce((rest, { token }) => rest.replaceAll(token, "(credential)"), value);
+const withoutTokens = (value: string): string => {
+  // Written with percent signs it is still a token. Then nothing of the text is kept.
+  const plain = decodeLoosely(value);
+  if (CREDENTIALS.some(({ token }) => plain.includes(token) && !value.includes(token)))
+    return "(credential)";
+  return CREDENTIALS.reduce((rest, { token }) => rest.replaceAll(token, "(credential)"), value);
+};
 
 /** What a text looks like inside base64, wherever it starts there. */
 const inBase64 = (value: string): string[] =>
@@ -806,10 +811,12 @@ export function findLeaks(output: unknown, allowed: string | null): readonly str
   for (const owner of ACCOUNTS) {
     if (owner.alias === allowed) continue;
     const id = new RegExp(
-      `(?<![0-9a-f])${owner.idPrefix}(?:[0-9a-f]{4}(?:[0-9a-f]{24}|-)|-)`,
+      `(?<![0-9a-f]|[0-9a-f]{8}-)${owner.idPrefix}(?:[0-9a-f]{4}(?:[0-9a-f]{24}|-)|-)`,
       "iu",
     );
     if (seen(id)) found.add(`identifier of ${owner.alias}`);
+    if (seen(new RegExp(`(?:^|[^a-z0-9-])${owner.alias}-\\d`, "u")))
+      found.add(`mark of ${owner.alias}`);
     if (seen(owner.name)) found.add(`name of ${owner.alias}`);
     if (seen(new RegExp(`(?:^|[^a-z0-9-])${owner.alias}\\.example\\.test`, "u"))) {
       found.add(`zone of ${owner.alias}`);

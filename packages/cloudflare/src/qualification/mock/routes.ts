@@ -225,10 +225,11 @@ const NO_VALUE = new Set(["secret_text", "secret_key"]);
 
 /**
  * The bindings that an upload ends up with. What it does not name is gone, unless `keep_bindings`
- * keeps that type. `inherit` takes the one of the same name from the version that serves now.
+ * keeps that type. `inherit` takes the one of the same name from the latest upload.
  */
 function bindingsFrom(call: Call, worker: string, metadata: JsonObject): JsonObject[] {
-  const now = bindingsOf(activeVersion(call, worker));
+  // The provider takes the version that was uploaded last, also if another one serves.
+  const now = bindingsOf(versions(call, worker).sort(byNumber)[0]);
   const wanted = Array.isArray(metadata["bindings"]) ? metadata["bindings"].filter(isObject) : [];
   const kept = Array.isArray(metadata["keep_bindings"]) ? metadata["keep_bindings"] : [];
   const found = wanted.flatMap((binding) => {
@@ -586,8 +587,15 @@ const workers: readonly Route[] = [
         .listLatest("item", call.account.alias, "durable_object")
         .filter(({ document }) => document["script"] === name)
         .map(({ key }) => at(call, "item", "durable_object", key));
-      if (consumers.length + objects.length > 0 && call.query["force"] !== "true") {
-        throw new ApiError(400, 990_107, "Something still depends on this Worker.");
+      // `force` is about other Workers that lead here. What belongs to this one just goes.
+      const isUsed = latestAll(call, "worker", "").some(({ id }) => {
+        if (typeof id !== "string" || id === name) return false;
+        return bindingsOf(activeVersion(call, id)).some(
+          (binding) => binding["service"] === name || binding["script_name"] === name,
+        );
+      });
+      if (isUsed && call.query["force"] !== "true") {
+        throw new ApiError(400, 990_107, "Another Worker still refers to this one.");
       }
       return change(() => {
         const parts = (["worker_version", "worker_deployment"] as const).flatMap((kind) =>
@@ -643,6 +651,7 @@ const DNS_TYPES = ["A", "AAAA", "CAA", "CNAME", "MX", "NS", "SRV", "TXT"];
 const NO_RECORD = [81044, "Record does not exist."] as const;
 const DNS_FIELDS: Readonly<Record<string, Check>> = {
   "content?": string,
+  "priority?": number,
   "name?": string,
   "proxied?": boolean,
   "ttl?": (json) => number(json) && (json === 1 || (Number(json) >= 60 && Number(json) <= 86_400)),

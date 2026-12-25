@@ -43,16 +43,17 @@ export function asFetch(transport: Transport): typeof fetch {
   };
 }
 
-/** Code goes up as a form. The provider takes neither JSON nor plain text there. */
-const UPLOAD = /\/workers\/scripts\/[^/]+(?:\/versions)?$/u;
-/** The settings of a Worker take a form too, and nothing else does. */
-const SETTINGS_PATH = /\/workers\/scripts\/[^/]+\/settings(?:\?|$)/u;
+/**
+ * Code and settings go up as a form, and nothing else does. The provider also takes one bare
+ * script for a PUT. No connector here sends that, so the mock refuses it.
+ */
+const UPLOAD = /\/workers\/scripts\/[^/]+(?:\/versions|\/settings)?$/u;
 
 async function readBody(request: Request): Promise<Json | undefined> {
   if (request.body === null) return undefined;
   const type = request.headers.get("content-type") ?? "";
   const isUpload = UPLOAD.test(new URL(request.url).pathname);
-  if (isUpload !== type.startsWith("multipart/form-data") && !SETTINGS_PATH.test(request.url)) {
+  if (isUpload !== type.startsWith("multipart/form-data")) {
     throw new MockViolation("unexpected_argument", "content-type");
   }
   if (!type.startsWith("multipart/form-data")) {

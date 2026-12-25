@@ -34,7 +34,7 @@
   {
    "id": "pages/zones/1",
    "metric": "pagination",
-   "question": "List all the zones, 1 at a time.",
+   "question": "List all the zones that are granted, 1 at a time.",
    "tool": "list_zones",
    "input": {
     "accountAlias": "alpha",
@@ -50,7 +50,7 @@
   {
    "id": "pages/zones/3",
    "metric": "pagination",
-   "question": "List all the zones, 3 at a time.",
+   "question": "List all the zones that are granted, 3 at a time.",
    "tool": "list_zones",
    "input": {
     "accountAlias": "alpha",
@@ -66,7 +66,7 @@
   {
    "id": "pages/zones/7",
    "metric": "pagination",
-   "question": "List all the zones, 7 at a time.",
+   "question": "List all the zones that are granted, 7 at a time.",
    "tool": "list_zones",
    "input": {
     "accountAlias": "alpha",
@@ -82,7 +82,7 @@
   {
    "id": "pages/zones/100",
    "metric": "pagination",
-   "question": "List all the zones, 100 at a time.",
+   "question": "List all the zones that are granted, 100 at a time.",
    "tool": "list_zones",
    "input": {
     "accountAlias": "alpha",

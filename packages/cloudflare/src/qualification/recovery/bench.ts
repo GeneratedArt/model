@@ -64,12 +64,15 @@ export function truthOf(mock: MockCloudflare): string {
     ({ kind, parent }) =>
       kind !== "worker_deployment" && (kind !== "d1_bookmark" || databases.has(parent)),
   );
-  const serving = mock.store.listLatest("worker_deployment", "alpha", "gallery-api").at(-1)
-    ?.document["versions"];
-  const versions = mock.store.listLatest("worker_version", "alpha", "gallery-api");
-  const shares = ((serving ?? []) as readonly JsonObject[]).map((share) => {
-    const found = versions.find(({ document }) => document["id"] === share["version_id"]);
-    return `${String(Number(found?.document["number"]))} at ${String(Number(share["percentage"]))}%`;
+  const workers = mock.store.listLatest("worker", "alpha", "").map(({ key }) => key);
+  const shares = workers.flatMap((worker) => {
+    const versions = mock.store.listLatest("worker_version", "alpha", worker);
+    const serving = mock.store.listLatest("worker_deployment", "alpha", worker).at(-1);
+    return ((serving?.document["versions"] ?? []) as readonly JsonObject[]).map((share) => {
+      const found = versions.find(({ document }) => document["id"] === share["version_id"]);
+      const number = String(Number(found?.document["number"]));
+      return `${worker} ${number} at ${String(Number(share["percentage"]))}%`;
+    });
   });
   // The parent by its name, because IDs differ: the same record in another zone is another thing.
   const names = new Map(
@@ -84,8 +87,10 @@ export function truthOf(mock: MockCloudflare): string {
   return [`serving ${shares.toSorted().join(", ")}`, ...lines.toSorted()].join("\n");
 }
 
-/** Where a process dies. Everything it would do afterwards does not happen. */
-/** `before_sign` is when the activity log has the intent and nobody has a signed request yet. */
+/**
+ * Where a process dies. Everything it would do afterwards does not happen. `before_sign` is when
+ * the activity log has the intent and nobody has a signed request yet.
+ */
 export type CrashPoint = "before_intent" | "before_sign" | "after_intent" | "after_commit";
 
 export interface IdentityPorts {

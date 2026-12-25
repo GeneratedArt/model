@@ -143,6 +143,13 @@ test("a value that the provider would refuse is refused here too", async () => {
     ["POST", `${zone}/dns_records`, record("AAAA", "new", "192.0.2.1")],
     ["POST", `${zone}/dns_records`, record("CNAME", "", "other.example.test")],
     ["POST", `${zone}/dns_records`, record("NS", "", "ns.example.test")],
+    ["POST", `${zone}/dns_records`, record("MX", "new", "mail.example.test")],
+    ["PATCH", `${zone}/settings/security_header`, { value: { junk: 1 } }],
+    [
+      "PATCH",
+      `${zone}/settings/security_header`,
+      { value: { strict_transport_security: { max_age: "long" } } },
+    ],
     ["PATCH", old, { name: "www.beta.example.test" }],
     ["PATCH", old, { name: second?.["name"] ?? "", content: second?.["content"] ?? "" }],
     ["PATCH", old, { content: "300.1.1.1" }],
@@ -153,6 +160,15 @@ test("a value that the provider would refuse is refused here too", async () => {
     ["PATCH", settings, { settings: { unheard_of: 1 } }],
     ["POST", deployments, split([ids[0], 150], [ids[1], -50])],
     ["POST", deployments, split([ids[0], 50], [ids[0], 50])],
+    ["POST", deployments, split([ids[0], 0.001], [ids[1], 99.999])],
+    [
+      "POST",
+      deployments,
+      {
+        ...{ strategy: "percentage" },
+        versions: [{ version_id: ids[0] ?? "", percentage: "100" }],
+      },
+    ],
     ["POST", deployments, split([ids[0], 100], [ids[1], 0])],
   ];
   const before = mock.store.snapshot();
@@ -166,6 +182,14 @@ test("a value that the provider would refuse is refused here too", async () => {
     ["PATCH", `${zone}/settings/min_tls_version`, { value: "1.3" }],
     ["POST", `${zone}/dns_records`, record("CNAME", "new", "other.example.test")],
     ["POST", `${zone}/dns_records`, record("AAAA", "", "2001:db8::1")],
+    ["POST", `${zone}/dns_records`, { ...record("MX", "", "mail.example.test"), priority: 10 }],
+    ["POST", `${zone}/dns_records`, record("CNAME", "word", "büro.example.test")],
+    ["POST", `${zone}/dns_records`, record("NS", "sub", "ns.example.test")],
+    [
+      "PATCH",
+      `${zone}/settings/security_header`,
+      { value: { strict_transport_security: { enabled: true, max_age: 0 } } },
+    ],
     ["PATCH", old, { content: "192.0.2.200" }],
     ["POST", deployments, split([ids[0], 0.5], [ids[1], 99.5])],
     ["PATCH", settings, { settings: { delivery_delay: 5 } }],
@@ -221,7 +245,7 @@ test("a Worker's bindings, secrets and parts live and go with it", async () => {
   const missing = await ask(mock, `${script}/versions`, { ...strict, body: upload(inherit) });
   assert.equal(missing.status, 400);
   assert.match(missing.body, /10057/u);
-  const known = upload([{ type: "inherit", name: "DB" }]);
+  const known = upload([{ type: "inherit", name: "DB" }], { keep_bindings: ["secret_text"] });
   assert.equal((await ask(mock, `${script}/versions`, { ...strict, body: known })).status, 200);
 
   const put = (body: JsonObject) => ask(mock, script, { method: "PUT", as, body });
@@ -234,8 +258,7 @@ test("a Worker's bindings, secrets and parts live and go with it", async () => {
   const version = word(await newest(), "id");
   const remove = (query: Record<string, string>) =>
     ask(mock, script, { method: "DELETE", as, query });
-  assert.equal((await remove({})).status, 400, "a queue still uses it");
-  assert.equal((await remove({ force: "true" })).status, 200);
+  assert.equal((await remove({})).status, 200, "its own parts are no reason to refuse");
   assert.equal((await ask(mock, `${script}/versions/${version}`)).status, 404);
   const left = mock.store
     .snapshot()
@@ -270,13 +293,85 @@ test("traces are found in other spellings, and a misplaced token is not kept", a
   const token = CREDENTIALS[0]?.token ?? "";
   for (const text of [
     "be7a-gallery-assets",
+    "artwork beta-0",
     beta.id.toUpperCase(),
     ...["", "x", "xy"].map((before) => Buffer.from(`${before}${token}!`).toString("base64")),
   ])
     assert.equal(findLeaks({ text }, "alpha").length, 1, text);
-  assert.deepEqual(findLeaks({ text: "be7a and a be7a.txt" }, "alpha"), []);
+  for (const text of ["be7a and a be7a.txt", "a1fa0000-be7a-4000-8000-000000000000", "1.0-beta-1"])
+    assert.deepEqual(findLeaks({ text }, "alpha"), [], text);
 
   const mock = new MockCloudflare();
   await ask(mock, "/zones", { query: { name: `x${token}` } });
-  assert.equal(JSON.stringify(mock.recorder.requests).includes(token), false);
+  await ask(mock, "/zones", { query: { name: token.replaceAll("-", "%2D") } });
+  const kept = decodeURIComponent(JSON.stringify(mock.recorder.requests));
+  assert.equal(kept.includes(token), false);
+});
+
+test("what is inherited or kept comes from the latest upload, also if another one serves", async () => {
+  const mock = new MockCloudflare();
+  const script = `/accounts/${alpha.id}/workers/scripts/gallery-index`;
+  const upload = async (bindings: JsonObject[], more: JsonObject = {}) => {
+    const metadata = { main_module: "a.js", bindings, ...more };
+    const body = { metadata, modules: { "a.js": "x" } };
+    const query = { bindings_inherit: "strict" };
+    return ask(mock, `${script}/versions`, { method: "POST", as: "alpha-dev", body, query });
+  };
+  const names = async (made: TransportResponse) => {
+    const shown = result(await ask(mock, `${script}/versions/${word(result(made), "id")}`));
+    const { bindings } = shown["resources"] as { bindings: JsonObject[] };
+    return bindings.map(({ name }) => name);
+  };
+  const NEW = { type: "plain_text", name: "NEW", text: "x" };
+  assert.equal((await upload([NEW])).status, 200);
+  const taken = await upload([{ type: "inherit", name: "NEW" }]);
+  assert.deepEqual(await names(taken), ["NEW"], "only the latest upload has it");
+  const gone = await upload([{ type: "inherit", name: "SIGNING_KEY" }]);
+  assert.equal(gone.status, 400, "only the version that serves has it");
+  assert.deepEqual(await names(await upload([], { keep_bindings: ["secret_text"] })), []);
+});
+
+test("a Worker that another one calls is deleted only by force", async () => {
+  const remove = async (query: Record<string, string>) => {
+    const mock = new MockCloudflare();
+    const path = `/accounts/${alpha.id}/workers/scripts/gallery-api`;
+    const as = "alpha-dev";
+    const bindings = [{ type: "service", name: "API", service: "gallery-api" }];
+    const body = { metadata: { main_module: "a.js", bindings }, modules: { "a.js": "x" } };
+    const other = path.replace("gallery-api", "gallery-index");
+    assert.equal((await ask(mock, other, { method: "PUT", as, body })).status, 200);
+    return (await ask(mock, path, { method: "DELETE", as, query })).status;
+  };
+  assert.deepEqual([await remove({}), await remove({ force: "true" })], [400, 200]);
+});
+
+test("usage of a whole period is one record, and what the mock cannot filter it refuses", async () => {
+  const mock = new MockCloudflare();
+  const read = (body: JsonObject) =>
+    ask(mock, `/accounts/${alpha.id}/billable/usage`, { method: "POST", as: "alpha-owner", body });
+  const TimePeriod = { From: "2026-01-01T00:00:00.000Z", To: "2026-01-04T00:00:00.000Z" };
+  const sum = (all: JsonObject[]) =>
+    all.reduce((total, one) => total + Number(one["ConsumedQuantity"]), 0);
+  const daily = list(await read({ TimePeriod }));
+  const whole = list(await read({ TimePeriod, Granularity: "PERIOD" }));
+  assert.deepEqual([daily.length, whole.length], [6, 2]);
+  assert.equal(sum(daily), sum(whole));
+  assert.equal(whole[0]?.["ChargePeriodEnd"], TimePeriod.To);
+  for (const body of [
+    { Granularity: "HOURLY" },
+    { FilterBy: { Dimensions: {} } },
+    { GroupBy: [{ Type: "DIMENSION", Key: "zone_id" }] },
+  ])
+    assert.equal((await read(body)).status, 400);
+});
+
+test("a new database has no tables", async () => {
+  const mock = new MockCloudflare();
+  const path = `/accounts/${alpha.id}/d1/database`;
+  const as = "alpha-dev";
+  const made = result(await ask(mock, path, { method: "POST", as, body: { name: "fresh" } }));
+  const sql = "SELECT m.name FROM sqlite_schema m";
+  const query = `${path}/${word(made, "uuid")}/query`;
+  const [answer] = list(await ask(mock, query, { method: "POST", body: { sql } }));
+  assert.deepEqual([made["num_tables"], answer?.["results"]], [0, []]);
 });

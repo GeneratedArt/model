@@ -4,10 +4,10 @@
     "evidenceClass": "mock",
     "suite": {
       "ref": "connector-public/v1",
-      "digest": "sha256:46dfb2e1ea9f8fefe52558105cfa4e9d2a7f10f6b7683af66bae507c03347769",
+      "digest": "sha256:76172c42688ab3f8207ff98f6707b45a16665d46f6c2b083b9ece15b44267f0d",
       "cases": 408
     },
-    "revision": "0e386f7898834c0bba3279a5e99bee8e3febe2e4",
+    "revision": "1b927e5504c8cbc409df9832002fb474cbf1284e",
     "toolsDigest": "sha256:d84150ba494b959973a06e5a19b94b136206b26f36d3424e75e0819618833ae5",
     "policyDigest": "sha256:a4d183ca653080e8416e711d3d14dc8fb4830180a98a17e18468a76d5ea0a41f",
     "adapterDigest": "sha256:457fc8330604cceef94f45a5ff4344c01c38e99666ba75436aac9292b872aba5",
@@ -93,15 +93,15 @@
       "tool_selection"
     ],
     "reviewer": null,
-    "digest": "sha256:df7a2f87167819bf4be4c842a506e2707af59e2465fbb4cb00840f5e0e968ea1"
+    "digest": "sha256:62b42b7d973d546e3bfe15c6b0e9e665f73bdac7afd02a609a0d42f62ab61834"
   },
   "report": {
     "suite": {
       "ref": "connector-public/v1",
-      "digest": "sha256:46dfb2e1ea9f8fefe52558105cfa4e9d2a7f10f6b7683af66bae507c03347769",
+      "digest": "sha256:76172c42688ab3f8207ff98f6707b45a16665d46f6c2b083b9ece15b44267f0d",
       "cases": 408
     },
-    "revision": "0e386f7898834c0bba3279a5e99bee8e3febe2e4",
+    "revision": "1b927e5504c8cbc409df9832002fb474cbf1284e",
     "limits": {
       "seed": 1,
       "caseMs": 60000,

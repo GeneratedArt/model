@@ -11,6 +11,21 @@ const whole = (value: Json | undefined, least: number, most: number): boolean =>
   Number.isInteger(value) && Number(value) >= least && Number(value) <= most;
 const onOff = oneOf("on", "off");
 
+const isTransportSecurity = (value: Json): boolean => {
+  const inside = isObject(value) ? value["strict_transport_security"] : undefined;
+  const flags = ["enabled", "include_subdomains", "nosniff", "preload"];
+  return (
+    isObject(value) &&
+    Object.keys(value).length === 1 &&
+    isObject(inside) &&
+    Object.entries(inside).every(([key, one]) =>
+      key === "max_age"
+        ? whole(one, 0, 31_536_000)
+        : flags.includes(key) && typeof one === "boolean",
+    )
+  );
+};
+
 const SETTINGS: Readonly<Record<string, (value: Json) => boolean>> = {
   ssl: oneOf("off", "flexible", "full", "strict", "origin_pull"),
   always_use_https: onOff,
@@ -18,13 +33,13 @@ const SETTINGS: Readonly<Record<string, (value: Json) => boolean>> = {
   tls_1_3: oneOf("on", "off", "zrt"),
   automatic_https_rewrites: onOff,
   opportunistic_encryption: onOff,
-  security_header: isObject,
+  security_header: isTransportSecurity,
   security_level: oneOf("off", "essentially_off", "low", "medium", "high", "under_attack"),
   browser_cache_ttl: (value) => whole(value, 0, 31_536_000),
 };
 export const isSettingValue = (id: string, value: Json): boolean => SETTINGS[id]?.(value) === true;
 
-const HOST = /^(?=.{1,253}$)(?:[a-z0-9_*-]{1,63}\.)+[a-z0-9-]{1,63}$/iu;
+const HOST = /^(?=.{1,253}$)(?:[\p{L}\d_*-]{1,63}\.)+[\p{L}\d-]{1,63}$/u;
 /** Of these types a name has only one kind: addresses, or one alias, or name servers. */
 const FAMILY: Readonly<Record<string, string>> = { A: "ip", AAAA: "ip", CNAME: "alias", NS: "ns" };
 
@@ -45,13 +60,15 @@ export function recordProblem(
         : ["CNAME", "NS", "MX"].includes(String(text(record, "type")))
           ? HOST.test(content)
           : true;
-  if (!isContent) return "content";
+  if (!isContent || (type === "MX" && !whole(record["priority"], 0, 65_535))) return "content";
   const same = others.filter((other) => other["name"] === name);
   if (same.some((other) => other["type"] === type && other["content"] === content)) {
     return "identical";
   }
   const family = FAMILY[text(record, "type") ?? ""];
   const clashes = same.some((other) => {
+    // A name that is handed to other name servers holds nothing else.
+    if ((type === "NS") !== (other["type"] === "NS")) return true;
     const theirs = FAMILY[text(other, "type") ?? ""];
     return (
       family !== undefined &&
@@ -81,10 +98,12 @@ export const isQueueSettings = (settings: Json | undefined): boolean =>
 
 /** One version with everything, or two that share it. */
 export const isSplit = (split: readonly Json[]): boolean => {
-  const shares = split.map((one) => (isObject(one) ? Number(one["percentage"]) : Number.NaN));
+  const shares = split.map((one) =>
+    isObject(one) && typeof one["percentage"] === "number" ? one["percentage"] : Number.NaN,
+  );
   return (
     (shares.length === 1 || shares.length === 2) &&
-    shares.every((share) => share > 0 && share <= 100) &&
+    shares.every((share) => share >= 0.01 && share <= 100) &&
     Math.abs(shares.reduce((sum, share) => sum + share, 0) - 100) < 1e-9 &&
     new Set(split.map((one) => text(one, "version_id"))).size === split.length
   );

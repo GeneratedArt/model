@@ -151,6 +151,7 @@ const security: readonly Route[] = [
     {
       ...{ expression: string, action: string, "description?": string },
       ...{ "enabled?": boolean, "ref?": string, "action_parameters?": object, "position?": object },
+      ...{ "logging?": object, "ratelimit?": object },
     },
     (call) => {
       const zone = call.zone?.id ?? "";
@@ -437,8 +438,17 @@ const compute: readonly Route[] = [
 ];
 
 const DAY = 86_400_000;
-/** One record for each day and metric. A price is there only if somebody asked for the cost. */
+/**
+ * One record for each day and metric, or one for the whole period. A price is there only if
+ * somebody asked for the cost.
+ */
 function usage(call: Call) {
+  const { GroupBy, FilterBy, Granularity = "DAILY" } = call.body;
+  if (Granularity !== "DAILY" && Granularity !== "PERIOD")
+    throw new ApiError(400, 990_607, "The granularity is not known.");
+  // The mock does not know what they would give. To ignore them would be a wrong answer.
+  if (FilterBy !== undefined || (Array.isArray(GroupBy) && GroupBy.length > 0))
+    throw new ApiError(400, 990_608, "No filter or grouping in this mock.");
   const period = call.body["TimePeriod"];
   const time = (name: string) =>
     Date.parse((isObject(period) ? text(period, name) : null) ?? "") || null;
@@ -448,7 +458,8 @@ function usage(call: Call) {
   if (from !== null && to !== null && to - from > 31 * DAY)
     throw new ApiError(400, 990_606, "The period is longer than 31 days.");
   const start = from ?? Date.parse("2026-01-01T00:00:00.000Z");
-  const days = Math.max(1, Math.ceil(((to ?? start + DAY) - start) / DAY));
+  const all = Math.max(1, Math.ceil(((to ?? start + DAY) - start) / DAY));
+  const [days, length] = Granularity === "DAILY" ? [all, 1] : [1, all];
   const metrics = [
     { id: "workers_requests", unit: "requests", quantity: 120_000, cost: 0.03 },
     // Usage inside the free allowance costs nothing and is still listed.
@@ -459,9 +470,9 @@ function usage(call: Call) {
     metrics.map(({ id, unit, quantity, cost }) => ({
       ...{ ChargeCategory: "Usage", ChargeFrequency: "Usage-Based", ChargeDescription: id },
       ChargePeriodStart: new Date(start + day * DAY).toISOString(),
-      ChargePeriodEnd: new Date(start + (day + 1) * DAY).toISOString(),
-      ...{ ConsumedQuantity: quantity, ConsumedUnit: unit, x_BillableMetricId: id },
-      ...(isCost ? { BilledCost: cost, BillingCurrency: "USD" } : {}),
+      ChargePeriodEnd: new Date(start + (day + 1) * length * DAY).toISOString(),
+      ...{ ConsumedQuantity: quantity * length, ConsumedUnit: unit, x_BillableMetricId: id },
+      ...(isCost ? { BilledCost: cost * length, BillingCurrency: "USD" } : {}),
     })),
   );
   return value(records.flat());
@@ -491,16 +502,16 @@ const data: readonly Route[] = [
         ...{ object, kind: "table", parent: object, column_name: name },
         ...{ column_type: type, primary_key: key },
       });
+      const tables = ["artists", "works", "editions", "sales"];
       const results = [
         column("artists", "id", "INTEGER", 1),
         column("artists", "name", "TEXT", 0),
         column("works", "id", "INTEGER", 1),
         column("works", "artist_id", "INTEGER", 0),
         // Each database has as many tables as it says, so that no two of them look the same.
-        ...["editions", "sales"]
-          .slice(0, Number(document["num_tables"]) - 2)
-          .map((name) => column(name, "id", "INTEGER", 1)),
-      ];
+        column("editions", "id", "INTEGER", 1),
+        column("sales", "id", "INTEGER", 1),
+      ].filter(({ object }) => tables.slice(0, Number(document["num_tables"])).includes(object));
       return value([
         {
           success: true,

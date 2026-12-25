@@ -306,10 +306,15 @@ void test("code goes up as a form, and nothing else does", async () => {
   const { signal } = new AbortController();
   const body = JSON.stringify({ metadata: { main_module: "a.js" }, modules: { "a.js": "x" } });
   const upload = `/accounts/${alpha.id}/workers/scripts/gallery-api/versions`;
-  for (const type of ["text/plain", "application/json"]) {
-    const { headers } = request(mock, upload);
-    const sent = { method: "POST" as const, body, headers: { ...headers, "content-type": type } };
-    await assert.rejects(port.send(request(mock, upload, sent), signal), /content-type/u);
-  }
+  const settings = upload.replace("/versions", "/settings");
+  for (const type of ["text/plain", "application/json"])
+    for (const [method, path] of [
+      ["POST", upload],
+      ["PATCH", settings],
+    ] as const) {
+      const { headers } = request(mock, path);
+      const sent = { method, body, headers: { ...headers, "content-type": type } };
+      await assert.rejects(port.send(request(mock, path, sent), signal), /content-type/u);
+    }
   assert.equal(mock.recorder.commits.length, 0);
 });

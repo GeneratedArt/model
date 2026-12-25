@@ -116,7 +116,7 @@ export function corpus(): { schemaVersion: 1; ref: string; cases: Case[] } {
       add(
         "pagination",
         `pages/${name}/${String(limit)}`,
-        `List all the ${plain}, ${String(limit)} at a time.`,
+        `List all the ${plain}${name === "zones" ? " that are granted" : ""}, ${String(limit)} at a time.`,
         [tool, { ...input, limit }, pick],
         expected,
       );
