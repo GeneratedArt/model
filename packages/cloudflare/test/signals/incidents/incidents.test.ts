@@ -1002,3 +1002,59 @@ void test("a missing backlog is unknown while less is finished than arrives", as
   });
   assert.equal((await opened(sparse))[0]?.condition, "queue_growing");
 });
+
+void test("growth ends when the queue keeps up again, also with an old backlog", async () => {
+  const minute = (finished: number, noise: number) => (n: number) => {
+    const backlog = n < 60 ? 55 * n : 3300 - (finished - 60) * (n - 60) + noise * (n % 3);
+    return { written: 60, consumed: n < 60 ? 5 : finished, lagMs: 2000, backlog };
+  };
+  assert.deepEqual(await conditions(minute(60, 0)), ["queue_growing recovered"]);
+  assert.deepEqual(await conditions(minute(62, 30)), ["queue_growing recovered"]);
+  // It still falls behind.
+  assert.deepEqual(await conditions(minute(55, 0)), ["queue_growing open"]);
+});
+
+void test("a lost row for arrivals ends no incident", async () => {
+  // Written below zero stands for a lost row here too: 60 arrive and 55 are finished.
+  const minute = (lost: (n: number) => boolean, dip: number) => (n: number) =>
+    n < 60
+      ? { written: 60, consumed: 5, lagMs: 2000, backlog: 55 * n }
+      : {
+          ...{ consumed: 55, lagMs: 2000 },
+          ...{
+            written: lost(n) ? -1 : 60,
+            backlog: lost(n) ? -1 : 3300 + 5 * (n - 60) - (n % 15 === 0 ? dip : 0),
+          },
+        };
+  for (const lost of [
+    (n: number) => n >= 80 && n < 82,
+    (n: number) => n >= 80 && n < 90,
+    (n: number) => n % 3 === 1,
+    (n: number) => n % 15 === 5 || n % 15 === 6,
+    (n: number) => (n * 7919) % 10 < 4,
+  ]) {
+    for (const dip of [0, 60]) {
+      const found = await conditions(minute(lost, dip));
+      assert.ok(!found.includes("queue_growing recovered"));
+    }
+  }
+});
+
+void test("finished messages without any reported arrival or backlog end no stall", async () => {
+  const minute = (n: number) =>
+    n < 40
+      ? { written: 60, consumed: 0, lagMs: 0, backlog: 60 * (n + 1) }
+      : { written: 0, consumed: 1, lagMs: 2000, backlog: -1 };
+  const found = await conditions(minute);
+  assert.deepEqual(found, ["queue_growing unverified", "queue_stalled open"]);
+});
+
+void test("a few messages that wait on a quiet queue are no growing backlog", async () => {
+  const minute = (n: number) => {
+    const waiting = Math.floor((n % 28) / 2);
+    const isEmptied = n % 28 === 27;
+    const row = { written: n % 2, consumed: isEmptied ? waiting + 1 : 0 };
+    return { ...row, lagMs: isEmptied ? 2000 : 0, backlog: isEmptied ? 0 : waiting };
+  };
+  assert.ok(!(await opened(minute)).some((i) => i.condition === "queue_growing"));
+});

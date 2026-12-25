@@ -22,14 +22,14 @@ The host lists the Workers, queues and CI receipts of a scope in a `SystemMap`. 
 - An incident is `recovered` after enough complete samples below the lower level. If the newest sample is missing or old, it is `unverified`.
 - When a condition returns, it is a new incident with `revivedFrom`.
 
-| Default rule         | Opens                                                                                   | Closes                                            |
-| -------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `queue_dead_letters` | 1 message, 1 min                                                                        | none for 3 min                                    |
-| `queue_delay`        | 60 s, 2 min                                                                             | 15 s for 3 min                                    |
-| `queue_stalled`      | messages wait and none is finished for 5 min                                            | some finished and no more waiting, 3 min          |
-| `queue_growing`      | the lowest backlog of 5 min rises by 5 over 15 min, with less than half finished, 5 min | empty, or below where it was 10 min before, 3 min |
-| `worker_error_rate`  | 5 %, 2 min                                                                              | 1 % for 3 min                                     |
-| `build_failure`      | 1 failed build                                                                          | 1 good build                                      |
+| Default rule         | Opens                                                                                                   | Closes                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `queue_dead_letters` | 1 message, 1 min                                                                                        | none for 3 min                                                                                    |
+| `queue_delay`        | 60 s, 2 min                                                                                             | 15 s for 3 min                                                                                    |
+| `queue_stalled`      | messages wait and none is finished for 5 min                                                            | some finished and no more waiting, 3 min                                                          |
+| `queue_growing`      | the lowest backlog of 5 min rises by 5 over 15 min, with 15 arrivals and less than half finished, 5 min | empty, below where it was 10 min before, or no higher while as much is finished as arrives, 3 min |
+| `worker_error_rate`  | 5 %, 2 min                                                                                              | 1 % for 3 min                                                                                     |
+| `build_failure`      | 1 failed build                                                                                          | 1 good build                                                                                      |
 
 These levels are starting points and were not tuned on real data.
 
@@ -57,9 +57,9 @@ A report has a timeline, changes near the onset, other incidents at the same tim
 - An alias that the host removes from the `SystemMap` is no longer used, but its stored reports can still be read.
 - Two slow minutes open `queue_delay` when at most 10 minutes without finished messages lie between them, not counting the time that the later message had waited.
 - `queue_stalled` needs five minutes with rows and without finished messages. A minute with a finished message starts the count again, also without a row for the backlog. Minutes without rows are skipped, so on a quiet queue it takes longer, and it never opens when messages wait but nothing is written. A consumer that needs over five minutes for each batch looks stopped.
-- A minute without a row for the backlog counts as an empty queue only if at least as much was finished as arrived, or if there was no work. Otherwise it is unknown.
+- A minute without a row for the backlog counts as an empty queue only if at least as much was finished as arrived, or if there was no work. Otherwise it is unknown. If something was finished and no arrivals were reported either, a row may be lost, so the minute cannot end an incident. On a very quiet queue without backlog rows a `queue_stalled` can therefore stay open.
 - A sudden load of many times the usual, or a consumer that empties the queue every 20 minutes, can open `queue_growing` until the backlog falls.
-- `queue_growing` starts where the backlog began to rise. A queue that finishes more than half of what arrives does not open it, however long it falls behind. That shows as `queue_delay` when messages wait for a minute or more.
+- `queue_growing` starts where the backlog began to rise. A queue that finishes more than half of what arrives does not open it, however long it falls behind. That shows as `queue_delay` when messages wait for a minute or more. The same holds when messages arrive in steps more than 5 minutes apart. When it is `recovered`, an old backlog can still wait: look at `queue_delay` too.
 - No row can also mean that the metrics were lost. Such minutes are skipped as idle, so they can lie between the good minutes that end an incident.
 - `IncidentStore` keeps the time and the gaps of a report, and `inspectIncident` repeats them.
 - Storage trouble is seen through log categories. Bucket state itself is not read yet.

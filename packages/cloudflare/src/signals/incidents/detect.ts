@@ -45,7 +45,7 @@ export interface DetectionRule {
   readonly demand: readonly MetricKind[];
   /** While this is above zero, the value counts as zero. */
   readonly unless: MetricKind | null;
-  /** Smallest divisor that says anything. */
+  /** Smallest divisor that says anything, or for a trend the fewest arrivals in its blocks. */
   readonly minEvents: number;
   readonly open: number;
   readonly close: number;
@@ -55,7 +55,7 @@ export interface DetectionRule {
   /**
    * Compares the level over three blocks of windows instead of one window. The value is
    * then how far the lowest level rose from block to block, and it is negative when the level is
-   * zero or fell below the first block. Null: the value of the window.
+   * zero, fell below the first block, or stays while as much is finished as arrives. Null: the value of the window.
    */
   readonly trend: Trend | null;
   /**
@@ -108,6 +108,7 @@ export const DEFAULT_RULES: readonly DetectionRule[] = [
     // Messages are finished, but far more arrive.
     ...{ ...queue, activity: null, unless: "queue.consumed" },
     trend: { size: 5, arrived: "queue.written", finished: "queue.consumed", share: 0.5 },
+    minEvents: 15,
     ...{ id: "queue_growing", kind: "queue.backlog" },
     ...{ open: 5, close: -1, openAfter: 5, closeAfter: 3 },
   },
@@ -155,22 +156,28 @@ type Beside = (kind: MetricKind | null) => Signal | undefined;
 // The provider sends no row for a minute in which a queue did nothing.
 const isZero = (one: Signal | undefined): boolean =>
   one?.coverage.reason === "no_rows" || (one?.coverage.state === "complete" && one.value === 0);
-const countOf = (one: Signal | undefined): number | null =>
-  isZero(one) ? 0 : one?.coverage.state === "complete" ? one.value : null;
+const known = (one: Signal | undefined): number | null =>
+  one?.coverage.state === "complete" ? one.value : null;
+const countOf = (one: Signal | undefined): number | null => (isZero(one) ? 0 : known(one));
 const isIdleIn = (rule: DetectionRule, beside: Beside): boolean =>
   rule.demand.length > 0 && rule.demand.every((kind) => isZero(beside(kind)));
 
-/** At least as much was finished as arrived, so nothing new is left waiting. */
+/**
+ * At least as much was finished as arrived, so nothing new is left waiting. The provider has no row
+ * for arrivals of zero, and a lost row looks the same, so this needs arrivals that were reported.
+ */
 function keptUp(beside: Beside): boolean {
-  const [come, gone] = [countOf(beside("queue.written")), countOf(beside("queue.consumed"))];
-  return come !== null && gone !== null && gone > 0 && gone >= come;
+  const [come, gone] = [known(beside("queue.written")), known(beside("queue.consumed"))];
+  return come !== null && gone !== null && come > 0 && gone >= come;
 }
 
 /** The level when it is known. No row means zero only if there was no work or it was all done. */
 function levelOf(rule: DetectionRule, signal: Signal, beside: Beside): number | null {
   if (signal.coverage.state === "complete") return signal.value;
   if (signal.coverage.reason !== "no_rows") return null;
-  return keptUp(beside) || isIdleIn(rule, beside) ? 0 : null;
+  // A window in which something was finished was not idle, whatever other rows are missing.
+  const hasWorked = (beside(rule.unless)?.value ?? 0) > 0;
+  return (hasWorked ? keptUp(beside) : isIdleIn(rule, beside)) ? 0 : null;
 }
 
 /** One sample for each window, from the levels of the three blocks that end with it. */
@@ -220,14 +227,19 @@ function toTrend(
     const lowest = (part: typeof first) => Math.min(...part.map((one) => one.level));
     const [a, b, c] = [lowest(first), lowest(second), lowest(third)];
     let [come, gone] = [0, 0];
+    // The same, only from windows with a row for arrivals. A recovery needs that.
+    let [seenCome, seenGone] = [0, 0];
     for (const one of recent) {
       const [more, less] = [arrived, finished].map((kind) => countOf(besideOf(one.signal)(kind)));
       // Only windows in which both are known can be compared.
       if (more == null || less == null) continue;
       come += more;
       gone += less;
+      if (more === 0) continue;
+      seenCome += more;
+      seenGone += less;
     }
-    if (a < b && b < c && gone < come * share) {
+    if (a < b && b < c && come >= rule.minEvents && gone < come * share) {
       const from = first.findLast((one) => one.level === a)?.end ?? end;
       const lead = recent.filter((one) => one.end > from).map((one) => one.signal);
       const since = lead[0] ?? signal;
@@ -239,8 +251,17 @@ function toTrend(
         },
       };
     }
-    const hasFallen = Math.max(...third.map((one) => one.level)) < a;
-    return { ...base, value: hasFallen ? -1 : 0, skip: "no", verified: true };
+    const reported = (part: typeof first) =>
+      part.filter((one) => one.signal.value !== null).map((one) => one.level);
+    const [before, after] = [reported(first), reported(third)];
+    if (Math.min(before.length, after.length) < Math.floor(size / 2)) {
+      return { ...base, value: 0, skip: "no", verified: true };
+    }
+    const hasFallen = Math.max(...after) < Math.min(...before);
+    // Or the queue keeps up again, although the old backlog still waits.
+    const keepsUp =
+      Math.min(...after) <= Math.min(...before) && seenGone > 0 && seenGone >= seenCome;
+    return { ...base, value: hasFallen || keepsUp ? -1 : 0, skip: "no", verified: true };
   });
 }
 
