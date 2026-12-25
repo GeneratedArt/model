@@ -163,19 +163,21 @@ const isIdleIn = (rule: DetectionRule, beside: Beside): boolean =>
   rule.demand.length > 0 && rule.demand.every((kind) => isZero(beside(kind)));
 
 /**
- * At least as much was finished as arrived, so nothing new is left waiting. Something was finished,
- * so a missing row for arrivals may be a lost one and is not read as zero.
+ * At least as much was finished as arrived, so nothing new is left waiting. The provider has no row
+ * for arrivals of zero, and a lost row looks the same, so this needs arrivals that were reported.
  */
 function keptUp(beside: Beside): boolean {
   const [come, gone] = [known(beside("queue.written")), known(beside("queue.consumed"))];
-  return come !== null && gone !== null && gone > 0 && gone >= come;
+  return come !== null && gone !== null && come > 0 && gone >= come;
 }
 
 /** The level when it is known. No row means zero only if there was no work or it was all done. */
 function levelOf(rule: DetectionRule, signal: Signal, beside: Beside): number | null {
   if (signal.coverage.state === "complete") return signal.value;
   if (signal.coverage.reason !== "no_rows") return null;
-  return keptUp(beside) || isIdleIn(rule, beside) ? 0 : null;
+  // A window in which something was finished was not idle, whatever other rows are missing.
+  const hasWorked = (beside(rule.unless)?.value ?? 0) > 0;
+  return (hasWorked ? keptUp(beside) : isIdleIn(rule, beside)) ? 0 : null;
 }
 
 /** One sample for each window, from the levels of the three blocks that end with it. */
@@ -233,7 +235,7 @@ function toTrend(
       if (more == null || less == null) continue;
       come += more;
       gone += less;
-      if (known(besideOf(one.signal)(arrived)) === null) continue;
+      if (more === 0) continue;
       seenCome += more;
       seenGone += less;
     }
