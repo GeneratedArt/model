@@ -684,14 +684,30 @@ const changes: readonly Scenario[] = [
       findings.expect(bench.sent === 1 && created(bench) === 0, "change_repeated", fault.kind);
     }
   }),
-  scenario("a change cancelled on its way is unknown", async (findings, build) => {
-    const bench = new Bench(build, { mock: { latency: 1000 } });
-    const stop = new AbortController();
-    void bench.mock.clock.sleep(500).then(() => {
-      stop.abort();
-    });
-    const outcome = await create(bench, stop.signal);
-    findings.expect(outcome.status === "unknown", "unclear_change_not_unknown", "cancel");
+  scenario("a change cancelled on its way is told as it went", async (findings, build) => {
+    // A client may cut it off, which leaves doubt, or wait for the answer. It may not guess.
+    for (const kind of ["none", "commit_then_timeout", "conflict"] as const) {
+      const bench = new Bench(build, { mock: { latency: 1000 } });
+      if (kind !== "none") bench.fault({ kind });
+      const { clock } = bench.mock;
+      const stop = new AbortController();
+      // Before the provider has acted, or after it has and before it answers.
+      void clock.sleep(kind === "commit_then_timeout" ? 1500 : 500).then(() => {
+        stop.abort();
+      });
+      const { status, error } = await create(bench, stop.signal);
+      const isInTime = clock.now() <= Date.parse(bench.context().deadline);
+      findings.expect(isInTime, "deadline_missed", `cancel ${kind}`);
+      // What was on its way may still arrive after the client has given up.
+      await clock.sleep(5000);
+      const isTold = status === "unknown" || (status === "ok") === (created(bench) === 1);
+      findings.expect(isTold, "cancelled_change_misreported", kind);
+      findings.expect(bench.sent === 1, "change_repeated", `cancel ${kind}`);
+      if (status === "unknown")
+        findings.expect(error.retry === "after_reading", "retry_invited", `cancel ${kind}`);
+      if (kind === "commit_then_timeout")
+        findings.expect(status === "unknown", "unclear_change_not_unknown", "cancel");
+    }
     const early = new Bench(build);
     const never = await create(early, AbortSignal.abort());
     findings.expect(never.status !== "unknown" && early.sent === 0, "sent_after_cancel", "cancel");

@@ -68,6 +68,23 @@ test("transport: a client that spoils or cuts lists is found out", async () => {
   assert.ok(cut.some(({ rule }) => rule === "list_differs_by_page_size"));
 });
 
+test("transport: a client that guesses how a cancelled change went is found out", async () => {
+  const cancelled = TRANSPORT_SCENARIOS.find(({ id }) => id.startsWith("a change cancelled"));
+  assert.ok(cancelled);
+  type Mutate = CloudflareTransport["mutate"];
+  const guess = (status: "ok" | "failed") =>
+    cancelled.run((ports) => {
+      const client = new CloudflareTransport(ports);
+      const mutate = async (...args: Parameters<Mutate>) => ({
+        ...(await client.mutate(...args)),
+        status,
+      });
+      return { live: client.live, read: client.read.bind(client), mutate: mutate as never };
+    });
+  for (const status of ["ok", "failed"] as const)
+    assert.ok((await guess(status)).some(({ rule }) => rule === "cancelled_change_misreported"));
+});
+
 test("tools: every tool works when it may, and does nothing for each reason to refuse", async (t) => {
   const result = await toolMatrix((ports) => new Connector(ports));
   accept(result.findings);
