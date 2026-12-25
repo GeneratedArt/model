@@ -115,7 +115,7 @@ describe("a proposal", () => {
     const spec = (spoil: Spoil) => prepare(spoil).proposal.intent?.desiredSpec;
     // These are the shapes of the lanes of #89 and #90.
     assert.deepEqual(spec(weak), { value: "strict" });
-    const origin = { targetAlias: "api-origin", ttl: 1, proxied: true };
+    const origin = { pointsTo: "api-origin", ttl: 1, proxied: true };
     assert.deepEqual(spec({ rows: set("dns_records", "api", { proxied: false }) }), origin);
     assert.deepEqual(spec({ rows: drop("dns_records", "api") }), origin);
     const open = set("r2_buckets", "backups", { managedDomain: true });

@@ -49,8 +49,8 @@ function dnsChange(profile: SecurityProfile, resource: ResourceRef): Recipe["cha
   const zoneProfile = profile.zones.find((z) => z.alias === resource.scopeAlias);
   const want = zoneProfile?.dns?.find((r) => r.alias === resource.alias);
   if (want?.target == null || !PLANNED_TYPES.includes(want.type)) return null;
-  const { proxied, target: targetAlias } = want;
-  return { changeKind: "dns.record", desiredSpec: { targetAlias, ttl: AUTOMATIC_TTL, proxied } };
+  const { proxied, target: pointsTo } = want;
+  return { changeKind: "dns.record", desiredSpec: { pointsTo, ttl: AUTOMATIC_TTL, proxied } };
 }
 
 type Maker = (observed: Observed, profile: SecurityProfile) => Recipe | null;
