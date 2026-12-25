@@ -160,6 +160,10 @@ export const approvalUse = (plan: Plan, approvalRef: string): ApprovalUse => ({
   },
 });
 
+const requireNotStopped = (signal: AbortSignal | undefined) => {
+  if (signal?.aborted === true) throw new ConnectorError("cancelled", "stopped by the caller");
+};
+
 const denied = (reason: string) => new ConnectorError("policy_denied", reason);
 
 /**
@@ -183,11 +187,13 @@ export class PlanExecutor {
   /**
    * Starts a plan, or continues one whose executor was interrupted. A plan that stopped is not
    * tried again. Throws a `ConnectorError` if nothing was tried. After that every end, good or
-   * bad, is in the receipt.
+   * bad, is in the receipt. Once `signal` is aborted, no further change is begun. One whose
+   * signing had begun is still followed to its end.
    */
   async execute(
     context: Context,
     { planRef: ref, approvalRef }: { readonly planRef: string; readonly approvalRef: string },
+    signal?: AbortSignal,
   ): Promise<AttemptReceipt> {
     const { mutations, approvals, clock, journal } = this.#ports;
     const stored = this.#load(context, ref);
@@ -211,6 +217,7 @@ export class PlanExecutor {
       if (approval === undefined) {
         // Everything that can be checked for free comes before the approval is used up.
         await this.#ports.planner.requireUnchanged(context, plan);
+        requireNotStopped(signal);
         this.#requireAllowed(plan, await this.#ask(() => approvals.consume(context, use)));
         journal.append(lease, clock.now(), { kind: "approval", approvalRef });
         journal.append(lease, clock.now(), { kind: "status", status: "approved", reason: null });
@@ -220,8 +227,30 @@ export class PlanExecutor {
       throw error;
     }
     return this.#carryOn(context, lease, async () => {
-      for (const step of plan.steps) await this.#step(context, lease, plan, step, use);
+      for (const step of plan.steps) await this.#step(context, lease, plan, step, use, signal);
     });
+  }
+
+  /**
+   * Ends a plan of which no step was begun, so that nobody can start it any more. Throws
+   * `conflict` if somebody is running it, even if only its first reads, or if it has begun.
+   * Whoever may plan the change may close it.
+   */
+  async close(context: Context, ref: string): Promise<AttemptReceipt> {
+    const { journal, clock, planner } = this.#ports;
+    const stored = this.#load(context, ref);
+    for (const { target } of stored.plan.steps) await planner.authorize(context, target);
+    if (stored.status === "failed") return receiptOf(stored);
+    if (!["validated", "approved"].includes(stored.status)) {
+      throw new ConnectorError("conflict", "the plan has begun; reconcile or undo it");
+    }
+    // It needs no resource, so another plan that holds one is not in the way.
+    const until = Date.parse(context.deadline) + LEASE_GRACE_MS;
+    const lease = journal.acquire(stored, [], clock.now(), until);
+    const { recovers } = stored.plan;
+    const returnTo = recovers === null ? null : this.#open(context, recovers);
+    journal.finish(lease, clock.now(), "failed", "cancelled: closed before it began", returnTo);
+    return receiptOf(this.#load(context, ref));
   }
 
   /**
@@ -261,7 +290,7 @@ export class PlanExecutor {
     let isGone = false;
     try {
       isGone = await this.#isGone(context, plan, events);
-      if (isGone) journal.settle(ref, null, clock.now());
+      if (isGone) journal.settle(ref, null, clock.now(), lease);
     } finally {
       journal.release(lease, isGone ? null : ref);
     }
@@ -409,6 +438,7 @@ export class PlanExecutor {
     plan: Plan,
     step: PlanStep,
     use: ApprovalUse,
+    signal: AbortSignal | undefined,
   ): Promise<void> {
     const { events } = this.#load(context, lease.ref);
     const state = stepState(events, step.id);
@@ -438,12 +468,12 @@ export class PlanExecutor {
     const call = await this.#fill(context, step);
     const confirmed = await this.#ask(() => this.#ports.approvals.confirm(context, use));
     this.#requireAllowed(plan, confirmed);
+    requireNotStopped(signal);
 
     this.#append(lease, { kind: "status", status: "executing", reason: null });
     this.#append(lease, { kind: "intent", step: step.id, before });
-    const outcome = await this.#ports.mutations.mutate(context, {
-      ...{ ...call, approval: use, beforeDigest: before },
-    });
+    const change = { ...call, approval: use, beforeDigest: before };
+    const outcome = await this.#ports.mutations.mutate(context, change, signal);
     const code = outcome.error?.code ?? null;
     const isOpen = outcome.status === "unknown" || outcome.status === "partial";
     const result = outcome.status === "ok" ? "accepted" : isOpen ? "uncertain" : "refused";
@@ -473,6 +503,12 @@ export class PlanExecutor {
     const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
     if (began?.kind !== "intent") throw new Error("the step was not started");
     this.#append(lease, { kind: "status", status: "verifying", reason: null });
+    if (await this.#isUnsent(context, plan, step, events, began.before)) {
+      // Whatever the target looks like now, it was not this plan.
+      this.#append(lease, { kind: "not_applied", step: step.id });
+      const { events: all } = this.#load(context, lease.ref);
+      throw this.#stop(plan, all, "cancelled", `step ${step.id} was never sent`);
+    }
     const started = clock.now();
     let isBefore: boolean;
     for (;;) {
@@ -503,6 +539,41 @@ export class PlanExecutor {
       throw this.#stop(plan, all, "network_failure", `step ${step.id} never took effect`);
     }
     throw new Stop("unknown", "mutation_uncertain", `step ${step.id}: its effect is not visible`);
+  }
+
+  /**
+   * Whether the sender stopped between its record and the request. Only the log knows, and it
+   * must refuse the sender from then on. That its deadline ended before its lease is not enough,
+   * because its clock could be slow.
+   */
+  async #isUnsent(
+    context: Context,
+    { digest: planDigest }: Plan,
+    { id, operationId, target }: PlanStep,
+    events: readonly JournalEvent[],
+    beforeDigest: Sha256 | null,
+  ): Promise<boolean> {
+    const approval = events.find((event) => event.kind === "approval");
+    const isAnswered = events.some((event) => event.kind === "result" && event.step === id);
+    if (isAnswered || approval?.kind !== "approval") return false;
+    const { approvalRef } = approval;
+    const change = { context, approvalRef, planDigest, operationId, target, beforeDigest };
+    const { audit, clock } = this.#ports;
+    let cancel = (): void => undefined;
+    const tooLate = new Promise<false>((resolve) => {
+      const left = Date.parse(context.deadline) - clock.now();
+      cancel = clock.after(Math.max(0, left), () => {
+        resolve(false);
+      });
+    });
+    try {
+      return ((await Promise.race([audit.closeUnsent?.(change), tooLate])) as unknown) === true;
+    } catch {
+      // It cannot tell, so the provider is read as if the request had left.
+      return false;
+    } finally {
+      cancel();
+    }
   }
 
   /** Tells the activity log what reading back showed. Without that the step stays in doubt. */

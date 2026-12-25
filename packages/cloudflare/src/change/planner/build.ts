@@ -71,7 +71,7 @@ export const NOTHING: PlanDraft = { steps: [], impact: impact([]), recoveryLimit
 const person = (name: string) =>
   name
     .normalize("NFKC")
-    .replace(/[\p{Cf}\p{Mn}]/gu, "")
+    .replace(/[\p{Cf}\p{Mn}\p{Default_Ignorable_Code_Point}]/gu, "")
     .replace(/\s+/g, " ")
     .replace(/^[ @]+| $/g, "")
     .toLowerCase();
