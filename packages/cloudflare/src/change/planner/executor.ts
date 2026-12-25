@@ -473,6 +473,12 @@ export class PlanExecutor {
     const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
     if (began?.kind !== "intent") throw new Error("the step was not started");
     this.#append(lease, { kind: "status", status: "verifying", reason: null });
+    if (await this.#isUnsent(context, plan, step, events, began.before)) {
+      // Whatever the target looks like now, it was not this plan.
+      this.#append(lease, { kind: "not_applied", step: step.id });
+      const { events: all } = this.#load(context, lease.ref);
+      throw this.#stop(plan, all, "cancelled", `step ${step.id} was never sent`);
+    }
     const started = clock.now();
     let isBefore: boolean;
     for (;;) {
@@ -503,6 +509,41 @@ export class PlanExecutor {
       throw this.#stop(plan, all, "network_failure", `step ${step.id} never took effect`);
     }
     throw new Stop("unknown", "mutation_uncertain", `step ${step.id}: its effect is not visible`);
+  }
+
+  /**
+   * Whether the sender stopped between its record and the request. Only the log knows, and it
+   * must refuse the sender from then on. That its deadline ended before its lease is not enough,
+   * because its clock could be slow.
+   */
+  async #isUnsent(
+    context: Context,
+    { digest: planDigest }: Plan,
+    { id, operationId, target }: PlanStep,
+    events: readonly JournalEvent[],
+    beforeDigest: Sha256 | null,
+  ): Promise<boolean> {
+    const approval = events.find((event) => event.kind === "approval");
+    const isAnswered = events.some((event) => event.kind === "result" && event.step === id);
+    if (isAnswered || approval?.kind !== "approval") return false;
+    const { approvalRef } = approval;
+    const change = { context, approvalRef, planDigest, operationId, target, beforeDigest };
+    const { audit, clock } = this.#ports;
+    let cancel = (): void => undefined;
+    const tooLate = new Promise<false>((resolve) => {
+      const left = Date.parse(context.deadline) - clock.now();
+      cancel = clock.after(Math.max(0, left), () => {
+        resolve(false);
+      });
+    });
+    try {
+      return ((await Promise.race([audit.closeUnsent?.(change), tooLate])) as unknown) === true;
+    } catch {
+      // It cannot tell, so the provider is read as if the request had left.
+      return false;
+    } finally {
+      cancel();
+    }
   }
 
   /** Tells the activity log what reading back showed. Without that the step stays in doubt. */
