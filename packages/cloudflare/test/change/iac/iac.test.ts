@@ -1177,8 +1177,8 @@ void test("a word is no key, and a refused name is found by its position", async
     review.problems.map((one) => one.at),
     ["/secrets/required/1", "/kv_namespaces/1/binding"],
   );
-  const uuid = await world().check(`${TOML}[env.${D1}]\nx = 1`);
-  assert.ok(!JSON.stringify(uuid).includes(D1.slice(0, 13)));
+  const uuid = await world().check(`${TOML}[env.a${D1.slice(1)}]\nx = 1`);
+  assert.ok(!JSON.stringify(uuid).includes(D1.slice(1, 13)));
 });
 
 void test("an export with a signed token in it is refused, wherever it stands", async () => {
@@ -1187,6 +1187,7 @@ void test("an export with a signed token in it is refused, wherever it stands", 
     ...[token, `x-${token}`, `a.b ${token}`, `(${token})`].map((one) => [one, true] as const),
     ...[
       "eyJjYW5hcnkxMjM.short.x",
+      "eyJjYW5hcnkxMjM.Y2FuYXJ5MTIz",
       "eyJjYW5hcnkxMjM",
       "eyJjYW5hcnkxMjM Y2FuYXJ5MTIz.c2ln",
       "a.b.c",
