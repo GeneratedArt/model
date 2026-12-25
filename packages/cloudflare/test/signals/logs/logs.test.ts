@@ -493,6 +493,8 @@ void test("a category needs a line that says it happened", () => {
     "r2 put batch ok - 0 failed",
     "r2 upload succeeded=12 0 failed",
     "r2 put 10 ok, 0 failed: done",
+    "r2 put done, 0 failed, 12 ok, exit code 0",
+    "r2 upload: (12 files, 0 failed, 0 errors) in 1.5 s.",
     "r2 upload: 12 ok, 0 failed in 3 s",
     "storage upload finished with 0 failures",
   ]) {
@@ -530,6 +532,11 @@ void test("a category needs a line that says it happened", () => {
     "r2 put 0 failed with 503",
     "r2 put, 0 failed, response 500",
     "r2 put, 0 failed, http/1.1 503",
+    "r2 put, 0 failed, exit code 1",
+    "r2 put 10 ok, 0 failed, 503",
+    "r2 put saved, 0 failed, 12 not stored",
+    "r2 put (0 failed) cancelled",
+    "r2 put done, 0 failed, storage unreachable",
     "r2 put failed: 0, status=500",
   ]) {
     assert.equal(categorize(line), "storage_write_failed", line);

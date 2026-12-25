@@ -109,7 +109,7 @@ export const DEFAULT_RULES: readonly DetectionRule[] = [
     ...{ ...queue, activity: null, unless: "queue.consumed" },
     trend: { size: 5, arrived: "queue.written", finished: "queue.consumed", share: 0.5 },
     ...{ id: "queue_growing", kind: "queue.backlog" },
-    ...{ open: 10, close: -1, openAfter: 3, closeAfter: 3 },
+    ...{ open: 5, close: -1, openAfter: 5, closeAfter: 3 },
   },
   {
     ...series,
@@ -160,13 +160,17 @@ const countOf = (one: Signal | undefined): number | null =>
 const isIdleIn = (rule: DetectionRule, beside: Beside): boolean =>
   rule.demand.length > 0 && rule.demand.every((kind) => isZero(beside(kind)));
 
-/** The level when it is known. No row means zero only if there was no work or it was finished. */
+/** At least as much was finished as arrived, so nothing new is left waiting. */
+function keptUp(beside: Beside): boolean {
+  const [come, gone] = [countOf(beside("queue.written")), countOf(beside("queue.consumed"))];
+  return come !== null && gone !== null && gone > 0 && gone >= come;
+}
+
+/** The level when it is known. No row means zero only if there was no work or it was all done. */
 function levelOf(rule: DetectionRule, signal: Signal, beside: Beside): number | null {
   if (signal.coverage.state === "complete") return signal.value;
   if (signal.coverage.reason !== "no_rows") return null;
-  const done = beside(rule.unless);
-  const hasWorked = done?.coverage.state === "complete" && (done.value ?? 0) > 0;
-  return hasWorked || isIdleIn(rule, beside) ? 0 : null;
+  return keptUp(beside) || isIdleIn(rule, beside) ? 0 : null;
 }
 
 /** One sample for each window, from the levels of the three blocks that end with it. */
@@ -259,8 +263,10 @@ function toSample(
   const other = beside(rule.unless);
   // Work was finished, whatever is known about the rest.
   if (other?.value != null && other.value > 0) {
-    // It proves that work is done, but no recovery while still more is waiting than before.
-    const isRising = signal.value !== null && signal.value > (before?.value ?? Infinity);
+    // It proves that work is done, but no recovery while still more is waiting than before, or
+    // while that is not known.
+    const isRising =
+      signal.value === null ? !keptUp(beside) : signal.value > (before?.value ?? Infinity);
     const verified = other.coverage.state === "complete" && !isRising;
     return { ...nothing, value: 0, verified, evidence: [signal, other] };
   }
