@@ -830,6 +830,43 @@ const checkedPair = (ill: { problem: string | null }): ChangeKind => ({
   observers: { settings: async (...args) => ({ ...(await settings(...args)), ...ill }) },
 });
 
+void test("a crash right after a refused step does not lead to a second attempt", async () => {
+  for (const [skip, status] of [
+    [0, "failed"],
+    [1, "recovery_required"],
+  ] as const) {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    w.cloud.faults.push({ on: PATCH, skip, kind: "status", status: 403 });
+    const { journal } = w;
+    const append = journal.append.bind(journal);
+    const finish = journal.finish.bind(journal);
+    let isGone = false;
+    journal.append = (...input) => {
+      if (isGone) throw new Error("crash");
+      append(...input);
+      const [, , event] = input;
+      isGone = event.kind === "result" && event.result === "refused";
+    };
+    journal.finish = () => {
+      throw new Error("crash");
+    };
+    const context = w.context();
+    const use = w.approve(stored);
+    await assert.rejects(w.clock.drive(w.executor.execute(context, use)), /crash/);
+    Object.assign(journal, { append, finish });
+    const requests = w.cloud.changes.length;
+    assert.equal(requests, skip + 1);
+
+    w.clock.advance(100_000);
+    const receipt = await w.clock.drive(w.executor.execute(w.context(), use));
+    assert.equal(receipt.status, status);
+    assert.deepEqual(states(receipt)[skip], "refused");
+    assert.equal(w.cloud.changes.length, requests);
+    assert.deepEqual(w.now(), skip === 0 ? [0, 0] : [5, 0]);
+  }
+});
+
 void test("a problem that was stored before a crash still stops the plan", async () => {
   for (const isLast of [false, true]) {
     const ill = { problem: isLast ? null : "unhealthy" };

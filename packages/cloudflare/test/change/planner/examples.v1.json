@@ -1,0 +1,131 @@
+{
+  "plan": {
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "digest": "sha256:5ffacb1164dd28d75dec750ca3ce530f42445dd029d48f2317ec01539fef24fc",
+    "environment": "development",
+    "evidenceClass": "synthetic",
+    "expiresAt": "2026-01-01T01:00:00.000Z",
+    "grantRevision": "grant-1",
+    "impact": {
+      "affects": [],
+      "cost": null,
+      "notes": [],
+      "quota": null
+    },
+    "intent": {
+      "baselineRef": "sha256:9a4456076f394477d3844b14d88772079a536d308c797f0b046017319fab3b86",
+      "changeKind": "queue.one",
+      "desiredSpec": {
+        "delay": 5
+      },
+      "findingRef": null,
+      "target": {
+        "alias": "render",
+        "environment": "development",
+        "kind": "queue",
+        "scopeAlias": "main"
+      }
+    },
+    "manifestDigest": "sha256:a26ff6e456edace294640762cae73eb8cb2b04480ea242f7595394db95ebe513",
+    "policyRevision": "policy-1",
+    "projectKey": "atlas",
+    "recovers": null,
+    "recoveryLimits": [],
+    "requestId": "req_fixture_0002",
+    "requestedBy": "agent:fixture",
+    "risk": "DEV_WRITE",
+    "schema": "CloudflarePlan",
+    "steps": [
+      {
+        "before": {
+          "digest": "sha256:9a4456076f394477d3844b14d88772079a536d308c797f0b046017319fab3b86"
+        },
+        "body": {
+          "settings": {
+            "delivery_delay": 5
+          }
+        },
+        "changeKind": "queue.one",
+        "differences": [
+          {
+            "after": 5,
+            "before": 0,
+            "path": "/delay"
+          }
+        ],
+        "expected": {
+          "delay": 5
+        },
+        "files": [],
+        "id": "render",
+        "observer": "settings",
+        "operationId": "queues.update",
+        "params": {},
+        "recoverability": "reversible",
+        "recovery": {
+          "body": {
+            "settings": {
+              "delivery_delay": 0
+            }
+          },
+          "expected": {
+            "delay": 0
+          },
+          "files": [],
+          "observer": "settings",
+          "operationId": "queues.update",
+          "params": {},
+          "summary": "delay 0",
+          "target": {
+            "alias": "render",
+            "environment": "development",
+            "kind": "queue",
+            "scopeAlias": "main"
+          }
+        },
+        "risk": "DEV_WRITE",
+        "summary": "delay 5",
+        "target": {
+          "alias": "render",
+          "environment": "development",
+          "kind": "queue",
+          "scopeAlias": "main"
+        }
+      }
+    ],
+    "version": 1
+  },
+  "receipt": {
+    "planRef": "pln_5ffacb1164dd28d75dec750ca3ce530f",
+    "planDigest": "sha256:5ffacb1164dd28d75dec750ca3ce530f42445dd029d48f2317ec01539fef24fc",
+    "recovers": null,
+    "status": "succeeded",
+    "projectKey": "atlas",
+    "environment": "development",
+    "policyRevision": "policy-1",
+    "grantRevision": "grant-1",
+    "manifestDigest": "sha256:a26ff6e456edace294640762cae73eb8cb2b04480ea242f7595394db95ebe513",
+    "reason": null,
+    "approvalRef": "apr_pln_5ffacb1164dd28d75dec750ca3ce530f",
+    "steps": [
+      {
+        "id": "render",
+        "operationId": "queues.update",
+        "target": {
+          "alias": "render",
+          "environment": "development",
+          "kind": "queue",
+          "scopeAlias": "main"
+        },
+        "recoverability": "reversible",
+        "state": "verified",
+        "beforeDigest": "sha256:9a4456076f394477d3844b14d88772079a536d308c797f0b046017319fab3b86",
+        "afterDigest": "sha256:46467f289c3868d2c79cd361b21394c7f75ffdbae5be15614c7a194072cd7e49",
+        "errorCode": null
+      }
+    ],
+    "startedAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "evidenceClass": "synthetic"
+  }
+}
