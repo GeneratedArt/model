@@ -97,9 +97,8 @@ For one node:
    needed, not a review.
 
 The repository's MIT declaration and the product's CC-BY-NC-4.0 project default stay separate.
-The product fills in that default when an artist says nothing
-(`workers/api/src/routes/projects.ts:18` at `363e142f`), so it is recorded as
-`platform-default` and cannot grant anything until the artist confirms it.
+A license that a platform sets by default is recorded as `platform-default`. It cannot grant
+anything until the artist confirms it.
 
 ## Withdrawal and retention
 

@@ -41,15 +41,6 @@ A run with a page error, even one the work itself suppressed, a lost graphics co
 node bench/p5/reference/product-vectors.mjs <website checkout> --check
 ```
 
-## Observed in the product
-
-[`results/product-check.json`](results/product-check.json), from running the pinned template and renderer locally with `reference/product-check.mjs`:
-
-1. The starter sketch declares `const stroke`, which hides p5's `stroke()`. It throws `stroke is not a function` and stays one color. Two runs agree, so a check that only compares repeats would accept it. Renaming the constant fixes it.
-2. `$ga.preview()` in the template SDK dispatches a `ga:preview-ready` event. The capture worker waits for a `ga:preview` message, which was never sent.
-3. The renderer answers only `/render`. A page's relative asset, such as `./src/sketch.js`, resolves to the renderer's origin and gets 404. This was tested against the worker function, not a deployment.
-4. The renderer rejects the placeholder hash `0xpreview` with 400. The SDK would accept it as seed 0.
-
 ## p5 1.11.13 and 2.4.0
 
 The three p5 works gave identical pixels and states in both. The 2.4.0 browser build also requested translated messages from a public CDN. The lab refused the request. A frozen work would need that switched off or bundled.
