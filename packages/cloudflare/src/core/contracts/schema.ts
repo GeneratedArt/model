@@ -19,12 +19,20 @@ const ajv = new Ajv({
 const BY_NAME = ["properties", "$defs"];
 const BY_LIST = ["oneOf", "anyOf", "allOf"];
 const AS_ONE = ["items", "additionalProperties"];
+/** These hold schemas too. Nothing here needs them, so they are refused and not looked into. */
+const UNUSED = [
+  ...["if", "then", "else", "not", "contains", "propertyNames", "patternProperties"],
+  ...["dependentSchemas", "dependencies", "prefixItems", "unevaluatedItems", "definitions"],
+];
 
 /** Every object must say what else it allows. Forgetting it would accept any property. */
 function requireClosed(schema: unknown, at: string): void {
   if (typeof schema === "boolean") return;
   if (!isPlainObject(schema)) throw new TypeError(`not a schema at ${at}`);
-  if (schema["type"] === "object" && schema["additionalProperties"] === undefined) {
+  const unused = UNUSED.find((key) => schema[key] !== undefined);
+  if (unused !== undefined) throw new TypeError(`the keyword ${unused} is not supported at ${at}`);
+  const isObject = [schema["type"]].flat().includes("object");
+  if (isObject && schema["additionalProperties"] === undefined) {
     throw new TypeError(`object schema is open at ${at}`);
   }
   for (const key of BY_NAME) {

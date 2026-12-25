@@ -1,0 +1,176 @@
+import { ALIAS_SCHEMA, type ResourceRef } from "../../core/contracts/index.ts";
+import {
+  accountOf,
+  call,
+  closed,
+  conflict,
+  FOREIGN,
+  impact,
+  NOTHING,
+  rows,
+  zoneOf,
+  type ChangeKind,
+  type Observer,
+  type PlanDraft,
+  type Reader,
+  type Row,
+  type StepCall,
+} from "../planner/index.ts";
+import { recordsAt, requireGrant, routeCovers } from "./dns.ts";
+import { hostname, pinned, registered, type NetworkPolicy } from "./policy.ts";
+
+type Spec = { worker: string };
+const spec = closed({ worker: ALIAS_SCHEMA });
+
+const workerRef = (target: ResourceRef, account: string, alias: string): ResourceRef => ({
+  ...{ kind: "worker", alias, scopeAlias: account, environment: target.environment },
+});
+
+async function requireDeployed(reader: Reader, worker: ResourceRef): Promise<void> {
+  const found = rows(await reader.read("workers.deployments.list", worker));
+  if (found.length === 0) throw conflict("the Worker was never deployed");
+}
+
+/** One step that points something at a Worker, and back if there was another one before. */
+function pointing(
+  old: Spec | null,
+  next: Spec,
+  send: (to: Spec) => StepCall,
+  notes: readonly string[],
+  affects: readonly ResourceRef[],
+): PlanDraft {
+  if (old !== null) {
+    return {
+      steps: [
+        {
+          ...{ id: "point", ...send(next), recoverability: "reversible" },
+          recovery: { ...send(old), notes: [`requests go to ${old.worker} again`] },
+        },
+      ],
+      impact: impact(notes, affects),
+      recoveryLimits: ["what the new Worker did meanwhile is not undone"],
+    };
+  }
+  return {
+    steps: [{ id: "point", ...send(next), recoverability: "forward_only", recovery: null }],
+    impact: impact(notes, affects),
+    recoveryLimits: ["it stays connected; removing it is a destructive change"],
+  };
+}
+
+export function routeKind(policy: NetworkPolicy): ChangeKind {
+  const find = async (reader: Reader, target: ResourceRef) => {
+    const entry = registered(policy.routes, target);
+    const { label, path, account } = entry;
+    const host = await hostname(reader, zoneOf(target), label);
+    const pattern = `${host}${path}`;
+    const all = rows(await reader.read("workers.routes.list", zoneOf(target)));
+    const route = all.find((one) => one["pattern"] === pattern);
+    return {
+      host,
+      pattern,
+      account,
+      all,
+      route,
+      patternAt: pinned(policy, { use: "name", entry }),
+    };
+  };
+  const observe: Observer = async (reader, target) => {
+    const { pattern, account, route, patternAt } = await find(reader, target);
+    const state = workerState(reader, account, route, "script");
+    return { state, outputs: { [patternAt]: pattern } };
+  };
+  const kind: ChangeKind<Spec> = {
+    ...{ kind: "worker.route", targetKind: "worker_route", baseline: "route", spec },
+    observers: { route: observe },
+    async plan({ target, spec: next, before, reader }) {
+      const old = before as Spec | null;
+      if (old?.worker === next.worker) return NOTHING;
+      if (old?.worker === FOREIGN) throw conflict("the route leads to a Worker without an alias");
+      const { host, account, all, route, patternAt } = await find(reader, target);
+      const worker = workerRef(target, account, next.worker);
+      await requireDeployed(reader, worker);
+      const records = await recordsAt(reader, zoneOf(target), host);
+      if (!records.some((record) => record["proxied"] === true)) {
+        throw conflict("the route's name has no proxied DNS record, so it would never match");
+      }
+      if (old !== null) requireGrant(reader, target, route?.["id"]);
+      const others = all.filter((one) => one !== route && routeCovers(one["pattern"], host));
+      const operation = old === null ? "workers.routes.create" : "workers.routes.update";
+      const send = (to: Spec) => {
+        const script = { $id: "script_name", of: { ...workerRef(target, account, to.worker) } };
+        const body = { pattern: { $see: "route", of: { ...target }, output: patternAt }, script };
+        return call(operation, target, body, "route", { ...to }, `route to ${to.worker}`);
+      };
+      const notes = [
+        ...(others.length > 0 ? [`${others.length} other routes match this name too`] : []),
+        "requests that reached the origin before now run the Worker",
+      ];
+      return pointing(old, next, send, notes, affected(target, account, old, next));
+    },
+  };
+  return kind;
+}
+
+export function domainKind(policy: NetworkPolicy): ChangeKind {
+  const zoneRef = (target: ResourceRef): ResourceRef => {
+    const { zone } = registered(policy.domains, target);
+    return { kind: "zone", alias: zone, scopeAlias: zone, environment: target.environment };
+  };
+  const find = async (reader: Reader, target: ResourceRef) => {
+    const zone = zoneRef(target);
+    const entry = registered(policy.domains, target);
+    const name = await hostname(reader, zone, entry.label);
+    const nameAt = pinned(policy, { use: "name", entry });
+    const list = await reader.read("workers.domains.list", accountOf(target), { hostname: name });
+    return { zone, name, nameAt, domain: rows(list).find((one) => one["hostname"] === name) };
+  };
+  const observe: Observer = async (reader, target) => {
+    const { name, nameAt, domain } = await find(reader, target);
+    const state = workerState(reader, target.scopeAlias, domain, "service");
+    return { state, outputs: { [nameAt]: name } };
+  };
+  const kind: ChangeKind<Spec> = {
+    ...{ kind: "worker.domain", targetKind: "worker_domain", baseline: "domain", spec },
+    observers: { domain: observe },
+    async plan({ target, spec: next, before, reader }) {
+      const old = before as Spec | null;
+      if (old?.worker === next.worker) return NOTHING;
+      if (old?.worker === FOREIGN) throw conflict("the domain leads to a Worker without an alias");
+      await requireDeployed(reader, workerRef(target, target.scopeAlias, next.worker));
+      const { zone, name, nameAt } = await find(reader, target);
+      if (old === null && (await recordsAt(reader, zone, name)).length > 0) {
+        throw conflict("the name already has DNS records, which attaching would replace");
+      }
+      const send = (to: Spec) => {
+        const body = {
+          hostname: { $see: "domain", of: { ...target }, output: nameAt },
+          service: {
+            ...{ $id: "script_name", of: { ...workerRef(target, target.scopeAlias, to.worker) } },
+          },
+          zone_id: { $id: "zone_id", of: { ...zone } },
+        };
+        const summary = `domain to ${to.worker}`;
+        return call("workers.domains.attach", target, body, "domain", { ...to }, summary);
+      };
+      const notes = [
+        ...(old === null ? ["the provider also creates a DNS record and a certificate"] : []),
+        "the whole name is served by the Worker, and there is no origin behind it",
+      ];
+      return pointing(old, next, send, notes, affected(target, target.scopeAlias, old, next));
+    },
+  };
+  return kind;
+}
+
+function workerState(reader: Reader, account: string, found: Row | undefined, field: string) {
+  if (found === undefined) return null;
+  const script = found[field];
+  const alias = typeof script === "string" ? reader.aliasOf("worker", account, script) : null;
+  return { worker: alias ?? FOREIGN };
+}
+
+const affected = (target: ResourceRef, account: string, old: Spec | null, next: Spec) =>
+  [...(old === null ? [] : [old.worker]), next.worker].map((one) =>
+    workerRef(target, account, one),
+  );
