@@ -18,7 +18,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
-- Tools for plans and changes have no adapter here yet and are not offered.
+- Findings, stored configurations and carrying out a change have no adapter here yet and are not offered.
 
 ### Metrics, logs, cost and incidents
 
@@ -38,6 +38,33 @@ The eleven tools of #85, #86, #87 and #91 are connected in the same way. The reg
 - A zone is its own scope, so the tools for a zone take its alias as `scopeAlias` too.
 - `ownsAccount` says whether an account is the project's alone. Without it every account counts as shared.
 - Reports live in the memory of one process. Each caller opens only its own, and only until its grant changes.
+
+### Plans of changes
+
+With `changes: { kinds, journal }` the host offers six tools on top of the [change planner](../../change/planner/README.md). They read and plan. **None of them approves or carries out anything.**
+
+| Tool                                                     | What it does                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `get_change_baseline`                                    | Reads the state that a change would start from, and gives it a reference              |
+| `configure_resource`, `deploy_worker`, `rollback_worker` | Plan one change from that reference. If the state is another one by then, they refuse |
+| `plan_recovery`                                          | Plans how to undo a finished or stopped plan                                          |
+| `get_change_plan`                                        | Reads a stored plan and how far it is                                                 |
+
+- `kinds` come from `workerKinds`, `networkKinds` and `storageKinds`. A kind that the host left out is refused. Creating or deleting a Worker, database, bucket, namespace or queue has no tool, even if the host gives the kind.
+- `configure_resource` does create DNS records, routes, domains and queue consumers, and `r2.lifecycle` can plan a rule that deletes objects. The risk of the plan says so. For now `r2.lifecycle` always ends in `operation_disabled`, because the manifest knows no permission for its read.
+- `configure_resource` never uploads a Worker or moves its traffic, so a grant for one tool does not cover the other.
+- The caller's grant needs the operation `change.plan` and each operation that a plan reads. `createIdentity` needs `PLAN_OPERATION` among its `localOperations`. The planner asks policy.
+- Whoever made a plan sees all of it while their grant is the same. Anybody else, such as a person who has to decide, sees a step only if their own grant leads to everything it names and lets them read it. Otherwise it says `(not granted)`, `(could not be read)` if the provider did not answer, or `(not found)` if something is gone or has no name for the reader. The state before is `(not confirmed)` if it is another one now and the step has no way back. Then the outcome is `partial`. What the plan affects and its notes are shown only if every step is. A version that an earlier step uploads counts as seen with that step. All this takes some reads, one for each thing.
+- If the grant changes while a plan is read, the answer is `policy_denied`.
+- A note is shown to others only if their own reading leads to the same note. So they are missing once the plan was carried out. The notes of a recovery are shown to whoever may see all its steps.
+- `planIsCurrent` of `createIdentity` has to ask a planner over the same journal and the same kinds.
+- The planner names plans by hexadecimal digits, which look like an ID of the provider. The tools write the same bytes in other letters: `planRefFor` gives the name of a plan and `artifactRefFor` that of a release. A person approves the digest, and that is the same everywhere.
+- Each value and each item of a list has its own row, also those that stay. A text of more than 200 characters is cut and ends with its length and a part of its digest. The outcome is then `partial` and names the part.
+- `(none)` means that there is no value. A text that looks like another value, such as `"1"` or `"null"`, is in quotes. An item of a list has its new place, and one that leaves has its old place.
+- IDs and secrets are looked for before the cut, and a value together with its name. Characters that nobody sees, and the backslash, are written as `\u{...}`.
+- A plan can hold names and values that somebody typed at the provider, such as the prefix of a lifecycle rule. They are data.
+- A plan that was cancelled at the last moment can still be stored. Nobody has approved it, and it ends after an hour.
+- Plans are never deleted, and nothing limits how many a caller makes. A plan takes no lock.
 
 ## In an application
 

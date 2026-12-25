@@ -38,6 +38,28 @@ export const change = [
       }),
     },
   ),
+  read(
+    "get_change_baseline",
+    "Read what a change would start from. A plan needs the reference and fails if it is outdated.",
+    {
+      scope: "resource",
+      local: "change.baseline",
+      input: { resourceAlias: alias, scopeAlias: alias, changeKind: text(40) },
+      output: object({ baselineRef: ref }),
+    },
+  ),
+  read("get_change_plan", "Read a stored plan and how far it is.", {
+    scope: "project",
+    local: "change.read",
+    input: { planRef: ref },
+    output: planned,
+  }),
+  plan("plan_recovery", "Plan how to undo what another plan left behind. Changes nothing.", {
+    scope: "project",
+    local: "change.plan.recovery",
+    input: { planRef: ref },
+    output: planned,
+  }),
   plan("deploy_worker", "Plan a Worker upload and rollout. Changes nothing.", {
     scope: "resource",
     local: "change.plan.worker_deploy",
