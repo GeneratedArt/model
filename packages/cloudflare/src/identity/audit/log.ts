@@ -355,25 +355,37 @@ export class ActivityLog implements AuditSink {
       return this.#store.transaction(() => {
         const found = this.#host.approvals.look(approvalRef);
         const binding = found.state === "consumed" ? found.approval.binding : null;
-        const isStep = binding?.steps.some(
+        const steps = binding?.steps.filter(
           (step) => step.operationId === operationId && refKey(step.target) === key,
         );
         if (
-          isStep !== true ||
+          steps === undefined ||
+          steps.length === 0 ||
           binding?.projectKey !== project ||
           binding.environment !== environment ||
           binding.planDigest !== planDigest
         ) {
           throw refuse("this is not a step of a plan in use");
         }
-        const about = this.#store
+        // The one who asked for the plan may settle it, also after the grant has ended.
+        if (binding.requestedBy !== principalId && "reason" in this.#grants.holdings(given.context))
+          throw refuse("this caller has no part in the plan");
+        const all = this.#store
           .all(
             `SELECT * FROM changes WHERE project = ? AND approvalRef = ? AND operationId = ?
                AND target = ?`,
             ...[project, approvalRef, operationId, key],
           )
-          .map((row) => ({ ...changeIn(row), isOpen: row["outcome"] === null }))
-          .filter(({ beforeDigest: from }) => startsFrom(from, beforeDigest));
+          .map((row) => ({ ...changeIn(row), isOpen: row["outcome"] === null }));
+        const about = all.filter(({ beforeDigest: from }) => startsFrom(from, beforeDigest));
+        const others = all.filter((change) => !about.includes(change));
+        // The start that the caller names is wrong, or there is one step more than the plan has.
+        if (
+          others.some((change) => change.isOpen) ||
+          (about.length === 0 && others.filter((change) => change.signed).length >= steps.length)
+        ) {
+          throw refuse("the step began from another state");
+        }
         const isSigned = about.some((change) => change.signed);
         const open = about.find((change) => change.isOpen);
         if (isSigned) {
