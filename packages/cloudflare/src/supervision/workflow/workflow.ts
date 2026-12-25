@@ -548,6 +548,13 @@ export class Workflow {
         return this.#one(() => this.#record(context, id, { kind: "plan_closed" }));
       }
       const receipt = await this.#changes().reconcile(context, planRef);
+      const { status, approvalRef } = receipt;
+      // Closed like that by a process that could not say so here any more.
+      if (status === "failed" && approvalRef === null)
+        return this.#one(() => this.#record(context, id, { kind: "plan_closed" }));
+      // The end of the plan can be long ago.
+      if (status === "succeeded" && !(await this.#changes().isUnchanged(context, planRef)))
+        return this.#stopFor(context, id, "changed_since");
       return this.#afterPlan(context, item, receipt, signal);
     }
     for (const { part, index, result: known } of [...ran]) {
@@ -648,6 +655,8 @@ export class Workflow {
       return this.#verify(context, item, isBack ? "recovery" : "steps", signal);
     }
     if (status === "unknown") return this.#doubt(context, item, "step_result_unknown");
+    // Of the way back, nothing was done. The planner can plan it again.
+    if (isBack && status === "failed") return this.#needRecovery(context, id, "recovery_refused");
     if (isBack) return this.#stopFor(context, id, "recovery_failed");
     if (status === "failed") return this.#stopFor(context, id, "nothing_in_place");
     if (status !== "recovery_required") throw refuse("conflict", "the cloud plan is still running");
@@ -768,7 +777,7 @@ export class Workflow {
   ): Promise<ItemView> {
     const { id, plan } = item;
     const names = plan?.postchecks ?? [];
-    const checks = await this.#unlessStopped(this.#ports.executor.check(names, after), signal);
+    const checks = await this.#checks(names, after, signal);
     // A stopped run is not called a success, even if every step had already gone out.
     if (checks === null) return this.#doubt(context, item, "stopped");
     // A failure counts, whoever asked for the check. Two answers to one name are no answer.
@@ -782,20 +791,37 @@ export class Workflow {
     const verdict = failed ? false : passed ? true : null;
     await this.#one(() => this.#record(context, id, { kind: "checked", after, passed: verdict }));
     if (verdict === null) return this.#doubt(context, item, "check_not_known");
-    if (after === "recovery") {
-      if (!verdict) return this.#stopFor(context, id, "recovery_failed");
-      return this.#one(() => this.#end(context, id, "recovered", "previous_state_restored"));
-    }
-    if (verdict) return this.#one(() => this.#end(context, id, "resolved", "checks_passed"));
+    if (verdict) return this.#succeed(context, item, after, signal);
+    if (after === "recovery") return this.#stopFor(context, id, "recovery_failed");
     if (plan?.cloudPlan != null) return this.#needRecovery(context, id, "check_failed");
     return this.#recover(context, item, (plan?.steps.length ?? 0) - 1, signal);
   }
 
+  /** The end of a run that nobody stopped. From then on there is nothing left to stop. */
+  #succeed(context: Context, item: Item, after: "steps" | "recovery", signal: AbortSignal) {
+    const { id, plan } = item;
+    return this.#one(() => {
+      if (signal.aborted) {
+        if (plan?.cloudPlan == null) return this.#end(context, id, "needs_person", "stopped");
+        return this.#record(context, id, { kind: "in_doubt", reason: "stopped" });
+      }
+      this.#stops.delete(id);
+      return after === "steps"
+        ? this.#end(context, id, "resolved", "checks_passed")
+        : this.#end(context, id, "recovered", "previous_state_restored");
+    });
+  }
+
   /** The checks, none of them if they cannot be made, or null after a stop. */
-  async #unlessStopped(
-    work: Promise<readonly Check[]>,
+  async #checks(
+    names: readonly string[],
+    after: "steps" | "recovery",
     signal: AbortSignal,
   ): Promise<readonly Check[] | null> {
+    // The stop can come at any time, also before anybody listens for it.
+    const isStopped = () => signal.aborted;
+    if (isStopped()) return null;
+    const ask = async () => this.#ports.executor.check(names, after);
     let onStop = (): void => undefined;
     const stopped = new Promise<null>((resolve) => {
       onStop = () => {
@@ -804,10 +830,9 @@ export class Workflow {
       signal.addEventListener("abort", onStop, { once: true });
     });
     try {
-      const answer = work.catch(() => []);
-      // The stop can have come before anybody listened for it.
-      const checks = signal.aborted ? null : await Promise.race([answer, stopped]);
-      return signal.aborted ? null : checks;
+      const answer = ask().catch(() => []);
+      const checks = isStopped() ? null : await Promise.race([answer, stopped]);
+      return isStopped() ? null : checks;
     } finally {
       signal.removeEventListener("abort", onStop);
     }
@@ -1052,7 +1077,7 @@ export class Workflow {
         Object.assign(item, { state: "in_doubt", reason: h.reason });
         break;
       case "recovery_needed":
-        Object.assign(item, { state: "recovery_needed", reason: h.reason });
+        Object.assign(item, { state: "recovery_needed", reason: h.reason, recoveryRef: null });
         break;
       case "recovery_planned":
         Object.assign(item, { state: "recovery_planned", recoveryRef: h.recoveryRef });

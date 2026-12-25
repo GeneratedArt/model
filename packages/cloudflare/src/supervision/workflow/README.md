@@ -39,13 +39,15 @@ The ends are `resolved`, `recovered` and `needs_person`. For bare steps, a faile
 A plan can name a whole plan of the [change planner](../../change/planner/README.md) in `cloudPlan`. The host connects it with `plannedChanges(ports)`. The planner keeps the exact requests, checks the state before each one, reads the effect back and never sends one twice. Without a `cloudPlan`, the bare steps are only simulated.
 
 - The executor asks the change planner for the plan, because an approval is only good for the one who asked. The planner role names that plan here. Steps and recovery are filled in from there. The risk has to be the same.
-- It is refused if it was tried, has expired, undoes another plan, belonged to another incident, touches another resource or has a step without a way back. It ends after an hour. Then a new plan and a new review are needed.
+- It is refused if it was tried, has expired, undoes another plan, belonged to another incident in this log, touches another resource or has a step without a way back. It ends after an hour. Then a new plan and a new review are needed.
 - The person approves the digest of the cloud plan, with its exact requests and its own end. That approval does not name the patch, and it stays good if the patch is replaced. The patch and the plan together are what the reviewer accepted, and `execute` refuses if either has changed.
 - The approval gate keeps the approver and the executor apart. It does not know who planned or reviewed, and the workflow does not learn who approved. The host has to keep the planner and the reviewer from approving.
 - `stop` holds back every step that is not being signed yet. One that is goes out and is followed to its end, also after `stop` has returned true. A run that was stopped never ends as a success.
 - Nothing is undone by itself. If only a part is in place, a check fails or somebody stops the run halfway, the state is `recovery_needed`. The executor then calls `planRecovery`, a person approves that plan, and `execute` runs it.
 - If the planner refuses before the first request, the change is `reviewed` again. After a conflict with another executor the state stays `executing`.
-- `settle` reads what happened and sends nothing. If nobody had begun the plan, `settle` ends it for good, so that a process that comes back cannot begin it, and the change has to be planned again.
+- `settle` reads what happened and sends nothing. If nobody had begun the plan, `settle` ends it for good, so that a process that comes back cannot begin it, and the change has to be planned again. That is also the way on when another plan held the resource at that moment. The review and the approval are then repeated.
+- One project has one event log for all its workflows. Only within it does a cloud plan stay with one incident.
+- The executor needs the permission `change.plan`, also for `settle`.
 
 | Reason                  | State             | What to do                                                                                   |
 | ----------------------- | ----------------- | -------------------------------------------------------------------------------------------- |
@@ -55,6 +57,8 @@ A plan can name a whole plan of the [change planner](../../change/planner/README
 | `stopped`               | `in_doubt`        | Every step went out before the stop. `settle` makes the checks, `planRecovery` goes back     |
 | `check_not_known`       | `in_doubt`        | The same                                                                                     |
 | `step_result_unknown`   | `in_doubt`        | `settle`, some minutes later. Until then the planner holds the resource                      |
+| `recovery_refused`      | `recovery_needed` | Nothing of the way back was done. Plan it again                                              |
+| `changed_since`         | `needs_person`    | The plan had succeeded, but the resource is no longer as it left it. Read it                 |
 | `nothing_in_place`      | `needs_person`    | Nothing of the change has an effect. An unused version can remain. Report the incident again |
 | `recovery_not_possible` | `needs_person`    | Nothing is left to undo, or something else changed the resource since. Read it               |
 | `restored_not_healthy`  | `needs_person`    | The old state is back and still has a problem                                                |
