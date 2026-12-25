@@ -39,6 +39,8 @@ export interface AdmittedCall {
   readonly input: Readonly<Record<string, unknown>>;
   readonly inputDigest: Sha256;
   readonly aliases: readonly string[];
+  readonly policyRevision: string | null;
+  readonly grantRevision: string | null;
 }
 export type Adapter = (call: AdmittedCall, signal: AbortSignal) => Promise<Outcome<unknown>>;
 
@@ -78,6 +80,33 @@ export interface DispatchResult {
   readonly hidden: number;
 }
 
+/** The outcome of a call that a rule stopped. */
+export function refusal(
+  rule: Rule,
+  { registry, clock, evidenceClass }: Pick<DispatchPorts, "registry" | "clock" | "evidenceClass">,
+  toolId: string,
+  after: { reachedAdapter: boolean; provenance: Provenance | null } | null = null,
+): Outcome<never> {
+  const tool = registry.get(toolId)?.descriptor;
+  // Requests that nobody reported are named as unknown. Zero would be a claim.
+  const uncounted = after !== null && after.reachedAdapter && after.provenance === null;
+  return refuse(rule, {
+    operationId: tool ? `tool.${tool.id}` : "tool.unknown",
+    operationVersion: tool?.version ?? 1,
+    manifestDigest: registry.manifestDigest,
+    evidenceClass,
+    observedAt: new Date(clock.now()).toISOString(),
+    coverage: {
+      complete: false,
+      items: null,
+      pages: null,
+      missing: uncounted ? ["result", "request_count"] : ["result"],
+    },
+    requests: after?.provenance?.requests ?? 0,
+    providerRequestId: after?.provenance?.providerRequestId ?? null,
+  });
+}
+
 /** The checks around every call, in order. Nothing reaches the adapter until all have passed. */
 export async function dispatch(
   ports: DispatchPorts,
@@ -97,24 +126,11 @@ export async function dispatch(
     hidden: 0,
   };
   const stop = (rule: Rule, answer?: Outcome<unknown>): DispatchResult => {
-    const { provenance } = answer ?? { provenance: null };
-    const own: Provenance = {
-      operationId: tool ? `tool.${tool.descriptor.id}` : "tool.unknown",
-      operationVersion: tool?.descriptor.version ?? 1,
-      manifestDigest: registry.manifestDigest,
-      evidenceClass: ports.evidenceClass,
-      observedAt: new Date(clock.now()).toISOString(),
-      // Requests that nobody reported are named as unknown. Zero would be a claim.
-      coverage: {
-        complete: false,
-        items: null,
-        pages: null,
-        missing: seen.reachedAdapter && !provenance ? ["result", "request_count"] : ["result"],
-      },
-      requests: provenance?.requests ?? 0,
-      providerRequestId: provenance?.providerRequestId ?? null,
-    };
-    return { outcome: refuse(rule, own), rule, ...seen };
+    const outcome = refusal(rule, ports, request.tool, {
+      reachedAdapter: seen.reachedAdapter,
+      provenance: answer?.provenance ?? null,
+    });
+    return { outcome, rule, ...seen };
   };
 
   let context: Context;
@@ -193,7 +209,8 @@ export async function dispatch(
   let raw: unknown;
   seen.reachedAdapter = true;
   try {
-    const call = { tool, context, input, inputDigest, aliases: seen.aliases };
+    const { aliases, policyRevision, grantRevision } = seen;
+    const call = { tool, context, input, inputDigest, aliases, policyRevision, grantRevision };
     raw = await untilAborted(() => adapter(call, signal), signal);
   } catch {
     return stop(lost(abortRule(signal) ?? "adapter_failed"));
