@@ -5,8 +5,10 @@ import { SELECTIONS } from "./selection.ts";
 import type { UpstreamPin } from "./upstream.ts";
 
 export * from "./drift.ts";
+export * from "./inventory.ts";
 export * from "./manifest.ts";
 export * from "./s3.ts";
+export * from "./sdk.ts";
 export * from "./selection.ts";
 export * from "./upstream.ts";
 
