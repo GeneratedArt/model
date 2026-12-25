@@ -1,8 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
-import { decodeUtf8, sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
+import {
+  canonicalize,
+  decodeUtf8,
+  sha256,
+  structuredDigest,
+  type Sha256,
+} from "@generatedart/contracts";
 import {
   compileSchema,
   ConnectorError,
+  MAX_DOCUMENT_BYTES,
   refKey,
   requireContext,
   RESOURCE_REF_SCHEMA,
@@ -89,6 +96,8 @@ const MAX_STATEMENTS = 200;
 const RESTORE_TEST_DAYS = 7;
 const OPERATIONS = ["d1.schema.inspect", "d1.bookmark.get"] as const;
 
+/** Longer than any name and type that a person would review. */
+const MAX_DIFFERENCE = 2000;
 const text = (maxLength: number): Schema => ({ type: "string", maxLength });
 const matching = (pattern: string): Schema => ({ type: "string", pattern });
 const list = (maxItems: number, items: Schema): Schema => ({ type: "array", maxItems, items });
@@ -117,7 +126,7 @@ const checkReport = compileSchema<MigrationReport>(
     ...{ projectKey: text(63), operations: list(10, { enum: [...OPERATIONS] }) },
     ...{ policyRevision: text(200), grantRevision: text(200), manifestDigest: DIGEST },
     ...{ evidenceClass: { enum: ["synthetic", "observed"] }, database: RESOURCE_REF_SCHEMA },
-    ...{ pending: FILES, schemaDigest: DIGEST, differences: list(100_000, text(2000)) },
+    ...{ pending: FILES, schemaDigest: DIGEST, differences: list(100_000, text(MAX_DIFFERENCE)) },
     ...{ dataStatements: { type: "integer", minimum: 0 }, isDestructive: { type: "boolean" } },
     ...{ restore: { enum: ["proven", "unproven", "unavailable"] }, inspectedAt: INSTANT },
     ...{
@@ -341,7 +350,11 @@ export async function dryRunMigration(
       }
     }
     const after = describe(copy);
-    differences = compare(before, after);
+    const all = compare(before, after);
+    if (all.some((one) => one.length > MAX_DIFFERENCE)) {
+      problems.push("a changed name or type is too long to be reviewed");
+    }
+    differences = all.map((one) => one.slice(0, MAX_DIFFERENCE));
     for (const [key, facts] of after) {
       const table = `table ${key.slice("column ".length).split(".")[0] ?? ""}`;
       const isNew = key.startsWith("column ") && !before.has(key) && before.has(table);
@@ -384,7 +397,12 @@ export async function dryRunMigration(
       : "correct a mistake with another migration; do not restore an older backup over new rows",
     isEligible: problems.length === 0,
   };
-  return { ...report, digest: reportDigest(report) };
+  const whole = { ...report, digest: reportDigest(report) };
+  if (Buffer.byteLength(canonicalize(whole)) > MAX_DOCUMENT_BYTES) {
+    throw new ConnectorError("response_too_large", "the report is too large; split the migration");
+  }
+  // Whoever gets it can read it back.
+  return parseMigrationReport(whole);
 }
 
 async function restoreState(

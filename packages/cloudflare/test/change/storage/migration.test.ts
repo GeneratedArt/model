@@ -95,6 +95,36 @@ void test("a migration that adds something is described and eligible", async () 
   assert.equal(again.schemaDigest, report.schemaDigest);
 });
 
+void test("names that nobody could review make it ineligible, and the report stays readable", async () => {
+  const long = "x".repeat(2500);
+  for (const sql of [
+    `ALTER TABLE works ADD COLUMN ${long} INTEGER`,
+    `ALTER TABLE works ADD COLUMN short ${long}`,
+    `CREATE INDEX ${long} ON works (title)`,
+  ]) {
+    const report = await run(sql);
+    assert.equal(report.isEligible, false);
+    assert.match(report.problems.join(), /too long to be reviewed/);
+    assert.ok(report.differences.every(({ length }) => length <= 2000));
+    assert.deepEqual(parseMigrationReport(report), report);
+  }
+  // Each file is small enough, and together they are too much to say.
+  const files = Array.from({ length: 13 }, (_, table) => {
+    const columns = Array.from({ length: 90 }, (_, i) => `c${i}${"x".repeat(1000)} INTEGER`);
+    return file(
+      `${String(table + 2).padStart(4, "0")}_t.sql`,
+      `CREATE TABLE t${table} (${columns.join()})`,
+    );
+  });
+  const dryRun = (count: number) =>
+    world(() => SCHEMA).dryRun({
+      ...{ database, files: [FIRST, ...files.slice(0, count)], applied: [FIRST] },
+      restoreTest: null,
+    });
+  assert.equal((await dryRun(2)).isEligible, true);
+  await assert.rejects(dryRun(13), code("response_too_large", /split/));
+});
+
 void test("a migration that removes something needs a recent test restore", async () => {
   const drop = "ALTER TABLE works DROP COLUMN title";
   const cases: [string, RestoreTest | null, unknown, boolean, string][] = [
