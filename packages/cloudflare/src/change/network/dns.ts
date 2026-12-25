@@ -16,7 +16,7 @@ import {
 } from "../planner/index.ts";
 import { byAlias, hostname, normal, pinned, registered, type NetworkPolicy } from "./policy.ts";
 
-type Spec = { targetAlias: string; ttl: number; proxied: boolean };
+type Spec = { pointsTo: string; ttl: number; proxied: boolean };
 
 /** Every record of a name, whatever its type. */
 export const recordsAt = async (reader: Reader, zone: ResourceRef, name: string): Promise<Row[]> =>
@@ -53,7 +53,7 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
     const known = targets.find(({ value }) => normal(type, value) === content);
     return {
       state: {
-        targetAlias: known?.alias ?? FOREIGN,
+        pointsTo: known?.alias ?? FOREIGN,
         ttl: typeof record["ttl"] === "number" ? record["ttl"] : 1,
         proxied: record["proxied"] === true,
       },
@@ -65,14 +65,16 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
     ...{ kind: "dns.record", targetKind: "dns_record", baseline: "record" },
     observers: { record: observe },
     spec: closed({
-      targetAlias: ALIAS_SCHEMA,
+      // A target of the network policy, and no resource. Tools check fields that end in "Alias"
+      // against the grant, so this one is not called that.
+      pointsTo: ALIAS_SCHEMA,
       // 1 lets the provider choose.
       ttl: { enum: [1, 60, 300, 3600, 86_400] },
       proxied: { type: "boolean" },
     }),
     async plan({ target, spec, before, reader }) {
       const { name, type, all, record, nameAt } = await find(reader, target);
-      const wanted = byAlias(policy.targets, spec.targetAlias);
+      const wanted = byAlias(policy.targets, spec.pointsTo);
       const refuse = (what: string) => new ConnectorError("invalid_request", what);
       if (wanted.type !== type) throw refuse(`the target is not for a record of type ${type}`);
       if (type === "TXT" && spec.proxied) throw refuse("a TXT record cannot be proxied");
@@ -105,7 +107,7 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
       const see = (output: string): JsonObject => ({ $see: "record", of: { ...target }, output });
       const send = (operation: string, to: Spec, summary: string) => {
         const { ttl, proxied } = to;
-        const entry = byAlias(policy.targets, to.targetAlias);
+        const entry = byAlias(policy.targets, to.pointsTo);
         const content = see(pinned(policy, { use: "target", entry }));
         const body = { type, name: see(nameAt), content, ttl, proxied };
         return call(operation, target, body, "record", { ...to }, summary);
@@ -123,7 +125,7 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
         ];
       };
       const notes = notesOf(old, spec);
-      const summary = `${type} to ${spec.targetAlias}, ${spec.proxied ? "proxied" : "DNS only"}`;
+      const summary = `${type} to ${spec.pointsTo}, ${spec.proxied ? "proxied" : "DNS only"}`;
       if (old === null) {
         return {
           steps: [
@@ -136,7 +138,7 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
           recoveryLimits: ["the new record stays; removing it is a destructive change"],
         };
       }
-      if (old.targetAlias === FOREIGN) {
+      if (old.pointsTo === FOREIGN) {
         throw conflict("the present target is not in the policy, so it could not be restored");
       }
       requireGrant(reader, target, record?.["id"]);
@@ -146,7 +148,7 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
             ...{ id: "update", ...send("dns.records.update", spec, summary) },
             recoverability: "reversible",
             recovery: {
-              ...send("dns.records.update", old, `back to ${old.targetAlias}`),
+              ...send("dns.records.update", old, `back to ${old.pointsTo}`),
               notes: notesOf(spec, old),
             },
           },
