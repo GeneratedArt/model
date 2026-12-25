@@ -50,6 +50,7 @@ A review is never applicable. The change is planned again with the connector's o
 
 ## Limits
 
+- That two people were involved is a check for mistakes. It sees through case, spaces, a leading `@` and invisible characters, but not through a second name or look-alike letters.
 - Exported plans are taken as the two people left them. A secret under an innocent name that nobody marked is not recognised, in a plan or in a file. A short one in a comment is not either.
 - A plan that binds a queue is blocked, because the export has only its name. So is one that binds something it also creates.
 - Only names of supported resources are known, not their full provider schemas. An unknown setting is listed, not judged.

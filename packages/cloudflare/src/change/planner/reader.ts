@@ -13,6 +13,16 @@ const PAGE = 100;
 /** A list longer than this is refused, because a partial one could hide a conflict. */
 const MAX_PAGES = 20;
 
+/** Runs code of a change kind. The message of an error it did not expect could hold anything. */
+export async function contained<T>(what: string, run: () => T | Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
+    throw new ConnectorError("internal_error", what);
+  }
+}
+
 /** Reads for one plan. Anything but a complete answer is an error. */
 export class PlanReader implements Reader {
   readonly #client: OperationClient;
@@ -71,7 +81,7 @@ export class PlanReader implements Reader {
   async look(observer: string, target: ResourceRef): Promise<Observation> {
     const look = this.#kind.observers[observer];
     if (look === undefined) throw new ConnectorError("internal_error", "unknown observer");
-    return look(this, target);
+    return contained(`the observer ${observer} failed`, () => look(this, target));
   }
 
   async observe(observer: string, target: ResourceRef): Promise<State> {

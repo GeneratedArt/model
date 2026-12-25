@@ -19,6 +19,7 @@ import {
   type Provenance,
   type ResourceKind,
   type ResourceRef,
+  type UnsentChange,
 } from "../contracts/index.ts";
 
 // Small in-memory stand-ins for the ports, so that a lane can be built before the real ones.
@@ -323,6 +324,15 @@ export class FixtureBroker implements CredentialBroker {
 export class FixtureAudit implements AuditSink {
   readonly events: ActivityEvent[] = [];
   broken = false;
+  /** What the log knows about a change without a result. Null means that it cannot tell. */
+  isUnsent: boolean | null = false;
+  readonly asked: UnsentChange[] = [];
+
+  closeUnsent(change: UnsentChange): Promise<boolean> {
+    this.asked.push(change);
+    if (this.isUnsent !== null) return Promise.resolve(this.isUnsent);
+    return Promise.reject(new ConnectorError("audit_unavailable", "fixture log cannot tell"));
+  }
 
   append(event: ActivityEvent) {
     if (this.broken) {
