@@ -194,7 +194,8 @@ test("a secret in the place of a name does not come back", async () => {
     const variable = await w.check(`${FILE}[vars]\n${secret} = "x"\n`);
     for (const got of [named, listed, variable]) {
       assert.doesNotMatch(JSON.stringify(got), new RegExp(code));
-      assert.equal(got.status, "partial");
+      // Refused by the reviewer, or left out here and named.
+      assert.ok(got.status === "partial" || dataOf(got).result === "invalid");
     }
     assert.ok(dataOf(named).bindings.every(({ name }) => name.includes("(withheld)")));
   }
@@ -254,6 +255,28 @@ test("a grant that changes during the check ends it", async () => {
   assert.equal(asked, 3);
   assert.deepEqual([got.data, got.error?.code], [null, "policy_denied"]);
   assert.doesNotMatch(JSON.stringify(got), /"cache"/);
+});
+
+test("what a file leaves out by a wrong name is a mistake", async () => {
+  const w = await world();
+  for (const text of [
+    '[[queues.producer]]\nbinding = "J"\nqueue = "q"',
+    '[[durable_objects.binding]]\nname = "R"\nclass_name = "R"',
+  ])
+    assert.equal(dataOf(await w.check(`${FILE}${text}\n`)).result, "invalid");
+});
+
+test("many variables in many environments end with an answer", async () => {
+  const w = await world();
+  const vars = Array.from({ length: 1500 }, (_, i) => `V${i} = "x"`).join("\n");
+  const environments = Array.from({ length: 1500 }, (_, i) => `[env.e${i}]`).join("\n");
+  const got = await w.check(`${FILE}[vars]\n${vars}\n${environments}\n`);
+  assert.equal(dataOf(got).result, "invalid");
+  const errors = dataOf(got).diagnostics.filter(({ level }) => level === "error");
+  assert.deepEqual(errors, [
+    { level: "error", at: "/vars", what: "more than 1000 entries" },
+    { level: "error", at: "/env", what: "more than 50 environments" },
+  ]);
 });
 
 test("a long list names its end", async () => {
