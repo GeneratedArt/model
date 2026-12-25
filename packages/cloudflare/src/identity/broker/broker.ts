@@ -112,6 +112,10 @@ interface Chosen {
   readonly fingerprint: unknown;
 }
 
+const isSame = (one: Chosen, other: Chosen | string): boolean =>
+  typeof other !== "string" &&
+  one.record.alias === other.record.alias &&
+  one.generation === other.generation;
 const unavailable = (rule: string) => new ConnectorError("credential_unavailable", rule);
 const denied = (rule: string) => new ConnectorError("policy_denied", rule);
 
@@ -311,17 +315,15 @@ export class Broker implements CredentialBroker {
   acquire(given: Context, descriptor: OperationDescriptor): Promise<CheckedLease> {
     return Promise.resolve().then(() => {
       const context = requireContext(given);
-      const chosen = this.#choose(context, descriptor);
+      const risk = this.#p.policy.riskOf(context, descriptor);
+      const chosen = this.#choose(context, descriptor, USE[risk]);
       if (typeof chosen === "string") throw unavailable(chosen);
+      // The plan may need a higher token than the operation. That is known once the intent is
+      // stored, so signing can add one.
+      const used = [chosen];
       const stop = new AbortController();
-      const same = () => {
-        const now = this.#choose(context, descriptor);
-        return (
-          typeof now !== "string" &&
-          now.record.alias === chosen.record.alias &&
-          now.generation === chosen.generation
-        );
-      };
+      const same = () =>
+        used.every((one) => isSame(one, this.#choose(context, descriptor, one.record.use)));
       const now = this.#p.clock.now();
       for (const [old, { until }] of this.#leases) if (until <= now) this.#leases.delete(old);
       this.#leases.set(stop, { same, until: Date.parse(context.deadline) });
@@ -329,18 +331,21 @@ export class Broker implements CredentialBroker {
         generation: `generation-${chosen.generation}`,
         revoked: stop.signal,
         sign: (request: HttpRequest, call: MutationCall | null) =>
-          this.#sign(context, descriptor, chosen, stop, request, call),
+          this.#sign(context, descriptor, used, stop, request, call),
         scrub: async (value: Json) => {
-          const { alias: name } = chosen.record;
-          const secret = await this.#read(name, chosen.generation, stop.signal);
-          // Without the token nobody can say that it is not in there.
-          if (secret === null) throw unavailable("vault_fault");
+          const secrets: string[] = [];
+          for (const { record, generation } of used) {
+            const secret = await this.#read(record.alias, generation, stop.signal);
+            // Without the token nobody can say that it is not in there.
+            if (secret === null) throw unavailable("vault_fault");
+            secrets.push(secret);
+          }
           const held = this.#p.grants.holdings(context);
           if ("reason" in held) throw denied(held.reason);
           const ids = held.items.flatMap(({ pathIds }) =>
             Object.entries(pathIds).flatMap(([name, id]) => (isFolder({ name }) ? [] : id)),
           );
-          return redact(value, { secrets: [secret], ids: [...new Set(ids)] });
+          return redact(value, { secrets, ids: [...new Set(ids)] });
         },
       });
     });
@@ -349,7 +354,7 @@ export class Broker implements CredentialBroker {
   async #sign(
     context: Context,
     descriptor: OperationDescriptor,
-    chosen: Chosen,
+    used: Chosen[],
     stop: AbortController,
     given: HttpRequest,
     givenCall: MutationCall | null,
@@ -360,9 +365,17 @@ export class Broker implements CredentialBroker {
     const copy = body === null || typeof body === "string" ? body : Uint8Array.from(body);
     const request = { method, url, headers: { ...headers }, body: copy };
     this.#check(context, descriptor, request, call);
+    const wanted = () =>
+      this.#choose(context, descriptor, USE[this.#p.policy.riskOf(context, descriptor)]);
+    const chosen = wanted();
+    if (typeof chosen === "string") throw unavailable(chosen);
+    const before = used.find((one) => one.record.use === chosen.record.use);
+    if (before === undefined) used.push(chosen);
+    // Perhaps rotated by another process, which cannot stop this lease.
+    else if (!isSame(before, chosen)) throw unavailable("credential_rotated");
     const secret = await this.#read(chosen.record.alias, chosen.generation, stop.signal);
     if (secret === null) {
-      const now = this.#choose(context, descriptor);
+      const now = wanted();
       if (typeof now === "string") throw unavailable(now);
       throw unavailable(stop.signal.aborted ? "credential_rotated" : "vault_fault");
     }
@@ -370,15 +383,9 @@ export class Broker implements CredentialBroker {
     if (this.#fingerprint(secret) !== chosen.fingerprint) throw unavailable("credential_changed");
     // The vault took a while. From here to the return nothing else can run in between.
     return this.#p.store.transaction(() => {
-      const now = this.#choose(context, descriptor);
+      const now = wanted();
       if (typeof now === "string") throw unavailable(now);
-      if (
-        stop.signal.aborted ||
-        now.record.alias !== chosen.record.alias ||
-        now.generation !== chosen.generation
-      ) {
-        throw unavailable("credential_rotated");
-      }
+      if (stop.signal.aborted || !isSame(chosen, now)) throw unavailable("credential_rotated");
       const signing = this.#check(context, descriptor, request, call);
       const refusal = this.#p.policy.signing(signing);
       if (refusal !== null) throw denied(refusal);
@@ -403,6 +410,8 @@ export class Broker implements CredentialBroker {
     if (descriptor.transport !== "rest" && !isGraphql) throw denied("transport_not_supported");
     // No change is made in GraphQL. What is approved is a REST call.
     if (isGraphql && isMutation(descriptor.risk)) throw denied("transport_not_supported");
+    // A secret has a way of its own. No request that could hold one is signed here.
+    if (descriptor.dataClass === "secret") throw denied("secret_not_signed_here");
     if (request.method !== descriptor.method) throw denied("method_differs");
     const headers = Object.keys(request.headers).map((name) => name.toLowerCase());
     if (
@@ -453,7 +462,11 @@ export class Broker implements CredentialBroker {
   }
 
   /** The one credential for this use, or why there is none. It only looks in the store. */
-  #choose(context: Context, descriptor: OperationDescriptor): Chosen | string {
+  #choose(
+    context: Context,
+    descriptor: OperationDescriptor,
+    use: CredentialRecord["use"],
+  ): Chosen | string {
     const held = this.#p.grants.holdings(context);
     if ("reason" in held) return held.reason;
     if (!this.#p.http.synthetic) return "live_not_enabled";
@@ -468,7 +481,7 @@ export class Broker implements CredentialBroker {
           r.projectKey === context.projectKey &&
           r.environment === context.environment &&
           r.accountAlias === held.grant.accountAlias &&
-          r.use === USE[descriptor.risk],
+          r.use === use,
       );
     const [only] = found;
     if (only === undefined) return "no_credential";

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { sha256 } from "@generatedart/contracts";
 import type {
   ActivityEvent,
+  ApprovalBinding,
   ApprovalUse,
   Context,
   MutationCall,
@@ -14,7 +15,11 @@ import {
   FIXTURE_POLICY,
   requiredApproval,
 } from "../../../src/identity/policy/index.ts";
-import { type Facts, operationProblems } from "../../../src/identity/policy/rules.ts";
+import {
+  approvalProblems,
+  type Facts,
+  operationProblems,
+} from "../../../src/identity/policy/rules.ts";
 import {
   account,
   answer,
@@ -30,6 +35,7 @@ import {
   ref,
   remove,
   resume,
+  token,
   TOOLS,
   type Wish,
   withFile,
@@ -968,6 +974,123 @@ describe("the rules", () => {
     ] as const) {
       assert.equal(requiredApproval(risk, environment), "owner");
     }
+  });
+
+  it("follow the risk of the plan, not only that of its operations", async () => {
+    const plan = (world: World, principalId: string, over: Partial<ApprovalBinding>) => ({
+      ...configure,
+      use: world.approve(configure, over, { by: "owner", principalId }),
+    });
+    // The owner agreed, and still a session does not run what only an operator may.
+    for (const ignore of [false, true]) {
+      const world = await ready();
+      const got = await world.run(world.context(), plan(world, "model-a", { risk: "HIGH" }), {
+        ignore,
+      });
+      assert.deepEqual([got, world.sent], [{ sent: false, reason: "role_not_allowed" }, 0]);
+    }
+    const world = await ready();
+    for (const [risk, name] of [
+      ["HIGH", "alpha-high/1"],
+      ["DEV_WRITE", "alpha-dev/1"],
+    ] as const) {
+      const wish = plan(world, "ops-a", { risk, planDigest: sha256(risk) });
+      const got = await world.run(world.ops({ requestId: `request-${name.slice(6, 9)}` }), wish);
+      assert.equal(got.sent, true, JSON.stringify(got));
+      const { headers } = world.http.requests.at(-1) ?? {};
+      assert.equal(headers?.["authorization"], `Bearer ${token(name)}`);
+    }
+  });
+
+  it("take the higher token once the intent is stored, and never another one for it", async () => {
+    const start = async (path?: string) => {
+      const world = await ready(path === undefined ? {} : { path });
+      const { policy, log, broker } = world.identity;
+      const options = { by: "owner", principalId: "ops-a" } as const;
+      const wish = { ...configure, use: world.approve(configure, { risk: "HIGH" }, options) };
+      await policy.consume(world.ops(), wish.use);
+      const lease = await broker.acquire(world.ops(), ops.update);
+      await log.append(world.event(world.ops(), wish, { kind: "intent", status: "pending" }));
+      const request = world.request(configure, found("alpha-api-development"));
+      return { world, lease, sign: () => lease.sign(request, callOf(wish)) };
+    };
+    const first = await start();
+    assert.deepEqual(await first.sign(), { authorization: `Bearer ${token("alpha-high/1")}` });
+    for (const name of ["alpha-high/1", "alpha-dev/1"]) {
+      await assert.rejects(first.lease.scrub({ note: token(name) }), /credential/, name);
+    }
+    first.world.identity.broker.revoke("alpha-high");
+    assert.ok(first.lease.revoked.aborted, "the token that signed ended");
+
+    const second = await start();
+    second.world.identity.broker.revoke("alpha-high");
+    await assert.rejects(second.sign(), /no_credential/, "the lower one does not do");
+
+    await withFile(async (path) => {
+      const { world, sign } = await start(path);
+      // While the vault is read, another process rotates the higher token.
+      const { vaultRead } = world;
+      world.vaultRead = async (key) => {
+        world.vaultRead = vaultRead;
+        const secret = await vaultRead(key);
+        const elsewhere = resume(world, path);
+        for (const [name, value] of world.vault) elsewhere.vault.set(name, value);
+        await elsewhere.credential("alpha-high", "high", {}, 2);
+        return secret;
+      };
+      await assert.rejects(sign(), /credential_rotated/);
+    });
+  });
+
+  it("do not sign with a token that another process put in the place of the leased one", async () => {
+    await withFile(async (path) => {
+      const world = await ready({ path });
+      const lease = await world.identity.broker.acquire(world.context(), ops.settings);
+      const elsewhere = resume(world, path);
+      await elsewhere.credential("alpha-read", "read", {}, 2);
+      world.vault.set("alpha-read/2", token("alpha-read/2"));
+      const request = world.request(readSettings, found("alpha-api-development"));
+      await assert.rejects(lease.sign(request, null), /credential_rotated/);
+    });
+  });
+
+  it("sign nothing that could hold a secret", async () => {
+    const world = await ready();
+    const wish: Wish = { descriptor: ops.secret, target: ref(), body: '{"name":"one"}' };
+    const use = world.approve(wish, {}, { by: "owner", principalId: "ops-a" });
+    const got = await world.run(world.ops(), { ...wish, use }, { ignore: true });
+    assert.deepEqual([got, world.sent], [{ sent: false, reason: "secret_not_signed_here" }, 0]);
+  });
+
+  it("count every change in production as high", async () => {
+    const world = await ready();
+    const { approvals, grants, log, policy } = world.identity;
+    const context = world.context({ environment: "production" });
+    const binding = { ...world.binding(configure), environment: "production" } as const;
+    const facts = {
+      context,
+      held: grants.holdings(world.context()),
+      manifest: (name: string) => Object.values(ops).find((o) => o.id === name),
+      namedInBody: () => [],
+      policy: FIXTURE_POLICY,
+      synthetic: true,
+      now: world.clock.now(),
+    } as Facts;
+    const { approvalRef } = world.approve(configure);
+    const found = approvals.look(approvalRef);
+    assert.ok("approval" in found);
+    const ask = (risk: "DEV_WRITE" | "HIGH") =>
+      approvalProblems(facts, {
+        ...found,
+        classes: ["owner"],
+        approval: { ...found.approval, binding: { ...binding, risk } },
+      });
+    assert.ok(ask("DEV_WRITE").includes("risk_understated"));
+    assert.ok(!ask("HIGH").includes("risk_understated"));
+    assert.ok(ask("HIGH").includes("role_not_allowed"));
+    assert.equal(policy.riskOf(context, ops.update), "HIGH");
+    assert.equal(policy.riskOf(context, ops.settings), "READ");
+    assert.equal(log.open("alpha").length, 0);
   });
 
   it("let an operator delete with the owner's approval", async () => {

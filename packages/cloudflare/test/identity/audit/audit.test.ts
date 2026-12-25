@@ -11,8 +11,10 @@ import {
   configure,
   grant,
   id,
+  ops,
   readSettings,
   ready,
+  ref,
   resume,
   type Wish,
   withFile,
@@ -432,6 +434,29 @@ describe("a step whose sender was interrupted", () => {
     world.load(grant({ principalId, allowedOperationIds, resourceAliases: ["api-dev"] }));
     assert.equal(await close({ context: world.context({ principalId }) }), true);
     assert.deepEqual(log.open("alpha"), []);
+  });
+
+  it("is not answered for a secret, which is never signed here", async () => {
+    const world = await ready();
+    const { log, policy } = world.identity;
+    const wish: Wish = { descriptor: ops.secret, target: ref(), body: '{"name":"one"}' };
+    const use = world.approve(wish, {}, { by: "owner", principalId: "ops-a" });
+    assert.equal((await policy.consume(world.ops(), use)).allowed, true);
+    const add_ = (over: Partial<ActivityEvent> = {}) =>
+      log.append(world.event(world.ops(), { ...wish, use }, over));
+    const close = () =>
+      log.closeUnsent({
+        ...{ context: world.ops(), approvalRef: use.approvalRef, beforeDigest: null },
+        ...{ planDigest: use.binding.planDigest, operationId: ops.secret.id, target: ref() },
+      });
+    await assert.rejects(close(), /not signed here/);
+    await add_(intent);
+    await assert.rejects(close(), /not signed here/);
+    assert.equal(log.open("alpha").length, 1);
+    // The value was handed over in another way, and that can be recorded.
+    await add_();
+    assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
+    await assert.rejects(close(), /not signed here/);
   });
 
   it("is either signed or closed, whichever comes first", async () => {

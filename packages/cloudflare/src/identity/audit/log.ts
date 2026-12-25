@@ -175,6 +175,8 @@ export interface UnsentChange {
 export interface AuditHost {
   readonly approvals: Pick<ApprovalStore, "usedFor">;
   readonly evidenceClass: "synthetic" | "observed";
+  /** False for an operation that the broker never signs, so that no signature says nothing. */
+  readonly signs: (operationId: string) => boolean;
 }
 
 /** A change as it follows from the chain. */
@@ -376,6 +378,7 @@ export class ActivityLog implements AuditSink {
         if (binding.requestedBy !== principalId && !isGranted) {
           throw refuse("this caller has no part in the plan");
         }
+        if (!this.#host.signs(operationId)) throw refuse("this change is not signed here");
         const all = this.#store
           .all(
             `SELECT * FROM changes WHERE project = ? AND approvalRef = ? AND operationId = ?
@@ -659,7 +662,7 @@ export class ActivityLog implements AuditSink {
     const known = rows.map((row) => ({ ...changeIn(row), isOpen: row["outcome"] === null }));
     const change = changeOf(receipt, known);
     if (change === undefined) return false;
-    if (receipt.status === "ok" && !change.signed) {
+    if (receipt.status === "ok" && !change.signed && this.#host.signs(receipt.operationId)) {
       throw refuse("no request was signed for this change");
     }
     // A reading that leaves a doubt opens the change again.
