@@ -11,6 +11,8 @@ import {
   type NetworkPolicy,
 } from "@generatedart/cloudflare/change/network";
 import { FixtureCloud, setup, ZONE_ID } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 type Item = Record<string, unknown>;
 const code =
@@ -751,4 +753,18 @@ void test("no field of a change looks like the alias of a resource", () => {
       kind,
     );
   }
+});
+
+void test("requests of network changes match the pinned baseline", async (t) => {
+  const run = (kind: string, target: ResourceRef, spec: Item, isUndone: boolean) => async () => {
+    const w = world();
+    return tally(w, await w.plan(kind, target, spec as never), isUndone);
+  };
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    record: run("dns.record", api, { pointsTo: "spare", ttl: 1, proxied: true }, true),
+    route: run("worker.route", route, { worker: "api" }, false),
+    domain: run("worker.domain", domain, { worker: "api" }, false),
+    setting: run("zone.setting", ssl, { value: "strict" }, true),
+    rule: run("waf.rule", firewall, { rule: "no-x" }, false),
+  });
 });

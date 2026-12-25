@@ -1,0 +1,67 @@
+{
+  "d1.create answered": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "d1.create lost_after": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "d1.create lost_before": {
+    "status": "unknown",
+    "requests": 27,
+    "changes": 1
+  },
+  "r2.create answered": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "r2.create lost_after": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "r2.create lost_before": {
+    "status": "unknown",
+    "requests": 27,
+    "changes": 1
+  },
+  "kv.create answered": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "kv.create lost_after": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "kv.create lost_before": {
+    "status": "unknown",
+    "requests": 27,
+    "changes": 1
+  },
+  "queue.create answered": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "queue.create lost_after": {
+    "status": "succeeded",
+    "requests": 7,
+    "changes": 1
+  },
+  "queue.create lost_before": {
+    "status": "unknown",
+    "requests": 27,
+    "changes": 1
+  },
+  "consumer": {
+    "status": "succeeded",
+    "requests": 16,
+    "changes": 1
+  }
+}

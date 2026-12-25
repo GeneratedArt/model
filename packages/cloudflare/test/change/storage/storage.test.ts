@@ -5,6 +5,8 @@ import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
 import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { storageKinds, storageName } from "@generatedart/cloudflare/change/storage";
 import { ACCOUNT_ID, FixtureCloud, setup } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 type Item = Record<string, unknown>;
 const DAY = 86_400;
@@ -543,4 +545,26 @@ void test("read replication is switched and restored", async () => {
     w.plan("d1.configure", d1, { readReplication: false }),
     code("invalid_request"),
   );
+});
+
+void test("requests of storage changes match the pinned baseline", async (t) => {
+  const creates = CREATES.flatMap(([kind, ref, spec, , path]) =>
+    ([null, "lost_after", "lost_before"] as const).map((fault) => [
+      `${kind} ${fault ?? "answered"}`,
+      async () => {
+        const w = world();
+        const stored = await w.plan(kind, fresh(ref), spec as never);
+        const on = `POST /accounts/${ACCOUNT_ID}${path}`;
+        if (fault !== null) w.cloud.faults.push({ on, kind: fault });
+        return tally(w, stored);
+      },
+    ]),
+  );
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    ...(Object.fromEntries(creates) as Parameters<typeof matchBaseline>[2]),
+    consumer: async () => {
+      const w = world();
+      return tally(w, await w.plan("queue.consumer", queue, CONSUMER));
+    },
+  });
 });

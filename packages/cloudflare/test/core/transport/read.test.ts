@@ -26,6 +26,7 @@ import {
   zoneRef,
   type Answer,
 } from "./provider.ts";
+import { matchBaseline } from "../fixtures/baseline.ts";
 
 const code = (outcome: Outcome<unknown>) => outcome.error?.code ?? null;
 const numbers = (from: number, to: number) =>
@@ -1014,4 +1015,34 @@ void test("an ID that could change the address is refused", async () => {
     assert.equal(code(await read("queues.get", target)), "invalid_request", id);
     assert.equal(http.requests.length, 0);
   }
+});
+
+void test("requests of every kind of read match the pinned baseline", async (t) => {
+  const answered =
+    (answers: Answer[], prepare: (w: ReturnType<typeof setup>) => unknown = () => null) =>
+    async () => {
+      const w = setup();
+      w.http.answers.push(...answers);
+      prepare(w);
+      const outcome = await w.read("queues.get", queueRef);
+      return {
+        status: code(outcome) ?? outcome.status,
+        requests: w.http.requests.length,
+        changes: 0,
+      };
+    };
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    single: answered([ok({})]),
+    pages: async () => {
+      const w = setup();
+      w.http.onSend = paged(30, true, 10);
+      const outcome = await w.read("queues.list", accountRef);
+      return { status: outcome.status, requests: w.http.requests.length, changes: 0 };
+    },
+    busyThenOk: answered([refused(429, { "retry-after": "1" }), ok({})]),
+    alwaysFailing: answered([refused(500), refused(500), refused(500), refused(500)]),
+    notFound: answered([refused(404)]),
+    denied: answered([], (w) => (w.authorizer.rule = () => false)),
+    withoutCredential: answered([], (w) => (w.broker.available = false)),
+  });
 });
