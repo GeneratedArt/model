@@ -14,7 +14,7 @@ An entry joins two things:
 
 If the two contradict each other, the manifest does not build. A read must have a read permission, so a write cannot be declared as one. Three reads use POST: the fixed D1 schema query, telemetry and billable usage.
 
-`MANIFEST.digest` changes with any detail of any operation. Results and receipts name it.
+`MANIFEST.digest` changes with any detail of any operation. Results name it. Receipts name the operation without its version and without the digest, which is still open.
 
 ## Provider changes
 
@@ -23,6 +23,24 @@ node packages/cloudflare/src/core/operations/cli.ts drift path/to/openapi.json
 ```
 
 This compares a newer document, read from a local file, with the pinned one. `createManifest` with the report turns every changed operation off. To accept a change, review the report, run `cli.ts pin <openapi.json> <commit>` and commit the difference. Prose, examples and vendor extensions other than permissions and plans do not count as a change.
+
+## Inventory
+
+```bash
+node packages/cloudflare/src/core/operations/cli.ts inventory
+```
+
+This prints every operation as JSON, with its risk, permissions, revision, the reason if it is off, and the tools that name it. For every tool it lists the operations that are off or that the manifest does not have. Two GraphQL names are missing, and four tools use them: [`operations.test.ts`](../../../test/core/operations/operations.test.ts) lists them, so a new gap fails.
+
+## The official SDK
+
+There is no SDK adapter. [The architecture](../../../docs/architecture.md) says why, and the SDK stays a reference. Its coverage was compared with this manifest from its source text, without running it:
+
+```bash
+node packages/cloudflare/src/core/operations/cli.ts sdk path/to/cloudflare/src/resources
+```
+
+`cloudflare` 7.5.0 has a method for 93 of the 98 REST operations. It has none for `billing.usage.get`, `billing.usage.query`, `workers.builds.get`, `workers.builds.list` and `workers.builds.logs.list`, which the pinned OpenAPI document describes. The comparison covers method and path, not fields.
 
 ## Operations that are off
 
@@ -52,3 +70,9 @@ The provider answers a telemetry query for the whole account. Its target here is
 ## Limits
 
 GraphQL operations are not in the OpenAPI document. [#86](https://github.com/GeneratedArt/model/issues/86) passes them to `createManifest` as `extra`, each with its fixed query text. The S3 entries were reviewed against `cloudflare/cloudflare-docs`, and drift detection does not cover them. The D1 query was run on SQLite and not on D1. R2 buckets outside the default jurisdiction are not supported. No operation was called.
+
+## Tests
+
+```bash
+node --test "packages/cloudflare/test/core/operations/*.test.ts"
+```

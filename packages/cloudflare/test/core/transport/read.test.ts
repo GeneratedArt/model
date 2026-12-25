@@ -7,6 +7,7 @@ import {
   fixtureContext,
   fixtureRef,
 } from "@generatedart/cloudflare/core/fixtures";
+import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import {
   createManifest,
   SELECTIONS,
@@ -55,8 +56,16 @@ void test("a read sends exactly the reviewed request and says where the answer c
   );
   assert.deepEqual(outcome.provenance, {
     ...{ ...outcome.provenance, operationId: "queues.get", evidenceClass: "synthetic" },
-    ...{ requests: 1, providerRequestId: "ray-1" },
+    ...{ requests: 1, providerRequestId: "ray-1", manifestDigest: MANIFEST.digest },
+    operationVersion: MANIFEST.get("queues.get").descriptor.version,
   });
+  for (const event of audit.events) {
+    const { projectKey, operationId, policyRevision, grantRevision, evidenceClass } = event;
+    assert.deepEqual(
+      [projectKey, operationId, policyRevision, grantRevision, evidenceClass],
+      ["atlas", "queues.get", "policy-1", "grant-1", "synthetic"],
+    );
+  }
   // Before sending, for the request, and before the answer is handed over.
   assert.equal(authorizer.asked.length, 3);
   assert.deepEqual(

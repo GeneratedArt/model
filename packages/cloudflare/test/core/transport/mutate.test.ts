@@ -53,7 +53,7 @@ const change = (
 };
 
 void test("a change is recorded before it is sent, and sent once", async () => {
-  const { http, clock, client, audit } = setup();
+  const { http, clock, client, audit, manifest } = setup();
   http.onSend = () => {
     assert.deepEqual(
       audit.events.map(({ kind }) => kind),
@@ -72,7 +72,13 @@ void test("a change is recorded before it is sent, and sent once", async () => {
     assert.equal(event?.planDigest, sha256("plan"));
     assert.equal(event.approvalRef, "approval-1");
     assert.equal(event.beforeDigest, sha256("before"));
+    assert.deepEqual(
+      [event.policyRevision, event.grantRevision, event.evidenceClass],
+      ["policy-1", "grant-1", "synthetic"],
+    );
   }
+  assert.equal(outcome.provenance.manifestDigest, manifest.digest);
+  assert.equal(outcome.provenance.evidenceClass, "synthetic");
   assert.equal(clock.pending, 0);
 });
 

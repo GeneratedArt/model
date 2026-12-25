@@ -53,3 +53,9 @@ The deadline of the `Context` ends everything.
 ## Not verified
 
 No request was sent to Cloudflare. The GraphQL error codes `authz` and `budget`, that telemetry applies the outer filters to every view and search, the exact meaning of each `total_count` and the behaviour of R2 with these requests come from documentation or are assumptions. The deadline uses the clock that the host injects. A call that is refused before its operation and target are known leaves no receipt, only an outcome.
+
+## Tests
+
+```bash
+node --test "packages/cloudflare/test/core/transport/*.test.ts"
+```
