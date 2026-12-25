@@ -119,10 +119,11 @@ void test("the real log records a rotation, and it can be put back", async () =>
   const approval = desk.allow(plan);
   // Only a run that has just checked it makes a plan current.
   assert.equal(await desk.rotator.planIsCurrent(desk.now(), plan.digest), false);
-  assert.equal((await desk.rotator.run(desk.now(), plan, approval)).status, "rotated");
+  const context = desk.now();
+  assert.equal((await desk.rotator.run(context, plan, approval)).status, "rotated");
   assert.equal(desk.refusal, null);
   assert.equal(desk.open(), 0);
-  assert.equal(await desk.rotator.planIsCurrent(desk.now(), plan.digest), false);
+  assert.equal(await desk.rotator.planIsCurrent(context, plan.digest), false);
   const back = await desk.rotator.undo(desk.now(), plan);
   assert.equal((await desk.rotator.run(desk.now(), back, desk.allow(back))).status, "rotated");
   assert.equal(desk.value, OLD);
@@ -169,6 +170,10 @@ void test("a value that did not arrive is given up only when it cannot arrive an
   assert.equal((await desk.rotator.settle(desk.now(), plan, approval)).status, "unknown");
   assert.equal(desk.open(), 1);
   await desk.later(30);
+  desk.canTell = false;
+  assert.equal((await desk.rotator.settle(desk.now(), plan, approval)).status, "unknown");
+  assert.equal(desk.open(), 1);
+  desk.canTell = true;
   assert.equal((await desk.rotator.settle(desk.now(), plan, approval)).status, "refused");
   assert.equal(desk.open(), 0);
 });
