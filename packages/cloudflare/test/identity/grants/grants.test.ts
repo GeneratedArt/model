@@ -428,7 +428,10 @@ describe("a shared account", () => {
       assert.equal(find("zone", scope, "alpha.example"), "main-zone");
     }
     // One granted queue has no known name, so a name that fits no other may be that one.
-    for (const name of ["alpha-jobs-live", "alpha-hidden", "alpha-twin", id("jobs")]) {
+    for (const name of [
+      ...["alpha-jobs-live", "alpha-hidden", "alpha-twin"],
+      ...[id("jobs"), id("nameless")],
+    ]) {
       assert.throws(() => find("queue", "shared", name), /operation_disabled/, name);
     }
     world.load(grant({ revision: 3, resourceAliases: names.filter((n) => n !== "nameless") }));

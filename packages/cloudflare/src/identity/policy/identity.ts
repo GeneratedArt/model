@@ -51,7 +51,8 @@ export function createIdentity(options: IdentityOptions) {
   const store = new IdentityStore(path);
   const grants = new GrantRegistry(store, keys, clock);
   const approvals = new ApprovalStore(store, keys, clock);
-  const log = new ActivityLog(store, grants, clock, cursors ?? new CursorSealer());
+  const host = { approvals, evidenceClass: http.synthetic ? "synthetic" : "observed" } as const;
+  const log = new ActivityLog(store, grants, clock, host, cursors ?? new CursorSealer());
   const policy = new Policy({
     ...{ store, grants, approvals, log, clock, planIsCurrent },
     ...{ manifest: (operationId: string) => operations.get(operationId), namedInBody },
