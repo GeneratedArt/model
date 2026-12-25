@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileSchema } from "@generatedart/cloudflare";
 import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
+import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import { total, windowOf } from "@generatedart/cloudflare/signals/contracts";
 import {
   compareBudget,
@@ -11,7 +12,6 @@ import {
   inspectBilling,
   inspectUsage,
   QueryBudget,
-  USAGE_OPERATIONS,
   USAGE_REPORT_OUTCOME_SCHEMA,
   type CostReport,
 } from "@generatedart/cloudflare/signals/usage";
@@ -32,7 +32,7 @@ const row = (n: number, fields: object = {}) => ({
   ...fields,
 });
 const usagePorts = (rows: () => unknown, { owned = false, max = 10 } = {}) => {
-  const base = ports(Object.fromEntries(USAGE_OPERATIONS.map((o) => [o.descriptor.id, rows])));
+  const base = ports({ "billing.usage.query": rows });
   // A zone is its own scope, and is also listed below its account.
   base.directory.add("atlas", fixtureRef({ kind: "zone", alias: "site" }), "zone_id", IDS.zone);
   return { ...base, budget: new QueryBudget(max, 60_000), ownsAccount: () => owned };
@@ -72,7 +72,7 @@ void test("in a shared account only granted zones are shown", async () => {
   assert.equal(outcome.data?.hasUnassigned, true);
   assert.equal(outcome.status, "partial");
   assert.ok(!/987654|876543/.test(JSON.stringify(outcome)));
-  assert.equal(p.client.calls[0]?.operationId, "signals.usage.by_zone");
+  assert.deepEqual(p.client.calls[0]?.params?.["GroupBy"], [{ Type: "DIMENSION", Key: "zone_id" }]);
   const clean = usagePorts(() => [0, 1, 2].map((n) => row(n, { x_ZoneId: IDS.zone })));
   assert.equal((await inspectUsage(clean, context(), query)).status, "ok");
 });
@@ -238,14 +238,12 @@ void test("estimates and metered cost do not mix, and nothing here can spend", (
   ];
   const span = windowOf(Date.parse("2026-01-10T11:00:00Z"), Date.parse("2026-01-10T11:02:00Z"));
   assert.throws(() => total(signals, "cost.metered", span), /origins/);
-  for (const { descriptor } of USAGE_OPERATIONS) {
-    assert.deepEqual(
-      [descriptor.risk, descriptor.path],
-      ["READ", "/accounts/{account_id}/billable/usage"],
-    );
-    assert.deepEqual(descriptor.permissionCandidates, ["Billing Read"]);
-    assert.ok(descriptor.disabledReason);
-  }
+  const { descriptor } = MANIFEST.get("billing.usage.query");
+  assert.deepEqual(
+    [descriptor.risk, descriptor.path],
+    ["READ", "/accounts/{account_id}/billable/usage"],
+  );
+  assert.ok(descriptor.permissionCandidates.includes("Billing Read"));
 });
 
 void test("rows of one day add up, and one unknown part makes the sum unknown", async () => {
@@ -268,7 +266,7 @@ void test("other metrics are left out and unfinished days are named", async () =
     [0, 1].map(() => ["workers_requests", "main"]),
   );
   assert.deepEqual(outcome.provenance.coverage.missing, ["workers_requests: settling"]);
-  assert.equal(p.client.calls[0]?.operationId, "signals.usage.by_day");
+  assert.equal(p.client.calls[0]?.params?.["GroupBy"], undefined);
   const failed = usagePorts(raise("forbidden"), { owned: true });
   assert.equal((await inspectUsage(failed, context(), query)).error?.code, "forbidden");
 });
@@ -344,4 +342,35 @@ void test("a unit is a word, and anything else is not repeated", async () => {
   assert.equal((await inspectUsage(kept, context(), query)).data?.lines[0]?.unit, "GB-seconds");
   const p = usagePorts(() => [priced(0, 1, { x_BillableMetricId: IDS.zone })], { owned: true });
   assert.equal((await inspectBilling(p, context(), cost)).error?.code, "malformed_response");
+});
+
+void test("the most lines with the longest names fit the size limit of a tool", async () => {
+  const word = "u".repeat(20);
+  const key = (n: number) => `m${String(n).padStart(99, "_")}`;
+  const long = windowOf(START - 28 * DAY, START + 3 * DAY);
+  const rows = (count: number, metrics: number) => () =>
+    Array.from({ length: count }, (_, i) =>
+      priced((i % 30) - 28, 1234.567891234, {
+        ...{ x_BillableMetricId: key(Math.floor(i / 30) % metrics), x_ZoneId: IDS.zone },
+        ...{ ConsumedUnit: Array(5).fill(word).join(" "), ConsumedQuantity: 123_456.789012345 },
+      }),
+    );
+  const size = (outcome: object) => Buffer.byteLength(JSON.stringify(outcome));
+  const metricKeys = Array.from({ length: 50 }, (_, i) => key(i));
+  const ask = (count: number) => {
+    const p = usagePorts(rows(count, 50));
+    const zone = fixtureRef({ kind: "zone", alias: `z${"o".repeat(62)}`, scopeAlias: "main" });
+    p.directory.add("atlas", zone, "zone_id", IDS.zone);
+    return inspectUsage(p, context(), { ...query, window: long, metricKeys });
+  };
+  const usage = await ask(600);
+  assert.equal(usage.data?.lines.length, 600, usage.error?.reason);
+  // The fixture may show the zone under its short name, so the difference is added.
+  const missing = 63 - (usage.data.lines[0]?.attributedTo.length ?? 0);
+  assert.ok(size(usage) + 600 * missing < 256 * 1024, `${size(usage)} ${missing}`);
+  assert.equal((await ask(601)).error?.code, "response_too_large");
+  const bill = usagePorts(rows(600, 50), { owned: true });
+  const billed = await inspectBilling(bill, context(), { ...cost, window: long });
+  assert.equal(billed.data?.lines.length, 600, billed.error?.reason);
+  assert.ok(size(billed) < 240 * 1024, `${size(billed)}`);
 });

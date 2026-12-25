@@ -22,9 +22,11 @@ import {
 import {
   context,
   IDS,
+  Incomplete,
   lastMinutes,
   MIN,
   NOW,
+  Page,
   ports,
   raise,
   seconds,
@@ -297,14 +299,11 @@ const build = (fields: object = {}) => ({
   build_trigger_metadata: { commit_hash: "3".repeat(40), author: "person@example.test" },
   ...fields,
 });
-const lines = (list: string[], fields: object = {}) => ({
-  ...{ cursor: "", truncated: false, lines: list.map((text, i) => [1_767_000_000 + i, text]) },
-  ...fields,
-});
+const lines = (list: string[]) => list.map((text, i) => [1_767_000_000 + i, text]);
 const buildPorts = (record: object, log: (cursor: unknown) => unknown) =>
   ports({
-    "signals.builds.get": () => record,
-    "signals.build_logs.get": (call) => log(call.params?.["cursor"]),
+    "workers.builds.get": () => record,
+    "workers.builds.logs.list": (call) => log(call.cursor),
   });
 const buildQuery = { buildAlias: "render-build", scopeAlias: "main" };
 const checkBuild = compileSchema(BUILD_DIAGNOSIS_OUTCOME_SCHEMA, "malformed_response");
@@ -312,7 +311,7 @@ const checkBuild = compileSchema(BUILD_DIAGNOSIS_OUTCOME_SCHEMA, "malformed_resp
 void test("a failed build is tied to its commit and to categories of its log", async () => {
   const p = buildPorts(build(), (cursor) =>
     cursor === undefined
-      ? lines(["Installing", "Error: Cannot find module './secret'"], { cursor: "next" })
+      ? new Page(lines(["Installing", "Error: Cannot find module './secret'"]), "next")
       : lines(["cannot find module again", "done"]),
   );
   const outcome = await inspectBuild(p, context(), buildQuery);
@@ -345,17 +344,34 @@ void test("a build without a readable log is still a failed build", async () => 
     );
   }
   const cut = await inspectBuild(
-    buildPorts(build(), () => lines(["x"], { truncated: true })),
+    buildPorts(build(), () => new Incomplete(lines(["x"]))),
     context(),
     buildQuery,
   );
   assert.deepEqual([cut.data?.log.gap, cut.data?.change.log], ["truncated", "available"]);
   let page = 0;
-  const endless = buildPorts(build(), () => lines(["x"], { cursor: `page-${++page}` }));
+  const endless = buildPorts(build(), () => new Page(lines(["x"]), `page-${++page}`));
   const stopped = await inspectBuild(endless, context(), buildQuery);
   assert.deepEqual([stopped.data?.log.gap, endless.client.calls.length], ["truncated", 6]);
-  const loop = buildPorts(build(), () => lines(["x"], { cursor: "same" }));
+  const loop = buildPorts(build(), () => new Page(lines(["x"]), "same"));
   assert.equal((await inspectBuild(loop, context(), buildQuery)).data?.log.gap, "malformed");
+  // The rest is read, and what an earlier read left out is still missing.
+  const holes = buildPorts(build(), (cursor) =>
+    cursor === undefined ? new Incomplete(lines(["x"]), "more") : lines(["y", "z"]),
+  );
+  const { log } = (await inspectBuild(holes, context(), buildQuery)).data ?? {};
+  assert.deepEqual([log?.gap, log?.lines], ["truncated", 3]);
+});
+
+void test("a build is read through the operations of the shared manifest", async () => {
+  const p = buildPorts(build(), () => lines(["done"]));
+  await inspectBuild(p, context(), buildQuery);
+  assert.equal(p.client.calls.length, 2);
+  for (const { operationId } of p.client.calls) {
+    const entry = MANIFEST.list().find(({ descriptor }) => descriptor.id === operationId);
+    assert.equal(entry?.descriptor.risk, "READ");
+    assert.ok(entry.descriptor.disabledReason);
+  }
 });
 
 void test("a build that is unknown, foreign or without a commit is not guessed at", async () => {
@@ -373,7 +389,7 @@ void test("a build that is unknown, foreign or without a commit is not guessed a
   const other = buildPorts(build({ build_uuid: "other" }), none);
   const foreign = await inspectBuild(other, context(), buildQuery);
   assert.equal(foreign.error?.code, "malformed_response");
-  const p = ports({ "signals.builds.get": raise("not_found") });
+  const p = ports({ "workers.builds.get": raise("not_found") });
   assert.equal((await inspectBuild(p, context(), buildQuery)).error?.code, "not_found");
   const denied = await inspectBuild(p, context(), { ...buildQuery, buildAlias: "other" });
   assert.deepEqual([denied.status, p.client.calls.length], ["denied", 1]);
@@ -457,7 +473,8 @@ void test("a good build is a success with its start and end", async () => {
     [outcome.data?.change.status, outcome.data?.startedAt, outcome.data?.change.at],
     [...["succeeded", "2026-01-10T11:00:10.500Z", "2026-01-10T11:02:00.000Z"]],
   );
-  assert.equal(p.client.calls[1]?.params, undefined);
+  const { params, cursor, limit } = p.client.calls[1] ?? {};
+  assert.deepEqual([params, cursor, limit], [undefined, undefined, 10_000]);
   const waiting = build({ build_outcome: null, running_on: null, stopped_on: null });
   const queued = await inspectBuild(
     buildPorts(waiting, () => lines([])),

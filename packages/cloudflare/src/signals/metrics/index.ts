@@ -43,8 +43,10 @@ export { SETTLING_MS } from "../contracts/index.ts";
 export { GRAPHQL_QUERIES, METRIC_ENTRIES, METRIC_OPERATIONS, type Granularity } from "./queries.ts";
 
 const MAX_CALLS = 12;
-/** Points in one answer. More would not fit the size limit of an outcome. */
-const MAX_POINTS = 1500;
+/** Points in one reading, for code in this package that does not send them on. */
+export const MAX_POINTS = 1500;
+/** Points in the answer to a caller. With the longest names they stay below 256 KiB. */
+export const MAX_ANSWER_POINTS = 360;
 const MAX_WINDOW = { minute: 6 * HOUR, hour: 31 * DAY } as const;
 
 const POINT = ["queue.backlog_now", "queue.oldest_message_age"] as const;
@@ -147,14 +149,19 @@ const MEASURE: Partial<Record<MetricKind, (rows: readonly Row[]) => number | nul
   "zone.http_5xx": ([row]) => row?.count ?? null,
 };
 
-function checkWindow(reader: Reader, args: QueryArgs, metrics: number): Window {
+function checkWindow(
+  reader: Reader,
+  args: QueryArgs,
+  metrics: number,
+  maxPoints = MAX_ANSWER_POINTS,
+): Window {
   const step = GRANULARITY[args.granularity];
   const window = parseWindow(args.window, { maxMs: MAX_WINDOW[args.granularity], alignMs: step });
   if (toMs(window.end) > reader.now + step) {
     throw new ConnectorError("invalid_request", "/window: ends in the future");
   }
-  if (((toMs(window.end) - toMs(window.start)) / step) * metrics > MAX_POINTS) {
-    throw new ConnectorError("invalid_request", "/window: too many points");
+  if (((toMs(window.end) - toMs(window.start)) / step) * metrics > maxPoints) {
+    throw new ConnectorError("invalid_request", `/window: more_than_${maxPoints}_points`);
   }
   return window;
 }
@@ -222,6 +229,7 @@ export const queryWorkerAnalytics = (
   ports: SignalPorts,
   context: unknown,
   args: unknown,
+  maxPoints = MAX_ANSWER_POINTS,
 ): Promise<Outcome<SignalList>> =>
   runTool(
     ports,
@@ -229,7 +237,7 @@ export const queryWorkerAnalytics = (
     { operationId: "signals.query_worker_analytics", maxCalls: MAX_CALLS, check: checkWorker },
     args,
     async (reader, query) => {
-      const window = checkWindow(reader, query, query.metricNames.length);
+      const window = checkWindow(reader, query, query.metricNames.length, maxPoints);
       const { workerAlias: alias, scopeAlias, metricNames, granularity } = query;
       const target = reader.resolve({ kind: "worker", alias, scopeAlias });
       const signals = await readAll(reader, target, metricNames, window, granularity);
@@ -301,6 +309,7 @@ export const queryQueueMetrics = (
   ports: SignalPorts,
   context: unknown,
   args: unknown,
+  maxPoints = MAX_ANSWER_POINTS,
 ): Promise<Outcome<SignalList>> =>
   runTool(
     ports,
@@ -308,7 +317,7 @@ export const queryQueueMetrics = (
     { operationId: "signals.query_queue_metrics", maxCalls: MAX_CALLS, check: checkQueue },
     args,
     async (reader, query) => {
-      const window = checkWindow(reader, query, query.metricNames.length);
+      const window = checkWindow(reader, query, query.metricNames.length, maxPoints);
       const { queueAlias: alias, scopeAlias, metricNames, granularity } = query;
       const target = reader.resolve({ kind: "queue", alias, scopeAlias });
       const signals = await readAll(reader, target, metricNames, window, granularity);

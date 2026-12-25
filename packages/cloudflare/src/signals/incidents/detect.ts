@@ -359,7 +359,7 @@ export interface Detected {
   readonly onset: Window;
   /** Whether good samples ended it. The status can be `unverified` again once they are old. */
   readonly ended: boolean;
-  /** The signals that `incident.signals` names. */
+  /** What the incident rests on. `incident.signals` names these, or the first and last of them. */
   readonly evidence: readonly Signal[];
 }
 
@@ -417,6 +417,9 @@ export function detect(
       compareText(a.incident.fingerprint, b.incident.fingerprint),
   );
 }
+
+/** Signals that an incident names. A digest has 71 characters, and a report has to stay small. */
+const MAX_NAMED = 1000;
 
 function replay(
   systemAlias: string,
@@ -495,6 +498,11 @@ function replay(
       firstSeen: open.onset.start,
     };
     const evidence = open.evidence.slice(-5000);
+    // How it began and how it goes now. `evidence` still has the rest.
+    const named =
+      evidence.length > MAX_NAMED
+        ? [...evidence.slice(0, 100), ...evidence.slice(100 - MAX_NAMED)]
+        : evidence;
     const stale = open === last && newest !== null && now - toMs(newest.end) > rule.maxAgeMs;
     const incident = parseIncident({
       ...identity,
@@ -502,7 +510,7 @@ function replay(
       fingerprint: incidentFingerprint(identity),
       lastSeen: open.lastSeen,
       status: open.closed ? (stale ? "unverified" : "recovered") : blind ? "unverified" : "open",
-      signals: evidence.map(signalDigest),
+      signals: named.map(signalDigest),
       hypotheses: [],
       revivedFrom,
       evidenceClass: evidence.some((s) => s.evidenceClass === "synthetic")

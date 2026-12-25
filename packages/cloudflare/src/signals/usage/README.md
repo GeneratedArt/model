@@ -12,6 +12,7 @@ Windows are whole UTC days, up to 31. The host supplies two more ports: `ownsAcc
 ## Shared accounts
 
 - **Usage** is grouped by zone. Only zones granted to the project are shown. The rest is `hasUnassigned: true`, without a number.
+- The answer about the whole account reaches this process before it is filtered. So the host has to run this connector where that is acceptable, and give the credential only there.
 - **Cost** cannot be grouped by zone. For a shared account it is refused before a request is sent. It is not divided by a guess.
 
 ## Amounts
@@ -34,7 +35,7 @@ Each function makes one request.
 
 ## Permission evidence
 
-`POST /accounts/{id}/billable/usage` with Billing Read, as named in the schema. Same source and date as in [metrics](../metrics/README.md). It is disabled, and availability depends on the account. `GET /billing/usage` is deprecated and `GET /billable-usage` is not open to Enterprise, so neither is used.
+The shared `billing.usage.query`, `POST /accounts/{id}/billable/usage` with Billing Read, as named in the schema. Same source and date as in [metrics](../metrics/README.md). The shared manifest has it switched on, as a read. The schema also accepts Billing Write, which nobody should grant for this. Nothing here has been tried against a real account, and availability depends on the account. `GET /billing/usage` is deprecated and `GET /billable-usage` is not open to Enterprise, so neither is used.
 
 ## Recovery
 

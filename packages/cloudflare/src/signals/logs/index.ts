@@ -695,20 +695,14 @@ const checkBuild = responseSchema<{
     ...{ created_on: instant, running_on: instant, stopped_on: instant },
   }),
 );
-const checkLines = responseSchema<{ lines: [number, string][]; truncated: boolean }>({
-  type: "object",
-  additionalProperties: false,
-  required: ["lines", "truncated"],
-  properties: {
-    truncated: { type: "boolean" },
-    lines: {
-      type: "array",
-      maxItems: 10_000,
-      items: { type: "array", minItems: 2, maxItems: 2, items: { type: ["number", "string"] } },
-    },
-  },
+/** Lines of one read, the most that the operation allows. */
+const LOG_LINES = 10_000;
+const checkLines = responseSchema<[number, string][]>({
+  type: "array",
+  maxItems: LOG_LINES,
+  items: { type: "array", minItems: 2, maxItems: 2, items: { type: ["number", "string"] } },
 });
-const LOG_PAGES = 5;
+const LOG_READS = 5;
 const isoOrNull = (value: string | null) => (value === null ? null : toIso(Date.parse(value)));
 
 /** One approved build: how it ended, for which commit, and which failures its log names. */
@@ -720,12 +714,12 @@ export const inspectBuild = (
   runTool(
     ports,
     context,
-    { operationId: "signals.inspect_build", maxCalls: 1 + LOG_PAGES, check: checkBuildQuery },
+    { operationId: "signals.inspect_build", maxCalls: 1 + LOG_READS, check: checkBuildQuery },
     args,
     async (reader, { buildAlias: alias, scopeAlias }) => {
       const { ref, ids } = reader.resolve({ kind: "worker_build", alias, scopeAlias });
       const build = await reader.read(
-        { operationId: "signals.builds.get", target: ref },
+        { operationId: "workers.builds.get", target: ref },
         (data) => {
           const { build_trigger_metadata: trigger, ...rest } = pick(data, [
             ...["build_uuid", "status", "build_outcome", "created_on", "running_on", "stopped_on"],
@@ -779,21 +773,18 @@ async function readBuildLog(
   for (;;) {
     const page = await reader.read(
       {
-        operationId: "signals.build_logs.get",
-        target,
-        ...(cursor === undefined ? {} : { params: { cursor } }),
+        ...{ operationId: "workers.builds.logs.list", target, limit: LOG_LINES },
+        ...(cursor === undefined ? {} : { cursor }),
       },
-      (data) => {
-        const { cursor: next, ...rest } = pick(data, ["cursor", "lines", "truncated"]);
-        return { ...checkLines(rest), next: typeof next === "string" && next !== "" ? next : null };
-      },
+      checkLines,
+      { takesPart: true },
     );
     if (page.gap !== null) {
       // Lines already read stay useful. The log is then cut off and not absent.
       gap = lines > 0 ? "truncated" : page.gap;
       break;
     }
-    for (const [, text] of page.data.lines) {
+    for (const [, text] of page.data) {
       lines += 1;
       const category = categorize(text);
       if (!FAILURE_CATEGORIES.has(category)) continue;
@@ -803,16 +794,16 @@ async function readBuildLog(
         firstLine: known?.firstLine ?? lines,
       });
     }
-    if (page.data.truncated) gap = "truncated";
-    if (page.data.next === null) {
+    if (page.isCut) gap = "truncated";
+    if (page.cursor === null) {
       if (lines === 0) gap ??= "no_rows";
       break;
     }
-    if (page.data.next === cursor) {
+    if (page.cursor === cursor) {
       gap = "malformed";
       break;
     }
-    cursor = page.data.next;
+    cursor = page.cursor;
   }
   return {
     gap,

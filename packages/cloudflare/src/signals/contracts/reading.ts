@@ -50,7 +50,15 @@ export interface Source {
 }
 
 export type Reading<T> =
-  | { readonly data: T; readonly gap: null; readonly source: Source }
+  | {
+      readonly data: T;
+      readonly gap: null;
+      readonly source: Source;
+      /** Something is missing from the data. Only for a read that takes such an answer. */
+      readonly isCut: boolean;
+      /** Where the rest of a list starts. */
+      readonly cursor: string | null;
+    }
   | { readonly data: null; readonly gap: GapReason; readonly source: Source };
 
 export interface ReaderOptions {
@@ -100,7 +108,11 @@ export class Reader {
     return ref?.alias ?? null;
   }
 
-  async read<T>(call: OperationCall, decode: (data: unknown) => T): Promise<Reading<T>> {
+  async read<T>(
+    call: OperationCall,
+    decode: (data: unknown) => T,
+    { takesPart = false } = {},
+  ): Promise<Reading<T>> {
     if (this.now >= toMs(this.context.deadline)) {
       return this.#gap(new ConnectorError("deadline_exceeded", "no time left"));
     }
@@ -130,12 +142,14 @@ export class Reader {
       return this.#gap(new ConnectorError(code, reason, retryAfterMs), source);
     }
     // A cut-off page or a partial GraphQL answer cannot be told apart from missing rows.
-    if (outcome.status === "partial") {
+    const isCut = outcome.status === "partial";
+    if (isCut && !takesPart) {
       this.#firstError ??= new ConnectorError("malformed_response", "the answer was partial");
       return { data: null, gap: "truncated", source };
     }
     try {
-      return { data: decode(outcome.data), gap: null, source };
+      const { nextCursor: cursor } = outcome;
+      return { data: decode(outcome.data), gap: null, source, isCut, cursor };
     } catch (cause) {
       return this.#gap(
         cause instanceof ConnectorError
