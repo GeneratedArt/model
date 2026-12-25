@@ -113,9 +113,17 @@ export interface BindingReview {
   readonly alias: string | null;
 }
 
+/** Under what a review was made. Reviews are local: nothing but policy and the grant decide. */
+export interface ReviewBasis {
+  readonly projectKey: string;
+  readonly operationId: string;
+  readonly policyRevision: string;
+  readonly grantRevision: string;
+}
+
 export interface ConfigReview {
   readonly schema: "ConfigReview";
-  readonly version: 1;
+  readonly version: 2;
   readonly worker: ResourceRef;
   readonly commit: string;
   readonly sourceDigest: Sha256;
@@ -125,13 +133,14 @@ export interface ConfigReview {
   readonly problems: readonly Problem[];
   readonly warnings: readonly Problem[];
   readonly isValid: boolean;
+  readonly basis: ReviewBasis;
   readonly evidenceClass: "synthetic";
   readonly digest: Sha256;
 }
 
 export interface InventoryComparison {
   readonly schema: "InventoryComparison";
-  readonly version: 1;
+  readonly version: 2;
   readonly worker: ResourceRef;
   readonly commit: string;
   readonly sourceDigest: Sha256;
@@ -147,6 +156,7 @@ export interface InventoryComparison {
   readonly different: readonly string[];
   /** Same names, types and resources. The values of variables are not compared. */
   readonly isSame: boolean;
+  readonly basis: ReviewBasis;
   readonly evidenceClass: "synthetic";
   readonly digest: Sha256;
 }
@@ -202,18 +212,19 @@ export class ReviewDesk {
     this.ports = ports;
   }
 
-  /** Asks policy before and after the work, because a grant can end in between. */
+  /** Asks policy before and after the work, because a grant can end or change in between. */
   async run<T>(
     context: Context,
     descriptor: OperationDescriptor,
-    find: () => Promise<{ readonly target: ResourceRef; readonly work: () => T | Promise<T> }>,
+    find: () => Promise<{ readonly target: ResourceRef; readonly work: (basis: ReviewBasis) => T }>,
   ): Promise<T> {
     requireContext(context);
     const ask = async (target: ResourceRef | null) => {
       const answer = await this.ports.authorizer
         .authorize({ context, descriptor, target, approval: null })
         .catch(() => null);
-      if ((answer?.allowed as unknown) !== true) throw denied("policy refused");
+      if (answer === null || (answer.allowed as unknown) !== true) throw denied("policy refused");
+      return answer;
     };
     // Whether a reference exists is an answer too, so policy comes first.
     await ask(null);
@@ -222,9 +233,13 @@ export class ReviewDesk {
       throw denied("the target is in another environment");
     }
     if (this.ports.directory.resolve(context, target) === null) throw denied("not granted");
-    await ask(target);
-    const result = await work();
-    await ask(target);
+    const { policyRevision, grantRevision } = await ask(target);
+    const { projectKey } = context;
+    const result = work({ projectKey, operationId: descriptor.id, policyRevision, grantRevision });
+    const last = await ask(target);
+    if (last.policyRevision !== policyRevision || last.grantRevision !== grantRevision) {
+      throw denied("the grant or policy changed during the review");
+    }
     return result;
   }
 
@@ -309,7 +324,7 @@ export class ConfigReviewer extends ReviewDesk {
       const source = await this.source(configRef);
       return {
         target: source.worker,
-        work: () => this.review(context, source, this.text(source.digest)),
+        work: (basis) => this.review(context, source, this.text(source.digest), basis),
       };
     });
   }
@@ -327,8 +342,8 @@ export class ConfigReviewer extends ReviewDesk {
         throw invalid("the baseline is of another Worker");
       return {
         target: source.worker,
-        work: () => {
-          const review = this.review(context, source, this.text(source.digest));
+        work: (basis) => {
+          const review = this.review(context, source, this.text(source.digest), basis);
           if (!review.isValid) throw invalid("the configuration is not valid; validate it first");
           const there = new Map(deployed.bindings.map((one) => [one.name, one]));
           const here = new Map(review.bindings.map((one) => [one.name, one]));
@@ -353,14 +368,15 @@ export class ConfigReviewer extends ReviewDesk {
           const unknown = [...(isComplete ? [] : absent), ...unresolved].toSorted();
           const changes = absent.length + undeclared.length + different.length;
           const comparison: Omit<InventoryComparison, "digest"> = {
-            ...{ schema: "InventoryComparison", version: 1, worker: source.worker, baselineRef },
+            ...{ schema: "InventoryComparison", version: 2, worker: source.worker, baselineRef },
             ...{ commit: source.commit, sourceDigest: source.digest, observedAt },
             ...{ missing: isComplete ? absent : [], unknown, undeclared },
             different: different.filter((name) => !unresolved.includes(name)),
             isSame: isComplete && changes + unresolved.length === 0,
+            basis,
             evidenceClass: "synthetic",
           };
-          return { ...comparison, digest: structuredDigest("iac-comparison/v1", comparison) };
+          return { ...comparison, digest: structuredDigest("iac-comparison/v2", comparison) };
         },
       };
     });
@@ -370,7 +386,12 @@ export class ConfigReviewer extends ReviewDesk {
     return this.find(ref, (one) => this.ports.store.config(one), checkConfig);
   }
 
-  protected review(context: Context, source: ConfigSource, text: string): ConfigReview {
+  protected review(
+    context: Context,
+    source: ConfigSource,
+    text: string,
+    basis: ReviewBasis,
+  ): ConfigReview {
     const problems: Problem[] = [];
     const { worker } = source;
     if (worker.kind !== "worker") throw invalid("a configuration belongs to a Worker");
@@ -417,12 +438,12 @@ export class ConfigReviewer extends ReviewDesk {
       problems.push(...this.#routes(context, value, source.section));
     }
     const review: Omit<ConfigReview, "digest"> = {
-      ...{ schema: "ConfigReview", version: 1, worker, commit: source.commit },
+      ...{ schema: "ConfigReview", version: 2, worker, commit: source.commit },
       ...{ sourceDigest: sha256(text), lockDigest: source.lockDigest },
       ...{ bindings: sorted(bindings), problems: bounded(problems) },
-      ...{ warnings, isValid: problems.length === 0, evidenceClass: "synthetic" },
+      ...{ warnings, isValid: problems.length === 0, basis, evidenceClass: "synthetic" },
     };
-    return { ...review, digest: structuredDigest("iac-config-review/v1", review) };
+    return { ...review, digest: structuredDigest("iac-config-review/v2", review) };
   }
 
   /** What is wrong in the rest of the file, and what deletes data. */
