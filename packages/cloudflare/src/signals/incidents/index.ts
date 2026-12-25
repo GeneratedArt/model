@@ -30,7 +30,7 @@ import {
   type Window,
 } from "../contracts/index.ts";
 import { getWorkerLogs, perMinute, type LogPorts } from "../logs/index.ts";
-import { queryQueueMetrics, queryWorkerAnalytics } from "../metrics/index.ts";
+import { MAX_POINTS, queryQueueMetrics, queryWorkerAnalytics } from "../metrics/index.ts";
 import { History, reachOf } from "./history.ts";
 import { DEFAULT_RULES, detect, type Detected, type DetectionRule } from "./detect.ts";
 import {
@@ -71,6 +71,11 @@ export interface IncidentPacket {
   readonly draft: IssueDraft;
 }
 
+export interface IncidentPackets {
+  readonly packets: readonly IncidentPacket[];
+  /** Incidents that were reported and did not fit. `inspectIncident` shows them. */
+  readonly leftOut: readonly Sha256[];
+}
 export interface StoredIncident {
   readonly detected: Detected;
   readonly packet: IncidentPacket;
@@ -171,18 +176,24 @@ export async function collect(
       ...["queue.written", "queue.consumed", "queue.dead_lettered", "queue.delivery_failed"],
       ...["queue.lag", "queue.backlog"],
     ];
-    // Few metrics at a time keep an answer within the size limit.
+    // Few metrics at a time stay below the most points of one reading.
     for (const names of [metricNames.slice(0, 3), metricNames.slice(3)]) {
-      const outcome = await queryQueueMetrics(ports, context, {
-        ...{ ...query, queueAlias, metricNames: names },
-      });
+      const outcome = await queryQueueMetrics(
+        ports,
+        context,
+        { ...query, queueAlias, metricNames: names },
+        MAX_POINTS,
+      );
       add(`queue ${queueAlias}`, outcome);
     }
   }
   for (const workerAlias of system.workers) {
-    const outcome = await queryWorkerAnalytics(ports, context, {
-      ...{ ...query, workerAlias, metricNames: ["worker.requests", "worker.errors"] },
-    });
+    const outcome = await queryWorkerAnalytics(
+      ports,
+      context,
+      { ...query, workerAlias, metricNames: ["worker.requests", "worker.errors"] },
+      MAX_POINTS,
+    );
     add(`worker ${workerAlias}`, outcome);
     for (const hour of splitWindow(window, HOUR)) {
       const logs = await getWorkerLogs(ports, context, {
@@ -268,9 +279,12 @@ export const PACKET_SCHEMA = object({
 export const PACKET_OUTCOME_SCHEMA = outcomeSchema(PACKET_SCHEMA);
 export const PACKETS_SCHEMA = object({
   packets: { type: "array", items: PACKET_SCHEMA, maxItems: 20 },
+  leftOut: { type: "array", items: DIGEST_SCHEMA, maxItems: 20 },
 });
 export const PACKETS_OUTCOME_SCHEMA = outcomeSchema(PACKETS_SCHEMA);
 const MAX_PACKETS = 20;
+/** Leaves room for the envelope below the 256 KiB that a tool may answer with. */
+const MAX_PACKET_BYTES = 200 * 1024;
 
 /**
  * Reads a system, finds incidents, and writes a report and an issue draft for each. It posts
@@ -281,7 +295,7 @@ export const createIncidentReport = (
   ports: IncidentPorts,
   context: unknown,
   args: unknown,
-): Promise<Outcome<{ readonly packets: readonly IncidentPacket[] }>> =>
+): Promise<Outcome<IncidentPackets>> =>
   runTool(
     ports,
     context,
@@ -318,8 +332,16 @@ export const createIncidentReport = (
         return packet;
       });
       history.trim(window, all);
+      // The newest that fit. The others are stored too, so each can be inspected.
+      let room = MAX_PACKET_BYTES;
+      const cut = packets.findLastIndex((packet) => {
+        room -= Buffer.byteLength(JSON.stringify(packet));
+        return room < 0;
+      });
+      const leftOut = packets.splice(0, cut + 1).map(({ report }) => report.incident.fingerprint);
+      if (leftOut.length > 0) gaps.add("older incidents: left out");
       return reader.finish(
-        { packets },
+        { packets, leftOut },
         { gaps: [...gaps], items: packets.length, measured: isMeasured(read.signals) },
       );
     },

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileSchema, ConnectorError } from "@generatedart/cloudflare";
-import { signalGaps, windowOf, type Signal } from "@generatedart/cloudflare/signals/contracts";
+import {
+  signalDigest,
+  signalGaps,
+  windowOf,
+  type Signal,
+} from "@generatedart/cloudflare/signals/contracts";
 import {
   buildReport,
   CANDIDATES,
@@ -1082,4 +1087,46 @@ void test("growth also ends when messages arrive in lumps", async () => {
   for (const every of [3, 5, 7, 15]) {
     assert.deepEqual(await conditions(average(every)), ["queue_growing recovered"]);
   }
+});
+
+void test("a report with many incidents stays small and names what it leaves out", async () => {
+  const p = stage({
+    ...SCENARIOS.revived,
+    minute: (n) => (n % 20 < 14 ? { deadLettered: 1, lagMs: 90_000, errors: 50 } : {}),
+  });
+  const outcome = await createIncidentReport(p, context(), query);
+  checkPackets(JSON.parse(JSON.stringify(outcome)));
+  assert.ok(outcome.data);
+  const { packets, leftOut: left } = outcome.data;
+  assert.ok(Buffer.byteLength(JSON.stringify(outcome)) < 256 * 1024);
+  assert.ok(outcome.provenance.coverage.missing.includes("older incidents: left out"));
+  assert.ok(packets.length > 0 && left.length > 0, `${packets.length} ${left.length}`);
+  assert.equal(outcome.status, "partial");
+  // The newest are kept, and the others can still be read.
+  for (const incidentRef of left) {
+    const one = await inspectIncident(p, context(), { incidentRef });
+    assert.ok(one.data);
+    const { firstSeen } = one.data.report.incident;
+    assert.ok(packets.every((packet) => packet.report.incident.firstSeen >= firstSeen));
+  }
+});
+
+void test("a long incident names its first and last signals", () => {
+  const signals = run(
+    Array.from({ length: 1200 }, () => 5),
+    { observedAt: new Date(NOW + 1200 * MIN).toISOString() },
+  );
+  const [found] = detect("main", signals, NOW + 1200 * MIN, [rule]);
+  assert.ok(found);
+  assert.deepEqual([found.incident.signals.length, found.evidence.length], [1000, 1200]);
+  const at = (n: number) => signalDigest(signals[n] as (typeof signals)[number]);
+  assert.deepEqual(
+    [0, 99, 100, 999].map((n) => found.incident.signals[n]),
+    [0, 99, 300, 1199].map(at),
+  );
+  const report = buildReport({
+    ...{ detected: found, all: [found], signals, changes: [], gaps: [] },
+    correlation: DEFAULT_CORRELATION,
+  });
+  assert.ok(report.missing.includes("signals: 200 not named"));
 });

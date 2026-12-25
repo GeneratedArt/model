@@ -105,10 +105,13 @@ export function buildReport({
           toMs(other.lastSeen) > toMs(incident.firstSeen),
       )
       .map(({ incident: other }) => other.fingerprint),
-    missing:
-      entries.length > MAX_TIMELINE
-        ? [...gaps, `timeline: ${entries.length - MAX_TIMELINE} more`]
-        : gaps,
+    missing: [
+      ...gaps,
+      ...(entries.length > MAX_TIMELINE ? [`timeline: ${entries.length - MAX_TIMELINE} more`] : []),
+      ...(evidence.length > incident.signals.length
+        ? [`signals: ${evidence.length - incident.signals.length} not named`]
+        : []),
+    ],
     diagnostics: [...new Set(ranked.flatMap(({ diagnose }) => diagnose))],
     proposals: ranked.map(({ id, fix, verify }) => ({ hypothesis: id, fix, verify })),
     rollback:

@@ -46,7 +46,8 @@ export interface UsagePorts extends SignalPorts {
 /** The provider allows 31 days in one request. */
 const MAX_DAYS = 31;
 const MAX_ROWS = 5000;
-const MAX_LINES = 1000;
+/** With the longest names these stay below 256 KiB. */
+const MAX_LINES = 750;
 /** A day that ended less than this ago may still grow. Our margin, not a provider figure. */
 export const USAGE_SETTLING_MS = DAY;
 const NANO = 1e9;
