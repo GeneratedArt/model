@@ -23,7 +23,7 @@ A principal has one role. Whoever shaped a change cannot review it, also after a
 
 Another sighting brings its receipts along. They replace the ones that have expired. A receipt that comes back with other dates is refused. If a receipt behind the leading hypothesis is gone, the incident has to be diagnosed again before it can go on.
 
-The ends are `resolved`, `recovered` and `needs_person`. A failed step or check runs the recovery, last step first. The reason with `needs_person` says why:
+The ends are `resolved`, `recovered` and `needs_person`. For bare steps, a failed step or check runs the recovery, last step first. The reason with `needs_person` says why:
 
 | Reason                           | What to do                                                                                                                    |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -33,6 +33,26 @@ The ends are `resolved`, `recovered` and `needs_person`. A failed step or check 
 | `step_result_unknown`            | Read the resource. The step may have taken effect and was not repeated                                                        |
 | `check_not_known`                | Run the check by hand. A check that was skipped has not passed                                                                |
 | `recovery_failed`, `interrupted` | Restore the resource by hand from the plan                                                                                    |
+
+## Cloud plans
+
+A plan can name a whole plan of the [change planner](../../change/planner/README.md) in `cloudPlan`. The host connects it with `plannedChanges(ports)`. The planner keeps the exact requests, checks the state before each one, reads the effect back and never sends one twice. Without a `cloudPlan`, the bare steps are only simulated.
+
+- The planner role asks the change planner for the plan, and the same principal names it here. Steps and recovery are filled in from there. The risk has to be the same.
+- It is refused if it was tried, has expired, undoes another plan, touches another resource or has a step without a way back. It ends after an hour. Then a new plan and a new review are needed.
+- The person approves the digest of the cloud plan, with its exact requests and its own end. That approval does not name the patch. The patch and the plan together are what the reviewer accepted, and `execute` refuses if either has changed.
+- Nothing is undone by itself. If only a part is in place, a check fails or somebody stops the run, the state is `recovery_needed`. `planRecovery` then makes the plan of the way back, a person approves it, and `execute` runs it.
+- If the planner refuses before the first request, the change is `reviewed` again. `settle` lets the planner read what happened and sends nothing.
+
+| Reason                  | State             | What to do                                                                           |
+| ----------------------- | ----------------- | ------------------------------------------------------------------------------------ |
+| `change_incomplete`     | `recovery_needed` | Plan the recovery, or repair by hand                                                 |
+| `check_failed`          | `recovery_needed` | The same                                                                             |
+| `stopped`               | `recovery_needed` | The same                                                                             |
+| `nothing_in_place`      | `needs_person`    | Nothing is left of the change. Report the incident again                             |
+| `recovery_not_possible` | `needs_person`    | Nothing is left to undo, or something else changed the resource since. Read it       |
+| `restored_not_healthy`  | `needs_person`    | The old state is back and still has a problem                                        |
+| `step_result_unknown`   | `needs_person`    | The planner still holds the resource. Let it reconcile the plan before anything else |
 
 ## Issues
 
@@ -56,6 +76,7 @@ Every event, view and draft says that it is synthetic. The log holds the hypothe
 
 ## Limits
 
-- The executor, the approval gate and the evidence are stand-ins until #75, #83, #88, #90 and #93 are merged. Only the orchestrator is the real one, in one test.
+- With a cloud plan, the planner, its executor and the transport are the real ones, against a fixture provider. The approval gate, the checks after a change and the evidence are stand-ins. The orchestrator is the real one in one test.
+- The real approval gate (#75) is not connected to this in a test yet.
 - The results of required checks come from the reviewer. They are not yet read from CI receipts (#49).
 - Who a principal is comes from the host. Nothing here proves it.

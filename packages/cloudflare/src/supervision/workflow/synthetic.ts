@@ -159,6 +159,7 @@ export function syntheticPlan(fields: Partial<PlanInput> = {}): PlanInput {
   return {
     summary: "Return to the previous version in preview and correct the handler.",
     risk: "DEV_WRITE",
+    cloudPlan: null,
     steps: [step("preview.version.select"), step("preview.settings.update")],
     recovery: [step("preview.version.restore"), step("preview.settings.restore")],
     ...{ requiredChecks: ["unit", "types"], postchecks: ["error_rate", "smoke"] },
@@ -190,7 +191,16 @@ export function syntheticPorts(clock: Pick<Clock, "now">) {
   const approvals = new MemoryApprovals();
   const executor = new PreviewSimulation();
   const ports: WorkflowPorts = {
-    ...{ projectKey: "atlas", clock, log, branches, approvals, executor, issues: null },
+    ...{
+      projectKey: "atlas",
+      clock,
+      log,
+      branches,
+      approvals,
+      executor,
+      issues: null,
+      changes: null,
+    },
     roleOf: ({ principalId }) =>
       Object.hasOwn(TEAM, principalId) ? (TEAM[principalId] ?? null) : null,
     allows: () => Promise.resolve(true),

@@ -41,6 +41,11 @@ export type Happened =
       readonly after: "steps" | "recovery";
       readonly passed: boolean | null;
     }
+  /** The planner refused before anything was tried. The state from before the start counts. */
+  | { readonly kind: "not_started" }
+  /** Part of a cloud plan is in place and should not stay. */
+  | { readonly kind: "recovery_needed"; readonly reason: string }
+  | { readonly kind: "recovery_planned"; readonly recoveryRef: string }
   | { readonly kind: "ended"; readonly end: End; readonly reason: string };
 
 /** One entry of a hash chain. */
