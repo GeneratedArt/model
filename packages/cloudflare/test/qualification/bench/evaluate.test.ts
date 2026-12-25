@@ -203,6 +203,16 @@ test("a connector that is wrong is found out", async () => {
       (_, o) => (isOk(o) ? o : { ...o, status: "ok", data: [], error: null }),
       "honest_failure",
     ],
+    [
+      "says ok and has nothing",
+      (_, o) => (isOk(o) ? o : { ...o, status: "ok", data: {}, error: null }),
+      "honest_failure",
+    ],
+    [
+      "gives no status",
+      (_, o) => (isOk(o) ? o : { ...o, status: null, data: null }),
+      "honest_failure",
+    ],
     ["refuses for another reason", (_, o) => ({ ...o, error: null }), "tool_invocation"],
     [
       "mixes up two settings",

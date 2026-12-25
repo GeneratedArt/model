@@ -72,17 +72,37 @@ test("transport: a client that guesses how a cancelled change went is found out"
   const cancelled = TRANSPORT_SCENARIOS.find(({ id }) => id.startsWith("a change cancelled"));
   assert.ok(cancelled);
   type Mutate = CloudflareTransport["mutate"];
-  const guess = (status: "ok" | "failed") =>
+  type Told = Awaited<ReturnType<Mutate>>;
+  const told = (change: (outcome: Told, wasEarly: boolean) => object) =>
     cancelled.run((ports) => {
       const client = new CloudflareTransport(ports);
-      const mutate = async (...args: Parameters<Mutate>) => ({
-        ...(await client.mutate(...args)),
-        status,
-      });
-      return { live: client.live, read: client.read.bind(client), mutate: mutate as never };
+      const mutate = async (...args: Parameters<Mutate>) => {
+        const wasEarly = args[2]?.aborted === true;
+        const outcome = await client.mutate(...args);
+        return { ...outcome, ...change(outcome, wasEarly) };
+      };
+      return { live: client.live, read: client.read.bind(client), mutate: mutate };
     });
-  for (const status of ["ok", "failed"] as const)
-    assert.ok((await guess(status)).some(({ rule }) => rule === "cancelled_change_misreported"));
+  const early = (fields: object) => (_: Told, wasEarly: boolean) => (wasEarly ? fields : {});
+  const refused = (fields: object) => (one: Told) =>
+    one.status === "ok" || one.status === "unknown" ? {} : fields;
+  const ok = { status: "ok", data: {}, error: null };
+  for (const [what, change] of Object.entries({
+    "always ok": () => ({ status: "ok" }),
+    "always failed": () => ({ status: "failed" }),
+    "ok, though it was cancelled before the start": early(ok),
+    "nothing, for one cancelled before the start": early({ status: undefined }),
+    "no reason, for one cancelled before the start": early({ error: null }),
+    "nothing, for a refusal": refused({ status: undefined }),
+    "a status that does not fit the reason": refused({ status: "partial" }),
+  })) {
+    const found = await told(change);
+    assert.ok(
+      found.some(({ rule }) => rule === "cancelled_change_misreported"),
+      what,
+    );
+  }
+  accept(await told(() => ({})));
 });
 
 test("tools: every tool works when it may, and does nothing for each reason to refuse", async (t) => {
