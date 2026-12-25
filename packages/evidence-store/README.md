@@ -5,7 +5,7 @@ Local persistence for [evidence contracts](../contracts/README.md). Owned by [#2
 - `openDataDir` — the private data directory. Refuses to live inside a Git work tree, or in an existing directory that other users can open.
 - `openPrivateDatabase` — SQLite for tables a package owns, under the same location rule and with owner-only permissions.
 - `DigestStore` — content-addressed bytes. Atomic writes, and every read is checked against its digest.
-- `RecordLog` — append-only canonical JSONL, the durable form of records. An append is all or nothing: after an interruption the log refuses to be read until `recover` undoes the whole append. A version older than the current one of its ID is refused.
+- `RecordLog` — append-only canonical JSONL, the durable form of records. An append is all or nothing: after an interruption the log refuses to be read until `recover` undoes the whole append. A version that is not newer than the current one of its ID is refused.
 - `writeAtomic`, `openPrivateFile`, `requireOutsideWorkTree` — the pieces the others use.
 - `RecordIndex` — a disposable SQLite and FTS5 view of a log. `rebuild` swaps in a complete index or leaves the old one.
 

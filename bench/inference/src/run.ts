@@ -17,6 +17,8 @@ import { makeTask, scalesWithContext } from "./workload.ts";
 export const WARMUPS = 3;
 export const MEASURED = 20;
 const MEMORY_INTERVAL_MS = 250;
+/** Longer than an unload should take. After it, the next cell cannot count on a free machine. */
+const CLOSE_LIMIT_MS = 30_000;
 /** A prompt must reach this share of its target size, or the cell is not about that context. */
 const MIN_FILL = 0.75;
 
@@ -114,7 +116,7 @@ export type CellResult = { readonly cell: Cell } & (
       /** Reproduces the prompts. */
       readonly seed: number;
       readonly rows: readonly Row[];
-      /** False when the runtime could not be shut down, so it may disturb the next cell. */
+      /** False unless the runtime is known to be down. It may then disturb the next cell. */
       readonly closed: boolean;
     }
   | {
@@ -163,6 +165,27 @@ export interface RunOptions {
   /** Random by default, so that a runtime that stays up cannot reuse an earlier run. */
   readonly seed?: number;
   readonly signal?: AbortSignal;
+}
+
+/** Whether the runtime shut down in time. It may fail in any way, or never answer. */
+function closes(session: Session, clock: Clock): Promise<boolean> {
+  return new Promise((resolve) => {
+    const cancel = clock.after(CLOSE_LIMIT_MS, () => {
+      resolve(false);
+    });
+    const settle = (closed: boolean) => {
+      cancel();
+      resolve(closed);
+    };
+    (async () => session.close())().then(
+      () => {
+        settle(true);
+      },
+      () => {
+        settle(false);
+      },
+    );
+  });
 }
 
 export function wilson(hits: number, total: number): Rate {
@@ -330,7 +353,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     stopWatching();
     await sample();
   };
-  const notStarted = async (): Promise<CellResult> => {
+  const notStarted = async (closed: boolean): Promise<CellResult> => {
     await endSampling();
     options.signal?.removeEventListener("abort", cancel);
     const reason = state.stopped ?? "runtime_not_started";
@@ -340,12 +363,12 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
       reason,
       seed,
       rows,
-      closed: true,
+      closed,
     };
   };
   await sample();
   // Loading a model could be what takes the machine down, so check before that.
-  if (halt.signal.aborted) return notStarted();
+  if (halt.signal.aborted) return notStarted(true);
   watch();
 
   const opening = clock.now();
@@ -353,7 +376,8 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   try {
     session = await options.open(cell);
   } catch {
-    return notStarted();
+    // Part of it may still be running, and there is no session to close it with.
+    return notStarted(false);
   }
   const openMs = clock.now() - opening;
   const evidenceClass = session.gateway.synthetic ? "synthetic" : options.evidenceClass;
@@ -500,7 +524,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
       closed: true,
     };
   };
-  let closed = true;
+  let closed: boolean;
   let result: Ran;
   try {
     result = await measure();
@@ -508,9 +532,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     stopWatching();
     options.signal?.removeEventListener("abort", cancel);
     // A failed shutdown must not cost the measurements, or hide the error that came first.
-    await session.close().catch(() => {
-      closed = false;
-    });
+    closed = await closes(session, clock);
   }
   return { ...result, closed };
 }

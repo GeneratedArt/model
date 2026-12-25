@@ -434,14 +434,22 @@ describe("memory", () => {
 
   it("keeps the measurements when the runtime does not shut down, and says so", async () => {
     const defaults = syntheticOptions(timing);
-    const open = async (c: Cell) => ({
-      ...syntheticSession(c, defaults.clock, timing),
-      close: () => Promise.reject(new Error("still running")),
-    });
     const planned = { cell, pinned: null, blocked: [] };
-    const kept = await defaults.clock.drive(runCell(planned, { ...defaults, open }));
-    assert.ok(kept.status === "complete" && kept.rows.length === 20);
-    assert.equal(kept.closed, false);
+    for (const close of [
+      () => Promise.reject(new Error("still running")),
+      () => {
+        throw new Error("still running");
+      },
+      () => new Promise<void>(() => undefined),
+    ]) {
+      const open = async (c: Cell) => ({ ...syntheticSession(c, defaults.clock, timing), close });
+      const kept = await defaults.clock.drive(runCell(planned, { ...defaults, open }));
+      assert.ok(kept.status === "complete" && kept.rows.length === 20);
+      assert.equal(kept.closed, false);
+    }
+    const open = () => Promise.reject(new Error("half started"));
+    const failed = await defaults.clock.drive(runCell(planned, { ...defaults, open }));
+    assert.ok(failed.status === "stopped" && !failed.closed);
     assert.equal((await complete()).closed, true);
   });
 

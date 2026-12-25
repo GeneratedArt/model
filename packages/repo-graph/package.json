@@ -7,6 +7,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@generatedart/contracts": "workspace:*"
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/evidence-store": "workspace:*",
+    "@solidity-parser/parser": "0.20.2",
+    "typescript": "6.0.3",
+    "yaml": "2.9.1"
   }
 }

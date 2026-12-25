@@ -31,5 +31,60 @@ One issue owns each path. The issue's assignee is the only writer. Paths come fr
 | `bench/p5`                                                        | [#24](https://github.com/GeneratedArt/model/issues/24) |
 | `bench/three`                                                     | [#25](https://github.com/GeneratedArt/model/issues/25) |
 | `bench/shaders`                                                   | [#26](https://github.com/GeneratedArt/model/issues/26) |
+| `packages/render-jobs`                                            | [#30](https://github.com/GeneratedArt/model/issues/30) |
+| `bench/operations`                                                | [#34](https://github.com/GeneratedArt/model/issues/34) |
+| `packages/github-release`                                         | [#28](https://github.com/GeneratedArt/model/issues/28) |
+| `packages/ipfs-provenance`                                        | [#29](https://github.com/GeneratedArt/model/issues/29) |
+| `bench/contracts`                                                 | [#31](https://github.com/GeneratedArt/model/issues/31) |
+| `bench/indexer`                                                   | [#32](https://github.com/GeneratedArt/model/issues/32) |
+| `bench/marketplace`                                               | [#33](https://github.com/GeneratedArt/model/issues/33) |
 
 Issues not listed here choose a new directory under an existing top-level group, add a row, and request review from the #2 owner. Directories under `packages/`, `apps/`, `adapters/`, `labs/`, `bench/`, `security/`, `governance/`, `evaluation/`, `research/` and `knowledge/` that contain a `package.json` join the workspace automatically.
+
+## Cloudflare connector
+
+A path below stands for `packages/cloudflare/src/<path>` and `packages/cloudflare/test/<path>`. #66 integrates the shared files of the package together with the #2 owner.
+
+| Path                                                                    | Issue                                                    |
+| ----------------------------------------------------------------------- | -------------------------------------------------------- |
+| `packages/cloudflare` (shared files), `core/contracts`, `core/fixtures` | [#66](https://github.com/GeneratedArt/model/issues/66)   |
+| `change/high-impact`                                                    | [#94](https://github.com/GeneratedArt/model/issues/94)   |
+| `change/iac`                                                            | [#106](https://github.com/GeneratedArt/model/issues/106) |
+| `change/network`                                                        | [#89](https://github.com/GeneratedArt/model/issues/89)   |
+| `change/planner`                                                        | [#83](https://github.com/GeneratedArt/model/issues/83)   |
+| `change/storage`                                                        | [#90](https://github.com/GeneratedArt/model/issues/90)   |
+| `change/workers`                                                        | [#88](https://github.com/GeneratedArt/model/issues/88)   |
+| `core/operations`                                                       | [#73](https://github.com/GeneratedArt/model/issues/73)   |
+| `core/transport`                                                        | [#76](https://github.com/GeneratedArt/model/issues/76)   |
+| `findings/engine`                                                       | [#84](https://github.com/GeneratedArt/model/issues/84)   |
+| `findings/remediation`                                                  | [#93](https://github.com/GeneratedArt/model/issues/93)   |
+| `findings/rules`                                                        | [#91](https://github.com/GeneratedArt/model/issues/91)   |
+| `guide/reference`                                                       | [#102](https://github.com/GeneratedArt/model/issues/102) |
+| `guide/runbooks`                                                        | [#96](https://github.com/GeneratedArt/model/issues/96)   |
+| `identity/audit`                                                        | [#75](https://github.com/GeneratedArt/model/issues/75)   |
+| `identity/broker`                                                       | [#72](https://github.com/GeneratedArt/model/issues/72)   |
+| `identity/grants`                                                       | [#67](https://github.com/GeneratedArt/model/issues/67)   |
+| `identity/policy`                                                       | [#74](https://github.com/GeneratedArt/model/issues/74)   |
+| `inventory/accounts`                                                    | [#77](https://github.com/GeneratedArt/model/issues/77)   |
+| `inventory/advanced`                                                    | [#80](https://github.com/GeneratedArt/model/issues/80)   |
+| `inventory/graph`                                                       | [#68](https://github.com/GeneratedArt/model/issues/68)   |
+| `inventory/network`                                                     | [#81](https://github.com/GeneratedArt/model/issues/81)   |
+| `inventory/reconcile`                                                   | [#82](https://github.com/GeneratedArt/model/issues/82)   |
+| `inventory/storage`                                                     | [#79](https://github.com/GeneratedArt/model/issues/79)   |
+| `inventory/workers`                                                     | [#78](https://github.com/GeneratedArt/model/issues/78)   |
+| `mcp/clients`                                                           | [#100](https://github.com/GeneratedArt/model/issues/100) |
+| `mcp/registry`                                                          | [#69](https://github.com/GeneratedArt/model/issues/69)   |
+| `mcp/remote`                                                            | [#98](https://github.com/GeneratedArt/model/issues/98)   |
+| `mcp/server`                                                            | [#95](https://github.com/GeneratedArt/model/issues/95)   |
+| `qualification/bench`                                                   | [#101](https://github.com/GeneratedArt/model/issues/101) |
+| `qualification/certification`                                           | [#105](https://github.com/GeneratedArt/model/issues/105) |
+| `qualification/contracts`                                               | [#97](https://github.com/GeneratedArt/model/issues/97)   |
+| `qualification/mock`                                                    | [#71](https://github.com/GeneratedArt/model/issues/71)   |
+| `qualification/recovery`                                                | [#99](https://github.com/GeneratedArt/model/issues/99)   |
+| `signals/contracts`                                                     | [#70](https://github.com/GeneratedArt/model/issues/70)   |
+| `signals/incidents`                                                     | [#92](https://github.com/GeneratedArt/model/issues/92)   |
+| `signals/logs`                                                          | [#85](https://github.com/GeneratedArt/model/issues/85)   |
+| `signals/metrics`                                                       | [#86](https://github.com/GeneratedArt/model/issues/86)   |
+| `signals/usage`                                                         | [#87](https://github.com/GeneratedArt/model/issues/87)   |
+| `supervision/autonomy`                                                  | [#104](https://github.com/GeneratedArt/model/issues/104) |
+| `supervision/workflow`                                                  | [#103](https://github.com/GeneratedArt/model/issues/103) |

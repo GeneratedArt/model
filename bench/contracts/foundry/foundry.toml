@@ -1,0 +1,13 @@
+# Used only by run.mjs in a disposable copy. This is not the product's configuration.
+[profile.default]
+src = "src"
+test = "test"
+libs = ["lib"]
+solc_version = "0.8.24"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+fs_permissions = [{ access = "read", path = "./vectors.json" }]
+fuzz = { runs = 1000, seed = "0x20261224" }
+invariant = { runs = 64, depth = 64, fail_on_revert = false }

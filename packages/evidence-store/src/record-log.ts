@@ -61,7 +61,8 @@ export class RecordLog {
   /**
    * Appends the records not already present, all or none. Returns the digests added. The last
    * version of an ID is its current one, so a version older than that is refused: it could
-   * bring back a claim that was revoked since.
+   * bring back a claim that was revoked since. One of the same time is refused too, because
+   * nothing says which of them is current.
    */
   append(records: readonly EvidenceRecord[]): Sha256[] {
     const known = new Set<Sha256>();
@@ -73,8 +74,8 @@ export class RecordLog {
     this.read().forEach(note);
     const added = records.filter((record) => {
       if (known.has(record.digest)) return false;
-      if (record.createdAt < (newest.get(`${record.project}/${record.id}`) ?? "")) {
-        throw new StoreError("older_version", "a newer version of this ID is already stored");
+      if (record.createdAt <= (newest.get(`${record.project}/${record.id}`) ?? "")) {
+        throw new StoreError("older_version", "a version as new or newer is already stored");
       }
       note(record);
       return true;

@@ -1,0 +1,114 @@
+{
+  "webgpu": {
+    "source": "mdn-bcd",
+    "spec": "https://gpuweb.github.io/gpuweb/#gpu-interface",
+    "full": {
+      "chrome": "144",
+      "firefox": null,
+      "safari": "26"
+    },
+    "partial": {
+      "chrome": "113",
+      "firefox": "141",
+      "safari": null
+    }
+  },
+  "webgl2": {
+    "source": "mdn-bcd",
+    "spec": "https://registry.khronos.org/webgl/specs/latest/2.0/#4.7",
+    "full": {
+      "chrome": "56",
+      "firefox": "51",
+      "safari": "15"
+    },
+    "partial": {
+      "chrome": null,
+      "firefox": null,
+      "safari": null
+    }
+  },
+  "canvas-color-space": {
+    "source": "mdn-bcd",
+    "spec": "https://html.spec.whatwg.org/multipage/canvas.html#dom-canvasrenderingcontext2dsettings-colorspace",
+    "full": {
+      "chrome": "92",
+      "firefox": null,
+      "safari": "15.2"
+    },
+    "partial": {
+      "chrome": null,
+      "firefox": null,
+      "safari": null
+    }
+  },
+  "device-pixel-ratio": {
+    "source": "mdn-bcd",
+    "spec": "https://drafts.csswg.org/cssom-view/#dom-window-devicepixelratio",
+    "full": {
+      "chrome": "1",
+      "firefox": "18",
+      "safari": "26.4"
+    },
+    "partial": {
+      "chrome": null,
+      "firefox": null,
+      "safari": "3"
+    }
+  },
+  "web-crypto-digest": {
+    "source": "mdn-bcd",
+    "spec": "https://w3c.github.io/webcrypto/#SubtleCrypto-method-digest",
+    "full": {
+      "chrome": "41",
+      "firefox": "34",
+      "safari": "7"
+    },
+    "partial": {
+      "chrome": "37",
+      "firefox": null,
+      "safari": null
+    }
+  },
+  "css-oklab": {
+    "source": "mdn-bcd",
+    "spec": "https://drafts.csswg.org/css-color/#ok-lab",
+    "full": {
+      "chrome": "111",
+      "firefox": "113",
+      "safari": "15.4"
+    },
+    "partial": {
+      "chrome": null,
+      "firefox": null,
+      "safari": null
+    }
+  },
+  "svg-path": {
+    "source": "mdn-bcd",
+    "spec": "https://w3c.github.io/svgwg/svg2-draft/paths.html#PathElement",
+    "full": {
+      "chrome": "1",
+      "firefox": "1.5",
+      "safari": "3"
+    },
+    "partial": {
+      "chrome": null,
+      "firefox": null,
+      "safari": null
+    }
+  },
+  "animation-frame": {
+    "source": "mdn-bcd",
+    "spec": "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-animationframeprovider-requestanimationframe",
+    "full": {
+      "chrome": "24",
+      "firefox": "23",
+      "safari": "7"
+    },
+    "partial": {
+      "chrome": null,
+      "firefox": null,
+      "safari": null
+    }
+  }
+}

@@ -35,6 +35,12 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@generatedart/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
+      '@generatedart/repo-graph':
+        specifier: workspace:*
+        version: link:../../packages/repo-graph
 
   apps/review:
     dependencies:
@@ -57,6 +63,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  bench/contracts:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
+  bench/indexer:
+    dependencies:
+      '@generatedart/bench-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
   bench/inference:
     dependencies:
       '@generatedart/contracts':
@@ -68,6 +89,36 @@ importers:
       '@generatedart/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
+
+  bench/marketplace:
+    dependencies:
+      '@generatedart/bench-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/bench-indexer':
+        specifier: workspace:*
+        version: link:../indexer
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/github-release':
+        specifier: workspace:*
+        version: link:../../packages/github-release
+      '@generatedart/ipfs-provenance':
+        specifier: workspace:*
+        version: link:../../packages/ipfs-provenance
+
+  bench/operations:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   bench/p5:
     dependencies:
@@ -154,15 +205,36 @@ importers:
 
   packages/artwork-sandbox:
     dependencies:
+      '@generatedart/ci-receipts':
+        specifier: workspace:*
+        version: link:../ci-receipts
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
 
   packages/ci-receipts:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+
+  packages/cloudflare:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
 
   packages/contracts:
     dependencies:
@@ -185,7 +257,28 @@ importers:
         specifier: 8.20.0
         version: 8.20.0
 
+  packages/github-release:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/ipfs-provenance':
+        specifier: workspace:*
+        version: link:../ipfs-provenance
+
   packages/ingest-drive:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      '@generatedart/research-inventory':
+        specifier: workspace:*
+        version: link:../../research/inventory
+
+  packages/ipfs-provenance:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
@@ -196,6 +289,9 @@ importers:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
 
   packages/orchestrator:
     dependencies:
@@ -206,17 +302,49 @@ importers:
         specifier: workspace:*
         version: link:../evidence-store
 
+  packages/render-jobs:
+    dependencies:
+      '@generatedart/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+    devDependencies:
+      '@generatedart/artwork-sandbox':
+        specifier: workspace:*
+        version: link:../artwork-sandbox
+
   packages/repo-graph:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/evidence-store':
+        specifier: workspace:*
+        version: link:../evidence-store
+      '@solidity-parser/parser':
+        specifier: 0.20.2
+        version: 0.20.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   packages/runner:
     dependencies:
       '@generatedart/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@generatedart/security-policy':
+        specifier: workspace:*
+        version: link:../../security/policy
+    devDependencies:
+      '@generatedart/ci-receipts':
+        specifier: workspace:*
+        version: link:../ci-receipts
 
   packages/telemetry:
     dependencies:
@@ -342,6 +470,9 @@ packages:
 
   '@limzykenneth/tl-util@0.0.1':
     resolution: {integrity: sha512-s7mR7HzSY7HUBzsVQWQzGm6GTGYOlJy/Y4WctTPtHepKIXYIB93mDrFggclEg/WqnWNP951shh2VAqDPZllGFw==}
+
+  '@solidity-parser/parser@0.20.2':
+    resolution: {integrity: sha512-rbu0bzwNvMcwAjH86hiEAcOeRI2EeK8zCkHDrFykh/Al8mvJeFmjy3UrE7GYQjNwOgbGUUtCn5/k8CB8zIu7QA==}
 
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
@@ -778,6 +909,11 @@ packages:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   yocto-queue@0.1.0:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
@@ -875,6 +1011,8 @@ snapshots:
   '@keyv/serialize@1.1.1': {}
 
   '@limzykenneth/tl-util@0.0.1': {}
+
+  '@solidity-parser/parser@0.20.2': {}
 
   '@types/estree@1.0.11': {}
 
@@ -1334,6 +1472,8 @@ snapshots:
       isexe: 2.0.0
 
   word-wrap@1.2.5: {}
+
+  yaml@2.9.1: {}
 
   yocto-queue@0.1.0: {}
 

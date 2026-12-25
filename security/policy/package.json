@@ -1,6 +1,6 @@
 {
   "name": "@generatedart/security-policy",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,5 +8,8 @@
   },
   "dependencies": {
     "@generatedart/contracts": "workspace:*"
+  },
+  "scripts": {
+    "matrix": "node src/cli.ts matrix"
   }
 }

@@ -1,0 +1,2034 @@
+{
+  "schema": "generatedart.product-map",
+  "version": 1,
+  "subject": {
+    "repositoryId": 729939093,
+    "repository": "GeneratedArt/website",
+    "revision": "363e142fb9f636478761e80d94e6dfe752e98159"
+  },
+  "committedAt": "2026-04-23T12:28:12.000Z",
+  "facts": [
+    {
+      "id": "astro_adapter:app/astro.config.mjs",
+      "kind": "astro_adapter",
+      "value": "cloudflare({ mode: \"directory\" }) output=server",
+      "path": "app/astro.config.mjs",
+      "line": 8
+    },
+    {
+      "id": "binding:api:default:ASSETS",
+      "kind": "binding",
+      "value": "r2_buckets:generatedart-assets",
+      "path": "workers/api/wrangler.toml",
+      "line": 32
+    },
+    {
+      "id": "binding:api:default:DB",
+      "kind": "binding",
+      "value": "d1_databases:generatedart id=038aa967c444",
+      "path": "workers/api/wrangler.toml",
+      "line": 18
+    },
+    {
+      "id": "binding:api:default:PIN_QUEUE",
+      "kind": "binding",
+      "value": "queue:ipfs-pin-jobs",
+      "path": "workers/api/wrangler.toml",
+      "line": 40
+    },
+    {
+      "id": "binding:api:default:RATE_LIMIT",
+      "kind": "binding",
+      "value": "kv_namespaces id=b7cb144de389",
+      "path": "workers/api/wrangler.toml",
+      "line": 28
+    },
+    {
+      "id": "binding:api:default:RENDER_QUEUE",
+      "kind": "binding",
+      "value": "queue:render-jobs",
+      "path": "workers/api/wrangler.toml",
+      "line": 36
+    },
+    {
+      "id": "binding:api:default:SESSIONS",
+      "kind": "binding",
+      "value": "kv_namespaces id=d6f3a548b4e4",
+      "path": "workers/api/wrangler.toml",
+      "line": 24
+    },
+    {
+      "id": "binding:capture:default:ASSETS",
+      "kind": "binding",
+      "value": "r2_buckets:generatedart-assets",
+      "path": "workers/capture/wrangler.toml",
+      "line": 12
+    },
+    {
+      "id": "binding:capture:default:BROWSER",
+      "kind": "binding",
+      "value": "browser",
+      "path": "workers/capture/wrangler.toml",
+      "line": 23
+    },
+    {
+      "id": "binding:capture:default:DB",
+      "kind": "binding",
+      "value": "d1_databases:generatedart id=038aa967c444",
+      "path": "workers/capture/wrangler.toml",
+      "line": 16
+    },
+    {
+      "id": "binding:github-bot:default:DB",
+      "kind": "binding",
+      "value": "d1_databases:generatedart id=038aa967c444",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 12
+    },
+    {
+      "id": "binding:github-bot:default:PIN_QUEUE",
+      "kind": "binding",
+      "value": "queue:ipfs-pin-jobs",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 17
+    },
+    {
+      "id": "binding:indexer:default:DB",
+      "kind": "binding",
+      "value": "d1_databases:generatedart id=038aa967c444",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 13
+    },
+    {
+      "id": "binding:indexer:default:INDEXER_STATE",
+      "kind": "binding",
+      "value": "kv_namespaces id=b7f3711d38de",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 18
+    },
+    {
+      "id": "binding:renderer:default:ASSETS",
+      "kind": "binding",
+      "value": "r2_buckets:generatedart-assets",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 11
+    },
+    {
+      "id": "binding_use:api:CHAIN_ID:workers/api/src/routes/projects.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 258
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/index.ts",
+      "line": 58
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/lib/audit.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/audit.ts",
+      "line": 10
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/lib/db.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/db.ts",
+      "line": 4
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/lib/middleware.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/middleware.ts",
+      "line": 15
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/lib/session.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 12
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/routes/artists.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/artists.ts",
+      "line": 32
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/routes/editions.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/editions.ts",
+      "line": 12
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/routes/galleries.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/galleries.ts",
+      "line": 35
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/routes/me.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/me.ts",
+      "line": 12
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/routes/owners.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/owners.ts",
+      "line": 8
+    },
+    {
+      "id": "binding_use:api:DB:workers/api/src/routes/projects.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 35
+    },
+    {
+      "id": "binding_use:api:ENVIRONMENT:workers/api/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/index.ts",
+      "line": 51
+    },
+    {
+      "id": "binding_use:api:GITHUB_APP_ID:workers/api/src/lib/github-app.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/github-app.ts",
+      "line": 35
+    },
+    {
+      "id": "binding_use:api:GITHUB_APP_INSTALLATION_ID:workers/api/src/lib/github-app.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/github-app.ts",
+      "line": 59
+    },
+    {
+      "id": "binding_use:api:GITHUB_APP_PRIVATE_KEY:workers/api/src/lib/github-app.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/github-app.ts",
+      "line": 35
+    },
+    {
+      "id": "binding_use:api:GITHUB_OAUTH_CLIENT_ID:workers/api/src/lib/auth-github.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/auth-github.ts",
+      "line": 16
+    },
+    {
+      "id": "binding_use:api:GITHUB_OAUTH_CLIENT_SECRET:workers/api/src/lib/auth-github.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/auth-github.ts",
+      "line": 16
+    },
+    {
+      "id": "binding_use:api:GITHUB_ORG:workers/api/src/lib/github-app.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/github-app.ts",
+      "line": 129
+    },
+    {
+      "id": "binding_use:api:INTERNAL_BOT_TOKEN:workers/api/src/lib/middleware.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/middleware.ts",
+      "line": 41
+    },
+    {
+      "id": "binding_use:api:PIN_QUEUE:workers/api/src/routes/projects.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 158
+    },
+    {
+      "id": "binding_use:api:RATE_LIMIT:workers/api/src/lib/ratelimit.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/ratelimit.ts",
+      "line": 14
+    },
+    {
+      "id": "binding_use:api:RENDER_QUEUE:workers/api/src/routes/projects.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 283
+    },
+    {
+      "id": "binding_use:api:SESSIONS:workers/api/src/lib/session.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 9
+    },
+    {
+      "id": "binding_use:api:SITE_ORIGIN:workers/api/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/api/src/index.ts",
+      "line": 29
+    },
+    {
+      "id": "binding_use:capture:ASSETS:workers/capture/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/capture/src/index.ts",
+      "line": 101
+    },
+    {
+      "id": "binding_use:capture:BROWSER:workers/capture/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/capture/src/index.ts",
+      "line": 60
+    },
+    {
+      "id": "binding_use:capture:DB:workers/capture/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/capture/src/index.ts",
+      "line": 115
+    },
+    {
+      "id": "binding_use:capture:ENVIRONMENT:workers/capture/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/capture/src/index.ts",
+      "line": 144
+    },
+    {
+      "id": "binding_use:capture:RENDERER_BASE:workers/capture/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/capture/src/index.ts",
+      "line": 56
+    },
+    {
+      "id": "binding_use:github-bot:API_BASE_URL:workers/github-bot/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 138
+    },
+    {
+      "id": "binding_use:github-bot:DB:workers/github-bot/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 97
+    },
+    {
+      "id": "binding_use:github-bot:ENVIRONMENT:workers/github-bot/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 53
+    },
+    {
+      "id": "binding_use:github-bot:GITHUB_WEBHOOK_SECRET:workers/github-bot/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 56
+    },
+    {
+      "id": "binding_use:github-bot:INTERNAL_BOT_TOKEN:workers/github-bot/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 137
+    },
+    {
+      "id": "binding_use:indexer:CHAIN_ID:workers/indexer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/indexer/src/index.ts",
+      "line": 186
+    },
+    {
+      "id": "binding_use:indexer:DB:workers/indexer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/indexer/src/index.ts",
+      "line": 78
+    },
+    {
+      "id": "binding_use:indexer:ETH_RPC_URL:workers/indexer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/indexer/src/index.ts",
+      "line": 26
+    },
+    {
+      "id": "binding_use:indexer:FACTORY_ADDRESS:workers/indexer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/indexer/src/index.ts",
+      "line": 66
+    },
+    {
+      "id": "binding_use:indexer:INDEXER_STATE:workers/indexer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/indexer/src/index.ts",
+      "line": 153
+    },
+    {
+      "id": "binding_use:renderer:ENVIRONMENT:workers/renderer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/renderer/src/index.ts",
+      "line": 85
+    },
+    {
+      "id": "binding_use:renderer:IPFS_GATEWAY:workers/renderer/src/index.ts",
+      "kind": "binding_use",
+      "value": "referenced",
+      "path": "workers/renderer/src/index.ts",
+      "line": 104
+    },
+    {
+      "id": "contract_event:GenArtFactory:ProjectCreated",
+      "kind": "contract_event",
+      "value": "ProjectCreated(address indexed,string,address indexed)",
+      "path": "contracts/src/GenArtFactory.sol",
+      "line": 15
+    },
+    {
+      "id": "contract_event:GenArtFactory:StewardChanged",
+      "kind": "contract_event",
+      "value": "StewardChanged(address indexed,address indexed)",
+      "path": "contracts/src/GenArtFactory.sol",
+      "line": 17
+    },
+    {
+      "id": "contract_event:GenArtProject:Minted",
+      "kind": "contract_event",
+      "value": "Minted(address indexed,uint256 indexed,bytes32)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 42
+    },
+    {
+      "id": "contract_event:GenArtProject:Transfer",
+      "kind": "contract_event",
+      "value": "Transfer(address indexed,address indexed,uint256 indexed)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 40
+    },
+    {
+      "id": "contract_event:RoyaltySplitter:ExhibitedAtSet",
+      "kind": "contract_event",
+      "value": "ExhibitedAtSet(address indexed)",
+      "path": "contracts/src/RoyaltySplitter.sol",
+      "line": 21
+    },
+    {
+      "id": "contract_event:RoyaltySplitter:Released",
+      "kind": "contract_event",
+      "value": "Released(address indexed,uint256)",
+      "path": "contracts/src/RoyaltySplitter.sol",
+      "line": 23
+    },
+    {
+      "id": "contract_function:GenArtFactory:createProject",
+      "kind": "contract_function",
+      "value": "createProject(string,string,string,address,uint256,uint256,uint256,string)",
+      "path": "contracts/src/GenArtFactory.sol",
+      "line": 36
+    },
+    {
+      "id": "contract_function:GenArtFactory:setSteward",
+      "kind": "contract_function",
+      "value": "setSteward(address)",
+      "path": "contracts/src/GenArtFactory.sol",
+      "line": 31
+    },
+    {
+      "id": "contract_function:GenArtProject:mint",
+      "kind": "contract_function",
+      "value": "mint()",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 83
+    },
+    {
+      "id": "contract_function:GenArtProject:renderURL",
+      "kind": "contract_function",
+      "value": "renderURL(uint256)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 124
+    },
+    {
+      "id": "contract_function:GenArtProject:royaltyInfo",
+      "kind": "contract_function",
+      "value": "royaltyInfo(uint256,uint256)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 144
+    },
+    {
+      "id": "contract_function:GenArtProject:setMetadataCID",
+      "kind": "contract_function",
+      "value": "setMetadataCID(string)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 137
+    },
+    {
+      "id": "contract_function:GenArtProject:supportsInterface",
+      "kind": "contract_function",
+      "value": "supportsInterface(bytes4)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 153
+    },
+    {
+      "id": "contract_function:GenArtProject:tokenURI",
+      "kind": "contract_function",
+      "value": "tokenURI(uint256)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 116
+    },
+    {
+      "id": "contract_function:GenArtProject:transferFrom",
+      "kind": "contract_function",
+      "value": "transferFrom(address,address,uint256)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 104
+    },
+    {
+      "id": "contract_function:IRoyalty:royaltyInfo",
+      "kind": "contract_function",
+      "value": "royaltyInfo(uint256,uint256)",
+      "path": "contracts/src/GenArtProject.sol",
+      "line": 13
+    },
+    {
+      "id": "contract_function:RoyaltySplitter:release",
+      "kind": "contract_function",
+      "value": "release()",
+      "path": "contracts/src/RoyaltySplitter.sol",
+      "line": 45
+    },
+    {
+      "id": "contract_function:RoyaltySplitter:setExhibitedAt",
+      "kind": "contract_function",
+      "value": "setExhibitedAt(address)",
+      "path": "contracts/src/RoyaltySplitter.sol",
+      "line": 36
+    },
+    {
+      "id": "cron:indexer:default",
+      "kind": "cron",
+      "value": "[\"* * * * *\"]",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 23
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_user_id)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 106
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 107
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_owner ON editions",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_editions_owner ON editions(owner_address)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 60
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_project ON editions",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_editions_project ON editions(project_id)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 61
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_artist ON projects",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_projects_artist ON projects(artist_id)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 46
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_status ON projects",
+      "kind": "d1_statement",
+      "value": "CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status)",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 45
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS artists",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS artists ( user_id TEXT PRIMARY KEY REFERENCES users(id), slug TEXT UNIQUE NOT NULL, website TEXT, socials_json TEXT, status TEXT NOT NULL DEFAULT 'pending', approved_at INTEGER, approved_by TEXT REFERENCES users(id) )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 16
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS audit_log",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS audit_log ( id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, action TEXT NOT NULL, subject TEXT, details_json TEXT, created_at INTEGER NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 97
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS editions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS editions ( id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), token_id INTEGER NOT NULL, token_hash TEXT NOT NULL, owner_address TEXT NOT NULL, minted_at INTEGER NOT NULL, preview_r2_key TEXT, metadata_cid TEXT, UNIQUE(project_id, token_id) )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 48
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS exhibitions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS exhibitions ( id TEXT PRIMARY KEY, gallery_id TEXT NOT NULL REFERENCES galleries(id), title TEXT NOT NULL, starts_at INTEGER NOT NULL, ends_at INTEGER, project_ids_json TEXT NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 74
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS galleries",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS galleries ( id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, city TEXT, country TEXT, description TEXT, steward_user_id TEXT REFERENCES users(id), physical INTEGER NOT NULL DEFAULT 0 )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 63
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS physical_editions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS physical_editions ( edition_id TEXT PRIMARY KEY REFERENCES editions(id), dongle_serial TEXT UNIQUE, print_spec_json TEXT, shipped_to TEXT, status TEXT NOT NULL DEFAULT 'pending' )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 83
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS projects",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS projects ( id TEXT PRIMARY KEY, artist_id TEXT NOT NULL REFERENCES users(id), slug TEXT UNIQUE NOT NULL, title TEXT NOT NULL, description TEXT, github_repo TEXT NOT NULL, release_tag TEXT, bundle_cid TEXT, license TEXT NOT NULL DEFAULT 'CC-BY-NC-4.0', edition_size INTEGER NOT NULL, price_wei TEXT NOT NULL, royalty_bps INTEGER NOT NULL DEFAULT 750, contract_address TEXT, status TEXT NOT NULL DEFAULT 'draft', created_at INTEGER NOT NULL, minted_count INTEGER NOT NULL DEFAULT 0 )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 26
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS sessions",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS sessions ( token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 91
+    },
+    {
+      "id": "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS users",
+      "kind": "d1_statement",
+      "value": "CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, github_login TEXT UNIQUE, wallet_address TEXT UNIQUE, display_name TEXT, bio TEXT, avatar_r2_key TEXT, role TEXT NOT NULL DEFAULT 'collector', created_at INTEGER NOT NULL )",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 5
+    },
+    {
+      "id": "d1_table:artists",
+      "kind": "d1_table",
+      "value": "user_id,slug,website,socials_json,status,approved_at,approved_by",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 16
+    },
+    {
+      "id": "d1_table:audit_log",
+      "kind": "d1_table",
+      "value": "id,actor_user_id,action,subject,details_json,created_at",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 97
+    },
+    {
+      "id": "d1_table:editions",
+      "kind": "d1_table",
+      "value": "id,project_id,token_id,token_hash,owner_address,minted_at,preview_r2_key,metadata_cid",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 48
+    },
+    {
+      "id": "d1_table:exhibitions",
+      "kind": "d1_table",
+      "value": "id,gallery_id,title,starts_at,ends_at,project_ids_json",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 74
+    },
+    {
+      "id": "d1_table:galleries",
+      "kind": "d1_table",
+      "value": "id,slug,name,city,country,description,steward_user_id,physical",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 63
+    },
+    {
+      "id": "d1_table:physical_editions",
+      "kind": "d1_table",
+      "value": "edition_id,dongle_serial,print_spec_json,shipped_to,status",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 83
+    },
+    {
+      "id": "d1_table:projects",
+      "kind": "d1_table",
+      "value": "id,artist_id,slug,title,description,github_repo,release_tag,bundle_cid,license,edition_size,price_wei,royalty_bps,contract_address,status,created_at,minted_count",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 26
+    },
+    {
+      "id": "d1_table:sessions",
+      "kind": "d1_table",
+      "value": "token,user_id,expires_at",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 91
+    },
+    {
+      "id": "d1_table:users",
+      "kind": "d1_table",
+      "value": "id,github_login,wallet_address,display_name,bio,avatar_r2_key,role,created_at",
+      "path": "workers/api/migrations/0001_init.sql",
+      "line": 5
+    },
+    {
+      "id": "deployment_registry:8453",
+      "kind": "deployment_registry",
+      "value": "unverified:empty",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
+      "id": "deployment_registry:84532",
+      "kind": "deployment_registry",
+      "value": "unverified:empty",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "environment:api:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/api/wrangler.toml",
+      "line": 46
+    },
+    {
+      "id": "environment:api:staging",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/api/wrangler.toml",
+      "line": 52
+    },
+    {
+      "id": "environment:capture:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/capture/wrangler.toml",
+      "line": 33
+    },
+    {
+      "id": "environment:github-bot:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 20
+    },
+    {
+      "id": "environment:renderer:production",
+      "kind": "environment",
+      "value": "declared",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 14
+    },
+    {
+      "id": "http_route:api:workers/api/src/index.ts:app:GET /",
+      "kind": "http_route",
+      "value": "workers/api/src/index.ts",
+      "path": "workers/api/src/index.ts",
+      "line": 47
+    },
+    {
+      "id": "http_route:api:workers/api/src/index.ts:app:GET /health",
+      "kind": "http_route",
+      "value": "workers/api/src/index.ts",
+      "path": "workers/api/src/index.ts",
+      "line": 55
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/artists.ts:artist:GET /:slug",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/artists.ts",
+      "path": "workers/api/src/routes/artists.ts",
+      "line": 94
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/artists.ts:artist:PATCH /:slug",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/artists.ts",
+      "path": "workers/api/src/routes/artists.ts",
+      "line": 108
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/artists.ts:artist:POST /:slug/approve",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/artists.ts",
+      "path": "workers/api/src/routes/artists.ts",
+      "line": 153
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/artists.ts:artist:POST /apply",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/artists.ts",
+      "path": "workers/api/src/routes/artists.ts",
+      "line": 24
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/auth.ts:auth:POST /github/callback",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/auth.ts",
+      "path": "workers/api/src/routes/auth.ts",
+      "line": 12
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/auth.ts:auth:POST /logout",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/auth.ts",
+      "path": "workers/api/src/routes/auth.ts",
+      "line": 64
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/auth.ts:auth:POST /siwe/verify",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/auth.ts",
+      "path": "workers/api/src/routes/auth.ts",
+      "line": 39
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/editions.ts:edition:GET /:contract/:tokenId",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/editions.ts",
+      "path": "workers/api/src/routes/editions.ts",
+      "line": 9
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/editions.ts:edition:POST /:id/request-physical",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/editions.ts",
+      "path": "workers/api/src/routes/editions.ts",
+      "line": 35
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/galleries.ts:gallery:POST /",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/galleries.ts",
+      "path": "workers/api/src/routes/galleries.ts",
+      "line": 27
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/galleries.ts:gallery:POST /:slug/exhibitions",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/galleries.ts",
+      "path": "workers/api/src/routes/galleries.ts",
+      "line": 59
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/me.ts:me:GET /",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/me.ts",
+      "path": "workers/api/src/routes/me.ts",
+      "line": 8
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/owners.ts:owner:GET /:address/editions",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/owners.ts",
+      "path": "workers/api/src/routes/owners.ts",
+      "line": 6
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:GET /",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 103
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:GET /:slug",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 115
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:GET /:slug/mint-params",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 241
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:POST /",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 27
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/approve",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 144
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/archive",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 221
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/preview",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 267
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/publish",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 177
+    },
+    {
+      "id": "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/submit",
+      "kind": "http_route",
+      "value": "workers/api/src/routes/projects.ts",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 126
+    },
+    {
+      "id": "http_route:capture:workers/capture/src/index.ts:pathname:/health",
+      "kind": "http_route",
+      "value": "workers/capture/src/index.ts",
+      "path": "workers/capture/src/index.ts",
+      "line": 141
+    },
+    {
+      "id": "http_route:github-bot:workers/github-bot/src/index.ts:app:GET /",
+      "kind": "http_route",
+      "value": "workers/github-bot/src/index.ts",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 53
+    },
+    {
+      "id": "http_route:github-bot:workers/github-bot/src/index.ts:app:POST /webhook",
+      "kind": "http_route",
+      "value": "workers/github-bot/src/index.ts",
+      "path": "workers/github-bot/src/index.ts",
+      "line": 55
+    },
+    {
+      "id": "http_route:indexer:workers/indexer/src/index.ts:pathname:/backfill",
+      "kind": "http_route",
+      "value": "workers/indexer/src/index.ts",
+      "path": "workers/indexer/src/index.ts",
+      "line": 167
+    },
+    {
+      "id": "http_route:indexer:workers/indexer/src/index.ts:pathname:/status",
+      "kind": "http_route",
+      "value": "workers/indexer/src/index.ts",
+      "path": "workers/indexer/src/index.ts",
+      "line": 181
+    },
+    {
+      "id": "http_route:renderer:workers/renderer/src/index.ts:pathname:/",
+      "kind": "http_route",
+      "value": "workers/renderer/src/index.ts",
+      "path": "workers/renderer/src/index.ts",
+      "line": 83
+    },
+    {
+      "id": "http_route:renderer:workers/renderer/src/index.ts:pathname:/health",
+      "kind": "http_route",
+      "value": "workers/renderer/src/index.ts",
+      "path": "workers/renderer/src/index.ts",
+      "line": 83
+    },
+    {
+      "id": "http_route:renderer:workers/renderer/src/index.ts:pathname:/render",
+      "kind": "http_route",
+      "value": "workers/renderer/src/index.ts",
+      "path": "workers/renderer/src/index.ts",
+      "line": 89
+    },
+    {
+      "id": "indexed_event:indexer:workers/indexer/src/index.ts:ProjectCreated",
+      "kind": "indexed_event",
+      "value": "ProjectCreated(address indexed,string,address indexed)",
+      "path": "workers/indexer/src/index.ts",
+      "line": 19
+    },
+    {
+      "id": "indexed_event:indexer:workers/indexer/src/index.ts:Transfer",
+      "kind": "indexed_event",
+      "value": "Transfer(address indexed,address indexed,uint256 indexed)",
+      "path": "workers/indexer/src/index.ts",
+      "line": 22
+    },
+    {
+      "id": "output_path:.github/workflows/jekyll.yml:jekyll",
+      "kind": "output_path",
+      "value": "_site (tool default)",
+      "path": ".github/workflows/jekyll.yml",
+      "line": 48
+    },
+    {
+      "id": "output_path:.github/workflows/jekyll.yml:upload",
+      "kind": "output_path",
+      "value": "_site/ (action default)",
+      "path": ".github/workflows/jekyll.yml",
+      "line": 53
+    },
+    {
+      "id": "output_path:.replit:publicDir",
+      "kind": "output_path",
+      "value": "_site",
+      "path": ".replit",
+      "line": 40
+    },
+    {
+      "id": "queue:api:default:produces:ipfs-pin-jobs",
+      "kind": "queue",
+      "value": "producer",
+      "path": "workers/api/wrangler.toml",
+      "line": 40
+    },
+    {
+      "id": "queue:api:default:produces:render-jobs",
+      "kind": "queue",
+      "value": "producer",
+      "path": "workers/api/wrangler.toml",
+      "line": 36
+    },
+    {
+      "id": "queue:capture:default:consumes:render-jobs",
+      "kind": "queue",
+      "value": "consumer dlq=render-jobs-dlq",
+      "path": "workers/capture/wrangler.toml",
+      "line": 27
+    },
+    {
+      "id": "queue:github-bot:default:produces:ipfs-pin-jobs",
+      "kind": "queue",
+      "value": "producer",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 17
+    },
+    {
+      "id": "queue_message:api:PIN_QUEUE:project.approved",
+      "kind": "queue_message",
+      "value": "type,project_id,slug",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 158
+    },
+    {
+      "id": "queue_message:api:PIN_QUEUE:project.publish",
+      "kind": "queue_message",
+      "value": "type,project_id,slug,bundle_cid,release_tag,metadata_cid",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 201
+    },
+    {
+      "id": "queue_message:api:RENDER_QUEUE:preview",
+      "kind": "queue_message",
+      "value": "type,project_id,slug,repo,tag,token_hash,r2_key,requested_by",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 283
+    },
+    {
+      "id": "registry_address:84532:GenArtFactory",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:84532:platformTreasury",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:84532:stewardMultisig",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/84532.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:8453:GenArtFactory",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:8453:platformTreasury",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
+      "id": "registry_address:8453:stewardMultisig",
+      "kind": "registry_address",
+      "value": "null",
+      "path": "contracts/deployments/8453.json",
+      "line": 1
+    },
+    {
+      "id": "route:api:production:api.generatedart.com/*",
+      "kind": "route",
+      "value": "api.generatedart.com/*",
+      "path": "workers/api/wrangler.toml",
+      "line": 48
+    },
+    {
+      "id": "route:api:staging:api-staging.generatedart.com/*",
+      "kind": "route",
+      "value": "api-staging.generatedart.com/*",
+      "path": "workers/api/wrangler.toml",
+      "line": 54
+    },
+    {
+      "id": "route:github-bot:production:bot.generatedart.com/*",
+      "kind": "route",
+      "value": "bot.generatedart.com/*",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 21
+    },
+    {
+      "id": "route:renderer:production:renderer.generatedart.com/*",
+      "kind": "route",
+      "value": "renderer.generatedart.com/*",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 15
+    },
+    {
+      "id": "setting:api:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/api/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:api:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/api/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:api:default:d1_databases.0.migrations_dir",
+      "kind": "setting",
+      "value": "migrations",
+      "path": "workers/api/wrangler.toml",
+      "line": 21
+    },
+    {
+      "id": "setting:api:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/api/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:api:production:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/api/wrangler.toml",
+      "line": 48
+    },
+    {
+      "id": "setting:api:staging:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/api/wrangler.toml",
+      "line": 54
+    },
+    {
+      "id": "setting:capture:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/capture/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:capture:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/capture/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:capture:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/capture/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:capture:default:queues.consumers.0.max_batch_size",
+      "kind": "setting",
+      "value": "4",
+      "path": "workers/capture/wrangler.toml",
+      "line": 28
+    },
+    {
+      "id": "setting:capture:default:queues.consumers.0.max_batch_timeout",
+      "kind": "setting",
+      "value": "10",
+      "path": "workers/capture/wrangler.toml",
+      "line": 29
+    },
+    {
+      "id": "setting:capture:default:queues.consumers.0.max_retries",
+      "kind": "setting",
+      "value": "3",
+      "path": "workers/capture/wrangler.toml",
+      "line": 30
+    },
+    {
+      "id": "setting:github-bot:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:github-bot:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:github-bot:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:github-bot:production:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 21
+    },
+    {
+      "id": "setting:indexer:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:indexer:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:indexer:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:renderer:default:compatibility_date",
+      "kind": "setting",
+      "value": "2025-04-01",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 3
+    },
+    {
+      "id": "setting:renderer:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 4
+    },
+    {
+      "id": "setting:renderer:default:main",
+      "kind": "setting",
+      "value": "src/index.ts",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 2
+    },
+    {
+      "id": "setting:renderer:production:routes.0.zone_name",
+      "kind": "setting",
+      "value": "generatedart.com",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 15
+    },
+    {
+      "id": "setting:root:default:$schema",
+      "kind": "setting",
+      "value": "node_modules/wrangler/config-schema.json",
+      "path": "wrangler.jsonc",
+      "line": 9
+    },
+    {
+      "id": "setting:root:default:assets.directory",
+      "kind": "setting",
+      "value": "site/_site",
+      "path": "wrangler.jsonc",
+      "line": 14
+    },
+    {
+      "id": "setting:root:default:assets.not_found_handling",
+      "kind": "setting",
+      "value": "404-page",
+      "path": "wrangler.jsonc",
+      "line": 14
+    },
+    {
+      "id": "setting:root:default:build.command",
+      "kind": "setting",
+      "value": "cd site && BUNDLE_WITHOUT='' bundle install --jobs 4 --retry 3 && bundle exec jekyll build",
+      "path": "wrangler.jsonc",
+      "line": 18
+    },
+    {
+      "id": "setting:root:default:compatibility_date",
+      "kind": "setting",
+      "value": "2026-04-21",
+      "path": "wrangler.jsonc",
+      "line": 11
+    },
+    {
+      "id": "setting:root:default:compatibility_flags",
+      "kind": "setting",
+      "value": "[\"nodejs_compat\"]",
+      "path": "wrangler.jsonc",
+      "line": 12
+    },
+    {
+      "id": "setting:root:default:observability.enabled",
+      "kind": "setting",
+      "value": "true",
+      "path": "wrangler.jsonc",
+      "line": 13
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/ratelimit.ts:u:${userId}",
+      "kind": "storage_key",
+      "value": "u:${userId}",
+      "path": "workers/api/src/lib/ratelimit.ts",
+      "line": 36
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/session.ts:session:${token}",
+      "kind": "storage_key",
+      "value": "session:${token}",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 9
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/session.ts:session:${token}#2",
+      "kind": "storage_key",
+      "value": "session:${token}",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 29
+    },
+    {
+      "id": "storage_key:api:workers/api/src/lib/session.ts:session:${token}#3",
+      "kind": "storage_key",
+      "value": "session:${token}",
+      "path": "workers/api/src/lib/session.ts",
+      "line": 37
+    },
+    {
+      "id": "storage_key:api:workers/api/src/routes/projects.ts:previews/${slug}/${parsed.token_hash}.png",
+      "kind": "storage_key",
+      "value": "previews/${slug}/${parsed.token_hash}.png",
+      "path": "workers/api/src/routes/projects.ts",
+      "line": 282
+    },
+    {
+      "id": "storage_key:capture:workers/capture/src/index.ts:captures/${job.contract.toLowerCase()}/${job.token_id}.png",
+      "kind": "storage_key",
+      "value": "captures/${job.contract.toLowerCase()}/${job.token_id}.png",
+      "path": "workers/capture/src/index.ts",
+      "line": 97
+    },
+    {
+      "id": "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}",
+      "kind": "storage_key",
+      "value": "last_block:${env.FACTORY_ADDRESS}",
+      "path": "workers/indexer/src/index.ts",
+      "line": 152
+    },
+    {
+      "id": "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#2",
+      "kind": "storage_key",
+      "value": "last_block:${env.FACTORY_ADDRESS}",
+      "path": "workers/indexer/src/index.ts",
+      "line": 175
+    },
+    {
+      "id": "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#3",
+      "kind": "storage_key",
+      "value": "last_block:${env.FACTORY_ADDRESS}",
+      "path": "workers/indexer/src/index.ts",
+      "line": 182
+    },
+    {
+      "id": "var:api:default:CHAIN_ID",
+      "kind": "var",
+      "value": "8453",
+      "path": "workers/api/wrangler.toml",
+      "line": 15
+    },
+    {
+      "id": "var:api:default:ENVIRONMENT",
+      "kind": "var",
+      "value": "development",
+      "path": "workers/api/wrangler.toml",
+      "line": 11
+    },
+    {
+      "id": "var:api:default:GITHUB_ORG",
+      "kind": "var",
+      "value": "GeneratedArt",
+      "path": "workers/api/wrangler.toml",
+      "line": 14
+    },
+    {
+      "id": "var:api:default:IPFS_GATEWAY",
+      "kind": "var",
+      "value": "https://ipfs.generatedart.com",
+      "path": "workers/api/wrangler.toml",
+      "line": 13
+    },
+    {
+      "id": "var:api:default:SITE_ORIGIN",
+      "kind": "var",
+      "value": "https://generatedart.com",
+      "path": "workers/api/wrangler.toml",
+      "line": 12
+    },
+    {
+      "id": "var:api:production:ENVIRONMENT",
+      "kind": "var",
+      "value": "production",
+      "path": "workers/api/wrangler.toml",
+      "line": 47
+    },
+    {
+      "id": "var:api:staging:ENVIRONMENT",
+      "kind": "var",
+      "value": "staging",
+      "path": "workers/api/wrangler.toml",
+      "line": 53
+    },
+    {
+      "id": "var:capture:default:ENVIRONMENT",
+      "kind": "var",
+      "value": "development",
+      "path": "workers/capture/wrangler.toml",
+      "line": 7
+    },
+    {
+      "id": "var:capture:default:IPFS_GATEWAY",
+      "kind": "var",
+      "value": "https://ipfs.generatedart.com",
+      "path": "workers/capture/wrangler.toml",
+      "line": 9
+    },
+    {
+      "id": "var:capture:default:RENDERER_BASE",
+      "kind": "var",
+      "value": "https://renderer.generatedart.com",
+      "path": "workers/capture/wrangler.toml",
+      "line": 8
+    },
+    {
+      "id": "var:capture:production:ENVIRONMENT",
+      "kind": "var",
+      "value": "production",
+      "path": "workers/capture/wrangler.toml",
+      "line": 34
+    },
+    {
+      "id": "var:github-bot:default:API_BASE_URL",
+      "kind": "var",
+      "value": "https://api.generatedart.com",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 9
+    },
+    {
+      "id": "var:github-bot:default:ENVIRONMENT",
+      "kind": "var",
+      "value": "development",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 7
+    },
+    {
+      "id": "var:github-bot:default:GITHUB_ORG",
+      "kind": "var",
+      "value": "GeneratedArt",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 8
+    },
+    {
+      "id": "var:indexer:default:CHAIN_ID",
+      "kind": "var",
+      "value": "8453",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 8
+    },
+    {
+      "id": "var:indexer:default:ENVIRONMENT",
+      "kind": "var",
+      "value": "development",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 7
+    },
+    {
+      "id": "var:indexer:default:ETH_RPC_URL",
+      "kind": "var",
+      "value": "https://mainnet.base.org",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 9
+    },
+    {
+      "id": "var:indexer:default:FACTORY_ADDRESS",
+      "kind": "var",
+      "value": "0x0000000000000000000000000000000000000000",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 10
+    },
+    {
+      "id": "var:renderer:default:ENVIRONMENT",
+      "kind": "var",
+      "value": "development",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 7
+    },
+    {
+      "id": "var:renderer:default:IPFS_GATEWAY",
+      "kind": "var",
+      "value": "https://ipfs.generatedart.com",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 8
+    },
+    {
+      "id": "worker:api:default",
+      "kind": "worker",
+      "value": "generatedart-api",
+      "path": "workers/api/wrangler.toml",
+      "line": 1
+    },
+    {
+      "id": "worker:capture:default",
+      "kind": "worker",
+      "value": "generatedart-capture",
+      "path": "workers/capture/wrangler.toml",
+      "line": 1
+    },
+    {
+      "id": "worker:github-bot:default",
+      "kind": "worker",
+      "value": "generatedart-github-bot",
+      "path": "workers/github-bot/wrangler.toml",
+      "line": 1
+    },
+    {
+      "id": "worker:indexer:default",
+      "kind": "worker",
+      "value": "generatedart-indexer",
+      "path": "workers/indexer/wrangler.toml",
+      "line": 1
+    },
+    {
+      "id": "worker:renderer:default",
+      "kind": "worker",
+      "value": "generatedart-renderer",
+      "path": "workers/renderer/wrangler.toml",
+      "line": 1
+    },
+    {
+      "id": "worker:root:default",
+      "kind": "worker",
+      "value": "generatedart",
+      "path": "wrangler.jsonc",
+      "line": 10
+    },
+    {
+      "id": "workflow:.github/workflows/jekyll.yml",
+      "kind": "workflow",
+      "value": "Deploy Jekyll site to Pages",
+      "path": ".github/workflows/jekyll.yml",
+      "line": 1
+    }
+  ],
+  "services": [
+    {
+      "id": "site",
+      "handlers": [],
+      "tests": [],
+      "factIds": [
+        "output_path:.github/workflows/jekyll.yml:jekyll",
+        "output_path:.github/workflows/jekyll.yml:upload",
+        "setting:root:default:$schema",
+        "setting:root:default:assets.directory",
+        "setting:root:default:assets.not_found_handling",
+        "setting:root:default:build.command",
+        "setting:root:default:compatibility_date",
+        "setting:root:default:compatibility_flags",
+        "setting:root:default:observability.enabled",
+        "worker:root:default",
+        "workflow:.github/workflows/jekyll.yml"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [
+          "clm_web-site-pages-doc-conflict"
+        ],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "app",
+      "handlers": [
+        "app/src/pages/index.astro",
+        "app/src/pages/mint/[slug].astro",
+        "app/src/pages/studio/index.astro"
+      ],
+      "tests": [],
+      "factIds": [
+        "astro_adapter:app/astro.config.mjs"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [
+          "clm_web-app-server-adapter"
+        ],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "api",
+      "handlers": [
+        "workers/api/src/index.ts"
+      ],
+      "tests": [],
+      "factIds": [
+        "binding:api:default:ASSETS",
+        "binding:api:default:DB",
+        "binding:api:default:PIN_QUEUE",
+        "binding:api:default:RATE_LIMIT",
+        "binding:api:default:RENDER_QUEUE",
+        "binding:api:default:SESSIONS",
+        "binding_use:api:CHAIN_ID:workers/api/src/routes/projects.ts",
+        "binding_use:api:DB:workers/api/src/index.ts",
+        "binding_use:api:DB:workers/api/src/lib/audit.ts",
+        "binding_use:api:DB:workers/api/src/lib/db.ts",
+        "binding_use:api:DB:workers/api/src/lib/middleware.ts",
+        "binding_use:api:DB:workers/api/src/lib/session.ts",
+        "binding_use:api:DB:workers/api/src/routes/artists.ts",
+        "binding_use:api:DB:workers/api/src/routes/editions.ts",
+        "binding_use:api:DB:workers/api/src/routes/galleries.ts",
+        "binding_use:api:DB:workers/api/src/routes/me.ts",
+        "binding_use:api:DB:workers/api/src/routes/owners.ts",
+        "binding_use:api:DB:workers/api/src/routes/projects.ts",
+        "binding_use:api:ENVIRONMENT:workers/api/src/index.ts",
+        "binding_use:api:GITHUB_APP_ID:workers/api/src/lib/github-app.ts",
+        "binding_use:api:GITHUB_APP_INSTALLATION_ID:workers/api/src/lib/github-app.ts",
+        "binding_use:api:GITHUB_APP_PRIVATE_KEY:workers/api/src/lib/github-app.ts",
+        "binding_use:api:GITHUB_OAUTH_CLIENT_ID:workers/api/src/lib/auth-github.ts",
+        "binding_use:api:GITHUB_OAUTH_CLIENT_SECRET:workers/api/src/lib/auth-github.ts",
+        "binding_use:api:GITHUB_ORG:workers/api/src/lib/github-app.ts",
+        "binding_use:api:INTERNAL_BOT_TOKEN:workers/api/src/lib/middleware.ts",
+        "binding_use:api:PIN_QUEUE:workers/api/src/routes/projects.ts",
+        "binding_use:api:RATE_LIMIT:workers/api/src/lib/ratelimit.ts",
+        "binding_use:api:RENDER_QUEUE:workers/api/src/routes/projects.ts",
+        "binding_use:api:SESSIONS:workers/api/src/lib/session.ts",
+        "binding_use:api:SITE_ORIGIN:workers/api/src/index.ts",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_owner ON editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_editions_project ON editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_artist ON projects",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE INDEX IF NOT EXISTS idx_projects_status ON projects",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS artists",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS audit_log",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS exhibitions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS galleries",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS physical_editions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS projects",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS sessions",
+        "d1_statement:workers/api/migrations/0001_init.sql:CREATE TABLE IF NOT EXISTS users",
+        "d1_table:artists",
+        "d1_table:audit_log",
+        "d1_table:editions",
+        "d1_table:exhibitions",
+        "d1_table:galleries",
+        "d1_table:physical_editions",
+        "d1_table:projects",
+        "d1_table:sessions",
+        "d1_table:users",
+        "environment:api:production",
+        "environment:api:staging",
+        "http_route:api:workers/api/src/index.ts:app:GET /",
+        "http_route:api:workers/api/src/index.ts:app:GET /health",
+        "http_route:api:workers/api/src/routes/artists.ts:artist:GET /:slug",
+        "http_route:api:workers/api/src/routes/artists.ts:artist:PATCH /:slug",
+        "http_route:api:workers/api/src/routes/artists.ts:artist:POST /:slug/approve",
+        "http_route:api:workers/api/src/routes/artists.ts:artist:POST /apply",
+        "http_route:api:workers/api/src/routes/auth.ts:auth:POST /github/callback",
+        "http_route:api:workers/api/src/routes/auth.ts:auth:POST /logout",
+        "http_route:api:workers/api/src/routes/auth.ts:auth:POST /siwe/verify",
+        "http_route:api:workers/api/src/routes/editions.ts:edition:GET /:contract/:tokenId",
+        "http_route:api:workers/api/src/routes/editions.ts:edition:POST /:id/request-physical",
+        "http_route:api:workers/api/src/routes/galleries.ts:gallery:POST /",
+        "http_route:api:workers/api/src/routes/galleries.ts:gallery:POST /:slug/exhibitions",
+        "http_route:api:workers/api/src/routes/me.ts:me:GET /",
+        "http_route:api:workers/api/src/routes/owners.ts:owner:GET /:address/editions",
+        "http_route:api:workers/api/src/routes/projects.ts:project:GET /",
+        "http_route:api:workers/api/src/routes/projects.ts:project:GET /:slug",
+        "http_route:api:workers/api/src/routes/projects.ts:project:GET /:slug/mint-params",
+        "http_route:api:workers/api/src/routes/projects.ts:project:POST /",
+        "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/approve",
+        "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/archive",
+        "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/preview",
+        "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/publish",
+        "http_route:api:workers/api/src/routes/projects.ts:project:POST /:slug/submit",
+        "queue:api:default:produces:ipfs-pin-jobs",
+        "queue:api:default:produces:render-jobs",
+        "queue_message:api:PIN_QUEUE:project.approved",
+        "queue_message:api:PIN_QUEUE:project.publish",
+        "queue_message:api:RENDER_QUEUE:preview",
+        "route:api:production:api.generatedart.com/*",
+        "route:api:staging:api-staging.generatedart.com/*",
+        "setting:api:default:compatibility_date",
+        "setting:api:default:compatibility_flags",
+        "setting:api:default:d1_databases.0.migrations_dir",
+        "setting:api:default:main",
+        "setting:api:production:routes.0.zone_name",
+        "setting:api:staging:routes.0.zone_name",
+        "storage_key:api:workers/api/src/lib/ratelimit.ts:u:${userId}",
+        "storage_key:api:workers/api/src/lib/session.ts:session:${token}",
+        "storage_key:api:workers/api/src/lib/session.ts:session:${token}#2",
+        "storage_key:api:workers/api/src/lib/session.ts:session:${token}#3",
+        "storage_key:api:workers/api/src/routes/projects.ts:previews/${slug}/${parsed.token_hash}.png",
+        "var:api:default:CHAIN_ID",
+        "var:api:default:ENVIRONMENT",
+        "var:api:default:GITHUB_ORG",
+        "var:api:default:IPFS_GATEWAY",
+        "var:api:default:SITE_ORIGIN",
+        "var:api:production:ENVIRONMENT",
+        "var:api:staging:ENVIRONMENT",
+        "worker:api:default"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [
+          "clm_web-api-hono-worker"
+        ],
+        "configured": [],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "github-bot",
+      "handlers": [
+        "workers/github-bot/src/index.ts"
+      ],
+      "tests": [],
+      "factIds": [
+        "binding:github-bot:default:DB",
+        "binding:github-bot:default:PIN_QUEUE",
+        "binding_use:github-bot:API_BASE_URL:workers/github-bot/src/index.ts",
+        "binding_use:github-bot:DB:workers/github-bot/src/index.ts",
+        "binding_use:github-bot:ENVIRONMENT:workers/github-bot/src/index.ts",
+        "binding_use:github-bot:GITHUB_WEBHOOK_SECRET:workers/github-bot/src/index.ts",
+        "binding_use:github-bot:INTERNAL_BOT_TOKEN:workers/github-bot/src/index.ts",
+        "environment:github-bot:production",
+        "http_route:github-bot:workers/github-bot/src/index.ts:app:GET /",
+        "http_route:github-bot:workers/github-bot/src/index.ts:app:POST /webhook",
+        "queue:github-bot:default:produces:ipfs-pin-jobs",
+        "route:github-bot:production:bot.generatedart.com/*",
+        "setting:github-bot:default:compatibility_date",
+        "setting:github-bot:default:compatibility_flags",
+        "setting:github-bot:default:main",
+        "setting:github-bot:production:routes.0.zone_name",
+        "var:github-bot:default:API_BASE_URL",
+        "var:github-bot:default:ENVIRONMENT",
+        "var:github-bot:default:GITHUB_ORG",
+        "worker:github-bot:default"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "indexer",
+      "handlers": [
+        "workers/indexer/src/index.ts"
+      ],
+      "tests": [],
+      "factIds": [
+        "binding:indexer:default:DB",
+        "binding:indexer:default:INDEXER_STATE",
+        "binding_use:indexer:CHAIN_ID:workers/indexer/src/index.ts",
+        "binding_use:indexer:DB:workers/indexer/src/index.ts",
+        "binding_use:indexer:ETH_RPC_URL:workers/indexer/src/index.ts",
+        "binding_use:indexer:FACTORY_ADDRESS:workers/indexer/src/index.ts",
+        "binding_use:indexer:INDEXER_STATE:workers/indexer/src/index.ts",
+        "cron:indexer:default",
+        "http_route:indexer:workers/indexer/src/index.ts:pathname:/backfill",
+        "http_route:indexer:workers/indexer/src/index.ts:pathname:/status",
+        "indexed_event:indexer:workers/indexer/src/index.ts:ProjectCreated",
+        "indexed_event:indexer:workers/indexer/src/index.ts:Transfer",
+        "setting:indexer:default:compatibility_date",
+        "setting:indexer:default:compatibility_flags",
+        "setting:indexer:default:main",
+        "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}",
+        "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#2",
+        "storage_key:indexer:workers/indexer/src/index.ts:last_block:${env.FACTORY_ADDRESS}#3",
+        "var:indexer:default:CHAIN_ID",
+        "var:indexer:default:ENVIRONMENT",
+        "var:indexer:default:ETH_RPC_URL",
+        "var:indexer:default:FACTORY_ADDRESS",
+        "worker:indexer:default"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [
+          "clm_web-indexer-placeholder-factory"
+        ],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "renderer",
+      "handlers": [
+        "workers/renderer/src/index.ts"
+      ],
+      "tests": [],
+      "factIds": [
+        "binding:renderer:default:ASSETS",
+        "binding_use:renderer:ENVIRONMENT:workers/renderer/src/index.ts",
+        "binding_use:renderer:IPFS_GATEWAY:workers/renderer/src/index.ts",
+        "environment:renderer:production",
+        "http_route:renderer:workers/renderer/src/index.ts:pathname:/",
+        "http_route:renderer:workers/renderer/src/index.ts:pathname:/health",
+        "http_route:renderer:workers/renderer/src/index.ts:pathname:/render",
+        "route:renderer:production:renderer.generatedart.com/*",
+        "setting:renderer:default:compatibility_date",
+        "setting:renderer:default:compatibility_flags",
+        "setting:renderer:default:main",
+        "setting:renderer:production:routes.0.zone_name",
+        "var:renderer:default:ENVIRONMENT",
+        "var:renderer:default:IPFS_GATEWAY",
+        "worker:renderer:default"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [
+          "clm_web-renderer-reads-directory"
+        ],
+        "configured": [],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "capture",
+      "handlers": [
+        "workers/capture/src/index.ts"
+      ],
+      "tests": [],
+      "factIds": [
+        "binding:capture:default:ASSETS",
+        "binding:capture:default:BROWSER",
+        "binding:capture:default:DB",
+        "binding_use:capture:ASSETS:workers/capture/src/index.ts",
+        "binding_use:capture:BROWSER:workers/capture/src/index.ts",
+        "binding_use:capture:DB:workers/capture/src/index.ts",
+        "binding_use:capture:ENVIRONMENT:workers/capture/src/index.ts",
+        "binding_use:capture:RENDERER_BASE:workers/capture/src/index.ts",
+        "environment:capture:production",
+        "http_route:capture:workers/capture/src/index.ts:pathname:/health",
+        "queue:capture:default:consumes:render-jobs",
+        "setting:capture:default:compatibility_date",
+        "setting:capture:default:compatibility_flags",
+        "setting:capture:default:main",
+        "setting:capture:default:queues.consumers.0.max_batch_size",
+        "setting:capture:default:queues.consumers.0.max_batch_timeout",
+        "setting:capture:default:queues.consumers.0.max_retries",
+        "storage_key:capture:workers/capture/src/index.ts:captures/${job.contract.toLowerCase()}/${job.token_id}.png",
+        "var:capture:default:ENVIRONMENT",
+        "var:capture:default:IPFS_GATEWAY",
+        "var:capture:default:RENDERER_BASE",
+        "var:capture:production:ENVIRONMENT",
+        "worker:capture:default"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "contracts",
+      "handlers": [
+        "contracts/src/GenArtFactory.sol",
+        "contracts/src/GenArtProject.sol",
+        "contracts/src/RoyaltySplitter.sol"
+      ],
+      "tests": [
+        "contracts/test/GenArtProject.t.sol",
+        "contracts/test/Reentrancy.t.sol"
+      ],
+      "factIds": [
+        "contract_event:GenArtFactory:ProjectCreated",
+        "contract_event:GenArtFactory:StewardChanged",
+        "contract_event:GenArtProject:Minted",
+        "contract_event:GenArtProject:Transfer",
+        "contract_event:RoyaltySplitter:ExhibitedAtSet",
+        "contract_event:RoyaltySplitter:Released",
+        "contract_function:GenArtFactory:createProject",
+        "contract_function:GenArtFactory:setSteward",
+        "contract_function:GenArtProject:mint",
+        "contract_function:GenArtProject:renderURL",
+        "contract_function:GenArtProject:royaltyInfo",
+        "contract_function:GenArtProject:setMetadataCID",
+        "contract_function:GenArtProject:supportsInterface",
+        "contract_function:GenArtProject:tokenURI",
+        "contract_function:GenArtProject:transferFrom",
+        "contract_function:IRoyalty:royaltyInfo",
+        "contract_function:RoyaltySplitter:release",
+        "contract_function:RoyaltySplitter:setExhibitedAt",
+        "deployment_registry:8453",
+        "deployment_registry:84532",
+        "registry_address:84532:GenArtFactory",
+        "registry_address:84532:platformTreasury",
+        "registry_address:84532:stewardMultisig",
+        "registry_address:8453:GenArtFactory",
+        "registry_address:8453:platformTreasury",
+        "registry_address:8453:stewardMultisig"
+      ],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [
+          "clm_web-contracts-registries-empty"
+        ],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "art-template",
+      "handlers": [],
+      "tests": [],
+      "factIds": [],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [
+          "clm_web-template-has-validation-workflow"
+        ],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": []
+      },
+      "production": "unknown"
+    },
+    {
+      "id": "deployment",
+      "handlers": [],
+      "tests": [],
+      "factIds": [],
+      "claims": {
+        "documented": [],
+        "implemented": [],
+        "configured": [],
+        "observed": [],
+        "exercised": [],
+        "conflicting": [],
+        "unknown": [
+          "clm_web-production-state-unknown"
+        ]
+      },
+      "production": "unknown"
+    }
+  ]
+}

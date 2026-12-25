@@ -131,6 +131,9 @@ export class RecordIndex {
       // Compared as text, so any other form could make an expired claim look current.
       throw new StoreError("invalid_time", "now must be a UTC instant with milliseconds");
     }
+    const limit = options.limit ?? 20;
+    // SQLite reads a negative limit as none.
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError("limit is not a count");
     const terms = query.match(/[\p{L}\p{N}_]+/gu);
     if (terms === null) return [];
     const rows = this.#db
@@ -149,7 +152,7 @@ export class RecordIndex {
         options.project,
         CLASSIFICATIONS.indexOf(options.maxClassification),
         options.now,
-        options.limit ?? 20,
+        limit,
       );
     return this.#parse(rows) as Claim[];
   }

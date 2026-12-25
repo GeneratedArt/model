@@ -1,0 +1,309 @@
+import { canonicalize, type Sha256, structuredDigest } from "@generatedart/contracts";
+import {
+  type AuthorizationDecision,
+  type Clock,
+  compileSchema,
+  type Context,
+  type ErrorCode,
+  isMutation,
+  type Outcome,
+  outcomeSchema,
+  parseOutcome,
+  type Provenance,
+  requireContext,
+} from "../../core/contracts/index.ts";
+import type { ToolDescriptor } from "./descriptor.ts";
+import { refuse, type Rule } from "./envelope.ts";
+import type { GrantView, Registry, Tool } from "./registry.ts";
+import { sanitize } from "./sanitize.ts";
+import { aliasesIn } from "./schema.ts";
+
+export const MAX_INPUT_BYTES = 64 * 1024;
+export const MAX_OUTPUT_BYTES = 256 * 1024;
+
+/** Whether a tool may be used at all. The provider requests it leads to are decided one by one. */
+export interface ToolQuery {
+  /** `release` comes after the adapter, so a permission lost meanwhile withholds the answer. */
+  readonly stage: "call" | "release";
+  readonly context: Context;
+  readonly descriptor: ToolDescriptor;
+  readonly registryRevision: Sha256;
+  readonly grantRevision: string;
+  readonly aliases: readonly string[];
+  readonly input: Readonly<Record<string, unknown>>;
+}
+/** An admitted call. Adapters get this, and never see one that was refused. */
+export interface AdmittedCall {
+  readonly tool: Tool;
+  readonly context: Context;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly inputDigest: Sha256;
+  readonly aliases: readonly string[];
+}
+export type Adapter = (call: AdmittedCall, signal: AbortSignal) => Promise<Outcome<unknown>>;
+
+export interface DispatchPorts {
+  readonly registry: Registry;
+  readonly clock: Pick<Clock, "now">;
+  /** Whether the adapters answer from fixtures. It labels refusals, which have no adapter. */
+  readonly evidenceClass: Provenance["evidenceClass"];
+  /** Read again for each check, so that a revocation counts at once. `null` means none. */
+  readonly grant: (context: Context) => GrantView | null;
+  /** Asked with every call. Anything but `allowed: true` is a denial, and so is a throw. */
+  readonly authorize: (query: ToolQuery) => Promise<AuthorizationDecision>;
+  /** What answers a tool. A tool without one is refused. */
+  readonly adapterFor: (toolId: string) => Adapter | undefined;
+}
+
+export interface CallRequest {
+  readonly tool: string;
+  readonly input: unknown;
+  /** The registry revision the caller listed. If another one is in force, the call is refused. */
+  readonly expectedRevision?: string;
+}
+
+/** What happened, for the private receipt. */
+export interface DispatchResult {
+  readonly outcome: Outcome<unknown>;
+  /** The rule that stopped the call here. `null` when the adapter's own outcome was passed on. */
+  readonly rule: Rule | null;
+  /** The reason policy gave. It is for the receipt and not for the caller. */
+  readonly detail: string | null;
+  readonly policyRevision: string | null;
+  readonly grantRevision: string | null;
+  readonly reachedAdapter: boolean;
+  readonly inputDigest: Sha256 | null;
+  readonly aliases: readonly string[];
+  /** Provider identifiers that had to be hidden. More than none is a fault in an adapter. */
+  readonly hidden: number;
+}
+
+/** The checks around every call, in order. Nothing reaches the adapter until all have passed. */
+export async function dispatch(
+  ports: DispatchPorts,
+  given: Context,
+  request: CallRequest,
+  signal: AbortSignal,
+): Promise<DispatchResult> {
+  const { registry, clock } = ports;
+  const tool = registry.get(request.tool);
+  const seen = {
+    detail: null as string | null,
+    policyRevision: null as string | null,
+    grantRevision: null as string | null,
+    reachedAdapter: false,
+    inputDigest: null as Sha256 | null,
+    aliases: [] as readonly string[],
+    hidden: 0,
+  };
+  const stop = (rule: Rule, answer?: Outcome<unknown>): DispatchResult => {
+    const { provenance } = answer ?? { provenance: null };
+    const own: Provenance = {
+      operationId: tool ? `tool.${tool.descriptor.id}` : "tool.unknown",
+      operationVersion: tool?.descriptor.version ?? 1,
+      manifestDigest: registry.manifestDigest,
+      evidenceClass: ports.evidenceClass,
+      observedAt: new Date(clock.now()).toISOString(),
+      // Requests that nobody reported are named as unknown. Zero would be a claim.
+      coverage: {
+        complete: false,
+        items: null,
+        pages: null,
+        missing: seen.reachedAdapter && !provenance ? ["result", "request_count"] : ["result"],
+      },
+      requests: provenance?.requests ?? 0,
+      providerRequestId: provenance?.providerRequestId ?? null,
+    };
+    return { outcome: refuse(rule, own), rule, ...seen };
+  };
+
+  let context: Context;
+  try {
+    context = requireContext(given);
+  } catch {
+    return stop("no_context");
+  }
+  if (!tool) return stop("unknown_tool");
+
+  const usable = (): GrantView | Rule => {
+    if (!(clock.now() < Date.parse(context.deadline))) return "deadline_exceeded";
+    const grant = ports.grant(context);
+    if (!grant) return "not_granted";
+    if (grant.projectKey !== context.projectKey || grant.principalId !== context.principalId)
+      return "not_granted";
+    return registry.availability(tool, grant, context.environment, clock.now()) ?? grant;
+  };
+  const check = async (stage: ToolQuery["stage"], input: ToolQuery["input"]) => {
+    const grant = usable();
+    if (typeof grant === "string") return grant;
+    seen.grantRevision = grant.revision;
+    const query = {
+      stage,
+      context,
+      descriptor: tool.descriptor,
+      registryRevision: registry.revision,
+      grantRevision: grant.revision,
+      aliases: seen.aliases,
+      input,
+    };
+    try {
+      const decision = await untilAborted(() => ports.authorize(query), signal);
+      seen.detail = decision.reason;
+      seen.policyRevision = decision.policyRevision;
+      if ((decision.allowed as unknown) !== true) return "policy_denied";
+      if (decision.grantRevision !== grant.revision) return "policy_denied";
+    } catch {
+      const ended = abortRule(signal);
+      if (ended) return ended;
+      seen.detail = "policy_threw";
+      return "policy_denied";
+    }
+    // Policy may have taken a while.
+    const still = usable();
+    if (typeof still === "string") return still;
+    return still.revision === grant.revision ? null : "policy_denied";
+  };
+
+  // Whether the tool may be used comes first, so a refusal says nothing about its arguments.
+  const first = usable();
+  if (typeof first === "string") return stop(first);
+  const adapter = ports.adapterFor(request.tool);
+  if (!adapter) return stop("no_adapter");
+  if (request.expectedRevision !== undefined && request.expectedRevision !== registry.revision)
+    return stop("stale_registry");
+
+  let input: Record<string, unknown>;
+  try {
+    const json = canonicalize(request.input);
+    if (Buffer.byteLength(json) > MAX_INPUT_BYTES) return stop("invalid_input");
+    input = tool.checkInput(JSON.parse(json));
+  } catch {
+    return stop("invalid_input");
+  }
+  const inputDigest = structuredDigest("cloudflare/tool-input/v1", input);
+  Object.assign(seen, { inputDigest, aliases: aliasesIn(input) });
+
+  const denied = await check("call", input);
+  if (denied) return stop(denied);
+  const ended = abortRule(signal);
+  if (ended) return stop(ended);
+
+  // Once a write has left, only its adapter can say that it did not happen.
+  const lost = (rule: Rule): Rule => (isMutation(tool.descriptor.risk) ? "outcome_unknown" : rule);
+  let raw: unknown;
+  seen.reachedAdapter = true;
+  try {
+    const call = { tool, context, input, inputDigest, aliases: seen.aliases };
+    raw = await untilAborted(() => adapter(call, signal), signal);
+  } catch {
+    return stop(lost(abortRule(signal) ?? "adapter_failed"));
+  }
+
+  let answer: Outcome<unknown> | undefined;
+  let problem: Rule | null = null;
+  try {
+    const json = canonicalize(raw);
+    if (Buffer.byteLength(json) > MAX_OUTPUT_BYTES) problem = "output_too_large";
+    else answer = parseOutcome(JSON.parse(json), checkAnswer);
+  } catch {
+    problem = "malformed_output";
+  }
+  const withheld = await check("release", input);
+  if (withheld) return stop(lost(withheld), answer);
+  if (!answer) return stop(lost(problem ?? "malformed_output"));
+
+  const { nextCursor, ...rest } = answer;
+  const clean = sanitize(rest);
+  // A cursor is sealed text, so it can hold no identifier. Replacing a part would only break it.
+  const cursor = nextCursor === null ? { hidden: 0 } : sanitize(nextCursor);
+  if (!clean || !cursor || cursor.hidden > 0) {
+    seen.hidden = (clean?.hidden ?? 0) + (cursor?.hidden ?? 0);
+    return stop(lost("output_blocked"), answer);
+  }
+  seen.hidden = clean.hidden;
+  const outcome = plainly({ ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>);
+  if (outcome.data !== null) {
+    try {
+      tool.checkOutput(outcome.data);
+    } catch {
+      return stop(lost("malformed_output"), answer);
+    }
+  }
+  return { outcome, rule: null, ...seen };
+}
+
+/** Why the host stopped a call, or `null` if it did not. No known reason means a cancel. */
+function abortRule({
+  aborted,
+  reason,
+}: Pick<AbortSignal, "aborted"> & { reason: unknown }): Rule | null {
+  if (!aborted) return null;
+  if (reason === "deadline_exceeded" || reason === "shutting_down") return reason;
+  return "cancelled";
+}
+
+/** Waits for `run`, but not past an abort, in case what runs ignores its signal. */
+async function untilAborted<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => {
+      reject(new Error("aborted"));
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+  aborted.catch(() => undefined);
+  try {
+    return await Promise.race([aborted, run()]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+/** Everything but the data, which the tool's own schema covers. */
+const checkAnswer = compileSchema<Outcome<unknown>>(
+  outcomeSchema({ type: "object", additionalProperties: true }),
+  "malformed_response",
+);
+
+const NAME = "(?!.*//)[\\w./-]{1,80}";
+/** A rule, a place, a place with a rule, or an HTTP status with the provider's code numbers. */
+const NAMED = new RegExp(
+  `^(?:${NAME}(?:: ${NAME})?|status \\d{3}(?:, provider codes[ \\d]{1,60})?)$`,
+);
+const PLACE = new RegExp(`^(${NAME}): `);
+
+/**
+ * Reasons and missing parts are names. Nobody can tell a harmless sentence from an instruction
+ * by its form, so a sentence never reaches a model, wherever it came from.
+ */
+function plainly(outcome: Outcome<unknown>): Outcome<unknown> {
+  const { error, provenance } = outcome;
+  const { coverage } = provenance;
+  const missing = coverage.missing.map((part) =>
+    NAMED.test(part) ? part : (PLACE.exec(part)?.[1] ?? "withheld"),
+  );
+  const reason = error && (NAMED.test(error.reason) ? error.reason : "withheld");
+  return {
+    ...outcome,
+    error: error && { ...error, reason },
+    provenance: { ...provenance, coverage: { ...coverage, missing } },
+  } as Outcome<unknown>;
+}
+
+export const errorCode = ({ outcome }: DispatchResult): ErrorCode | null =>
+  outcome.error?.code ?? null;
+
+/** The outcome as an MCP `tools/call` result. A partial answer is not an error, but says so. */
+export function toCallResult(outcome: Outcome<unknown>): {
+  content: { type: "text"; text: string }[];
+  structuredContent: Record<string, unknown>;
+  isError: boolean;
+} {
+  const structuredContent = { ...outcome };
+  return {
+    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+    structuredContent,
+    isError: outcome.data === null,
+  };
+}

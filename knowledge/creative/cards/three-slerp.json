@@ -1,0 +1,64 @@
+{
+  "schema": "method-card/1",
+  "id": "three-slerp",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Rotation blending in three.js",
+  "family": "three",
+  "topics": {
+    "mathematics": ["quaternions"],
+    "graphics": ["animation", "camera paths"],
+    "aesthetics": [],
+    "preservation": []
+  },
+  "history": "Shoemake brought quaternion curves to animation in 1985.",
+  "specification": "slerp(a, b, t) = (sin((1 − t)θ) · a + sin(tθ) · b) / sin θ, where θ is the angle between unit quaternions. Negate b first if the dot product is negative.",
+  "parameters": [
+    {
+      "name": "a, b",
+      "domain": "unit quaternions in x, y, z, w order"
+    },
+    {
+      "name": "t",
+      "domain": "0 to 1"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "Dividing by sin θ is unstable for tiny θ, so blend linearly there. three 0.188.0 already does so at a half-angle of 0.01, where it differs from the exact value by about 1e-8.",
+  "expected": ["Constant angular speed.", "q and −q give the same path."],
+  "failures": [
+    "Blending and normalising has uneven speed.",
+    "Without the sign rule the rotation takes the long way round."
+  ],
+  "limitations": [
+    "Opposite rotations have no unique path.",
+    "Chaining segments gives sudden changes of direction."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["three", "any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "shoemake-1985",
+      "role": "definition"
+    },
+    {
+      "id": "three-0-188-0",
+      "role": "reference-values"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "One value from three 0.188.0, even speed, the sign rule, and turns about one axis from zero upwards.",
+    "independence": "three supplies the value, and speed is measured as an angle.",
+    "counterexample": "Linear blending, normalised."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Nine steps between two rotations against Quaternion.slerp."
+  }
+}

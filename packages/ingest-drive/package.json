@@ -7,6 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@generatedart/contracts": "workspace:*"
+    "@generatedart/contracts": "workspace:*",
+    "@generatedart/evidence-store": "workspace:*",
+    "@generatedart/research-inventory": "workspace:*"
   }
 }

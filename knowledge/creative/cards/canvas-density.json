@@ -1,0 +1,64 @@
+{
+  "schema": "method-card/1",
+  "id": "canvas-density",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Canvas size on dense displays",
+  "family": "canvas",
+  "topics": {
+    "mathematics": [],
+    "graphics": ["rasterisation"],
+    "aesthetics": [],
+    "preservation": ["output resolution"]
+  },
+  "history": "A canvas has a bitmap size and a separate layout size, and dense displays made the difference visible.",
+  "specification": "Set the bitmap to the CSS size times the pixel ratio, rounded, then scale drawing by the exact quotient.",
+  "parameters": [
+    {
+      "name": "CSS size",
+      "domain": "> 0"
+    },
+    {
+      "name": "ratio",
+      "domain": "> 0, and often not whole"
+    }
+  ],
+  "complexity": "Memory grows with the square of the ratio.",
+  "precision": "Rounding shifts edges by at most half a device pixel.",
+  "expected": ["Drawing to the full CSS size fills the bitmap."],
+  "failures": [
+    "Without scaling the drawing covers a corner.",
+    "Setting width or height clears the bitmap and resets the context."
+  ],
+  "limitations": [
+    "Exact alignment also needs the element’s device-pixel box, which is not covered.",
+    "An artwork whose output depends on the ratio is not reproducible. Fix the ratio for captures."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["canvas", "p5"]
+  },
+  "needs": ["device-pixel-ratio"],
+  "sources": [
+    {
+      "id": "html-standard",
+      "role": "definition"
+    },
+    {
+      "id": "mdn-bcd",
+      "role": "documentation"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Whole-pixel sizes within half a pixel, and scales that fill the bitmap, for four ratios.",
+    "independence": "It checks the stated goal and not the formula.",
+    "counterexample": "Ignoring the ratio."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "The same drawing at ratios 1, 1.5 and 2 in a pinned browser."
+  }
+}

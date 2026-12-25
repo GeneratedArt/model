@@ -1,0 +1,64 @@
+{
+  "schema": "method-card/1",
+  "id": "oklab",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Oklab",
+  "family": "color",
+  "topics": {
+    "mathematics": ["linear algebra"],
+    "graphics": ["gradients", "palettes"],
+    "aesthetics": ["even perceived steps"],
+    "preservation": []
+  },
+  "history": "Ottosson published it in December 2020. CSS Color 4 adopted it.",
+  "specification": "Multiply linear-light sRGB by a matrix, take cube roots, and multiply by a second matrix to get L, a and b.",
+  "parameters": [
+    {
+      "name": "rgb",
+      "domain": "linear light. In-gamut colours are 0 to 1"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "Published matrices differ in about the seventh digit, because CSS recalculated them for one white point.",
+  "expected": ["White is L = 1, a = b = 0.", "Every grey has a = b = 0."],
+  "failures": [
+    "Feeding encoded values gives plausible but wrong colours.",
+    "Results outside the sRGB gamut need mapping before display."
+  ],
+  "limitations": [
+    "Uses rounded matrices, so it agrees with color.js to about 2e-5.",
+    "It is a model of average perception on a neutral background."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "ottosson-2020",
+      "role": "definition"
+    },
+    {
+      "id": "css-color-4",
+      "role": "documentation"
+    },
+    {
+      "id": "colorjs-0-6-1",
+      "role": "reference-values"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Two colours from color.js, and neutral greys.",
+    "independence": "color.js goes through XYZ with different matrices.",
+    "counterexample": "Encoded input."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Twelve colours against color.js, and against CSS in a browser."
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "schema": "method-card/1",
+  "id": "source-over",
+  "version": 2,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Source-over with premultiplied alpha",
+  "family": "color",
+  "topics": {
+    "mathematics": ["associativity"],
+    "graphics": ["compositing", "layers"],
+    "aesthetics": [],
+    "preservation": []
+  },
+  "history": "Porter and Duff set out the compositing algebra in 1984.",
+  "specification": "With colours already multiplied by alpha: out = source + destination · (1 − source alpha), for colour and alpha alike.",
+  "parameters": [
+    {
+      "name": "colour",
+      "domain": "0 to alpha"
+    },
+    {
+      "name": "alpha",
+      "domain": "0 to 1"
+    }
+  ],
+  "complexity": "O(1) per pixel.",
+  "precision": "Eight-bit premultiplied storage loses colour detail at low alpha.",
+  "expected": ["Layers can be grouped in any way.", "A clear layer changes nothing."],
+  "failures": [
+    "Using the formula for unmultiplied colour on multiplied data darkens edges.",
+    "Scaling unmultiplied images bleeds hidden colour."
+  ],
+  "limitations": [
+    "Correct for light only if the colours are linear. Browsers usually blend encoded values."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any", "canvas", "webgl-glsl", "webgpu-wgsl"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "porter-duff-1984",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Associativity on random layers, clear and opaque layers, and two blends worked out by hand.",
+    "independence": "Associativity fails for the usual mistakes and needs no expected colours.",
+    "counterexample": "Colour multiplied by alpha twice."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Three translucent layers on a canvas, grouped both ways."
+  }
+}

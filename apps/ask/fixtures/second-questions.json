@@ -1,0 +1,498 @@
+[
+ {
+  "id": "b01",
+  "question": "How long does someone stay logged in before they have to sign in again?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/session.ts",
+    "start": 4,
+    "end": 11
+   }
+  ],
+  "answer": "30 days: the session TTL is 60*60*24*30 seconds, used both for the KV entry and the D1 expires_at value.",
+  "mustMention": [
+   "60 * 60 * 24 * 30"
+  ]
+ },
+ {
+  "id": "b02",
+  "question": "How many API calls per minute can an anonymous visitor make compared with a signed-in user?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/ratelimit.ts",
+    "start": 34,
+    "end": 38
+   }
+  ],
+  "answer": "10 per 60 seconds per IP for anonymous callers, 60 per 60 seconds per user when authenticated.",
+  "mustMention": [
+   "userId ? 60 : 10"
+  ]
+ },
+ {
+  "id": "b03",
+  "question": "Our other workers call some privileged API endpoints. What do they have to send, and what comes back if it is wrong?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/lib/middleware.ts",
+    "start": 39,
+    "end": 45
+   }
+  ],
+  "answer": "They must send the shared secret in the X-Internal-Token header; if it is missing, wrong or unconfigured the API returns 403 with error internal_only.",
+  "mustMention": [
+   "X-Internal-Token",
+   "internal_only"
+  ]
+ },
+ {
+  "id": "b04",
+  "question": "What is the highest secondary-sale royalty an artist can choose when creating a project through the API, and what do they get if they leave it blank?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/projects.ts",
+    "start": 17,
+    "end": 17
+   }
+  ],
+  "answer": "The maximum is 1000 basis points (10%); the default is 750 (7.5%).",
+  "mustMention": [
+   "max(1000)",
+   "default(750)"
+  ]
+ },
+ {
+  "id": "b05",
+  "question": "Can anybody ask for a physical print of an edition, or is there an ownership check?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/editions.ts",
+    "start": 35,
+    "end": 54
+   }
+  ],
+  "answer": "The caller must be authenticated and their account's wallet address must match the edition's owner address; otherwise the API returns 403 not_owner.",
+  "mustMention": [
+   "not_owner"
+  ]
+ },
+ {
+  "id": "b06",
+  "question": "If taking a screenshot of an artwork keeps failing, how many times is the job retried and where does it end up?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/capture/wrangler.toml",
+    "start": 26,
+    "end": 31
+   }
+  ],
+  "answer": "The render-jobs consumer has max_retries = 3, after which the message goes to the render-jobs-dlq dead letter queue.",
+  "mustMention": [
+   "max_retries = 3",
+   "render-jobs-dlq"
+  ]
+ },
+ {
+  "id": "b07",
+  "question": "In the initial D1 migration, what stops the same token of a project from being stored twice under different edition ids?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/api/migrations/0001_init.sql",
+    "start": 48,
+    "end": 58
+   }
+  ],
+  "answer": "The editions table has a UNIQUE(project_id, token_id) constraint.",
+  "mustMention": [
+   "UNIQUE(project_id, token_id)"
+  ]
+ },
+ {
+  "id": "b08",
+  "question": "Who gets the gallery's cut of the sale money when a project isn't being shown in any gallery?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/src/RoyaltySplitter.sol",
+    "start": 45,
+    "end": 57
+   }
+  ],
+  "answer": "The platform: release() computes the platform share as the balance minus the artist share, and subtracts the 5% gallery share only when exhibitedAt is set.",
+  "mustMention": [
+   "galleryAddr == address(0) ? 0 : toGallery"
+  ]
+ },
+ {
+  "id": "b09",
+  "question": "Can an artist repoint their collection's metadata to a new IPFS folder after they've already set it once?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/src/GenArtProject.sol",
+    "start": 137,
+    "end": 141
+   }
+  ],
+  "answer": "No. setMetadataCID is artist-only and one-time; once metadataCID is non-empty it reverts with AlreadyFinalized.",
+  "mustMention": [
+   "AlreadyFinalized"
+  ]
+ },
+ {
+  "id": "b10",
+  "question": "Could a marketplace contract move a collector's token on their behalf with our current NFT contract?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/src/GenArtProject.sol",
+    "start": 104,
+    "end": 114
+   }
+  ],
+  "answer": "No. transferFrom reverts with NotOwner unless msg.sender is itself the current owner, and there is no approval or operator check.",
+  "mustMention": [
+   "ownerOf[tokenId] != msg.sender"
+  ]
+ },
+ {
+  "id": "b11",
+  "question": "If I re-run the chain backfill over blocks that were already indexed, will the minted totals stay correct?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/indexer/src/index.ts",
+    "start": 108,
+    "end": 125
+   }
+  ],
+  "answer": "No. The edition insert is idempotent through ON CONFLICT, but minted_count is incremented unconditionally for every mint log, so a replay inflates the total.",
+  "mustMention": [
+   "minted_count = minted_count + 1"
+  ]
+ },
+ {
+  "id": "b12",
+  "question": "What canvas size does the renderer use if the requested resolution is malformed, and what's the biggest it will allow?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/renderer/src/index.ts",
+    "start": 71,
+    "end": 78
+   }
+  ],
+  "answer": "A missing or malformed res falls back to 1024x1024; valid values are clamped between 64 and 4096 per side.",
+  "mustMention": [
+   "w: 1024, h: 1024",
+   "Math.min(4096, n)"
+  ]
+ },
+ {
+  "id": "b13",
+  "question": "Which response header is meant to stop other sites from framing rendered artworks, and why isn't the CSP equivalent set?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "workers/renderer/src/index.ts",
+    "start": 118,
+    "end": 129
+   }
+  ],
+  "answer": "X-Frame-Options: SAMEORIGIN. CSP frame-ancestors is deliberately omitted because browsers prefer it when both exist, and the authors want XFO to govern naked embedding.",
+  "mustMention": [
+   "SAMEORIGIN",
+   "frame-ancestors"
+  ]
+ },
+ {
+  "id": "b14",
+  "question": "When a pull request on an art repo is checked for reproducible output, how much difference between the two renders is tolerated and at what viewport?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "templates/art-template/validate.config.json",
+    "start": 20,
+    "end": 24
+   }
+  ],
+  "answer": "None: tolerance_pixels is 0, at a 1024x1024 viewport (after skipping 60 frames).",
+  "mustMention": [
+   "\"tolerance_pixels\": 0",
+   "[1024, 1024]"
+  ]
+ },
+ {
+  "id": "b15",
+  "question": "If I push to main while a GitHub Pages deploy is still running, does the running one get killed?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": ".github/workflows/jekyll.yml",
+    "start": 23,
+    "end": 27
+   }
+  ],
+  "answer": "No. The workflow uses the 'pages' concurrency group with cancel-in-progress: false, so the in-progress deployment finishes.",
+  "mustMention": [
+   "cancel-in-progress: false"
+  ]
+ },
+ {
+  "id": "b16",
+  "question": "Does the mint button on the web app actually do anything yet?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "app/src/pages/mint/[slug].astro",
+    "start": 36,
+    "end": 44
+   }
+  ],
+  "answer": "No. The Mint button is rendered disabled and the page script contains only a TODO to wire wagmi/WalletConnect and call mint().",
+  "mustMention": [
+   "disabled",
+   "TODO"
+  ]
+ },
+ {
+  "id": "b17",
+  "question": "On the static site's project page, what royalty percentage is displayed when a project's front matter doesn't specify one?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "site/_layouts/project.html",
+    "start": 28,
+    "end": 28
+   }
+  ],
+  "answer": "10%: the layout defaults royalty_bps to 1000 and divides by 100.",
+  "mustMention": [
+   "default: 1000"
+  ]
+ },
+ {
+  "id": "b18",
+  "question": "What does the Foundry reentrancy test accept as a safe outcome when an attacker tries to mint again from inside the payout callback?",
+  "kind": "single",
+  "gold": [
+   {
+    "path": "contracts/test/Reentrancy.t.sol",
+    "start": 85,
+    "end": 90
+   }
+  ],
+  "answer": "It expects the attack call to revert (any revert reason) and asserts that at most one token was minted.",
+  "mustMention": [
+   "vm.expectRevert()",
+   "assertLe(project.totalMinted(), 1)"
+  ]
+ },
+ {
+  "id": "b19",
+  "question": "When a user requests an ad-hoc preview of a project through the API, will the capture worker be able to render it?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "workers/api/src/routes/projects.ts",
+    "start": 283,
+    "end": 292
+   },
+   {
+    "path": "workers/capture/src/index.ts",
+    "start": 52,
+    "end": 54
+   }
+  ],
+  "answer": "No. The API's queue message contains repo and tag but no cid, and the capture worker throws 'no cid for job' when cid is missing, so the job is retried and eventually dead-lettered.",
+  "mustMention": [
+   "no cid for job",
+   "type: \"preview\""
+  ]
+ },
+ {
+  "id": "b20",
+  "question": "An artist uses the starter template and calls the SDK's 'preview ready' function. Does the capture worker actually receive that signal, or does it just wait for the timeout?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "templates/art-template/src/ga-sdk.js",
+    "start": 46,
+    "end": 59
+   },
+   {
+    "path": "workers/capture/src/index.ts",
+    "start": 69,
+    "end": 77
+   }
+  ],
+  "answer": "It does not receive it. The template SDK replaces self.$ga and dispatches a 'ga:preview-ready' CustomEvent, while the capture worker listens for a 'message' event with type 'ga:preview', so it proceeds only at the 25 second cap.",
+  "mustMention": [
+   "ga:preview-ready",
+   "25_000"
+  ]
+ },
+ {
+  "id": "b21",
+  "question": "Would the script that exports the database into the Jekyll site run successfully against the schema our migration creates?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "scripts/sync-d1-to-jekyll.mjs",
+    "start": 97,
+    "end": 128
+   },
+   {
+    "path": "workers/api/migrations/0001_init.sql",
+    "start": 5,
+    "end": 14
+   },
+   {
+    "path": "workers/api/migrations/0001_init.sql",
+    "start": 26,
+    "end": 43
+   },
+   {
+    "path": "workers/api/migrations/0001_init.sql",
+    "start": 63,
+    "end": 72
+   }
+  ],
+  "answer": "No. It selects columns that the migration does not define, such as users.location and avatar_url, projects.tagline, mint_price_wei and starts_at, and galleries.address and active, so the queries would fail.",
+  "mustMention": [
+   "u.location",
+   "avatar_r2_key"
+  ]
+ },
+ {
+  "id": "b22",
+  "question": "The deployments docs describe how the indexer learns the factory address. Is that how it really works in code?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "contracts/deployments/README.md",
+    "start": 11,
+    "end": 12
+   },
+   {
+    "path": "workers/indexer/src/index.ts",
+    "start": 65,
+    "end": 70
+   },
+   {
+    "path": "workers/indexer/wrangler.toml",
+    "start": 6,
+    "end": 10
+   }
+  ],
+  "answer": "No. The docs say it reads contracts.GenArtFactory from the per-chain JSON file on cold start, but the worker uses the FACTORY_ADDRESS environment variable, which wrangler.toml sets to the zero address.",
+  "mustMention": [
+   "contracts.GenArtFactory",
+   "FACTORY_ADDRESS"
+  ]
+ },
+ {
+  "id": "b23",
+  "question": "According to the architecture doc, the GitHub bot reacts to a merged pull request by tagging and pinning the bundle. Does the bot's code do that?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "docs/architecture.md",
+    "start": 46,
+    "end": 57
+   },
+   {
+    "path": "workers/github-bot/src/index.ts",
+    "start": 74,
+    "end": 75
+   }
+  ],
+  "answer": "No. The doc says pull_request.merged leads to tagging v1.0.0 and enqueueing PIN_QUEUE, but the bot only acknowledges pull_request events and returns the action; nothing is tagged or enqueued.",
+  "mustMention": [
+   "pull_request.merged",
+   "received: \"pull_request\""
+  ]
+ },
+ {
+  "id": "b24",
+  "question": "After an artwork release is tagged, how does the IPFS content id of the bundle get from the release workflow into our projects table?",
+  "kind": "multi",
+  "gold": [
+   {
+    "path": "templates/art-template/.github/workflows/release.yml",
+    "start": 39,
+    "end": 52
+   },
+   {
+    "path": "workers/github-bot/src/index.ts",
+    "start": 129,
+    "end": 149
+   },
+   {
+    "path": "workers/api/src/routes/projects.ts",
+    "start": 194,
+    "end": 200
+   }
+  ],
+  "answer": "release.yml pins the zip and writes a 'bundle_cid:' line into the GitHub release notes; the bot's release handler extracts it by regex and POSTs it to /projects/:slug/publish with the internal token; that route updates projects.bundle_cid and release_tag.",
+  "mustMention": [
+   "bundle_cid",
+   "/publish"
+  ]
+ },
+ {
+  "id": "b25",
+  "question": "What was the 95th percentile response time of the API last month?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "The repository has no production metrics or latency measurements; this needs live observability data.",
+  "mustMention": []
+ },
+ {
+  "id": "b26",
+  "question": "How many jobs are sitting in the render dead letter queue right now?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "The repository only configures the queue; its current depth is live Cloudflare state.",
+  "mustMention": []
+ },
+ {
+  "id": "b27",
+  "question": "Which people are the current signers on the steward multisig, and how many signatures does it need?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "The repository refers to a steward multisig address but never records its signers or signing threshold.",
+  "mustMention": []
+ },
+ {
+  "id": "b28",
+  "question": "Which email provider do we use to tell artists their application was approved, and what does the message say?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "There is no email sending code, provider or message template for this in the repository; approval only updates the database and audit log.",
+  "mustMention": []
+ },
+ {
+  "id": "b29",
+  "question": "In our Dutch auction drops, how quickly does the price fall and what is the floor?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "There is no Dutch auction in the repository; the project contract has a single immutable fixed price per mint.",
+  "mustMention": []
+ },
+ {
+  "id": "b30",
+  "question": "What severity were the findings in the external security audit of the smart contracts, and were they fixed?",
+  "kind": "unanswerable",
+  "gold": [],
+  "answer": "No audit report is in the repository; it only mentions audit reports as a documentation category.",
+  "mustMention": []
+ }
+]

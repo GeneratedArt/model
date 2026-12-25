@@ -3,7 +3,7 @@ import type { Classification, Role, Sha256 } from "@generatedart/contracts";
 /** One thing somebody wants to do, as facts. It holds no content and no free text. */
 export interface ActionQuery {
   readonly action:
-    /** Asked for a new lease, and with its epoch each time the lease is renewed. */
+    /** Asked for a new lease, and with its epoch at each renewal and at submission. */
     | "task.lease"
     /** A writer's scope when it takes a lease, and each changed file when it submits. */
     | "repo.write"

@@ -1,0 +1,59 @@
+{
+  "schema": "method-card/1",
+  "id": "elementary-automaton",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Elementary cellular automaton",
+  "family": "cellular-automata",
+  "topics": {
+    "mathematics": ["discrete dynamics"],
+    "graphics": ["row-by-row raster"],
+    "aesthetics": ["order from simple rules"],
+    "preservation": []
+  },
+  "history": "Wolfram’s 1983 paper introduced the rule numbering used here.",
+  "specification": "Each cell is 0 or 1. The next value is bit 4·left + 2·centre + right of the rule number.",
+  "parameters": [
+    {
+      "name": "rule",
+      "domain": "whole number 0 to 255"
+    },
+    {
+      "name": "row",
+      "domain": "0/1 cells on a ring"
+    }
+  ],
+  "complexity": "O(width) per step, and easily packed into machine words.",
+  "precision": "Exact.",
+  "expected": [
+    "Rule 90 from one cell draws Pascal’s triangle modulo 2.",
+    "Rule 2 moves a single cell one place left per step."
+  ],
+  "failures": [
+    "Swapping left and right mirrors every asymmetric rule and leaves rule 90 unchanged."
+  ],
+  "limitations": ["On a ring the pattern meets itself after about width / 2 steps."],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "wolfram-1983",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Rule 90 against Lucas’ theorem, rule 2 for direction, and every neighbourhood of all 256 rules, wrapping included.",
+    "independence": "Binomial parity uses no automaton, and the rule table is read from binary digits as text.",
+    "counterexample": "A mirrored neighbourhood."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "Rules 30, 90 and 110 for 64 steps as packed bits."
+  }
+}

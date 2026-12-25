@@ -1,0 +1,60 @@
+{
+  "schema": "method-card/1",
+  "id": "frame-indexed-replay",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Replay by frame number",
+  "family": "preservation",
+  "topics": {
+    "mathematics": ["numerical integration"],
+    "graphics": [],
+    "aesthetics": [],
+    "preservation": ["deterministic replay", "capture"]
+  },
+  "history": "Browsers call animation callbacks at the display’s pace, which differs between machines and runs.",
+  "specification": "Make the state a function of the frame number. Advance by a fixed step and never by measured time.",
+  "parameters": [
+    {
+      "name": "step",
+      "domain": "> 0 and constant"
+    },
+    {
+      "name": "frame",
+      "domain": "whole number ≥ 0"
+    }
+  ],
+  "complexity": "O(frame) to reach a frame, unless states are saved.",
+  "precision": "Repeatable on one engine. Math.sin and similar may differ in the last bit between engines.",
+  "expected": ["Frame 120 is the same whatever the timing was."],
+  "failures": [
+    "Using elapsed time ties the picture to the machine.",
+    "Drawing on demand skips random draws and shifts the sequence."
+  ],
+  "limitations": [
+    "Does not cover input, audio, network data or GPU differences.",
+    "Playback speed varies unless frames are also paced."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any", "canvas", "p5", "three"]
+  },
+  "needs": ["animation-frame"],
+  "sources": [
+    {
+      "id": "html-standard",
+      "role": "documentation"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "One simulation under steady and uneven timing, compared exactly.",
+    "independence": "The uneven timing is made up by the test. The example never sees the clock, so the check shows the mistake and cannot fail for the example.",
+    "counterexample": "A step taken from the clock."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A sketch captured at frame 120 twice, once under CPU load."
+  }
+}

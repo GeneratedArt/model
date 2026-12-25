@@ -1,0 +1,60 @@
+{
+  "schema": "method-card/1",
+  "id": "p5-seeded-random",
+  "version": 3,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Seeded random() in p5.js",
+  "family": "p5",
+  "topics": {
+    "mathematics": ["linear congruences"],
+    "graphics": [],
+    "aesthetics": [],
+    "preservation": ["replayable randomness"]
+  },
+  "history": "p5 uses a linear congruential generator, an old and simple family.",
+  "specification": "state ← (1664525 · state + 1013904223) mod 2³². random() returns state / 2³².",
+  "parameters": [
+    {
+      "name": "seed",
+      "domain": "reduced to an unsigned 32-bit whole number"
+    }
+  ],
+  "complexity": "O(1).",
+  "precision": "The product stays below 2⁵³, so binary64 is exact.",
+  "expected": ["randomSeed(42) gives the same numbers on every engine."],
+  "failures": [
+    "Without randomSeed every value comes from Math.random and not from this generator.",
+    "32-bit signed arithmetic gives negative values."
+  ],
+  "limitations": [
+    "Low bits have short periods, so `% n` on the raw state is poor.",
+    "Compared with p5 2.4.0 by running it. In 1.11.10 only the multiplier was seen in the source."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["p5"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "p5-2-4-0",
+      "role": "reference-values"
+    },
+    {
+      "id": "p5-1-11-10",
+      "role": "documentation"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Five values printed by p5 2.4.0 itself, three seeds that must be reduced to 32 bits, and two that lead to the largest and the smallest state.",
+    "independence": "The library being described supplies the values.",
+    "counterexample": "A signed 32-bit state."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "1,000 values from p5 1.11.10 and 2.4.0 for three seeds."
+  }
+}

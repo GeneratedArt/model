@@ -12,7 +12,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { type Sha256, sha256 } from "@generatedart/contracts";
-import { openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
+import { openDataDir, openPrivateFile, requireOutsideWorkTree } from "./data-dir.ts";
 
 export type StoreErrorCode =
   "not_found" | "corrupt" | "invalid_digest" | "torn_log" | "older_version" | "invalid_time";
@@ -72,9 +72,7 @@ export class DigestStore {
   readonly #root: string;
 
   constructor(root: string) {
-    requireOutsideWorkTree(root);
-    this.#root = root;
-    mkdirSync(root, { recursive: true, mode: 0o700 });
+    this.#root = openDataDir(root);
   }
 
   #path(digest: Sha256): string {

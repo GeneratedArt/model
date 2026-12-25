@@ -1,0 +1,167 @@
+{
+  "listing": {
+    "rootId": "synthetic-root",
+    "observedAt": "2026-03-01T00:00:00.000Z",
+    "complete": true,
+    "inaccessible": [
+      {
+        "fileId": "file-archive",
+        "reason": "access_denied"
+      }
+    ],
+    "files": [
+      {
+        "fileId": "synthetic-intelligence",
+        "title": "Intelligence",
+        "kind": "folder",
+        "ancestry": [
+          "synthetic-root"
+        ],
+        "modifiedAt": "2026-01-01T00:00:00.000Z",
+        "revision": null,
+        "digest": null
+      },
+      {
+        "fileId": "file-plan",
+        "title": "Lattice research plan",
+        "kind": "document",
+        "ancestry": [
+          "synthetic-root",
+          "synthetic-intelligence"
+        ],
+        "modifiedAt": "2026-01-02T00:00:00.000Z",
+        "revision": "4",
+        "digest": "sha256:64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525"
+      },
+      {
+        "fileId": "file-plan-copy",
+        "title": "Copy of Lattice research plan",
+        "kind": "document",
+        "ancestry": [
+          "synthetic-root"
+        ],
+        "modifiedAt": "2026-01-05T00:00:00.000Z",
+        "revision": "1",
+        "digest": "sha256:64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525"
+      },
+      {
+        "fileId": "file-notes-a",
+        "title": "Weekly notes",
+        "kind": "document",
+        "ancestry": [
+          "synthetic-root"
+        ],
+        "modifiedAt": "2026-01-03T00:00:00.000Z",
+        "revision": "2",
+        "digest": "sha256:9690c0d5e1ab1938fb4ea19f0890c8ac31bd570fc41687b3e9b02cc85ddc09bc"
+      },
+      {
+        "fileId": "file-notes-b",
+        "title": "Weekly notes",
+        "kind": "document",
+        "ancestry": [
+          "synthetic-root"
+        ],
+        "modifiedAt": "2026-01-04T00:00:00.000Z",
+        "revision": "9",
+        "digest": "sha256:8e94e758650686b971c0cf37df0c439d3e80b0a2c7a1db575e86e3047d4adabc"
+      },
+      {
+        "fileId": "file-archive",
+        "title": "Archive",
+        "kind": "document",
+        "ancestry": [
+          "synthetic-root"
+        ],
+        "modifiedAt": "2026-01-06T00:00:00.000Z",
+        "revision": null,
+        "digest": null
+      },
+      {
+        "fileId": "file-sheet",
+        "title": "Methods",
+        "kind": "spreadsheet",
+        "ancestry": [
+          "synthetic-root",
+          "synthetic-intelligence"
+        ],
+        "modifiedAt": "2026-01-07T00:00:00.000Z",
+        "revision": "12",
+        "digest": "sha256:78af7bdb5626eb0a046772b3edda705ca9e60ba7af0960eea89f7fa201d685a8"
+      }
+    ]
+  },
+  "expectedFiles": {
+    "document": 5,
+    "spreadsheet": 1
+  },
+  "ranges": [
+    {
+      "name": "techniques",
+      "tab": "Catalogue",
+      "range": "B6:B11",
+      "expected": 5,
+      "read": {
+        "state": "read",
+        "fileId": "file-sheet",
+        "revision": "12",
+        "cells": [
+          "Value noise",
+          "Rule 30",
+          null,
+          "Koch curve",
+          "value  noise",
+          "L-system"
+        ]
+      }
+    },
+    {
+      "name": "models",
+      "tab": "Models",
+      "range": "B8:B12",
+      "expected": 5,
+      "read": {
+        "state": "access_denied"
+      }
+    }
+  ],
+  "register": {
+    "state": "missing"
+  },
+  "series": {
+    "prefix": "CI",
+    "first": 1,
+    "last": 6,
+    "sources": [
+      {
+        "name": "priorities",
+        "read": {
+          "state": "read",
+          "ids": [
+            "CI-1",
+            "CI-2",
+            "CI-3",
+            "CI-4",
+            "CI-5",
+            "CI-6"
+          ]
+        }
+      },
+      {
+        "name": "staging-claim",
+        "read": {
+          "state": "read",
+          "ids": [
+            "ci-1",
+            "CI-02",
+            "CI-3",
+            "CI-3",
+            "CI-5",
+            "CI-9"
+          ]
+        }
+      }
+    ]
+  },
+  "attestations": []
+}

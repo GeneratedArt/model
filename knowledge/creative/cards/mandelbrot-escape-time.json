@@ -1,0 +1,68 @@
+{
+  "schema": "method-card/1",
+  "id": "mandelbrot-escape-time",
+  "version": 1,
+  "date": "2026-12-24",
+  "author": "session-02",
+  "title": "Mandelbrot set by escape time",
+  "family": "fractals",
+  "topics": {
+    "mathematics": ["complex dynamics"],
+    "graphics": ["per-pixel iteration"],
+    "aesthetics": ["self-similarity"],
+    "preservation": []
+  },
+  "history": "Mandelbrot’s 1980 paper studied this family of quadratic maps with computer pictures.",
+  "specification": "Iterate z ← z² + c from z = 0. The point c is outside the set if |z| ever exceeds 2. The escape time is the first such step.",
+  "parameters": [
+    {
+      "name": "c",
+      "domain": "complex, |c| ≤ 2 for points of interest"
+    },
+    {
+      "name": "limit",
+      "domain": "whole number ≥ 1"
+    },
+    {
+      "name": "bailout",
+      "domain": "≥ 2"
+    }
+  ],
+  "complexity": "O(pixels × limit). Points inside the set always cost the full limit.",
+  "precision": "Binary64 resolves about 1e-16 around c. A 32-bit float shader breaks up near a pixel spacing of 1e-7.",
+  "expected": [
+    "The picture is mirrored about the real axis.",
+    "Points in the main cardioid and the period-2 disc never escape."
+  ],
+  "failures": [
+    "A bailout below 2 marks points of the set as outside.",
+    "A limit that is too low fills in the boundary."
+  ],
+  "limitations": [
+    "Never escaping within the limit is not proof of membership.",
+    "The 1980 paper’s title uses λz(1 − z), which is equivalent to z² + c after a change of variable.",
+    "Smooth colouring needs a larger bailout and is not covered."
+  ],
+  "implementation": {
+    "status": "tested",
+    "targets": ["any"]
+  },
+  "needs": [],
+  "sources": [
+    {
+      "id": "mandelbrot-1980",
+      "role": "definition"
+    }
+  ],
+  "versions": [],
+  "oracle": {
+    "kind": "executable",
+    "checks": "Exact membership of the cardioid and period-2 disc, a hand-worked orbit, and symmetry.",
+    "independence": "The two regions have closed-form boundaries that do not use iteration.",
+    "counterexample": "A bailout of 1."
+  },
+  "fixture": {
+    "status": "proposed",
+    "description": "A 256 × 256 escape-time grid as raw integers, compared exactly."
+  }
+}
