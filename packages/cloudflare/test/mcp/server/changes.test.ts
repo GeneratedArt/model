@@ -353,6 +353,12 @@ test("whoever undoes the plan of somebody else learns no more from it", async ()
   assert.ok(all.notes.some((note) => note.includes("api-dev")));
   const [whole] = all.steps;
   assert.deepEqual(whole?.differences, [{ path: "/worker", before: "jobs-dev", after: "api-dev" }]);
+  // Its notes name the state it started from. Once that is another one, nothing confirms them.
+  const present = routes![1];
+  routes![1] = [];
+  const later = (await w.seenBy("ops-a", all)).data as Plan;
+  assert.deepEqual([later.notes, later.steps[0]?.differences[0]?.before], [[], "(not confirmed)"]);
+  routes![1] = present;
   // This one sees the present Worker and not the former one.
   const part = await undo("newer");
   assert.equal(part.status, "partial", JSON.stringify(part));
@@ -376,7 +382,7 @@ test("a queue that is only named as an output counts too", async () => {
   w.results[1]![1] = others;
   const [step] = ((await w.seenBy("ops-a", plan)).data as Plan).steps;
   assert.ok(step!.differences.length > 0);
-  assert.ok(step!.differences.every(({ before }) => before === "(not granted)"));
+  assert.ok(step!.differences.every(({ before }) => before === "(not confirmed)"));
 });
 
 /** Something for each kind to change, with a policy that knows it. */
@@ -624,14 +630,15 @@ test("a release is planned, and undone by a plan of its own", async () => {
   const closed = await w.invoke("get_change_plan", { planRef: openRef }, undefined, other);
   assert.deepEqual(
     (closed.data as Plan).steps.map(({ change }) => change),
-    ["(not granted)", "(not granted)"],
+    ["(not granted)", "(not found)"],
   );
+  assert.deepEqual([(closed.data as Plan).notes, plan.notes.length > 0], [[], true]);
   w.hidden.clear();
   // But not if another version is gone that the plan leads back to.
   const [first] = w.state.versions.splice(1, 1);
   const gone = await w.invoke("get_change_plan", { planRef: openRef }, undefined, other);
   const [upload, traffic] = (gone.data as Plan).steps;
-  assert.deepEqual([upload?.step, traffic?.change], ["upload", "(not granted)"]);
+  assert.deepEqual([upload?.step, traffic?.change], ["upload", "(not found)"]);
   w.state.versions.splice(1, 0, first!);
 
   // Neither the plan nor its names look like an ID that has to be hidden.

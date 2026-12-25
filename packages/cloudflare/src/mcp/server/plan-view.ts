@@ -103,6 +103,10 @@ export class Room {
 const NONE = "(none)";
 const HIDDEN = FOREIGN;
 const UNREAD = "(could not be read)";
+/** It is gone, or this caller has no name for it. */
+const UNFOUND = "(not found)";
+/** What the caller reads now is not the state that the plan started from. */
+const UNCONFIRMED = "(not confirmed)";
 const isJson = (text: string) => {
   try {
     JSON.parse(text);
@@ -168,9 +172,9 @@ function rowsOf({ path, before, after }: Difference): Row[] {
 
 /**
  * How much of a step the caller may see: every name and value, all but the state before, or
- * nothing. `unread` is nothing too, but because the provider did not answer.
+ * nothing. The last two are nothing too: the provider did not answer, or had no such thing.
  */
-type Sight = "all" | "after" | "hidden" | "unread";
+type Sight = "all" | "after" | "hidden" | "unread" | "unfound";
 /** What one caller may see of a plan. */
 interface View {
   readonly steps: ReadonlyMap<string, Sight>;
@@ -251,7 +255,7 @@ async function viewOf(
           if (one.kind === "id") continue;
           if (made.has(madeBy(changeKind, one.observer, refKey(one.of), one.output))) continue;
           const { outputs = {} } = await looked(changeKind, one.observer, one.of);
-          if (!Object.hasOwn(outputs, one.output)) return "hidden";
+          if (!Object.hasOwn(outputs, one.output)) return "unfound";
         }
       }
       const now = stateDigest((await looked(changeKind, step.observer, step.target)).state);
@@ -265,11 +269,12 @@ async function viewOf(
         made.add(madeBy(changeKind, step.observer, refKey(step.target), name));
   }
   const isWhole = [...steps.values()].every((sight) => sight === "all");
-  // What a hidden step is about says what the step does.
+  // What a hidden step is about says what the step does, and so do the notes.
   const isOpen = [...steps.values()].every((sight) => sight === "all" || sight === "after");
   // A note can name what was read for it. So only what the caller's own reading leads to is shown.
   // The notes of a way back speak of its own steps.
   const said = await tried(async () => {
+    if (!isOpen) return [];
     if (intent === null) return isWhole ? [...impact.notes, ...recoveryLimits] : [];
     const kind = planner.kind(intent.changeKind);
     const reader = planner.reader(context, kind);
@@ -312,7 +317,7 @@ export async function planData(
     if (!isWhole && sight !== "after") return [];
     const rows = step.differences.flatMap(rowsOf).map(({ path, before, after }) => ({
       path: room.text(path, "plan/paths"),
-      before: isWhole ? room.text(before, "plan/values", nameIn(path)) : HIDDEN,
+      before: isWhole ? room.text(before, "plan/values", nameIn(path)) : UNCONFIRMED,
       after: room.text(after, "plan/values", nameIn(path)),
     }));
     return room.rows(rows, "plan/differences", (count, digest) => ({
@@ -323,7 +328,7 @@ export async function planData(
     const sight = view.steps.get(step.id);
     if (sight === "all" || sight === "after") return room.text(text, "plan/summaries");
     room.missing.add("plan/summaries");
-    return sight === "unread" ? UNREAD : HIDDEN;
+    return { unread: UNREAD, unfound: UNFOUND, hidden: HIDDEN }[sight ?? "hidden"];
   };
   const affects = [...new Set(view.affects.map((one) => one.alias))];
   if (view.affects.length < plan.impact.affects.length) room.missing.add("plan/affects");
