@@ -101,7 +101,11 @@ export interface RotationRequest {
 
 export interface RotationPlan extends RotationRequest {
   readonly schema: "SecretRotationPlan";
-  readonly version: 1;
+  readonly version: 2;
+  readonly operationId: string;
+  /** The list of operations it was made with. With another one it cannot run or be settled. */
+  readonly manifestDigest: Sha256;
+  readonly evidenceClass: "synthetic";
   readonly name: string;
   readonly projectKey: string;
   readonly requestedBy: string;
@@ -164,7 +168,7 @@ const startOf = ({ digest, secretAlias, previousRef }: RotationPlan) =>
 
 const denied = (reason: string) => new ConnectorError("policy_denied", reason);
 const digestOf = (plan: Omit<RotationPlan, "digest">) =>
-  structuredDigest("cloudflare-secret-rotation/v1", plan);
+  structuredDigest("cloudflare-secret-rotation/v2", plan);
 
 /** What the owner approves. */
 export const rotationApproval = (plan: RotationPlan, approvalRef: string): ApprovalUse => ({
@@ -212,7 +216,8 @@ export class SecretRotator {
     if (problems.length > 0) throw ineligible(problems);
     const now = this.#ports.clock.now();
     const plan: Omit<RotationPlan, "digest"> = {
-      ...{ schema: "SecretRotationPlan", version: 1, ...request, name: secret.name },
+      ...{ schema: "SecretRotationPlan", version: 2, ...request, name: secret.name },
+      ...{ operationId: OPERATION, manifestDigest: MANIFEST.digest, evidenceClass: "synthetic" },
       ...{ projectKey: context.projectKey, requestedBy: context.principalId },
       ...{ requestId: context.requestId, environment: context.environment },
       risk: effectiveRisk(this.#descriptor.risk, context.environment),
@@ -440,6 +445,9 @@ export class SecretRotator {
     const isOurs =
       content.projectKey === context.projectKey && content.environment === context.environment;
     if (!isOurs) throw denied("the plan is for another project or environment");
+    if (content.manifestDigest !== MANIFEST.digest) {
+      throw new ConnectorError("plan_mismatch", "the plan was made with another manifest");
+    }
     if (this.#registered(context, content).name !== content.name) {
       throw new ConnectorError("stale_state", "the secret was registered anew");
     }

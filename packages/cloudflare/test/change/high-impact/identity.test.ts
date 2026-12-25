@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { ConnectorError, type ErrorCode } from "@generatedart/cloudflare";
+import { sha256 } from "@generatedart/contracts";
+import {
+  type ApprovalBinding,
+  ConnectorError,
+  type ErrorCode,
+  requestDigest,
+} from "@generatedart/cloudflare";
 import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import { PLAN_OPERATION } from "@generatedart/cloudflare/change/planner";
 import {
@@ -17,6 +23,9 @@ import { at, grant, keys, maps, ref, Recorder, World } from "../../identity/gran
 
 const OPERATION = "workers.secrets.put";
 const worker = ref();
+const REMOVE = "workers.scripts.delete";
+/** Stands for a plan of the planner, which is not part of this desk. */
+const DELETION = sha256("deletion");
 const NEW = "vlt_new1";
 const OLD = "vlt_old1";
 const code = (expected: ErrorCode) => (error: unknown) =>
@@ -49,7 +58,7 @@ class Desk extends World {
       vault: { read: () => Promise.reject(new Error("not needed")) },
       planIsCurrent: async (context, digest) => {
         await this.onCurrent(digest);
-        return this.rotator.planIsCurrent(context, digest);
+        return digest === DELETION || this.rotator.planIsCurrent(context, digest);
       },
     });
     const { grants, policy, log } = this.identity;
@@ -89,7 +98,7 @@ class Desk extends World {
       ...{ authorizer: policy, approvals: policy, audit: log, clock: this.clock },
     });
     grants.loadMap(keys.issuer.seal("resource-map", maps.alpha));
-    const allowedOperationIds = [PLAN_OPERATION.id, OPERATION];
+    const allowedOperationIds = [PLAN_OPERATION.id, OPERATION, REMOVE];
     this.load(grant({ principalId: "ops-a", role: "operator", allowedOperationIds }));
   }
 
@@ -104,12 +113,14 @@ class Desk extends World {
       ...{ worker, secretAlias: "mail-key", vaultRef, previousRef },
     });
   }
-  allow(plan: RotationPlan): string {
+  allow(plan: RotationPlan, signer: "owner" | "operator" = "owner"): string {
+    return this.sign(rotationApproval(plan, "").binding, signer);
+  }
+  sign(binding: ApprovalBinding, signer: "owner" | "operator"): string {
     const approvalRef = `apr_${randomBytes(16).toString("hex")}`;
-    const { binding } = rotationApproval(plan, approvalRef);
     const approvedAt = new Date(this.clock.now()).toISOString();
     return this.identity.approvals.add(
-      keys.owner.seal("change-approval", {
+      keys[signer].seal("change-approval", {
         ...{ schema: "change-approval/1", approvalRef, binding, approvedAt },
       }),
     );
@@ -243,4 +254,30 @@ void test("a channel that does not sign is never recorded as done or as unsent",
   assert.equal((await desk.rotator.run(desk.now(), plan, approval)).status, "unknown");
   await assert.rejects(desk.rotator.settle(desk.now(), plan, approval), code("audit_unavailable"));
   assert.equal(desk.open(), 1);
+});
+
+void test("an operator's approval is not enough for a rotation or a deletion", async () => {
+  const desk = new Desk();
+  const plan = await desk.plan();
+  const run = async (signer: "owner" | "operator") =>
+    desk.rotator.run(desk.now(), plan, desk.allow(plan, signer));
+  await assert.rejects(run("operator"), code("policy_denied"));
+  assert.deepEqual([desk.value, desk.handed, desk.open()], [OLD, OLD, 0]);
+  assert.equal((await run("owner")).status, "rotated");
+
+  const removal = { operationId: REMOVE, target: worker, params: {}, files: [] };
+  const binding: ApprovalBinding = {
+    ...rotationApproval(await desk.plan(OLD, NEW), "").binding,
+    ...{ planDigest: DELETION, risk: "DESTRUCTIVE" },
+    steps: [
+      {
+        ...{ operationId: REMOVE, target: worker },
+        requestDigest: requestDigest({ ...removal, body: {} }),
+      },
+    ],
+  };
+  const consume = (signer: "owner" | "operator") =>
+    desk.identity.policy.consume(desk.now(), { approvalRef: desk.sign(binding, signer), binding });
+  assert.equal((await consume("operator")).allowed, false);
+  assert.equal((await consume("owner")).allowed, true);
 });
