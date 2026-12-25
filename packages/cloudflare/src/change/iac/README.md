@@ -24,8 +24,14 @@ Each method takes a reference that the host registered in an `IacStore`. A path,
 - a route outside the granted zones, or one that names another zone
 - a name that belongs to another Worker
 - another version of Wrangler than the pinned one
-
+- a route pattern that Cloudflare would not take, or an unknown setting in a route
+- a `preview_id` or `preview_bucket_name` that the grant does not know
+- more than 50 environments, 1,000 entries in one list, or more mistakes than are listed
 - something that looks like a secret, in any environment of the file
+
+A name in the file that looks like a key is refused as the name of a binding and shown as `(unnamed)` everywhere. So is a name with 24 or more letters and digits in a row and a digit among them, such as `notificationDeliveryQueueV2`. A diagnostic then gives the position in the list, from 0.
+
+A route such as `*/*` must name its zone. A path with other characters than ASCII is refused; write it percent-encoded.
 
 A queue is bound by name and is not resolved. That is a warning. So are mistakes in the other environments of the file, and a migration that deletes Durable Object classes.
 
@@ -33,7 +39,7 @@ A queue is bound by name and is not resolved. That is a warning. So are mistakes
 
 `compare` looks at names, types and resources, not at the values of variables. A queue without an alias and any Durable Object binding is `unknown`, and then the two are not the same.
 
-`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. If the former text holds a secret or cannot be read, none of its lines is shown. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
+`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. A line of more than 1,000 characters is hidden as a whole. If the former text holds a secret or cannot be read, none of its lines is shown. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
 
 ## `inspect`
 

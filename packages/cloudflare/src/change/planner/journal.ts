@@ -216,12 +216,16 @@ export class PlanJournal {
     });
   }
 
-  /** Gives back a lease under which nothing was tried. */
+  /**
+   * Gives back a lease under which nothing was tried. If another executor took over in between,
+   * the resources are its own by now, and nothing happens.
+   */
   release(lease: Lease, returnTo: string | null = null): void {
     this.#transaction(() => {
-      this.#db
+      const { changes } = this.#db
         .prepare("DELETE FROM leases WHERE ref = ? AND fence = ?")
         .run(lease.ref, lease.fence);
+      if (Number(changes) === 0) return;
       if (returnTo === null) this.#unlock(lease.ref);
       else this.#handOver(lease.ref, returnTo);
     });
@@ -235,10 +239,14 @@ export class PlanJournal {
     this.#db.prepare("UPDATE locks SET ref = ? WHERE ref = ?").run(to, ref);
   }
 
-  /** Ends a plan, and earlier attempts to undo it, as undone by another one or by somebody else. */
-  settle(ref: string, by: string | null, now: number): void {
+  /**
+   * Ends a plan, and earlier attempts to undo it, as undone by another one or by somebody else.
+   * Whoever holds a lease for it passes that along, so that it counts only while it lasts.
+   */
+  settle(ref: string, by: string | null, now: number, lease: Lease | null = null): void {
     const reason = by === null ? "nothing of it is in place any more" : `undone by ${by}`;
     this.#transaction(() => {
+      if (lease !== null) this.#requireLease(lease, now);
       const stopped = this.#db
         .prepare(
           `SELECT ref FROM plans WHERE ref = ?1 OR (ref IS NOT ?2 AND status = 'recovery_required'
