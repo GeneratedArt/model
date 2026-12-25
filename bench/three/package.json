@@ -1,0 +1,17 @@
+{
+  "name": "@generatedart/bench-three",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@generatedart/artwork-manifest": "workspace:*",
+    "@generatedart/bench-browser": "workspace:*",
+    "@generatedart/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "three": "0.188.0"
+  }
+}

@@ -1,0 +1,1359 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://generatedart.invalid/schemas/artwork-manifest.v1.schema.json",
+  "title": "ArtworkManifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schemaVersion",
+    "id",
+    "status",
+    "artwork",
+    "source",
+    "bundle",
+    "dependencies",
+    "externalInputs",
+    "seed",
+    "parameters",
+    "runtime",
+    "frame",
+    "reproducibility",
+    "intentApproval",
+    "outputs",
+    "ipfs",
+    "token",
+    "mint",
+    "rights",
+    "provenance",
+    "verification",
+    "privateProofs"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ArtworkManifest"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/ManifestId"
+    },
+    "status": {
+      "enum": ["draft", "released", "minted"]
+    },
+    "artwork": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artistId", "projectId", "title"],
+      "properties": {
+        "artistId": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "projectId": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "title": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "repositoryId", "commit", "tag", "tree"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "maxLength": 200
+        },
+        "repositoryId": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "commit": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/GitCommit"
+            }
+          ]
+        },
+        "tag": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          ]
+        },
+        "tree": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/GitCommit"
+            }
+          ],
+          "description": "Git tree object of the commit."
+        }
+      }
+    },
+    "bundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digest", "entrypoint", "files", "archiveDigest"],
+      "properties": {
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "entrypoint": {
+          "$ref": "#/$defs/Path"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BundleFile"
+          },
+          "minItems": 1
+        },
+        "archiveDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ],
+          "description": "The release archive as downloaded. Separate from the file tree and from any CID, because repacking changes it."
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dependency"
+      }
+    },
+    "externalInputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExternalInput"
+      }
+    },
+    "seed": {
+      "$ref": "#/$defs/Seed"
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Parameter"
+      }
+    },
+    "runtime": {
+      "$ref": "#/$defs/Runtime"
+    },
+    "frame": {
+      "$ref": "#/$defs/Frame"
+    },
+    "reproducibility": {
+      "$ref": "#/$defs/Reproducibility"
+    },
+    "intentApproval": {
+      "$ref": "#/$defs/Approval"
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Output"
+      }
+    },
+    "ipfs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bundleCid", "metadataCid", "layout"],
+      "properties": {
+        "bundleCid": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Cid"
+            }
+          ]
+        },
+        "metadataCid": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Cid"
+            }
+          ]
+        },
+        "layout": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/CidLayout"
+            }
+          ]
+        }
+      }
+    },
+    "token": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/Token"
+        }
+      ]
+    },
+    "mint": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/Mint"
+        }
+      ]
+    },
+    "rights": {
+      "$ref": "#/$defs/Rights"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["createdBy", "createdAt", "evidenceClass", "parents"],
+      "properties": {
+        "createdBy": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "evidenceClass": {
+          "enum": ["synthetic", "observed"]
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Parent"
+          }
+        }
+      }
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Verification"
+      }
+    },
+    "privateProofs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PrivateProof"
+      }
+    }
+  },
+  "description": "Canonical record of one generative artwork state, version 1. All objects are closed. Every property is required; an unknown value is an explicit null.",
+  "$defs": {
+    "Sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Lowercase SHA-256 with an algorithm prefix."
+    },
+    "GitCommit": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "Full commit SHA. Never a branch, tag or abbreviation."
+    },
+    "Hash32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$",
+      "description": "32 bytes, lowercase hex."
+    },
+    "Address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$",
+      "description": "A contract address, lowercase. Never a person's wallet."
+    },
+    "Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "description": "UTC with millisecond precision."
+    },
+    "PrincipalId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Opaque actor identifier. Never an email address, wallet or legal name."
+    },
+    "ManifestId": {
+      "type": "string",
+      "pattern": "^art_[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._:/-]{0,95}$",
+      "description": "Stable machine name."
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "Path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "Normalized bundle-relative path with forward slashes."
+    },
+    "Uint256": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$",
+      "description": "Decimal string, because token IDs exceed the exact range of a JSON number."
+    },
+    "Cid": {
+      "type": "string",
+      "pattern": "^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58,100})$",
+      "description": "CIDv0, or CIDv1 in base32."
+    },
+    "BundleFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "digest", "byteLength", "mediaType", "role"],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/Path"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mediaType": {
+          "type": "string",
+          "pattern": "^[a-z]+/[a-z0-9.+-]+$",
+          "maxLength": 100
+        },
+        "role": {
+          "enum": ["document", "code", "library", "shader", "style", "font", "texture", "data"]
+        }
+      }
+    },
+    "Dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "files", "license"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Path"
+          },
+          "minItems": 1
+        },
+        "license": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          ]
+        }
+      },
+      "description": "A third-party component shipped inside the bundle."
+    },
+    "ExternalInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "digest", "purpose"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "kind": {
+          "enum": [
+            "network",
+            "clock",
+            "pointer",
+            "keyboard",
+            "audio",
+            "camera",
+            "chain-state",
+            "viewer-environment"
+          ]
+        },
+        "digest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ]
+        },
+        "purpose": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "description": "Something the work reads that is not in the bundle. A digest pins the recorded input used for replay."
+    },
+    "RandomStream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "algorithm", "seeding"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "algorithm": {
+          "$ref": "#/$defs/Name"
+        },
+        "seeding": {
+          "enum": ["token-seed", "derived", "constant", "unseeded"]
+        }
+      },
+      "description": "One independent generator. p5 random and noise are separate streams."
+    },
+    "Seed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "input", "mapping", "seed32", "streams"],
+      "properties": {
+        "source": {
+          "enum": ["token-hash", "sample", "fixed", "none"],
+          "description": "Where the seed input comes from. `sample` is a stand-in used before mint."
+        },
+        "input": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          ]
+        },
+        "mapping": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Name"
+            }
+          ]
+        },
+        "seed32": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          ]
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RandomStream"
+          }
+        }
+      }
+    },
+    "Color": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["space", "components", "alpha"],
+      "properties": {
+        "space": {
+          "enum": ["srgb", "linear-srgb", "display-p3"]
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "description": "Components are nominally 0 to 1 in the named space. Alpha is not premultiplied."
+    },
+    "Parameter": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "value", "unit"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "type": {
+              "type": "string",
+              "const": "integer"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "unit": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/Name"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "value", "unit"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "type": {
+              "type": "string",
+              "const": "number"
+            },
+            "value": {
+              "type": "number"
+            },
+            "unit": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/Name"
+                }
+              ]
+            }
+          },
+          "description": "An IEEE 754 double."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "value"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "type": {
+              "type": "string",
+              "const": "boolean"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "value"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "value"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "type": {
+              "type": "string",
+              "const": "color"
+            },
+            "value": {
+              "$ref": "#/$defs/Color"
+            }
+          }
+        }
+      ]
+    },
+    "Environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine", "engineVersion", "graphicsApi", "adapterClass", "adapter"],
+      "properties": {
+        "engine": {
+          "enum": ["chromium", "firefox", "webkit"]
+        },
+        "engineVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "graphicsApi": {
+          "enum": ["canvas2d", "svg", "webgl2", "webgpu", "dom"]
+        },
+        "adapterClass": {
+          "enum": ["hardware", "software", "unknown", "not-applicable"]
+        },
+        "adapter": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          ]
+        }
+      }
+    },
+    "Runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["renderer", "requires", "pinnedEnvironment"],
+      "properties": {
+        "renderer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "revision", "digest"],
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "digest": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/Sha256"
+                }
+              ]
+            }
+          }
+        },
+        "requires": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["graphicsApi", "extensions", "shaderPrecision"],
+          "properties": {
+            "graphicsApi": {
+              "enum": ["canvas2d", "svg", "webgl2", "webgpu", "dom"]
+            },
+            "extensions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "shaderPrecision": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "enum": ["lowp", "mediump", "highp"]
+                }
+              ]
+            }
+          }
+        },
+        "pinnedEnvironment": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Environment"
+            }
+          ]
+        }
+      }
+    },
+    "Frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "devicePixelRatio", "outputColorSpace", "alpha", "clock"],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "devicePixelRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 8
+        },
+        "outputColorSpace": {
+          "enum": ["srgb", "display-p3"]
+        },
+        "alpha": {
+          "enum": ["opaque", "straight", "premultiplied"]
+        },
+        "clock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "framesPerSecond", "captureFrames"],
+          "properties": {
+            "mode": {
+              "enum": ["static", "fixed-step", "realtime"]
+            },
+            "framesPerSecond": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000
+                }
+              ]
+            },
+            "captureFrames": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "Zero-based frame indices."
+            }
+          }
+        }
+      },
+      "description": "Width and height are CSS pixels. Raster size is width times devicePixelRatio, rounded."
+    },
+    "PixelCheckpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame", "rgbaDigest"],
+      "properties": {
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rgbaDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "description": "Digest of decoded, non-premultiplied 8-bit RGBA rows, prefixed by dimensions. See rasterDigest."
+    },
+    "Invariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "statement"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Name"
+        },
+        "statement": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "Reproducibility": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "guarantee", "checkpoints"],
+          "properties": {
+            "class": {
+              "type": "string",
+              "const": "frozen"
+            },
+            "guarantee": {
+              "$ref": "#/$defs/Text"
+            },
+            "checkpoints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PixelCheckpoint"
+              }
+            }
+          },
+          "description": "Identical pixels in the pinned environment."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "class",
+            "guarantee",
+            "checkpoints",
+            "maxChannelDelta",
+            "maxChangedPixelRatio"
+          ],
+          "properties": {
+            "class": {
+              "type": "string",
+              "const": "bounded-visual"
+            },
+            "guarantee": {
+              "$ref": "#/$defs/Text"
+            },
+            "checkpoints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PixelCheckpoint"
+              }
+            },
+            "maxChannelDelta": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "maxChangedPixelRatio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "description": "Close to a reference. A pixel has changed when some channel differs by more than maxChannelDelta. The changed pixels may be at most maxChangedPixelRatio of those the reference draws, which are the ones that differ from its most common color."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "guarantee", "traceDigest", "checkpoints"],
+          "properties": {
+            "class": {
+              "type": "string",
+              "const": "interactive"
+            },
+            "guarantee": {
+              "$ref": "#/$defs/Text"
+            },
+            "traceDigest": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/Sha256"
+                }
+              ]
+            },
+            "checkpoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["event", "stateDigest"],
+                "properties": {
+                  "event": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "stateDigest": {
+                    "$ref": "#/$defs/Sha256"
+                  }
+                }
+              }
+            }
+          },
+          "description": "Same declared state after the same events. Pixels are never the test."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "guarantee", "varies", "invariants", "expectedVariation"],
+          "properties": {
+            "class": {
+              "type": "string",
+              "const": "variable"
+            },
+            "guarantee": {
+              "$ref": "#/$defs/Text"
+            },
+            "varies": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Text"
+              },
+              "minItems": 1
+            },
+            "invariants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Invariant"
+              },
+              "minItems": 1
+            },
+            "expectedVariation": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["samples", "minDistinct"],
+                  "properties": {
+                    "samples": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "minDistinct": {
+                      "type": "integer",
+                      "minimum": 2
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Differs on purpose. Only the declared invariants are tested."
+        }
+      ]
+    },
+    "Approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "approvedBy",
+        "approvedAt",
+        "intentDigest",
+        "evidenceDigest",
+        "sampleDigest"
+      ],
+      "properties": {
+        "status": {
+          "enum": ["pending", "approved"]
+        },
+        "approvedBy": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/PrincipalId"
+            }
+          ]
+        },
+        "approvedAt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Timestamp"
+            }
+          ]
+        },
+        "intentDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ]
+        },
+        "evidenceDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ]
+        },
+        "sampleDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ],
+          "description": "For a work seeded by its token: the example the artist saw when approving. Null when intentDigest already covers it."
+        }
+      },
+      "description": "The artist accepting the recipe and its reproducibility promise. Binds to intentDigest, so a later change needs a new approval."
+    },
+    "Output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mediaType",
+        "encodedDigest",
+        "rgbaDigest",
+        "width",
+        "height",
+        "frame",
+        "environment"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "mediaType": {
+          "type": "string",
+          "pattern": "^[a-z]+/[a-z0-9.+-]+$"
+        },
+        "encodedDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "rgbaDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frame": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        },
+        "environment": {
+          "$ref": "#/$defs/Environment"
+        }
+      },
+      "description": "An observed result. Outputs are evidence and never change the recipe."
+    },
+    "Token": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tokenId", "tokenHash"],
+      "properties": {
+        "tokenId": {
+          "$ref": "#/$defs/Uint256"
+        },
+        "tokenHash": {
+          "$ref": "#/$defs/Hash32"
+        }
+      }
+    },
+    "Mint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chainId", "contract", "transaction", "blockNumber", "blockHash"],
+      "properties": {
+        "chainId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "contract": {
+          "$ref": "#/$defs/Address"
+        },
+        "transaction": {
+          "$ref": "#/$defs/Hash32"
+        },
+        "blockNumber": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blockHash": {
+          "$ref": "#/$defs/Hash32"
+        }
+      }
+    },
+    "RightsUse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["purpose", "outcome", "evaluatedAt", "validUntil", "obligations"],
+      "properties": {
+        "purpose": {
+          "enum": [
+            "index",
+            "evaluate",
+            "display",
+            "exhibit",
+            "commercial",
+            "physical-reproduction",
+            "redistribute",
+            "training"
+          ]
+        },
+        "outcome": {
+          "enum": ["eligible", "denied", "pending_review"]
+        },
+        "evaluatedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "validUntil": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Timestamp"
+            }
+          ]
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Obligation"
+          }
+        }
+      }
+    },
+    "Rights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "graphDigest", "policyVersion", "license", "uses"],
+      "properties": {
+        "subject": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          ]
+        },
+        "graphDigest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Sha256"
+            }
+          ]
+        },
+        "policyVersion": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          ]
+        },
+        "license": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          ]
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RightsUse"
+          }
+        }
+      }
+    },
+    "Parent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifestId", "digest", "relation"],
+      "properties": {
+        "manifestId": {
+          "$ref": "#/$defs/ManifestId"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "relation": {
+          "enum": ["supersedes", "derived-from"]
+        }
+      }
+    },
+    "Verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "verifiedBy", "verifiedAt", "recipeDigest", "outcome", "evidenceDigest"],
+      "properties": {
+        "kind": {
+          "enum": ["reproduction", "review"]
+        },
+        "verifiedBy": {
+          "$ref": "#/$defs/PrincipalId"
+        },
+        "verifiedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "recipeDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "outcome": {
+          "enum": ["pass", "fail", "inconclusive"]
+        },
+        "evidenceDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "PrivateProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "commitment"],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/Name"
+        },
+        "commitment": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "description": "A salted commitment to a document kept elsewhere. Never the document or its location."
+    },
+    "CidLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Import settings. The same files give another CID under other settings.",
+      "required": ["cidVersion", "codec", "hash", "chunker", "rawLeaves", "maxLinks"],
+      "properties": {
+        "cidVersion": {
+          "enum": [0, 1]
+        },
+        "codec": {
+          "enum": ["dag-pb", "raw"]
+        },
+        "hash": {
+          "type": "string",
+          "const": "sha2-256"
+        },
+        "chunker": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,63}$"
+        },
+        "rawLeaves": {
+          "type": "boolean"
+        },
+        "maxLinks": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    },
+    "Obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "kind", "text"],
+      "description": "Something owed to a rights holder when this use is made.",
+      "properties": {
+        "node": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "enum": ["attribution", "ai-disclosure", "condition"]
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    }
+  }
+}

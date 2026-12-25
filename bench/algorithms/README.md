@@ -1,0 +1,40 @@
+# Generative mathematics and variation oracles
+
+Owned by [#22](https://github.com/GeneratedArt/model/issues/22). Seventeen tasks that ask whether an algorithm behaves correctly, not whether it draws something. Each has a written contract, an oracle, a working implementation and at least three wrong ones.
+
+- [`docs/methods.md`](docs/methods.md) — every method: rule, domain, expected behaviour, limits and what an artist can vary.
+- `src/library/` — reusable generators for synthetic fixtures.
+- `src/tasks-*.ts` — contracts, oracles and seeded defects.
+- `reference/make_vectors.py` — reference values in other arithmetic: big integers, exact fractions, fixed point and 50-digit decimals.
+
+## Judge an implementation
+
+Export a function named after the task, or a default object keyed by task ID.
+
+```bash
+node bench/algorithms/src/cli.ts --contracts
+```
+
+```bash
+node bench/algorithms/src/cli.ts --module path/to/candidate.ts --task delaunay
+```
+
+Outcomes are `pass`, `fail`, `timeout` and `error`. Every failed rule comes with a counterexample. Each candidate runs in its own process with a time and memory limit. **That process is not a sandbox**, and code that sets out to cheat can forge its own verdict with a line or two, because it shares memory with the oracle. A pass from code nobody has read is not evidence. Run code you have not read only in the isolated runner ([#17](https://github.com/GeneratedArt/model/issues/17)).
+
+## Variation
+
+Tasks with a seed use 32 public seeds and report distinct results, repeats and the number of repeats chance would give. By default two seeds must not give the same work. `--fixed` says sameness is deliberate, so a constant composition can pass. A count of distinct results says nothing about quality.
+
+## Private seeds
+
+For held-out evaluation, keep a JSON array of at least 32 seeds outside the repository and pass `--seeds`. Failed rules are still named, but counterexamples are withheld because they can reveal a seed. The report includes a digest of the seed list, so add a random extra seed if the rest could be guessed. The contracts, oracles and reference code are public, so private seeds protect only against answers fitted to the public ones. They do that where the oracle derives its checks from the seeds: the two exact algorithms are recomputed in BigInt, and point sets, boards, boxes and graphs vary in size. Tasks without a seed, such as `escape-time`, use fixed inputs and gain nothing from private seeds.
+
+## Limits
+
+- One session wrote the library, the oracles and the Python references. They are independent in method, not in authorship. Session 2 reviewed the oracles at `a29be5c` with its own candidates. Ten wrong ones passed and two correct ones failed. All twelve are now covered by tests, and those fixes are not yet reviewed. Session 6 then reviewed the same commit and found seven wrong ones that pass, and at `6699827` four more. All are now covered. Session 1 found five more at `fdf3eef`, also covered now. The L-system check for building too early goes by the engine's own error, so code that catches that error and throws another passes. Any fault that starts beyond the sizes and lengths tried here still passes: streams of 20,000 draws, boards of 122 cells a side, tours of 84 stops. More gaps are likely.
+- `poisson-disk` checks spacing and coverage, not arrangement. A regular hexagonal grid with a random offset passes.
+- Statistical checks use bounds of about one false alarm in 100,000 or rarer per seed set. They detect gross faults, not subtle bias.
+- Only V8 and CPython were compared. `Math.sin`, `Math.log` and similar may differ in the last digit in other engines, so equal output across browsers is not promised for methods that use them.
+- [`results/`](results) holds CPU timings from one machine. They are context, not thresholds.
+
+To roll back, revert the commit that added this package.
