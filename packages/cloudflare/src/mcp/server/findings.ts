@@ -17,6 +17,7 @@ import {
   type Authorizer,
 } from "../../core/contracts/index.ts";
 import {
+  evaluate,
   EVALUATE,
   expire,
   type Finding,
@@ -385,27 +386,43 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
     })) as [ResourceRef, ResourceRef];
     return directory.resolve(context, account) === null ? zone : account;
   };
-  const service = new FindingsService({ ...host, rules });
   const evaluated = async (context: Context, scope: ResourceRef, input: Input) => {
     const { snapshotDigest: snapshot, profileDigest: profile } = input;
     const now = store.current(context);
     const refs = { snapshot: snapshot ?? now?.snapshot, profile: profile ?? now?.profile };
     if (refs.snapshot === undefined || refs.profile === undefined)
       throw new ConnectorError("not_found", "no_evidence");
+    // What the engine read is kept, so that nothing is read twice.
+    const read: { snapshot: unknown; profile: SecurityProfile | null } = {
+      ...{ snapshot: null, profile: null },
+    };
+    const service = new FindingsService({
+      ...{ ...host, rules },
+      store: {
+        snapshot: (from, ref) => (read.snapshot = store.snapshot(from, ref)),
+        profile: (from, ref) => (read.profile = store.profile(from, ref)),
+        findings: () => [],
+      },
+    });
     const outcome = await service.evaluate(context, {
       ...{ scope, snapshotRef: refs.snapshot, profileRef: refs.profile },
       ruleSetVersion: input.ruleSetVersion ?? rules.version,
     });
-    if (outcome.data !== null && profile !== undefined && outcome.data.profileDigest !== profile)
+    if (outcome.data === null || read.profile === null) return { outcome, seen: null };
+    if (profile !== undefined && outcome.data.profileDigest !== profile)
       throw new ConnectorError("conflict", "another_profile");
-    return { outcome, refs: { snapshot: refs.snapshot, profile: refs.profile } };
+    // The engine leaves out what the caller may not see, but not in which scope that was. So the
+    // whole report is made again, and `partOf` leaves out the same things and more.
+    const at = Date.parse(outcome.data.evaluatedAt);
+    const proof = { snapshot: parseSnapshot(read.snapshot), profile: read.profile, rules, now: at };
+    return { outcome, seen: { proof, report: evaluate(proof.snapshot, read.profile, rules, at) } };
   };
   type Run = (context: Context, input: Input, view: View) => Promise<Result>;
   const evaluating: Run = async (context, input, view) => {
     const scope = scopeOf(context, input.scopeAlias);
-    const { outcome } = await evaluated(context, scope, input);
-    if (outcome.data === null) return { outcome };
-    const { report, missing } = partOf(context, scope, outcome.data);
+    const { outcome, seen } = await evaluated(context, scope, input);
+    if (seen === null) return { outcome };
+    const { report, missing } = partOf(context, scope, seen.report);
     const data = reported(view, report, stored(context, scope).findings);
     return { outcome, data, items: report.findings.length, missing };
   };
@@ -440,16 +457,14 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
     create_remediation_plan: async (context, input, view) => {
       const findingRef = findingOf(input.findingRef ?? "");
       const scope = scopeOf(context, input.scopeAlias);
-      const { outcome, refs } = await evaluated(context, scope, input);
-      if (outcome.data === null) return { outcome };
+      const { outcome, seen } = await evaluated(context, scope, input);
+      if (seen === null) return { outcome };
       const isIt = (one: { readonly findingRef: string }) => one.findingRef === findingRef;
       const finding = stored(context, scope).findings.find(isIt);
-      const profile = store.profile(context, refs.profile);
       // Whoever may not see a finding is told the same as if there were none.
-      if (finding === undefined || profile === null)
-        throw new ConnectorError("not_found", "no_such_finding");
+      if (finding === undefined) throw new ConnectorError("not_found", "no_such_finding");
       if (finding.status !== "open") throw new ConnectorError("conflict", "finding_not_open");
-      const { report } = partOf(context, scope, outcome.data);
+      const { report } = partOf(context, scope, seen.report);
       const observed = report.findings.find(isIt);
       if (observed?.result !== "fail") {
         const row = report.coverage.find(({ ruleId }) => ruleId === finding.rule.id);
@@ -459,9 +474,7 @@ export function findingAdapters(host: FindingsHost): (toolId: string) => Adapter
       }
       if (!saysTheSame({ ...finding, result: "fail" }, observed))
         throw new ConnectorError("stale_state", "finding_changed");
-      const snapshot = parseSnapshot(store.snapshot(context, refs.snapshot));
-      const proof = { snapshot, profile, rules, now: clock.now() };
-      const proposal = propose(context, finding, proof, kinds);
+      const proposal = propose(context, finding, seen.proof, kinds);
       // What the whole report lacks says nothing about this finding, which was seen.
       return { outcome, data: proposed(view, proposal), items: 1, missing: [] };
     },
