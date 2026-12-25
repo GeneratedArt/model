@@ -29,7 +29,9 @@ Each method takes a reference that the host registered in an `IacStore`. A path,
 - more than 50 environments, 1,000 entries in one list, or more mistakes than are listed
 - something that looks like a secret, in any environment of the file
 
-A name in the file that looks like a key is refused as the name of a binding and shown as `(unnamed)` everywhere. A lowercase name such as `skip_authentication` looks like one too, because it starts like a known kind of key.
+A name in the file that looks like a key is refused as the name of a binding and shown as `(unnamed)` everywhere. So is a name with 24 or more letters and digits in a row and a digit among them, such as `notificationDeliveryQueueV2`. A diagnostic then gives the position in the list, from 0.
+
+A route such as `*/*` must name its zone. A path with other characters than ASCII is refused; write it percent-encoded.
 
 A queue is bound by name and is not resolved. That is a warning. So are mistakes in the other environments of the file, and a migration that deletes Durable Object classes.
 

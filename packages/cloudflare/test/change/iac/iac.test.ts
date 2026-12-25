@@ -831,6 +831,18 @@ void test("a Pulumi export is read the same way", async () => {
   const nested = `urn:pulumi:dev::shop::my:own:Part$${D1_TYPE}::db`;
   const child = await inspect([{ op: "delete", urn: nested, oldState: { ...old, urn: nested } }]);
   assert.deepEqual([child.changes[0]?.kind, child.risk], ["d1_database", "DESTRUCTIVE"]);
+  // The type ends at the first `::` after it, whatever the name holds.
+  const odd = `${at}$${STACK}::x`;
+  const named = await inspect([{ op: "delete", urn: odd, oldState: { ...old, urn: odd } }]);
+  assert.equal(named.changes[0]?.kind, "d1_database");
+  for (const bad of [
+    `${at}\n`,
+    `${at}${"::x".repeat(40_000)}\n`,
+    `urn:pulumi:dev::${D1_TYPE}::db`,
+  ]) {
+    const step = { op: "delete", urn: bad, oldState: { ...old, urn: bad } };
+    await assert.rejects(inspect([step]), code("invalid_request", /resource it names/));
+  }
   const same = { op: "same", urn: at, oldState: old, newState: old };
   for (const summary of [
     ...[{ delete: 1 }, { same: 1, delete: 1 }, { replace: 1 }, { create: 1 }, { same: 1.5 }],
@@ -1079,7 +1091,21 @@ void test("what would be dropped or means something else is not valid", async ()
     ["query", route('"api.example.com/a?b"'), /malformed/],
     ["a star inside", route('"a*.example.com/*"'), /malformed/],
     ["an empty label", route('"a..example.com/*"'), /malformed/],
-    ["a star before the zone", route('"*example.com/*"'), /no granted zone/],
+    ["a star before another zone", route('"*le.com/*"'), /no granted zone/],
+    ["every host", route('"*/*"'), /has to name its zone/],
+    ["every host of another", route('{ pattern = "*/*", zone_name = "x.org" }'), /no granted/],
+    [
+      "two zones",
+      route(`{ pattern = "*/*", zone_name = "example.com", zone_id = "${KV}" }`),
+      /wrong zone/,
+    ],
+    ["a flag of a route", route('{ pattern = "example.com", enabled = true }'), /enabled/],
+    [
+      "a flag that is none",
+      route('{ pattern = "example.com", custom_domain = true, enabled = "x" }'),
+      /not true or false/,
+    ],
+    ["a list for a name", add('[secrets]\nrequired = [["A"]]'), /no usable name/],
     ["a typo", route('{ pattern = "api.example.com", zone_nmae = "x" }'), /zone_nmae/],
     ...["api.example.com/x", "*.example.com", "https://api.example.com"].map(
       (pattern): [string, string, RegExp] => [
@@ -1109,6 +1135,10 @@ void test("what would be dropped or means something else is not valid", async ()
   for (const text of [
     TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = "${KV}"`),
     route('"*.example.com/*"'),
+    route('"*example.com/*"'),
+    route('{ pattern = "*/*", zone_name = "example.com" }'),
+    route(`{ pattern = "*/*", zone_id = "${ZONE}" }`),
+    route('{ pattern = "example.com", custom_domain = true, previews_enabled = false }'),
     route('"https://example.com/a%20b/*"'),
     route('{ pattern = "API.example.com", custom_domain = true }'),
     `workers_dev = false\ntriggers = { crons = ["0 * * * *"] }\n${TOML}`,
@@ -1128,4 +1158,57 @@ void test("what would be dropped or means something else is not valid", async ()
     reviewer.validate(env.context, "cfg_api1"),
     code("invalid_request", /not UTF-8/),
   );
+});
+
+void test("a word is no key, and a refused name is found by its position", async () => {
+  for (const name of [
+    ...["skip_authentication", "skipAuthentication", "skill_catalogue_url", "ghcr_registry_url"],
+    ...["ghostwriter_enabled", "rkeyboard_layout_x"],
+  ]) {
+    const text = TOML.replaceAll("MODE", name).replace("fast", "skip-authentication-now");
+    assert.deepEqual((await world().check(text)).problems, [], name);
+  }
+  const at = TOML.indexOf("[env.preview]");
+  const review = await world().check(
+    `${TOML.slice(0, at)}[[kv_namespaces]]\nbinding = "a b"\nid = "x"\n` +
+      `[secrets]\nrequired = ["A", "${KEYS[0] ?? ""}"]\n${TOML.slice(at)}`,
+  );
+  assert.deepEqual(
+    review.problems.map((one) => one.at),
+    ["/secrets/required/1", "/kv_namespaces/1/binding"],
+  );
+  const uuid = await world().check(`${TOML}[env.a${D1.slice(1)}]\nx = 1`);
+  assert.ok(!JSON.stringify(uuid).includes(D1.slice(1, 13)));
+});
+
+void test("an export with a signed token in it is refused, wherever it stands", async () => {
+  const token = ["eyJjYW5hcnkxMjM", "Y2FuYXJ5MTIz", "c2ln"].join(".");
+  for (const [text, isRefused] of [
+    ...[token, `x-${token}`, `a.b ${token}`, `(${token})`].map((one) => [one, true] as const),
+    ...[
+      "eyJjYW5hcnkxMjM.short.x",
+      "eyJjYW5hcnkxMjM.Y2FuYXJ5MTIz",
+      "eyJjYW5hcnkxMjM",
+      "eyJjYW5hcnkxMjM Y2FuYXJ5MTIz.c2ln",
+      "a.b.c",
+    ].map((one) => [one, false] as const),
+  ]) {
+    const env = world();
+    const after = { account_id: ACCOUNT, title: text };
+    const change = { actions: ["create"], before: null, after };
+    const entry = {
+      ...{ address: "cloudflare_workers_kv_namespace.a", mode: "managed", name: "a", change },
+      type: "cloudflare_workers_kv_namespace",
+      provider_name: "registry.terraform.io/cloudflare/cloudflare",
+    };
+    const root = {
+      ...{ format_version: "1.2", terraform_version: "1.14.0", complete: true },
+      resource_changes: [entry],
+    };
+    const error = await env.artifact(root).then(
+      () => null,
+      (one: unknown) => one as ConnectorError,
+    );
+    assert.equal(/removed|clean|secret/i.test(error?.reason ?? ""), isRefused, text);
+  }
 });

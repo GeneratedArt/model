@@ -134,14 +134,24 @@ const PULUMI_SECRET = "4dabf18193072939515e22adb298388d";
 /** What both tools print for a value they hide. */
 const HIDDEN = "[secret]";
 const SECRET_KEY = /secret|token|password|passwd|private|credential|api_?key|access_?key/i;
-const SECRET_TEXT =
-  /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,4000}\.[\w-]{10,}\./;
+const SECRET_TEXT = /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b/;
+
+/** Whether a text holds a signed token: `eyJ...`, a dot, more, and another dot. */
+const hasToken = (text: string): boolean => {
+  // One pattern for all of it would take time that grows with the square of the length.
+  const parts = text.split(".");
+  return parts.some((part, i) => {
+    const middle = parts[i + 1] ?? "";
+    if (i + 2 >= parts.length || !/^[\w-]{10,}$/.test(middle)) return false;
+    return /\beyJ[\w-]{10}/.test(part.split(/[^\w-]/).at(-1) ?? "");
+  });
+};
 
 /** Refuses a value that should have been removed before anybody reviewed the export. */
 function requireClean(value: unknown, key = ""): void {
   if (typeof value === "string") {
     const isNamed = SECRET_KEY.test(key) && value !== "" && value !== HIDDEN;
-    if (isNamed || SECRET_TEXT.test(value)) throw unclean();
+    if (isNamed || SECRET_TEXT.test(value) || hasToken(value)) throw unclean();
   } else if (Array.isArray(value)) for (const one of value) requireClean(one, key);
   else if (isTable(value)) {
     const isSecret = value["type"] === "secret_text" || value["type"] === "secret_key";
@@ -258,8 +268,12 @@ const PULUMI_ACTIONS: Readonly<Record<string, IacAction>> = {
 const PULUMI_UNKNOWN = "04da6b54-80e4-46f7-96ec-b56ff0331ba9";
 
 /** The type that a URN names. Those of its parents stand before it, with a `$` between. */
-const typeIn = (urn: string): string =>
-  /^urn:pulumi:[^:]+::[^:]+::(?:.*\$)?([^$]+?)::[^:].*$/.exec(urn)?.[1] ?? "";
+const typeIn = (urn: string): string => {
+  const [head = "", project = "", types = "", ...name] = urn.split("::");
+  const isWhole = /^urn:pulumi:[^:]+$/.test(head) && /^[^:]+$/.test(project);
+  if (!isWhole || !name[0] || /[\r\n\u2028\u2029]/.test(urn)) return "";
+  return types.split("$").at(-1) ?? "";
+};
 
 /** The summary counts what the tool would do, so it shows whether a step was left out. */
 function requireAllSteps(root: Table): void {
