@@ -349,6 +349,9 @@ export class SecretRotator {
         this.#record(context, seen, approvalRef, {
           ...{ kind: "reconciliation", status, startedAt: this.#time() },
         });
+      // Nothing is signed after the plan has expired. Until then, and a moment longer, a value may
+      // be on its way. Asked before looking, because looking can take a while.
+      const isOver = this.#ports.clock.now() >= Date.parse(plan.expiresAt) + ARRIVAL_MS;
       const found = await channel.inUse(context, { worker, name }).catch(() => null);
       if (found === vaultRef) {
         await record("ok");
@@ -374,9 +377,7 @@ export class SecretRotator {
         throw new ConnectorError("audit_unavailable", "the log cannot tell what was sent");
       });
       if (isUnsent === true) return result("refused");
-      // It was signed, and nothing is signed after the plan has expired. Until then, and a moment
-      // longer, the value may still be on its way.
-      const isOver = this.#ports.clock.now() >= Date.parse(plan.expiresAt) + ARRIVAL_MS;
+      // It was signed, so the value may have arrived after somebody looked.
       if (!isOver) return result("unknown");
       await record("failed");
       return result("refused");

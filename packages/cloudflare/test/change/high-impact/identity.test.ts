@@ -32,6 +32,10 @@ class Desk extends World {
   /** What the vault handed over last. */
   handed: string | null = OLD;
   canTell = true;
+  /** Called with every question to policy, while the approval is used. */
+  onCurrent: (digest: RotationPlan["digest"]) => unknown = () => null;
+  /** Called after the Worker was looked at, before the answer is there. */
+  onLook: () => unknown = () => null;
   fault: Fault = "none";
   refusal: string | null = null;
 
@@ -43,7 +47,10 @@ class Desk extends World {
       keys: [keys.issuer.trusted, keys.operator.trusted, keys.owner.trusted],
       localOperations: [PLAN_OPERATION],
       vault: { read: () => Promise.reject(new Error("not needed")) },
-      planIsCurrent: (context, digest) => this.rotator.planIsCurrent(context, digest),
+      planIsCurrent: async (context, digest) => {
+        await this.onCurrent(digest);
+        return this.rotator.planIsCurrent(context, digest);
+      },
     });
     const { grants, policy, log } = this.identity;
     const put: SecretChannel["put"] = (context, call) => {
@@ -72,7 +79,11 @@ class Desk extends World {
       channel: {
         ...{ live: false, put },
         names: () => Promise.resolve(this.value === null ? [] : ["MAIL_KEY"]),
-        inUse: () => Promise.resolve(this.canTell ? this.value : null),
+        inUse: async () => {
+          const seen = this.canTell ? this.value : null;
+          await this.onLook();
+          return seen;
+        },
       },
       health: () => Promise.resolve("healthy"),
       ...{ authorizer: policy, approvals: policy, audit: log, clock: this.clock },
@@ -120,7 +131,16 @@ void test("the real log records a rotation, and it can be put back", async () =>
   // Only a run that has just checked it makes a plan current.
   assert.equal(await desk.rotator.planIsCurrent(desk.now(), plan.digest), false);
   const context = desk.now();
+  let others = 0;
+  desk.onCurrent = async (digest) => {
+    // Not even the same person in another request.
+    others += 1;
+    assert.equal(await desk.rotator.planIsCurrent(desk.now(), digest), false);
+    assert.equal(await desk.rotator.planIsCurrent(context, digest), true);
+  };
   assert.equal((await desk.rotator.run(context, plan, approval)).status, "rotated");
+  assert.equal(others, 1);
+  desk.onCurrent = () => null;
   assert.equal(desk.refusal, null);
   assert.equal(desk.open(), 0);
   assert.equal(await desk.rotator.planIsCurrent(context, plan.digest), false);
@@ -176,6 +196,23 @@ void test("a value that did not arrive is given up only when it cannot arrive an
   desk.canTell = true;
   assert.equal((await desk.rotator.settle(desk.now(), plan, approval)).status, "refused");
   assert.equal(desk.open(), 0);
+});
+
+void test("a value that arrives while somebody looks is not given up", async () => {
+  const desk = new Desk();
+  desk.fault = "lost_before";
+  const plan = await desk.plan();
+  const approval = desk.allow(plan);
+  assert.equal((await desk.rotator.run(desk.now(), plan, approval)).status, "unknown");
+  await desk.later(3620);
+  desk.onLook = async () => {
+    desk.value = NEW;
+    await desk.later(15);
+  };
+  assert.equal((await desk.rotator.settle(desk.now(), plan, approval)).status, "unknown");
+  assert.equal(desk.open(), 1);
+  desk.onLook = () => null;
+  assert.equal((await desk.rotator.settle(desk.now(), plan, approval)).status, "rotated");
 });
 
 void test("a run that stopped before it signed is closed at once", async () => {

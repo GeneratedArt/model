@@ -75,6 +75,8 @@ A model may see the plan. The vault references are the operator's input and neve
 - The provider does not show writes to KV and R2, so a write after the retirement goes unseen there. A D1 write shows only if it changes the size of the file.
 - Requests to a `workers.dev` address, other accounts, and tokens that reach a resource directly are not seen.
 - A rotation has no journal, so keep the plan. After `unknown`, policy refuses every other change of the Worker until `settle` found out which value is in use. The channel has to see that for itself (`inUse`), because what the vault handed over may have got lost. If it cannot tell, the Worker stays blocked. If the old value is still in use after a signature, `settle` waits until 30 seconds after the plan expired.
+- `settle` finds no end, and the Worker stays blocked, if a third value is in use, or if somebody else stored the new value and the run had signed nothing.
+- The log only knows what was signed. If a channel breaks its contract and stores a value without that, `closeUnsent` of the log says that nothing was sent.
 - `undo` works once the vault says which value is in use. Two processes are not kept apart, except by the approval.
 - No real channel exists. Nobody has tried how it could see which value a Worker uses.
 - The provider's permission names come from its pinned schema and were not tried.
