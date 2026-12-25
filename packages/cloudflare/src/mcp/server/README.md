@@ -18,7 +18,7 @@ This starts a complete server over made-up data. `atlas` and `borealis` are its 
 - The policy of #74 refuses a provider that is not synthetic, so this cannot reach Cloudflare today.
 - A tool is not offered while all its operations are missing from the manifest or disabled.
 - Cloudflare gives a queue binding or a dead-letter queue by name. If a granted resource of that kind has no name in the resource map, or two have the same, nobody can say whether it is granted. That part is left out, and the outcome is `partial` and names it.
-- Findings, stored configurations and carrying out a change have no adapter here yet and are not offered.
+- Stored configurations, `verify_remediation` and carrying out a change have no adapter here yet and are not offered.
 
 ### Metrics, logs, cost and incidents
 
@@ -65,6 +65,25 @@ With `changes: { kinds, journal }` the host offers six tools on top of the [chan
 - A plan can hold names and values that somebody typed at the provider, such as the prefix of a lifecycle rule. They are data.
 - A plan that was cancelled at the last moment can still be stored. Nobody has approved it, and it ends after an hour.
 - Plans are never deleted, and nothing limits how many a caller makes. A plan takes no lock.
+
+## Findings
+
+With `findings: { store }` in `HostParts`, the host offers four more tools. They work on evidence that the host has stored, and send nothing. **None of them ends a finding or changes anything.**
+
+| Tool                           | What it does                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| `inspect_security_findings`    | Lists the known findings of a zone or account                                    |
+| `audit_security_configuration` | Compares a stored snapshot with what the project requires                        |
+| `evaluate_security_snapshot`   | The same, but only with the version of the rules that the caller names           |
+| `create_remediation_plan`      | Proposes a fix for an open finding that the evidence still shows. Stores nothing |
+
+- `createIdentity` needs `INSPECT` and `EVALUATE` of `findings/engine` among its `localOperations`, and the grant needs `findings.inspect` and `findings.evaluate`.
+- Without `snapshotDigest` and `profileDigest`, the store says which ones are current. The answer names both.
+- The `change` of a proposal is the `change` that `configure_resource` takes, with the same `findingRef`. That tool reads the present state and makes a plan. If this host cannot plan the change, `change` is null and `unsupportedChange` names it.
+- A finding that the caller may not see is `not_found`, like one that does not exist.
+- What was not read, is old or contradicts itself is a gap, and the outcome is `partial`. So an empty list with the outcome `ok` means that every rule of this scope could look. At most 100 findings are shown, the worst first.
+- The text describes weaknesses that are still there. A host must keep it private.
+- Nothing fills a snapshot from the provider yet (#78, #79, #81).
 
 ## In an application
 

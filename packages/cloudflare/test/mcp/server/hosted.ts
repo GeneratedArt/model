@@ -1,6 +1,7 @@
 import type { Context, HttpRequest } from "../../../src/core/contracts/index.ts";
 import { PLAN_OPERATION } from "../../../src/change/planner/index.ts";
 import type { ResourceMap } from "../../../src/identity/grants/index.ts";
+import { EVALUATE, INSPECT } from "../../../src/findings/engine/index.ts";
 import { createIdentity } from "../../../src/identity/policy/index.ts";
 import {
   Connector,
@@ -93,7 +94,9 @@ export async function setUp(
     permissions = READS,
     ...parts
   }: Partial<
-    Pick<HostParts, "manifest" | "systemOf" | "ownsAccount" | "changes"> & { permissions: string[] }
+    Pick<HostParts, "manifest" | "systemOf" | "ownsAccount" | "changes" | "findings"> & {
+      permissions: string[];
+    }
   > = {},
 ) {
   const http = new Recorder();
@@ -103,7 +106,10 @@ export async function setUp(
     ...{ path: ":memory:", http, clock: world.clock },
     keys: [keys.issuer.trusted],
     manifest: parts.manifest ?? HOST_MANIFEST,
-    localOperations: parts.changes ? [PLAN_OPERATION] : [],
+    localOperations: [
+      ...(parts.changes ? [PLAN_OPERATION] : []),
+      ...(parts.findings ? [INSPECT, EVALUATE] : []),
+    ],
     vault: { read: (name, generation) => world.vaultRead(`${name}/${generation}`) },
     planIsCurrent: () => Promise.resolve(true),
   });

@@ -36,6 +36,7 @@ import type { Adapter, ToolDescriptor } from "../registry/index.ts";
 import {
   type ChangeHost,
   FIELDS,
+  findingOf,
   leaves,
   nameIn,
   NOTES,
@@ -83,6 +84,12 @@ function kindOf(name: string): ChangeKind {
   return kind;
 }
 
+/** One change with everything it says, in the words of its kind. */
+export const CHANGE_SCHEMA: Schema = {
+  oneOf: CONFIGURABLE.map((kind) =>
+    object({ kind: { const: kind }, to: tighten(kindOf(kind).spec) as Schema }),
+  ),
+};
 const field = { path: text(VALUE), before: text(VALUE), after: text(VALUE) };
 const risk = oneOf(...RISKS);
 const PLAN = object({
@@ -111,11 +118,7 @@ const TOOLS: Readonly<Record<string, { readonly input: Schema; readonly output: 
   configure_resource: {
     input: object({
       ...{ ...target, baselineRef: ref, "findingRef?": ref },
-      change: {
-        oneOf: CONFIGURABLE.map((kind) =>
-          object({ kind: { const: kind }, to: tighten(kindOf(kind).spec) as Schema }),
-        ),
-      },
+      change: CHANGE_SCHEMA,
     }),
     output: PLAN,
   },
@@ -166,6 +169,9 @@ const refer = (
   name = "",
   scopeAlias = "",
 ): ResourceRef => ({ kind: kindOf(kind).targetKind, alias: name, scopeAlias, environment });
+/** The findings tools name a finding in other letters than the planner stores. */
+const plannedFor = (findingRef: string | undefined): string | null =>
+  findingRef?.startsWith("finding_") ? findingOf(findingRef) : (findingRef ?? null);
 const planning =
   (ask: (input: Input) => Asked): Run =>
   async (planner, context, input, _, show) => {
@@ -173,7 +179,7 @@ const planning =
     const stored = await planner.plan(context, {
       ...{ changeKind: kind, target: refer(context, kind, name, input["scopeAlias"]) },
       ...{ desiredSpec: spec, baselineRef: stateOf(input["baselineRef"] ?? "") },
-      findingRef: input["findingRef"] ?? null,
+      findingRef: plannedFor(input["findingRef"]),
     });
     return show(stored);
   };

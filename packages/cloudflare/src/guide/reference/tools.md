@@ -16,14 +16,14 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 
 | Tool                                                          | Risk        | Live                                                                                                      |
 | ------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------- |
-| [audit_security_configuration](#audit_security_configuration) | `READ`      | no adapter yet                                                                                            |
+| [audit_security_configuration](#audit_security_configuration) | `READ`      | connected, for fixtures only                                                                              |
 | [compare_inventory](#compare_inventory)                       | `READ`      | no adapter yet                                                                                            |
 | [configure_resource](#configure_resource)                     | `PLAN`      | connected, for fixtures only                                                                              |
 | [create_incident_report](#create_incident_report)             | `READ`      | connected, for fixtures only                                                                              |
-| [create_remediation_plan](#create_remediation_plan)           | `PLAN`      | no adapter yet                                                                                            |
+| [create_remediation_plan](#create_remediation_plan)           | `PLAN`      | connected, for fixtures only                                                                              |
 | [deploy_configuration](#deploy_configuration)                 | `PLAN`      | no adapter yet                                                                                            |
 | [deploy_worker](#deploy_worker)                               | `PLAN`      | connected, for fixtures only                                                                              |
-| [evaluate_security_snapshot](#evaluate_security_snapshot)     | `READ`      | no adapter yet                                                                                            |
+| [evaluate_security_snapshot](#evaluate_security_snapshot)     | `READ`      | connected, for fixtures only                                                                              |
 | [execute_remediation](#execute_remediation)                   | `DEV_WRITE` | never: it only simulates                                                                                  |
 | [get_account](#get_account)                                   | `READ`      | connected, for fixtures only                                                                              |
 | [get_change_baseline](#get_change_baseline)                   | `READ`      | connected, for fixtures only                                                                              |
@@ -45,7 +45,7 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 | [inspect_queue](#inspect_queue)                               | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_r2_bucket](#inspect_r2_bucket)                       | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_security_events](#inspect_security_events)           | `READ`      | unavailable: `signals.security_events.settings` is off: the provider schema does not name a permission    |
-| [inspect_security_findings](#inspect_security_findings)       | `READ`      | no adapter yet                                                                                            |
+| [inspect_security_findings](#inspect_security_findings)       | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_service_health](#inspect_service_health)             | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_tls_configuration](#inspect_tls_configuration)       | `READ`      | connected, for fixtures only                                                                              |
 | [inspect_usage](#inspect_usage)                               | `READ`      | connected, for fixtures only                                                                              |
@@ -86,28 +86,28 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 
 Compare a stored snapshot with the required profile.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | project                                                                    |
-| Live     | no adapter yet                                                             |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `findings`, `passed`, `unknown`                                            |
+|          |                                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Version  | 2                                                                                                                        |
+| Risk     | `READ`                                                                                                                   |
+| Approval | none                                                                                                                     |
+| Scope    | project                                                                                                                  |
+| Live     | connected, for fixtures only                                                                                             |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                               |
+| Cursor   | no                                                                                                                       |
+| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `observedFrom`, `observedTo`, `evaluatedAt`, `findings`, `coverage` |
 
 Sends nothing. Local algorithm `findings.audit`.
 
-| Input         | Required |
-| ------------- | -------- |
-| `snapshotRef` | yes      |
-| `profileRef`  | yes      |
+| Input            | Required |
+| ---------------- | -------- |
+| `scopeAlias`     | yes      |
+| `snapshotDigest` | no       |
+| `profileDigest`  | no       |
 
 ```json
 {
-  "snapshotRef": "ref_example01",
-  "profileRef": "ref_example01"
+  "scopeAlias": "example"
 }
 ```
 
@@ -215,28 +215,30 @@ Sends nothing. Local algorithm `incidents.report`.
 
 Turn a finding into a reviewable plan. Changes nothing.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `PLAN`                                                                     |
-| Approval | none                                                                       |
-| Scope    | project                                                                    |
-| Live     | no adapter yet                                                             |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `planRef`, `planDigest`, `steps`, `impact`                                 |
+|          |                                                                                                                                                                                                                                                    |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                                                                                                                                                                  |
+| Risk     | `PLAN`                                                                                                                                                                                                                                             |
+| Approval | none                                                                                                                                                                                                                                               |
+| Scope    | project                                                                                                                                                                                                                                            |
+| Live     | connected, for fixtures only                                                                                                                                                                                                                       |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                                                                                                                                                         |
+| Cursor   | no                                                                                                                                                                                                                                                 |
+| Returns  | `findingRef`, `snapshotDigest`, `observedAt`, `resourceKind`, `resourceAlias`, `scopeAlias`, `by`, `risk`, `actual`, `expected`, `moreItems`, `summary`, `steps`, `alternatives`, `affects`, `rollback`, `change`, `unsupportedChange`, `audience` |
 
 Sends nothing. Local algorithm `remediation.plan`.
 
-| Input         | Required |
-| ------------- | -------- |
-| `findingRef`  | yes      |
-| `baselineRef` | yes      |
+| Input            | Required |
+| ---------------- | -------- |
+| `scopeAlias`     | yes      |
+| `findingRef`     | yes      |
+| `snapshotDigest` | no       |
+| `profileDigest`  | no       |
 
 ```json
 {
-  "findingRef": "ref_example01",
-  "baselineRef": "ref_example01"
+  "scopeAlias": "example",
+  "findingRef": "ref_example01"
 }
 ```
 
@@ -308,28 +310,30 @@ Sends nothing. Local algorithm `change.plan.worker_deploy`.
 
 Run a versioned rule set over a stored snapshot.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | project                                                                    |
-| Live     | no adapter yet                                                             |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `findings`, `passed`, `unknown`                                            |
+|          |                                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Version  | 2                                                                                                                        |
+| Risk     | `READ`                                                                                                                   |
+| Approval | none                                                                                                                     |
+| Scope    | project                                                                                                                  |
+| Live     | connected, for fixtures only                                                                                             |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                               |
+| Cursor   | no                                                                                                                       |
+| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `observedFrom`, `observedTo`, `evaluatedAt`, `findings`, `coverage` |
 
 Sends nothing. Local algorithm `findings.evaluate`.
 
 | Input            | Required |
 | ---------------- | -------- |
-| `snapshotRef`    | yes      |
+| `scopeAlias`     | yes      |
+| `snapshotDigest` | no       |
+| `profileDigest`  | no       |
 | `ruleSetVersion` | yes      |
 
 ```json
 {
-  "snapshotRef": "ref_example01",
-  "ruleSetVersion": "example"
+  "scopeAlias": "example",
+  "ruleSetVersion": "sha256:50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
 }
 ```
 
@@ -984,14 +988,14 @@ List the security findings of one scope.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter yet                                                             |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+| Returns  | `findings`                                                                 |
 
 Sends nothing. Local algorithm `findings.list`.
 
