@@ -326,8 +326,7 @@ void test("a consumer that would lose or misroute messages is refused", async ()
       {},
     ],
     ["no Worker", "conflict", /Worker/, (w) => (w.state.scripts = []), {}],
-    ["Worker not granted", "conflict", /Worker/, () => null, { worker: "other" }],
-    ["dead letters to itself", "conflict", /circle/, () => null, { deadLetter: "jobs" }],
+
     [
       "dead letters in a circle",
       "conflict",
@@ -335,7 +334,7 @@ void test("a consumer that would lose or misroute messages is refused", async ()
       (w) => connect(w, 4, { dead_letter_queue: "jobs" }),
       {},
     ],
-    ["unknown dead letter queue", "conflict", /dead letter/, () => null, { deadLetter: "none" }],
+
     [
       "another Worker reads it",
       "conflict",
@@ -398,6 +397,36 @@ void test("a consumer that would lose or misroute messages is refused", async ()
   w.state.scripts = [{ id: "api" }];
   const stored = await w.plan("queue.consumer", queue, CONSUMER);
   assert.match(stored.plan.impact.notes[0] ?? "", /not known whether/);
+});
+
+void test("a request that cannot be right is refused before any request", async () => {
+  const cases: [string, ErrorCode, RegExp, ResourceRef, Item][] = [
+    ["kv.create", "policy_denied", /not registered/, { ...kv, alias: "other" }, {}],
+    ["kv.create", "invalid_request", /names/, { ...kv, alias: "a".repeat(60) }, {}],
+    ["queue.consumer", "policy_denied", /Worker/, queue, { ...CONSUMER, worker: "other" }],
+    ["queue.consumer", "policy_denied", /dead letter/, queue, { ...CONSUMER, deadLetter: "none" }],
+    ["queue.consumer", "conflict", /circle/, queue, { ...CONSUMER, deadLetter: "jobs" }],
+  ];
+  for (const [kind, expected, reason, target, spec] of cases) {
+    const w = world();
+    await assert.rejects(w.ask(kind, target, spec as never), code(expected, reason), kind);
+    assert.deepEqual(w.cloud.requests, [], kind);
+  }
+  // Nor does anybody learn whether the name is taken.
+  const w = world();
+  const other = { ...kv, alias: "other" };
+  await assert.rejects(
+    w.clock.drive(w.planner.baseline(w.context(), "kv.create", other)),
+    code("policy_denied", /not registered/),
+  );
+  assert.deepEqual(w.cloud.requests, []);
+  // Production is refused even if somebody registers a resource of it.
+  const production = world("production");
+  await assert.rejects(
+    production.ask("kv.create", production.at(fresh(kv)), {}),
+    code("policy_denied", /not registered/),
+  );
+  assert.deepEqual(production.cloud.requests, []);
 });
 
 void test("what a consumer needs must still be there when it is sent", async () => {

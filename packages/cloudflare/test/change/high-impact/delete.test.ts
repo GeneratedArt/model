@@ -504,12 +504,14 @@ void test("a backup must hold every secret of a Worker and the messages of a que
 void test("the wrong words, a wildcard or another project end the request at once", async () => {
   const env = world();
   await env.prepare("d1.delete", database);
+  const before = env.cloud.requests.length;
   for (const confirm of ["", "yes", confirmation(namespace), "delete *"]) {
     await assert.rejects(
-      env.propose("d1.delete", database, { confirm }),
+      env.ask("d1.delete", database, { ...env.spec(database), confirm }),
       code("invalid_request", /confirmation/),
     );
   }
+  assert.equal(env.cloud.requests.length, before);
   const sent = env.cloud.requests.length;
   const ask = (target: unknown, desiredSpec: object, fields = {}) =>
     env.clock.drive(

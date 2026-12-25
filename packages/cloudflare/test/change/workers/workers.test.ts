@@ -285,6 +285,23 @@ void test("a release for another environment is not deployed", async () => {
   await assert.rejects(dev.plan("worker.deploy", other, spec), code("plan_mismatch"));
 });
 
+void test("a release or version that cannot be used is refused before any request", async () => {
+  const w = world();
+  const { releaseRef } = await w.build();
+  const other = { ...w.target, alias: "other" };
+  w.directory.add("atlas", other, "script_name", "api-dev");
+  const before = w.cloud.requests.length;
+  const none = `sha256:${"0".repeat(64)}`;
+  for (const [kind, expected, target, spec] of [
+    ["worker.deploy", "plan_mismatch", w.target, { releaseRef: none, trafficPercent: 100 }],
+    ["worker.deploy", "plan_mismatch", other, { releaseRef, trafficPercent: 100 }],
+    ["worker.rollback", "policy_denied", w.target, { knownVersionAlias: "none" }],
+  ] as const) {
+    await assert.rejects(w.ask(kind, target, spec), code(expected), kind);
+  }
+  assert.equal(w.cloud.requests.length, before);
+});
+
 void test("removing a binding is high risk and shown", async () => {
   const w = world();
   const stored = await w.deploy(100, withDev({ kv_namespaces: [] }));

@@ -17,7 +17,7 @@ import {
   type StepCall,
 } from "../planner/index.ts";
 import { recordsAt, requireGrant, routeCovers } from "./dns.ts";
-import { hostname, pinned, registered, type NetworkPolicy } from "./policy.ts";
+import { hostname, pinned, registered, requireGranted, type NetworkPolicy } from "./policy.ts";
 
 type Spec = { worker: string };
 const spec = closed({ worker: ALIAS_SCHEMA });
@@ -98,6 +98,10 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
   const kind: ChangeKind<Spec> = {
     ...{ kind: "worker.route", targetKind: "worker_route", baseline: "route", spec },
     observers: { route: observe },
+    screen({ target, spec: next, isGranted }) {
+      const { account } = registered(policy.routes, target);
+      if (next !== null) requireGranted(isGranted, workerRef(target, account, next.worker));
+    },
     async plan({ target, spec: next, before, reader }) {
       const old = before as Spec | null;
       if (old?.worker === next.worker) return NOTHING;
@@ -159,6 +163,10 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
   const kind: ChangeKind<Spec> = {
     ...{ kind: "worker.domain", targetKind: "worker_domain", baseline: "domain", spec },
     observers: { domain: observe },
+    screen({ target, spec: next, isGranted }) {
+      if (next === null) return;
+      requireGranted(isGranted, workerRef(target, target.scopeAlias, next.worker));
+    },
     async plan({ target, spec: next, before, reader }) {
       const old = before as Spec | null;
       if (old?.worker === next.worker) return NOTHING;
