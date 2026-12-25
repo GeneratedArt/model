@@ -70,6 +70,27 @@ export interface AliasDirectory {
   ): ResourceRef | null;
 }
 
+/** What an inventory asks beyond single lookups. It too answers only from the caller's grant. */
+export interface GrantDirectory extends AliasDirectory {
+  /**
+   * Every reference of a kind. A null scope means all of them. A zone is its own scope, but here
+   * the alias of an account gives the zones in that account. An alias that an account and a zone
+   * share gives both that zone and the zones in the account.
+   */
+  granted(context: Context, kind: ResourceKind, scopeAlias: string | null): readonly ResourceRef[];
+  /**
+   * For places where the provider or Wrangler gives a name and no ID, such as a queue. Scopes
+   * are those of `granted`. Null means that nothing of this name is granted. Throws
+   * `operation_disabled` if that cannot be told, because a name is missing or fits two things.
+   */
+  aliasOfName(
+    context: Context,
+    kind: ResourceKind,
+    scopeAlias: string,
+    name: string,
+  ): ResourceRef | null;
+}
+
 export interface AuthorizationRequest {
   readonly context: Context;
   readonly descriptor: OperationDescriptor;
@@ -176,6 +197,24 @@ export interface ActivityEvent {
 /** Resolves once the event is durable. If it throws, nothing may be changed. */
 export interface AuditSink {
   append(event: ActivityEvent): Promise<{ readonly eventId: string; readonly digest: Sha256 }>;
+  /**
+   * For a change whose sender was interrupted. True only if the log proves that no request was
+   * signed for it, and that none can be from now on: in one step it closes an intent that is
+   * still open. Also true if the intent was closed like that before. If it never arrived, the log
+   * must store a mark that refuses it later, or a sender with a slow clock could still use it.
+   * False if one was signed. A log that cannot tell throws, or leaves this method out.
+   */
+  closeUnsent?(change: UnsentChange): Promise<boolean>;
+}
+
+/** One step of an approved plan, as its intent names it. */
+export interface UnsentChange {
+  readonly context: Context;
+  readonly approvalRef: string;
+  readonly planDigest: Sha256;
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly beforeDigest: Sha256 | null;
 }
 
 // Calling the provider (#76 implements, the other lanes use)
@@ -217,6 +256,10 @@ export interface MutationCall {
 export interface MutationClient {
   /** False while the provider is a fixture. Nothing in this phase accepts `true`. */
   readonly live: boolean;
+  /**
+   * `signal` stops a change that is not signed yet, and then nothing was sent. A signed one goes
+   * on: to cut it off would only leave its outcome in doubt.
+   */
   mutate(context: Context, call: MutationCall, signal?: AbortSignal): Promise<Outcome<unknown>>;
 }
 

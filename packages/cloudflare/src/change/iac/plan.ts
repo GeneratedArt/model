@@ -12,6 +12,7 @@ import {
   type ResourceRef,
   type Risk,
 } from "../../core/contracts/index.ts";
+import { isSamePerson } from "../planner/index.ts";
 import { parseJsonc } from "./parse.ts";
 import {
   checkArtifact,
@@ -87,6 +88,23 @@ const PULUMI = new Map(
 );
 /** The provider ID of these is a name. */
 const NAMED: Partial<Record<ResourceKind, string>> = { worker: "script_name" };
+/** Settings that lead to another resource, wherever they stand. */
+const LEADS_TO: Readonly<Record<string, ResourceKind>> = {
+  ...{ namespace_id: "kv_namespace", bucket_name: "r2_bucket", database_id: "d1_database" },
+  ...{ script_name: "worker", script: "worker", service: "worker", queue_id: "queue" },
+};
+/** These name a queue, and only its ID could be checked. */
+const BY_NAME = new Set(["queue_name", "dead_letter_queue"]);
+/** What a binding of each type must say. Other types cannot be checked. */
+const BINDINGS: Readonly<Record<string, readonly string[]>> = {
+  ...{ plain_text: [], json: [], secret_text: [], version_metadata: [], queue: [] },
+  ...{ kv_namespace: ["namespace_id"], r2_bucket: ["bucket_name"], d1: ["id", "database_id"] },
+  ...{ service: ["service"], durable_object_namespace: ["class_name"] },
+};
+/** Settings in which a resource names itself. */
+const OWN_NAMES: Partial<Record<ResourceKind, string>> = { queue: "queue_name" };
+/** These can belong to an account or to a zone. */
+const IN_EITHER = new Set<ResourceKind>(["ruleset", "access_app", "access_policy"]);
 const IN_ZONE = new Set<ResourceKind>(["dns_record", "zone_setting", "worker_route"]);
 /** A mistake in one of these is felt by everybody at once. */
 const HIGH = new Set<ResourceKind>([
@@ -117,7 +135,7 @@ const PULUMI_SECRET = "4dabf18193072939515e22adb298388d";
 const HIDDEN = "[secret]";
 const SECRET_KEY = /secret|token|password|passwd|private|credential|api_?key|access_?key/i;
 const SECRET_TEXT =
-  /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,}\.[\w-]{10,}\./;
+  /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,4000}\.[\w-]{10,}\./;
 
 /** Refuses a value that should have been removed before anybody reviewed the export. */
 function requireClean(value: unknown, key = ""): void {
@@ -193,6 +211,11 @@ function terraform(root: Table): { entries: Entry[]; drift: string[] } {
   if (root["complete"] !== true || root["errored"] === true) {
     throw invalid("the export does not say that the plan is complete");
   }
+  const isIdle = tables(root["resource_changes"]).every((one) =>
+    ["no-op", "read"].includes(strings(orNothing(one["change"])?.["actions"]).join()),
+  );
+  // With nothing to do, a plan is not applyable either.
+  if (root["applyable"] === false && !isIdle) throw invalid("the plan could not be applied");
   if (!/^1\.\d+$/.test(String(root["format_version"]))) {
     throw invalid("this format of the export is not known");
   }
@@ -211,6 +234,7 @@ function terraform(root: Table): { entries: Entry[]; drift: string[] } {
     requireHidden(after, change["after_sensitive"]);
     const action = TERRAFORM_ACTIONS[strings(change["actions"]).join()];
     if (action === undefined) throw invalid("an action is not known");
+    if (action === "read" && one["mode"] !== "data") throw invalid("a resource is only read");
     const provider = one["provider_name"];
     const isOurs = provider === "registry.terraform.io/cloudflare/cloudflare";
     const pending = orNothing(change["after_unknown"]) ?? {};
@@ -233,8 +257,38 @@ const PULUMI_ACTIONS: Readonly<Record<string, IacAction>> = {
 /** What Pulumi writes in place of a value it does not know yet. */
 const PULUMI_UNKNOWN = "04da6b54-80e4-46f7-96ec-b56ff0331ba9";
 
+/** The type that a URN names. Those of its parents stand before it, with a `$` between. */
+const typeIn = (urn: string): string =>
+  /^urn:pulumi:[^:]+::[^:]+::(?:.*\$)?([^$]+?)::[^:].*$/.exec(urn)?.[1] ?? "";
+
+/** The summary counts what the tool would do, so it shows whether a step was left out. */
+function requireAllSteps(root: Table): void {
+  const summary = orNothing(root["changeSummary"]);
+  if (summary === null) throw invalid("the export has no summary of its steps");
+  const count = new Map<IacAction, number>();
+  const add = (op: string, by: number) => {
+    const action = PULUMI_ACTIONS[op];
+    if (action === undefined) throw invalid("an action is not known");
+    count.set(action, (count.get(action) ?? 0) + by);
+  };
+  for (const [op, times] of Object.entries(summary)) {
+    if (!Number.isSafeInteger(times)) throw invalid("the export is malformed");
+    add(op, times as number);
+  }
+  // A replacement has up to three steps, and what stays the same may be left out.
+  const replaces = (count.get("replace") ?? 0) > 0;
+  const steps = tables(root["steps"]);
+  const isReplaced = steps.some(({ op }) => PULUMI_ACTIONS[String(op)] === "replace");
+  for (const { op } of steps) add(String(op), -1);
+  const isShort = (["create", "update", "delete"] as const).some(
+    (one) => (count.get(one) ?? 0) !== 0,
+  );
+  if (isShort || replaces !== isReplaced) throw invalid("the export does not have every step");
+}
+
 function pulumi(root: Table): { entries: Entry[]; drift: string[] } {
   only(root, ["steps", "changeSummary"]);
+  requireAllSteps(root);
   const found = new Map<string, Entry>();
   const drift: string[] = [];
   for (const step of tables(root["steps"])) {
@@ -252,12 +306,21 @@ function pulumi(root: Table): { entries: Entry[]; drift: string[] } {
       only(state ?? {}, ["type", "urn", "id", "inputs", "dependencies", "custom", "parent"]);
     }
     const urn = String(step["urn"]);
-    const named = (states[1] ?? states[0])?.["type"];
-    const type = typeof named === "string" ? named : "";
-    // A stack or a provider is only a frame for the others.
-    if (type === "pulumi:pulumi:Stack" || type.startsWith("pulumi:providers:")) continue;
+    const type = typeIn(urn);
+    const isOdd = states.some(
+      (state) => state !== null && (state["type"] !== type || state["urn"] !== urn),
+    );
+    if (isOdd || (states[0] ?? states[1]) === null) {
+      throw invalid("a step is not about the resource it names");
+    }
     const action = PULUMI_ACTIONS[String(step["op"])];
     if (action === undefined) throw invalid("an action is not known");
+    // A stack is only a frame for the others, and so is a provider that stays as it is. A new
+    // or changed one could work in another account, and is judged as an unsupported type.
+    const isSame =
+      canonicalize(states[0]?.["inputs"] ?? {}) === canonicalize(states[1]?.["inputs"] ?? {});
+    if (type === "pulumi:pulumi:Stack" && action !== "delete" && action !== "replace") continue;
+    if (type.startsWith("pulumi:providers:") && action === "none" && isSame) continue;
     if (step["op"] === "refresh") drift.push(urn);
     const settings = (state: Table | null): Table | null => {
       if (state === null) return null;
@@ -338,7 +401,7 @@ export class PlanInspector extends ReviewDesk {
     const { pinned } = this.ports;
     const { tool, account } = artifact;
     if (account.kind !== "account") throw invalid("a plan belongs to an account");
-    if (artifact.exportedBy === artifact.reviewedBy) {
+    if (isSamePerson(artifact.exportedBy, artifact.reviewedBy)) {
       throw invalid("nobody else reviewed the export");
     }
     const root = parseJsonc(this.text(artifact.digest));
@@ -372,19 +435,27 @@ export class PlanInspector extends ReviewDesk {
       }
       const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
       const changed = [...keys].filter(
-        (key) => canonicalize(before?.[key] ?? null) !== canonicalize(after?.[key] ?? null),
+        (key) =>
+          canonicalize(before?.[key] ?? null) !== canonicalize(after?.[key] ?? null) &&
+          // Pulumi gives the ID of a resource only on its former side.
+          !(action === "none" && key === "id" && !Object.hasOwn(after ?? {}, "id")),
       );
+      const isFalse = action === "none" && changed.length + entry.unknown.length > 0;
+      if (isFalse) report("it is said to stay the same, but its two sides differ");
+      if (kind !== null && action !== "delete" && !isIdle)
+        this.#references(context, account, entry, report);
       const isLoss = action === "delete" || action === "replace";
       const isWide = kind === null || HIGH.has(kind);
-      const risk = isIdle
-        ? "READ"
-        : isLoss
-          ? "DESTRUCTIVE"
-          : effectiveRisk(isWide ? "HIGH" : "DEV_WRITE", context.environment);
+      const risk =
+        isIdle && !isFalse
+          ? "READ"
+          : isLoss
+            ? "DESTRUCTIVE"
+            : effectiveRisk(isWide ? "HIGH" : "DEV_WRITE", context.environment);
       return {
         ...{ address: at, kind, action, alias, risk },
-        changed: isIdle ? [] : changed.filter(isPlainName).toSorted(),
-        unknown: entry.unknown.filter(isPlainName).toSorted(),
+        changed: isIdle && !isFalse ? [] : plainNames(changed),
+        unknown: plainNames(entry.unknown),
         dependsOn: entry.dependsOn.map(name),
       };
     });
@@ -408,6 +479,58 @@ export class PlanInspector extends ReviewDesk {
     return { ...review, digest: structuredDigest("iac-plan-review/v1", review) };
   }
 
+  /** Checks everything that the new settings lead to, bindings above all, against the grant. */
+  #references(
+    context: Context,
+    account: ResourceRef,
+    { kind, after }: Entry,
+    report: (what: string) => void,
+  ): void {
+    const problems = new Set<string>();
+    const check = (key: string, value: unknown, of: ResourceKind) => {
+      const found =
+        typeof value === "string"
+          ? this.ports.directory.aliasOf(context, of, account.alias, value)
+          : null;
+      if (found?.environment !== context.environment) {
+        problems.add(`its ${key} leads to something that is not granted`);
+      }
+    };
+    const visit = (value: unknown, isTop: boolean): void => {
+      if (Array.isArray(value)) for (const one of value) visit(one, false);
+      if (!isTable(value)) return;
+      for (const [name, one] of Object.entries(value)) {
+        const key = snake(name);
+        if (one === null) continue;
+        if (key === "bindings")
+          for (const binding of Array.isArray(one) ? one : [one]) bound(binding);
+        // The resource's own name. `#check` has seen to it.
+        if (isTop && kind !== null && (key === NAMED[kind] || key === OWN_NAMES[kind])) continue;
+        const of = LEADS_TO[key];
+        if (of !== undefined) check(key, one, of);
+        else if (BY_NAME.has(key))
+          problems.add(`its ${key} names a queue, which cannot be checked`);
+        else visit(one, false);
+      }
+    };
+    const bound = (value: unknown): void => {
+      const binding: Table = isTable(value) ? value : {};
+      const type = String(binding["type"]);
+      const needs = Object.hasOwn(BINDINGS, type) ? BINDINGS[type] : undefined;
+      if (needs === undefined) {
+        problems.add("it has a binding of a type that cannot be checked");
+        return;
+      }
+      const has = (name: string) => (binding[name] ?? binding[camel(name)] ?? null) !== null;
+      if (needs.length > 0 && !needs.some(has)) {
+        problems.add("it has a binding that does not say where it leads");
+      }
+      if (type === "d1" && has("id")) check("id", binding["id"], "d1_database");
+    };
+    visit(after, true);
+    problems.forEach(report);
+  }
+
   /** Checks account, zone and ID against the grant. Returns the alias of what exists. */
   #check(
     context: Context,
@@ -426,19 +549,39 @@ export class PlanInspector extends ReviewDesk {
       [after, true],
     ] as const) {
       if (state === null) continue;
-      for (const key of ["account_id", "zone_id"] as const) {
-        const id = state[key] ?? null;
-        if (isNew && unknown.includes(key)) report(`its ${key} is not known yet`);
+      const nested = isTable(state["account"]) ? state["account"]["id"] : null;
+      const isIn = (key: string) => (state[key] ?? null) !== null || unknown.includes(key);
+      const hasAccount =
+        isIn("account_id") || (nested ?? null) !== null || unknown.includes("account");
+      const isPlaced = IN_ZONE.has(kind)
+        ? isIn("zone_id")
+        : hasAccount || (IN_EITHER.has(kind) && isIn("zone_id"));
+      const isIdle = action === "none" || action === "read";
+      if (isNew && !isIdle && kind !== "account" && !isPlaced) {
+        report("it does not say which account or zone it is in");
+      }
+      for (const [key, value] of [
+        ["account_id", state["account_id"]],
+        ["account", nested],
+        ["zone_id", state["zone_id"]],
+      ] as const) {
+        const id = value ?? null;
+        const isPending = key === "account" ? id === null || id === PULUMI_UNKNOWN : true;
+        if (isNew && unknown.includes(key) && isPending) report(`its ${key} is not known yet`);
         else if (id === null) continue;
-        else if (key === "account_id" && id !== accountId) report("it is in another account");
-        else if (key === "zone_id") {
+        else if (key !== "zone_id") {
+          if (id !== accountId) report("it is in another account");
+        } else {
           const zone = zoneOfId(id);
           if (zone === undefined) report("it is in a zone that is not granted");
           else if (IN_ZONE.has(kind)) scope = zone.ref.alias;
         }
       }
     }
-    if (action === "create") return null;
+    if (action === "create") {
+      if (kind === "account") report("it is in another account");
+      return null;
+    }
     const id = before?.["id"] ?? before?.[NAMED[kind] ?? "id"];
     const alias =
       typeof id === "string" ? directory.aliasOf(context, kind, scope, id)?.alias : undefined;
@@ -447,4 +590,6 @@ export class PlanInspector extends ReviewDesk {
   }
 }
 
-const isPlainName = (name: string) => /^[A-Za-z][A-Za-z0-9_]{0,60}$/.test(name);
+/** The name of a setting could be anything, so an odd one is only counted. */
+const plainNames = (names: readonly string[]): readonly string[] =>
+  names.map((name) => (/^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(name) ? name : "(unnamed)")).toSorted();

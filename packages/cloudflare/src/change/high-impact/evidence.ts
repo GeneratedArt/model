@@ -13,6 +13,15 @@ import { closed, DAY, orNull } from "../planner/index.ts";
 // What has to exist before something can be lost. The records are made and kept by the owner,
 // outside this connector. A caller only names them.
 
+/** A copy that the caller cannot change while something is awaited. */
+export function ownCopy<T>(value: T): T {
+  try {
+    return structuredClone(value);
+  } catch {
+    throw new ConnectorError("invalid_request", "the input is not plain data");
+  }
+}
+
 /** An owner took a resource out of use and left it in place. */
 export interface Retirement {
   readonly resource: ResourceRef;

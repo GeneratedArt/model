@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { sha256 } from "@generatedart/contracts";
 import type {
+  ActivityEvent,
   ApprovalUse,
   Context,
   MutationCall,
@@ -310,6 +311,11 @@ describe("a change without a known result", () => {
           if (isSettled) await log.append(world.event(context, wish, nothing));
         }
         assert.equal(world.sent, 1);
+        if (status === "ok" && !isSettled) {
+          // The retry is open, so this could be about it. It is settled first.
+          await assert.rejects(read("ok"), /no request was signed/);
+          await read("failed");
+        }
         await read("ok");
         assert.equal(log.done(use.approvalRef), 1);
         assert.deepEqual(log.verify("alpha").problems, []);
@@ -317,6 +323,83 @@ describe("a change without a known result", () => {
         world.http.respond = () => Promise.resolve(answer({ success: true }));
         const context = world.context({ requestId: "request-4" });
         assert.equal((await world.run(context, withApproval(world))).sent, true);
+      }
+    }
+  });
+
+  it("takes no late reading of another step on the same target", async () => {
+    const [start, middle, end] = ["1", "2", "3"].map((c) => `sha256:${c.repeat(64)}` as const);
+    for (const status of ["ok", "failed"] as const) {
+      const world = await ready();
+      const { log } = world.identity;
+      const next = { ...configure, body: '{"mode":"slow"}' };
+      const use = world.approve([configure, next, next]);
+      const add = (wish: Wish, over: Partial<ActivityEvent>, requestId = "request-1") =>
+        log.append(world.event(world.context({ requestId }), { ...wish, use }, over));
+      const intent = { kind: "intent", status: "pending", finishedAt: null } as const;
+      const read = (beforeDigest: ActivityEvent["beforeDigest"]) => {
+        const errorCode = status === "ok" ? null : "conflict";
+        return add(next, { kind: "reconciliation", status, errorCode, beforeDigest });
+      };
+      const first = await add(configure, { ...intent, beforeDigest: start ?? null });
+      assert.ok(log.sign(first.eventId));
+      await add(configure, { beforeDigest: start ?? null });
+      const second = await add(next, { ...intent, beforeDigest: middle ?? null }, "request-2");
+      // Not signed yet. A late reading of the first step does not fall back to that step.
+      await assert.rejects(read(start ?? null), /no change fits/);
+      assert.equal(log.done(use.approvalRef), 1);
+      assert.ok(log.sign(second.eventId));
+      await assert.rejects(read(start ?? null), /no change fits/);
+      assert.deepEqual([log.done(use.approvalRef), log.open("alpha").length], [1, 1]);
+      await read(middle ?? null);
+      assert.deepEqual(
+        [log.done(use.approvalRef), log.open("alpha")],
+        [status === "ok" ? 2 : 1, []],
+      );
+      // Also once it is settled. A reading that does not say where it began is taken.
+      await assert.rejects(read(end ?? null), /no change fits/);
+      await read(null);
+      // Nor does a change have to say it.
+      const third = await add(next, intent, "request-3");
+      assert.ok(log.sign(third.eventId));
+      await read(end ?? null);
+      assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
+    }
+  });
+
+  it("is not mistaken for the step before it", async () => {
+    const outcomes = [
+      ["ok", null],
+      ["denied", "policy_denied"],
+    ] as const;
+    for (const alias of ["api-dev", "jobs-dev"]) {
+      for (const [first, firstCode] of outcomes) {
+        const world = await ready();
+        const { log } = world.identity;
+        const next = { ...configure, target: ref({ alias }), body: '{"mode":"slow"}' };
+        const use = world.approve([configure, next]);
+        await world.run(world.context(), { ...configure, use });
+        const about = (wish: Wish, status: "ok" | "denied", errorCode: "policy_denied" | null) =>
+          log.append(
+            world.event(
+              world.ops(),
+              { ...wish, use },
+              { kind: "reconciliation", status, errorCode },
+            ),
+          );
+        await about(configure, first, firstCode);
+        // The process stops after the intent of the second step, before its signature.
+        const context = world.context({ requestId: "request-2" });
+        const intent = { kind: "intent", status: "pending", finishedAt: null } as const;
+        await log.append(world.event(context, { ...next, use }, intent));
+        const done = first === "ok" ? 1 : 0;
+        await assert.rejects(about(next, "ok", null), /no request was signed/);
+        assert.deepEqual([log.done(use.approvalRef), log.open("alpha").length], [done, 1]);
+        await about(next, "denied", "policy_denied");
+        assert.deepEqual([log.done(use.approvalRef), log.open("alpha")], [done, []]);
+        assert.deepEqual(log.verify("alpha").problems, []);
+        const other = world.context({ requestId: "request-3" });
+        assert.equal((await world.run(other, withApproval(world, next))).sent, true);
       }
     }
   });

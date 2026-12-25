@@ -1,6 +1,16 @@
-import { sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
+import { canonicalize, sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
 import type { Context } from "../../core/contracts/index.ts";
-import { ConfigReviewer, invalid, PROVIDER_ID, REVIEW_OPERATIONS } from "./review.ts";
+import { shown } from "../workers/index.ts";
+import { parseSource, type Value } from "./parse.ts";
+import {
+  ConfigReviewer,
+  invalid,
+  PROVIDER_ID,
+  REVIEW_OPERATIONS,
+  secretsIn,
+  type ConfigSource,
+  type Problem,
+} from "./review.ts";
 
 /** A change of the file for a person to review and commit. Nothing here writes one. */
 export interface SourceProposal {
@@ -10,8 +20,9 @@ export interface SourceProposal {
   readonly commit: string;
   readonly beforeDigest: Sha256;
   readonly afterDigest: Sha256;
-  /** Changed lines with their numbers. Provider IDs are masked. */
+  /** Changed lines with their numbers. Provider IDs and what looks like a secret are masked. */
   readonly diff: readonly string[];
+  readonly warnings: readonly Problem[];
   /** Digest of the review that the new text passed. */
   readonly reviewDigest: Sha256;
   readonly test: string;
@@ -21,6 +32,8 @@ export interface SourceProposal {
 }
 
 const MAX_LINES = 2000;
+const MAX_PARTS = 100;
+const MAX_WIDTH = 1000;
 
 /** The lines that differ, by the longest common subsequence. */
 export function lineDiff(before: string, after: string): string[] {
@@ -52,6 +65,12 @@ export function lineDiff(before: string, after: string): string[] {
   return diff;
 }
 
+/** Also finds what a comment holds, which no parser sees. */
+const SECRET_LINE =
+  /(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE|CREDENTIAL|KEY)\w*["']?\s*[=:]|:\/\/[^/\s@]*:[^/\s@]+@|-----BEGIN|(?<![A-Za-z0-9])(sk|rk|whsec|gh[a-z]|github_pat|xox[a-z]|AKIA|eyJ)[\w-]{12}/i;
+/** Long, with letters and digits, and not a path or a digest that a reader would know. */
+const OPAQUE = /(?=[\w+=-]*\d)(?=[\w+=-]*[A-Za-z])[\w+=-]{24,}/g;
+
 export class SourceProposer extends ConfigReviewer {
   /** Shows a new text of a registered configuration as a diff, if it is valid. */
   propose(
@@ -68,10 +87,19 @@ export class SourceProposer extends ConfigReviewer {
           const review = this.review(context, source, text);
           const [problem] = review.problems;
           if (problem !== undefined) throw invalid(`${problem.at}: ${problem.what}`);
+          const isClean = this.#isClean(source, before);
+          const show = (line: string) => {
+            const mark = /^[-+]\d+: /.exec(line)?.[0] ?? "";
+            const rest = line.slice(mark.length);
+            if (rest.length > MAX_WIDTH) return `${mark}(hidden, it is too long to check)`;
+            const isHidden = (!isClean && mark.startsWith("-")) || SECRET_LINE.test(rest);
+            return `${mark}${isHidden ? "(hidden, it may hold a secret)" : this.#mask(context, source, rest)}`;
+          };
           const proposal: Omit<SourceProposal, "digest"> = {
             ...{ schema: "SourceProposal", version: 1, path: source.path, commit: source.commit },
             ...{ beforeDigest: source.digest, afterDigest: sha256(text) },
-            diff: lineDiff(before, text).map((line) => line.replace(PROVIDER_ID, "(ID)")),
+            diff: lineDiff(before, text).map(show),
+            warnings: [...review.warnings, ...this.#elsewhere(source, before, text)],
             reviewDigest: review.digest,
             test: "run the checks of the project and validate the file at its new commit",
             rollback: "revert the commit; a deployment made from it is undone by its own plan",
@@ -81,5 +109,69 @@ export class SourceProposer extends ConfigReviewer {
         },
       };
     });
+  }
+
+  /** Parts of the file that change too. Only the chosen environment was checked against the grant. */
+  #elsewhere({ path, section }: ConfigSource, before: string, text: string): Problem[] {
+    const parts = (one: string): Map<string | null, string> => {
+      const { env = {}, ...top } = parseSource(path, one) as Record<string, Value>;
+      const list = Object.entries(env as Record<string, Value>);
+      return new Map([
+        [null, canonicalize(top)],
+        ...list.map(([name, part]) => [name, canonicalize(part)] as const),
+      ]);
+    };
+    const now = parts(text);
+    let former: ReturnType<typeof parts>;
+    try {
+      former = parts(before);
+    } catch {
+      // It cannot be read, so everything counts as new.
+      former = new Map();
+    }
+    const changed = [...new Set([...now.keys(), ...former.keys()])].filter(
+      (name) => name !== section && now.get(name) !== former.get(name),
+    );
+    // The new text has few parts, or it would not be valid. The former one may have had many.
+    const more = { at: "/env", what: `${changed.length - MAX_PARTS} more parts change` };
+    return changed
+      .slice(0, MAX_PARTS)
+      .map((name) => ({
+        at: name === null ? "/" : `/env/${shown(name)}`,
+        what: "this part changes too; what it leads to was not checked against the grant",
+      }))
+      .concat(changed.length > MAX_PARTS ? [more] : []);
+  }
+
+  /** Whether the former text can be shown. A secret may span lines, so one hides them all. */
+  #isClean(source: ConfigSource, text: string): boolean {
+    try {
+      return secretsIn(parseSource(source.path, text)).length === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Puts the alias in place of a provider ID, so that two of them can be told apart. */
+  #mask(context: Context, { worker }: ConfigSource, line: string): string {
+    const { directory, zones } = this.ports;
+    const nameOf = (id: string): string => {
+      for (const kind of ["kv_namespace", "d1_database"] as const) {
+        const found = directory.aliasOf(context, kind, worker.scopeAlias, id);
+        if (found?.environment === context.environment) return `(ID of ${kind} ${found.alias})`;
+      }
+      const zone = zones.find(
+        ({ ref }) => directory.resolve(context, ref)?.pathIds["zone_id"] === id,
+      );
+      return zone === undefined ? "(ID, not granted)" : `(ID of zone ${zone.ref.alias})`;
+    };
+    return line
+      .split(PROVIDER_ID)
+      .map((part) => part.replace(OPAQUE, "(masked)"))
+      .flatMap((part, i) => [
+        ...(i === 0 ? [] : [nameOf([...line.matchAll(PROVIDER_ID)][i - 1]?.[0] ?? "")]),
+        part,
+      ])
+      .join("");
   }
 }

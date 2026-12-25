@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Readable } from "node:stream";
 import { describe, it } from "node:test";
 import type { ActivityEvent } from "../../../src/core/contracts/index.ts";
-import type { ReceiptFilter } from "../../../src/identity/audit/index.ts";
+import type { ReceiptFilter, UnsentChange } from "../../../src/identity/audit/index.ts";
 import {
   at,
   configure,
@@ -102,7 +102,7 @@ describe("activity receipts", () => {
       ],
       moved: ["UPDATE events SET project = 'beta'", /broken_link_at_1/],
       invented: [
-        "INSERT INTO changes SELECT id, 'alpha', 'request-9', 'p', 'x', 'y', 'z', NULL, NULL FROM events WHERE seq = 1",
+        "INSERT INTO changes SELECT id, 'alpha', 'request-9', 'p', 'x', 'y', 'z', NULL, NULL, NULL FROM events WHERE seq = 1",
         /changes_differ/,
       ],
     };
@@ -156,7 +156,7 @@ describe("activity receipts", () => {
     const edits = [
       ...["outcome = 'failed'", "outcome = NULL", "signedAt = NULL"],
       ...["approvalRef = 'apr_other'", "target = 'other'", "operationId = 'other.op'"],
-      ...["requestId = 'request-9'", "principalId = 'ops-a'"],
+      ...["requestId = 'request-9'", "principalId = 'ops-a'", "beforeDigest = 'x'"],
     ];
     await withFile(async (path) => {
       const { world, log, ids } = await filled(1, path);
@@ -265,6 +265,188 @@ describe("activity receipts", () => {
       }, /belongs to a change/);
     }
     assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
+  });
+});
+
+describe("a step whose sender was interrupted", () => {
+  const start = `sha256:${"1".repeat(64)}` as const;
+  const other = `sha256:${"2".repeat(64)}` as const;
+  const prepare = async (path?: string) => {
+    const world = await ready(path === undefined ? {} : { path });
+    const { log } = world.identity;
+    const use = world.approve([configure, configure]);
+    const wish: Wish = { ...configure, use };
+    await world.identity.policy.consume(world.context(), use);
+    const store = (beforeDigest: ActivityEvent["beforeDigest"] = start) =>
+      log.append(world.event(world.context(), wish, { ...intent, beforeDigest }));
+    const close = (over: Partial<UnsentChange> = {}) =>
+      log.closeUnsent({
+        ...{ context: world.ops(), approvalRef: use.approvalRef },
+        ...{ planDigest: use.binding.planDigest, operationId: configure.descriptor.id },
+        ...{ target: configure.target, beforeDigest: start, ...over },
+      });
+    return { world, log, wish, store, close };
+  };
+
+  it("is closed for good if nothing was signed", async () => {
+    const { world, log, store, close } = await prepare();
+    const { eventId } = await store();
+    assert.equal(await close(), true);
+    assert.deepEqual(log.open("alpha"), []);
+    assert.equal(log.sign(eventId), false, "too late");
+    assert.equal(await close(), true, "again");
+    const { problems, receipts } = log.verify("alpha");
+    assert.deepEqual([problems, receipts], [[], 3], "an intent, a mark and a reading");
+    const again = { ...configure, use: world.approve(configure) };
+    const context = world.context({ requestId: "request-2" });
+    assert.equal((await world.run(context, again)).sent, true, "the target is free");
+  });
+
+  it("takes no intent that arrives after it was closed", async () => {
+    await withFile(async (path) => {
+      const { world, log, wish, close } = await prepare(path);
+      assert.equal(await close(), true, "no intent arrived");
+      // The first process slept, and its clock is behind. It wakes and goes on where it stopped.
+      const first = resume(world, path);
+      const late = (beforeDigest: ActivityEvent["beforeDigest"]) =>
+        first.identity.log.append(first.event(first.context(), wish, { ...intent, beforeDigest }));
+      for (const beforeDigest of [start, null]) {
+        await assert.rejects(late(beforeDigest), /closed as never sent/);
+      }
+      const sent = await first.run(first.context(), wish, { ignore: true, consume: false });
+      assert.equal(sent.sent, false);
+      assert.deepEqual([first.sent, log.open("alpha")], [0, []]);
+      assert.equal(await close(), true, "again");
+      assert.deepEqual([log.verify("alpha").problems, log.verify("alpha").receipts], [[], 1]);
+      // Other steps are not meant: another target, another operation, or another start.
+      const jobs = { ...configure.target, alias: "jobs-dev" };
+      for (const over of [
+        { target: jobs, beforeDigest: start },
+        { operationId: "workers.scripts.delete", beforeDigest: start },
+        { beforeDigest: other },
+      ]) {
+        const event = world.event(world.context(), wish, { ...intent, ...over });
+        await log.append(event);
+        assert.equal(log.open("alpha").length, 1);
+        const done = { kind: "reconciliation", status: "failed", errorCode: "conflict" } as const;
+        await log.append({ ...event, ...done });
+        assert.equal(log.open("alpha").length, 0);
+      }
+      const page = log.page(world.context(), all, { cursor: null, limit: 10 });
+      assert.equal(page.data?.receipts.length, 6, "a mark is no receipt");
+      first.identity.close();
+      world.identity.close();
+    });
+  });
+
+  it("is not closed once a request was signed, however that ended", async () => {
+    const { world, log, wish, store, close } = await prepare();
+    assert.ok(log.sign((await store()).eventId));
+    assert.equal(await close(), false);
+    assert.equal(log.open("alpha").length, 1);
+    await log.append(world.event(world.context(), wish, { beforeDigest: start }));
+    assert.equal(await close(), false);
+    // The second step on the same target began from another state.
+    await store(other);
+    await assert.rejects(close({ beforeDigest: null }), /cannot be told apart/);
+    assert.equal(log.open("alpha").length, 1);
+    assert.equal(await close({ beforeDigest: other }), true);
+    assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
+    assert.equal(await close(), false);
+  });
+
+  it("is only answered for a step of a plan in use, in its own project", async () => {
+    const { world, log, store, close } = await prepare();
+    await store();
+    const unused = world.approve(configure);
+    for (const over of [
+      { approvalRef: `apr_${"0".repeat(32)}` },
+      { approvalRef: unused.approvalRef, planDigest: unused.binding.planDigest },
+      { planDigest: other },
+      { operationId: "workers.scripts.delete" },
+      { target: { ...configure.target, alias: "jobs-dev" } },
+      { context: world.context({ projectKey: "beta" }) },
+      { context: world.context({ environment: "production" }) },
+    ]) {
+      await assert.rejects(close(over), /not a step/, JSON.stringify(Object.keys(over)));
+    }
+    await assert.rejects(close({ context: { ...world.context() } }), /not made by the host/);
+    assert.equal(log.open("alpha").length, 1);
+  });
+
+  it("is not answered for a start that fits nothing", async () => {
+    const { world, log, wish, store, close } = await prepare();
+    const first = await store();
+    await assert.rejects(close({ beforeDigest: other }), /another state/, "open");
+    assert.ok(log.sign(first.eventId));
+    await assert.rejects(close({ beforeDigest: other }), /another state/, "signed");
+    assert.equal(log.verify("alpha").receipts, 2, "no mark");
+    // Once it is settled, the other start can only be that of the second step.
+    await log.append(world.event(world.context(), wish, { beforeDigest: start }));
+    assert.equal(await close({ beforeDigest: other }), true);
+    // A plan with one step cannot have a second one that was never sent.
+    const small = await ready();
+    const use = small.approve(configure);
+    await small.identity.policy.consume(small.context(), use);
+    const mine = small.identity.log;
+    const single: Wish = { ...configure, use };
+    const add_ = (over: Partial<ActivityEvent>) =>
+      mine.append(small.event(small.context(), single, { ...over, beforeDigest: start }));
+    assert.ok(mine.sign((await add_(intent)).eventId));
+    await add_({});
+    const one = (beforeDigest: ActivityEvent["beforeDigest"]) =>
+      mine.closeUnsent({
+        ...{ context: small.ops(), approvalRef: use.approvalRef, beforeDigest },
+        ...{ planDigest: use.binding.planDigest, operationId: configure.descriptor.id },
+        target: configure.target,
+      });
+    await assert.rejects(one(other), /another state/);
+    assert.equal(await one(start), false);
+  });
+
+  it("is closed by the one who asked, or by somebody with a grant", async () => {
+    const { world, store, close } = await prepare();
+    await store();
+    const stranger = world.context({ principalId: "stranger" });
+    await assert.rejects(close({ context: stranger }), /no part in the plan/);
+    // A grant for something else in the project is not enough.
+    const step = [configure.descriptor.id];
+    for (const [i, allowed] of [
+      { allowedOperationIds: step, resourceAliases: ["jobs-dev"] },
+      { allowedOperationIds: [readSettings.descriptor.id], resourceAliases: ["api-dev"] },
+    ].entries()) {
+      const principalId = "narrow";
+      world.load(grant({ principalId, revision: i + 1, ...allowed }));
+      await assert.rejects(close({ context: world.context({ principalId }) }), /no part/);
+    }
+    world.identity.grants.revokeGrant(world.context(), "left");
+    assert.equal(await close({ context: world.context({ requestId: "request-2" }) }), true);
+  });
+
+  it("can be closed after its approval was revoked, by somebody with a grant for it", async () => {
+    const { world, log, wish, store, close } = await prepare();
+    await store();
+    world.identity.approvals.revoke(wish.use?.approvalRef ?? "");
+    const principalId = "helper";
+    const allowedOperationIds = [configure.descriptor.id];
+    world.load(grant({ principalId, allowedOperationIds, resourceAliases: ["api-dev"] }));
+    assert.equal(await close({ context: world.context({ principalId }) }), true);
+    assert.deepEqual(log.open("alpha"), []);
+  });
+
+  it("is either signed or closed, whichever comes first", async () => {
+    for (const order of [0, 1]) {
+      await withFile(async (path) => {
+        const { world, log, store, close } = await prepare(path);
+        const { eventId } = await store();
+        const work = [close, () => Promise.resolve().then(() => log.sign(eventId))];
+        if (order === 1) work.reverse();
+        const [first, second] = await Promise.all(work.map((one) => one()));
+        assert.deepEqual([first, second], [true, false]);
+        assert.deepEqual(log.verify("alpha").problems, []);
+        world.identity.close();
+      });
+    }
   });
 });
 

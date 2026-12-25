@@ -17,7 +17,7 @@ A receipt has only codes, aliases, digests, numbers and times. No field takes te
 1. `intent` is stored before anything is sent. If that fails, nothing is sent. A target has at most one open change.
 2. The broker signs one request for one intent, and the signature gets a link in the chain.
 3. `result` settles it, unless its status is `unknown` or `partial`. It must come from the same principal and request. A result that sent nothing cannot settle a change that was signed before, and nothing is `ok` that was never signed.
-4. `reconciliation` says what a reading of the provider showed. It names the approval and is about the last step under it that was signed. An intent that was refused before that does not count. It settles what stayed open, and it may confirm or correct an answer. `unknown` or `partial` opens the change again.
+4. `reconciliation` says what a reading of the provider showed. It names the approval and is about the open change of its target, or else about the last step that was signed. While an unsigned intent for the target is open, `ok` is refused, and any other result settles that intent first. If the change and the reading both say which state they started from, the two must agree. It settles what stayed open, and it may confirm or correct an answer. `unknown` or `partial` opens the change again.
 
 Only a step that ended as `ok` counts as done. A step that failed after it was signed needs a new approval.
 
@@ -36,7 +36,14 @@ Each project has its own chain, and each link covers the one before. `verify` fi
 ## Limits
 
 - **Whoever can call `append` is believed.** That is the transport and the planner, inside the host's process. A false report can mislead a person, or let the plan go on after a step that failed. A reading is taken from any principal, because a change may outlive the grant of the one who made it. It cannot get a second signature for a step.
-
 - Nothing deletes receipts by age. How long to keep them is a decision for the owner, and `withdraw` works on one receipt.
 - Cloudflare's own audit log is not read.
 - Export is `page`. There is no file export.
+
+## An intent that was never signed
+
+A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. `closeUnsent` answers this for the planner. It returns true only if no request was signed for the step, and closes an open intent in the same transaction, so that none can be signed later. It also leaves a mark in the chain. An intent for that step that arrives later, from a process that slept or whose clock is wrong, is refused. If a request was signed it returns false, and the provider has to be read. It throws if the approval does not have that step, if the state it is said to start from fits nothing that is known, or if it cannot tell two steps apart. Only the one who asked for the plan, or somebody with a grant for this operation on this target, can ask. It still answers after the approval was revoked, because closing allows nothing.
+
+**It helps only with a planner that asks.** That is [PR 133](https://github.com/GeneratedArt/model/pull/133). Until then the journal keeps its lock, and the target has to be set back by hand.
+
+A mark is about one starting state, or about every state if the caller names none. If a plan makes the same change from the same state twice, its second one always needs a person.

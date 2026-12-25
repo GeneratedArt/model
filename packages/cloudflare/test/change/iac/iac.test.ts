@@ -348,6 +348,24 @@ void test("a comparison tells missing, undeclared, different and unknown apart",
   assert.deepEqual(retyped.different, ["MODE"]);
   const partial = await compare({ isComplete: false, bindings: [] });
   assert.deepEqual([partial.missing, partial.unknown], [[], ["CACHE", "MODE"]]);
+  // A queue is bound by name and an object by class. Whether they lead to the same is not known.
+  const own = '\n[[queues.producers]]\nbinding = "JOBS"\nqueue = "jobs"\n';
+  const objects = '[[durable_objects.bindings]]\nname = "ROOM"\nclass_name = "Room"\n';
+  env.register(TOML.replace("[env.preview]", `${own}${objects}[env.preview]`));
+  const seen = [
+    { name: "CACHE", type: "kv_namespace", alias: "cache" },
+    { name: "JOBS", type: "queue", alias: "jobs" },
+    { name: "MODE", type: "plain_text", alias: null },
+    { name: "ROOM", type: "durable_object_namespace", alias: null },
+  ];
+  const vague = await compare({ bindings: seen });
+  assert.deepEqual(
+    [vague.missing, vague.undeclared, vague.different, vague.unknown, vague.isSame],
+    [[], [], [], ["JOBS", "ROOM"], false],
+  );
+  const unnamed = seen.map((one) => ({ ...one, alias: one.name === "CACHE" ? "cache" : null }));
+  assert.equal((await compare({ bindings: unnamed })).isSame, false);
+  env.register(TOML);
   assert.equal(partial.isSame, false);
   const same = await compare({ isComplete: false });
   assert.equal(same.isSame, false, "an incomplete look proves nothing");
@@ -367,7 +385,7 @@ void test("a new text is shown as a diff, and only if it is valid", async () => 
   assert.deepEqual(proposal.diff, [
     `+${from}: [[d1_databases]]`,
     `+${from + 1}: binding = "DB"`,
-    `+${from + 2}: database_id = "(ID)"`,
+    `+${from + 2}: database_id = "(ID of d1_database catalogue)"`,
   ]);
   assert.match(proposal.rollback, /revert/);
   assert.notEqual(proposal.beforeDigest, proposal.afterDigest);
@@ -376,7 +394,98 @@ void test("a new text is shown as a diff, and only if it is valid", async () => 
     propose(TOML.replace("MODE", "API_TOKEN").replace("fast", "canary")),
     code("invalid_request", /secret/),
   );
+  // Another namespace shows by its alias.
+  env.directory.add(
+    "atlas",
+    fixtureRef({ kind: "kv_namespace", alias: "spare" }),
+    ...(["namespace_id", "d".repeat(32)] as const),
+  );
+  const moved = await propose(TOML.replace(KV, "d".repeat(32)));
+  const [removed, added] = moved.diff;
+  assert.match(removed ?? "", /id = "\(ID of kv_namespace cache\)"$/);
+  assert.match(added ?? "", /id = "\(ID of kv_namespace spare\)"$/);
+  const zoned = await propose(TOML.replace('zone_name = "example.com"', `zone_id = "${ZONE}"`));
+  assert.match(zoned.diff.join(), /\(ID of zone site\)/);
   assert.deepEqual(lineDiff("a\nb\nc", "a\nx\nc\nd"), ["-2: b", "+2: x", "+4: d"]);
+});
+
+void test("a change in another part of the file is named", async () => {
+  const propose = async (before: string, text: string, fields: object = {}) => {
+    const env = world();
+    const configRef = env.register(before, fields);
+    const { warnings } = await env.reviewer.propose(env.context, { configRef, text });
+    return warnings.filter(({ what }) => what.includes("changes too")).map(({ at }) => at);
+  };
+  assert.deepEqual(await propose(TOML, TOML.replace("fast", "faster")), []);
+  assert.deepEqual(await propose(TOML, TOML.replace(KV_PREVIEW, "9".repeat(32))), ["/env/preview"]);
+  assert.deepEqual(await propose(TOML, TOML.slice(0, TOML.indexOf("[env.preview]"))), [
+    "/env/preview",
+  ]);
+  assert.deepEqual(await propose("a a", TOML), ["/env/preview"]);
+  const own = TOML.replace('name = "ga-api-preview"', 'name = "ga-api"').replace(KV_PREVIEW, KV);
+  const preview = { section: "preview" };
+  assert.deepEqual(await propose(own, own.replace("slow", "slower"), preview), []);
+  assert.deepEqual(await propose(own, own.replace("fast", "faster"), preview), ["/"]);
+});
+
+void test("a diff shows no secret, whichever side holds it", async () => {
+  const token = ["ghp", "canarycanarycanary"].join("_");
+  const long = "canary0123456789canary0123456789";
+  const propose = (before: string, text: string) => {
+    const env = world();
+    return env.reviewer.propose(env.context, { configRef: env.register(before), text });
+  };
+  const former: readonly [string, string][] = [
+    ["a named value", TOML.replace('MODE = "fast"', 'MODE = "fast"\nAPI_TOKEN = "canary"')],
+    ["lines", TOML.replace('MODE = "fast"', 'MODE = "fast"\nAPI_TOKEN = """\ncanary\nx"""')],
+    ["another environment", TOML.replace('MODE = "slow"', 'MODE = "slow"\nAPI_KEY = "canary"')],
+    ["a comment", `${TOML}# old: ${token}\n`],
+    ["a named comment", `${TOML}# password = canary\n`],
+    ["an unknown kind", `${TOML}# ${long}\n`],
+    ["a file that cannot be read", `${TOML}canary canary\n`],
+  ];
+  for (const [name, before] of former) {
+    const proposal = await propose(before, TOML);
+    assert.ok(proposal.diff.length > 0, name);
+    assert.ok(!JSON.stringify(proposal).includes("canary"), name);
+  }
+  // In the new text, a comment is masked and a setting is refused, in every environment.
+  for (const comment of [token, long, "secret: canary"]) {
+    const { diff } = await propose(TOML, `${TOML}# ${comment}\n`);
+    assert.ok(diff.length > 0 && !diff.join().includes("canary"), comment);
+  }
+  const elsewhere = TOML.replace('MODE = "slow"', 'MODE = "slow"\nAPI_KEY = "canary"');
+  await assert.rejects(propose(TOML, elsewhere), code("invalid_request", /secret/));
+  const names = TOML.replace(
+    "[env.preview]\n",
+    '[secrets]\nrequired = ["API_KEY"]\n[env.preview]\n',
+  );
+  await propose(TOML, names);
+  for (const character of ["\u202e", "\u2066", "\u200b", "\u2028"]) {
+    await assert.rejects(
+      propose(TOML, `${TOML}# a${character}b\n`),
+      code("invalid_request", /control characters/),
+    );
+  }
+});
+
+void test("the rest of the file and lost data are warned of", async () => {
+  const { check } = world();
+  const about = async (text: string) => {
+    const { isValid, warnings } = await check(text);
+    assert.equal(isValid, true);
+    return warnings.map(({ at, what }) => `${at} ${what}`).join("\n");
+  };
+  assert.doesNotMatch(await about(TOML), /another part|deletes/);
+  const build = `${TOML}[env.preview.build]\ncommand = "canary"\n`;
+  assert.match(await about(build), /\/env\/preview\/build another part of the file: .*not supp/);
+  assert.ok(!(await about(build)).includes("canary"));
+  const migration = '[[migrations]]\ntag = "v1"\n';
+  assert.doesNotMatch(await about(TOML + migration), /deletes/);
+  assert.match(
+    await about(`${TOML}${migration}deleted_classes = ["Room"]\n`),
+    /deletes Durable Object classes/,
+  );
 });
 
 /** One entry of a cleaned Terraform export. */
@@ -459,6 +568,13 @@ void test("deletion and replacement are destructive, and the owner's zone is hig
   );
   assert.equal(dns.risk, "HIGH");
   assert.equal(dns.isBlocked, false);
+  for (const [type, after, after_unknown] of [
+    ["zone", { account: { id: ACCOUNT } }, { account: { name: true } }],
+    ["ruleset", { zone_id: ZONE }, {}],
+  ] as const) {
+    const placed = change(type, "x", ["create"], { after, after_unknown });
+    assert.deepEqual((await artifact(terraform([placed]))).problems, [], type);
+  }
   // Something is deleted before what it depends on.
   const both = await artifact(
     terraform([
@@ -479,6 +595,37 @@ void test("whatever is unknown, foreign or not supported blocks the plan", async
       /account_id is not known/,
     ],
     ["another account", [queue("a", { after: { account_id: other } })], /another account/],
+    [
+      "a zone in another account",
+      [change("zone", "a", ["create"], { after: { account: { id: other } } })],
+      /another account/,
+    ],
+    [
+      "a zone in an account that is not known yet",
+      [
+        change("zone", "a", ["create"], {
+          ...{ after: { account: {} }, after_unknown: { account: { id: true } } },
+        }),
+      ],
+      /account is not known/,
+    ],
+    [
+      "a zone without an account",
+      [change("zone", "a", ["create"], { after: { name: "example.com" } })],
+      /does not say/,
+    ],
+    ["an account", [change("account", "a", ["create"], { after: {} })], /another account/],
+    ["no account", [change("d1_database", "a", ["create"], { after: {} })], /does not say/],
+    [
+      "a database that names only a zone",
+      [change("d1_database", "a", ["create"], { after: { zone_id: ZONE } })],
+      /does not say/,
+    ],
+    [
+      "a record without a zone",
+      [change("dns_record", "a", ["create"], { after: { account_id: ACCOUNT } })],
+      /does not say/,
+    ],
     [
       "another zone",
       [change("dns_record", "a", ["create"], { after: { zone_id: other } })],
@@ -596,13 +743,16 @@ void test("a Pulumi export is read the same way", async () => {
   const next = state(D1_TYPE, "db", { accountId: ACCOUNT, name: "b" });
   const at = urn(D1_TYPE, "db");
   const jobs = state(QUEUE, "jobs", { accountId: ACCOUNT, queueName: "x" }, { dependencies: [at] });
-  const inspect = (steps: object[]) =>
-    world().artifact(
-      { steps },
-      { tool: "pulumi", toolVersion: "3.200.0", providerVersion: "6.10.0" },
-    );
+  const pinned = { tool: "pulumi", toolVersion: "3.200.0", providerVersion: "6.10.0" };
+  const inspect = (steps: { op: string; [key: string]: unknown }[], summary?: object) => {
+    const changeSummary: Record<string, number> = {};
+    for (const { op } of steps) changeSummary[op] = (changeSummary[op] ?? 0) + 1;
+    return world().artifact({ steps, changeSummary: summary ?? changeSummary }, pinned);
+  };
+  const STACK = "pulumi:pulumi:Stack";
+  const stack = { ...state(STACK, "shop-dev", {}) };
   const review = await inspect([
-    { op: "create", urn: "s", newState: { type: "pulumi:pulumi:Stack", urn: "s" } },
+    { op: "create", urn: stack.urn, newState: stack },
     { op: "create-replacement", urn: at, oldState: old, newState: next },
     { op: "replace", urn: at, oldState: old, newState: next },
     { op: "create", urn: urn(QUEUE, "jobs"), newState: jobs },
@@ -620,12 +770,24 @@ void test("a Pulumi export is read the same way", async () => {
   assert.deepEqual(review.order, [`${D1_TYPE} db`, `${QUEUE} jobs`]);
 
   const unknown = { accountId: "04da6b54-80e4-46f7-96ec-b56ff0331ba9" };
-  const pending = await inspect([{ op: "create", urn: "u", newState: state(QUEUE, "q", unknown) }]);
+  const pending = await inspect([
+    { op: "create", urn: urn(QUEUE, "q"), newState: state(QUEUE, "q", unknown) },
+  ]);
   assert.match(pending.problems[0]?.what ?? "", /account_id is not known/);
+  const ZONE_TYPE = "cloudflare:index/zone:Zone";
+  for (const [id, what] of [
+    [unknown.accountId, /its account is not known/],
+    ["9".repeat(32), /another account/],
+  ] as const) {
+    const made = state(ZONE_TYPE, "z", { account: { id }, name: "example.com" });
+    const { problems } = await inspect([{ op: "create", urn: made.urn, newState: made }]);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]?.what ?? "", what);
+  }
   const key = "4dabf18193072939515e22adb298388d";
   const hidden = await inspect([
     {
-      ...{ op: "create", urn: "u" },
+      ...{ op: "create", urn: urn(QUEUE, "q") },
       newState: state(QUEUE, "q", { accountId: ACCOUNT, note: { [key]: "x" } }),
     },
   ]);
@@ -633,7 +795,7 @@ void test("a Pulumi export is read the same way", async () => {
   await assert.rejects(
     inspect([
       {
-        ...{ op: "create", urn: "u" },
+        ...{ op: "create", urn: urn(QUEUE, "q") },
         newState: state(QUEUE, "q", { note: { [key]: "x", ciphertext: "canary" } }),
       },
     ]),
@@ -646,13 +808,324 @@ void test("a Pulumi export is read the same way", async () => {
   assert.match(blocked.problems[0]?.what ?? "", /not supported/);
   assert.ok(!JSON.stringify(blocked).includes("rm -rf"));
   await assert.rejects(
-    inspect([{ op: "explode", urn: "u", newState: jobs }]),
+    inspect([{ op: "explode", urn: jobs.urn, newState: jobs }]),
     code("invalid_request"),
   );
   await assert.rejects(
-    inspect([{ op: "create", urn: "u", newState: { ...jobs, outputs: { canary: 1 } } }]),
+    inspect([{ op: "create", urn: jobs.urn, newState: { ...jobs, outputs: { canary: 1 } } }]),
     code("invalid_request", /state or a secret/),
   );
   const drifted = await inspect([{ op: "refresh", urn: at, oldState: old, newState: old }]);
   assert.match(drifted.problems[0]?.what ?? "", /1 resources changed outside/);
+
+  // A deletion cannot hide as a frame, in the summary, or as something that stays the same.
+  for (const [name, step] of [
+    ["another type", { op: "delete", urn: at, oldState: { ...old, type: STACK } }],
+    ["another URN", { op: "delete", urn: stack.urn, oldState: old }],
+    ["another name", { op: "delete", urn: urn(D1_TYPE, "x"), oldState: old }],
+    ["no URN", { op: "delete", urn: "u", oldState: { ...old, urn: "u" } }],
+    ["no state", { op: "delete", urn: at }],
+  ] as const) {
+    await assert.rejects(inspect([step]), code("invalid_request", /resource it names/), name);
+  }
+  const nested = `urn:pulumi:dev::shop::my:own:Part$${D1_TYPE}::db`;
+  const child = await inspect([{ op: "delete", urn: nested, oldState: { ...old, urn: nested } }]);
+  assert.deepEqual([child.changes[0]?.kind, child.risk], ["d1_database", "DESTRUCTIVE"]);
+  const same = { op: "same", urn: at, oldState: old, newState: old };
+  for (const summary of [
+    ...[{ delete: 1 }, { same: 1, delete: 1 }, { replace: 1 }, { create: 1 }, { same: 1.5 }],
+  ]) {
+    await assert.rejects(
+      inspect([same], summary),
+      code("invalid_request"),
+      JSON.stringify(summary),
+    );
+  }
+  assert.equal((await inspect([], { same: 3 })).isBlocked, false);
+  await assert.rejects(world().artifact({ steps: [same] }, pinned), code("invalid_request"));
+  assert.equal((await inspect([same])).isBlocked, false);
+  const plain = { ...old, id: undefined };
+  assert.equal((await inspect([{ ...same, newState: plain }])).isBlocked, false);
+  const quiet = await inspect([{ ...same, newState: next }]);
+  assert.match(quiet.problems[0]?.what ?? "", /two sides differ/);
+  assert.deepEqual([quiet.changes[0]?.changed, quiet.risk], [["name"], "DEV_WRITE"]);
+
+  const PROVIDER = "pulumi:providers:cloudflare";
+  const provider = state(PROVIDER, "own", { region: "a" });
+  const framed = { op: "same", urn: provider.urn, oldState: provider, newState: provider };
+  assert.deepEqual((await inspect([framed])).changes, []);
+  for (const step of [
+    { op: "create", urn: provider.urn, newState: provider },
+    { op: "update", urn: provider.urn, oldState: provider, newState: provider },
+    { ...framed, newState: state(PROVIDER, "own", { region: "b" }) },
+    { op: "delete", urn: stack.urn, oldState: stack },
+  ]) {
+    assert.match((await inspect([step])).problems[0]?.what ?? "", /not supported/, step.op);
+  }
+});
+
+void test("what a resource leads to must be granted, wherever it is named", async () => {
+  const other = "9".repeat(32);
+  const cases: readonly [string, object, RegExp | null][] = [
+    ["a granted namespace", { bindings: [{ type: "kv_namespace", namespace_id: KV }] }, null],
+    ["another one", { bindings: [{ type: "kv_namespace", namespace_id: other }] }, /namespace_id/],
+    ["a database", { bindings: [{ type: "d1", id: D1, service: null }] }, null],
+    ["another database", { bindings: [{ type: "d1", id: other }] }, /its id leads/],
+    ["a Worker", { bindings: [{ type: "service", service: "ga-api" }] }, null],
+    ["another Worker", { bindings: [{ type: "service", service: "x" }] }, /its service leads/],
+    ["no ID", { bindings: [{ type: "kv_namespace", namespace_id: null }] }, /does not say/],
+    ["another type", { bindings: [{ type: "hyperdrive", id: other }] }, /cannot be checked/],
+    ["a queue", { bindings: [{ type: "queue", queue_name: "jobs" }] }, /names a queue/],
+    [
+      "an object of another Worker",
+      { bindings: [{ type: "durable_object_namespace", class_name: "A", script_name: "x" }] },
+      /script_name/,
+    ],
+    ["values", { bindings: [{ type: "plain_text", text: "x" }] }, null],
+    ["something nested", { limits: { more: [{ bucketName: "x" }] } }, /bucket_name/],
+  ];
+  const own = { account_id: ACCOUNT, script_name: "ga-api" };
+  for (const [name, fields, reason] of cases) {
+    const review = await world().artifact(
+      terraform([
+        change("workers_script", "api", ["update"], { before: own, after: { ...own, ...fields } }),
+      ]),
+    );
+    assert.equal(review.isBlocked, reason !== null, name);
+    if (reason !== null) assert.match(review.problems[0]?.what ?? "", reason, name);
+    assert.ok(!JSON.stringify(review).includes(other), name);
+  }
+});
+
+void test("a Terraform plan cannot call a change nothing", async () => {
+  const side = { account_id: ACCOUNT, id: D1 };
+  const odd = { ...side, "read-replication": "canary", [["ghp", "canarycanary x"].join("_")]: 1 };
+  const hidden = change("d1_database", "a", ["no-op"], { before: side, after: odd });
+  const review = await world().artifact(terraform([hidden]));
+  assert.match(review.problems[0]?.what ?? "", /two sides differ/);
+  assert.equal(review.risk, "DEV_WRITE");
+  assert.deepEqual(review.changes[0]?.changed, ["(unnamed)", "read-replication"]);
+  assert.ok(!JSON.stringify(review).includes("canary"));
+
+  const idle = change("d1_database", "a", ["no-op"], { before: side, after: side });
+  assert.equal((await world().artifact(terraform([idle], { applyable: false }))).isBlocked, false);
+  await assert.rejects(
+    world().artifact(terraform([queue("a")], { applyable: false })),
+    code("invalid_request", /could not be applied/),
+  );
+  await assert.rejects(
+    world().artifact(terraform([change("d1_database", "a", ["read"], { before: side })])),
+    code("invalid_request", /only read/),
+  );
+  await assert.rejects(
+    world().artifact(terraform([]), { exportedBy: "alice", reviewedBy: "Alice " }),
+    code("invalid_request", /nobody else/),
+  );
+});
+
+/** Invented, and of the forms that the check for secrets knows. */
+const KEYS = [
+  ["sk", "live", "canary0canary0canary"],
+  ["sk", "test", "canary0canary0canary"],
+  ["rk", "live", "canary0canary0canary"],
+  ["whsec", "canary0canary0canary"],
+  ["skcanary0canary0canary0canary"],
+  ["canary0canary0canary0canary0"],
+].map((parts) => parts.join("_"));
+
+void test("a key that is written where a name belongs is never repeated", async () => {
+  const at = TOML.indexOf("[env.preview]");
+  const add = (part: string) => `${TOML.slice(0, at)}${part}\n${TOML.slice(at)}`;
+  for (const key of KEYS) {
+    const texts = [
+      add(`[secrets]\nrequired = ["${key}"]`),
+      add(`[secrets]\nrequired = ["${key}", "${key}"]`),
+      TOML.replace("CACHE", key),
+      TOML.replaceAll("CACHE", key),
+      TOML.replace("MODE", key),
+      TOML.replaceAll("MODE", key),
+      TOML.replaceAll("env.preview", `env.${key}`),
+      `${key} = 1\n${TOML}`,
+      add(`[queues]\n${key} = 1`),
+      add(`[[queues.producers]]\nbinding = "${key}"\nqueue = "jobs"`),
+      add(`[[durable_objects.bindings]]\nname = "${key}"\nclass_name = "Room"`),
+      TOML.replace("zone_name", key),
+      TOML.replace(KV, key),
+    ];
+    for (const text of texts) {
+      const review = await world().check(text);
+      assert.ok(!JSON.stringify(review).includes("canary"), text);
+      // Only the name of another environment can be odd without being wrong.
+      assert.equal(review.isValid, text.includes(`env.${key}`), text);
+    }
+  }
+  // Names that are only long, or start with a line, are names.
+  const long = `_${"LONG_NAME_".repeat(6)}2`;
+  const review = await world().check(TOML.replaceAll("MODE", long));
+  assert.deepEqual([review.isValid, review.bindings[1]?.name], [true, long]);
+});
+
+void test("an undeclared binding of the inventory is not repeated if it looks like a key", async () => {
+  const env = world();
+  const configRef = env.register(TOML);
+  env.deployed.set("inv_api1", {
+    ...{ worker, observedAt: "2026-01-01T00:00:00.000Z", isComplete: true },
+    bindings: KEYS.map((name) => ({ name, type: "secret_text", alias: null })),
+  });
+  const { reviewer, context } = env;
+  const { undeclared } = await reviewer.compare(context, { baselineRef: "inv_api1", configRef });
+  assert.deepEqual(undeclared, Array(KEYS.length).fill("(unnamed)"));
+});
+
+void test("the work on a file and the length of its review are bounded", async () => {
+  const many = (count: number, line: (i: number) => string) =>
+    Array.from({ length: count }, (_, i) => line(i)).join("\n");
+  const head = TOML.slice(0, TOML.indexOf("[env.preview]"));
+  const cases: [string, string, RegExp][] = [
+    [
+      "environments",
+      `${head}${many(400, (i) => `V${i} = "x"`)}\n${many(2000, (i) => `[env.e${i}]`)}`,
+      /more than 50 environments/,
+    ],
+    [
+      "mistakes elsewhere",
+      `${head.replace("[vars]", `[vars]\n${many(400, (i) => `V${i} = "x"`)}`)}${many(40, (i) => `[env.e${i}]`)}`,
+      /more mistakes than are listed/,
+    ],
+    [
+      "bindings",
+      head.replace("[vars]", `[vars]\n${many(1000, (i) => `V${i} = "x"`)}`),
+      /more than 1000 entries/,
+    ],
+    ["settings", `${many(5000, (i) => `s${i} = 1`)}\n${head}`, /more is wrong than is listed/],
+    [
+      "secrets",
+      `${head}[observability]\n${many(5000, (i) => `TOKEN_${i} = "x"`)}`,
+      /more is wrong than is listed/,
+    ],
+    [
+      "routes",
+      head.replace(/routes = .*/, `routes = [${many(1001, () => '"api.example.com/*",')}]`),
+      /more than 1000 entries/,
+    ],
+    [
+      "wrong routes",
+      head.replace(/routes = .*/, `routes = [${many(900, () => '"api.example.org/*",')}]`),
+      /more is wrong than is listed/,
+    ],
+  ];
+  for (const [name, text, what] of cases) {
+    const { problems, warnings, isValid } = await world().check(text);
+    assert.equal(isValid, false, name);
+    assert.ok(
+      problems.some((one) => what.test(one.what)),
+      name,
+    );
+    assert.ok(problems.length <= 201 && warnings.length <= 210, name);
+  }
+  // At the limit everything is still looked at.
+  const full = head.replace("[vars]", `[vars]\n${many(999, (i) => `V${i} = "x"`)}`);
+  const review = await world().check(full);
+  assert.deepEqual([review.isValid, review.bindings.length], [true, 1001]);
+  const parts = await world().check(`${TOML}${many(49, (i) => `[env.e${i}]`)}`);
+  assert.equal(parts.isValid, true);
+});
+
+void test("one long value does not hold up a review, and a long line is not shown", async () => {
+  // Each of these took time that grew with the square of its length.
+  const env = world();
+  const configRef = env.register(TOML);
+  const value = "a:".repeat(100_000);
+  const text = TOML.replace("fast", `://${value}`);
+  const { diff } = await env.reviewer.propose(env.context, { configRef, text });
+  assert.deepEqual(
+    diff.map((line) => line.replace(/^(.)\d+/, "$1")),
+    ['-: MODE = "fast"', "+: (hidden, it is too long to check)"],
+  );
+  const { problems } = await env.check(TOML.replace("fast", "postgres://a:b:c@db.example/x"));
+  assert.match(problems[0]?.what ?? "", /looks like a secret/);
+});
+
+void test("a proposal over a file with very many parts names only some", async () => {
+  const env = world();
+  const parts = Array.from({ length: 300 }, (_, i) => `[env.e${i}]`).join("\n");
+  const configRef = env.register(`${TOML}${parts}\n`);
+  const { warnings } = await env.reviewer.propose(env.context, { configRef, text: TOML });
+  const changed = warnings.filter(({ what }) => /change/.test(what));
+  assert.equal(changed.length, 101);
+  assert.match(changed.at(-1)?.what ?? "", /^200 more/);
+});
+
+void test("what would be dropped or means something else is not valid", async () => {
+  const at = TOML.indexOf("[env.preview]");
+  const add = (part: string) => `${TOML.slice(0, at)}${part}\n${TOML.slice(at)}`;
+  const route = (value: string) => TOML.replace(/routes = .*/, `routes = [${value}]`);
+  const cases: [string, string, RegExp][] = [
+    ["queues", add('[[queues.producer]]\nbinding = "A"\nqueue = "a"'), /not supported/],
+    ["objects", add('[[durable_objects.binding]]\nname = "A"'), /not supported/],
+    ["secrets", add('[secrets]\nneeded = ["A"]'), /not supported/],
+    ["a name that is no text", add("[secrets]\nrequired = [1]"), /no usable name/],
+    ["preview", TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = "x"`), /for a preview/],
+    [
+      "a preview that is no text",
+      TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = 1`),
+      /not text/,
+    ],
+    ["fragment", route('"evil.example#.example.com/*"'), /malformed/],
+    ["backslash", route("'evil.example\\.example.com/*'"), /malformed/],
+    ["line break", route('"evil.example\\n.example.com/*"'), /malformed/],
+    ["user", route('"evil.example@api.example.com/*"'), /malformed/],
+    ["port", route('"api.example.com:80/*"'), /malformed/],
+    ["query", route('"api.example.com/a?b"'), /malformed/],
+    ["a star inside", route('"a*.example.com/*"'), /malformed/],
+    ["an empty label", route('"a..example.com/*"'), /malformed/],
+    ["a star before the zone", route('"*example.com/*"'), /no granted zone/],
+    ["a typo", route('{ pattern = "api.example.com", zone_nmae = "x" }'), /zone_nmae/],
+    ...["api.example.com/x", "*.example.com", "https://api.example.com"].map(
+      (pattern): [string, string, RegExp] => [
+        `the domain ${pattern}`,
+        route(`{ pattern = "${pattern}", custom_domain = true }`),
+        /malformed/,
+      ],
+    ),
+    ["domain", route('{ pattern = "api.example.com", custom_domain = "no" }'), /true or false/],
+    ["routes", TOML.replace(/routes = .*/, "routes = 5"), /wrong form/],
+    ["env", `env = 5\n${TOML.slice(0, at)}`, /not a table/],
+    ["triggers", `triggers = 5\n${TOML}`, /wrong form/],
+    ["crons", `triggers = { cron = [] }\n${TOML}`, /wrong form/],
+    ["workers_dev", `workers_dev = "yes"\n${TOML}`, /wrong form/],
+    ["observability", `observability = true\n${TOML}`, /wrong form/],
+    ["date", TOML.replace("2026-01-01", "9999-99-99"), /no such day/],
+    ["day", TOML.replace("2026-01-01", "2026-02-30"), /no such day/],
+  ];
+  for (const [name, text, what] of cases) {
+    const { problems, isValid } = await world().check(text);
+    assert.equal(isValid, false, name);
+    assert.ok(
+      problems.some((one) => what.test(one.what)),
+      `${name}: ${JSON.stringify(problems)}`,
+    );
+  }
+  for (const text of [
+    TOML.replace(`id = "${KV}"`, `id = "${KV}"\npreview_id = "${KV}"`),
+    route('"*.example.com/*"'),
+    route('"https://example.com/a%20b/*"'),
+    route('{ pattern = "API.example.com", custom_domain = true }'),
+    `workers_dev = false\ntriggers = { crons = ["0 * * * *"] }\n${TOML}`,
+  ]) {
+    assert.deepEqual((await world().check(text)).problems, [], text);
+  }
+  for (const text of ["null", "5", "[]", '"x"', "{}", '{"env":null}', '{"env":{"a":null}}']) {
+    const { isValid, problems } = await world().check(text, { path: "wrangler.json" });
+    assert.ok(!isValid && problems.length > 0, text);
+  }
+  const env = world();
+  const bytes = Buffer.from([0x7b, 0xff, 0x7d]);
+  const store = { ...env.reviewer.ports.store, bytes: () => bytes };
+  const reviewer = new SourceProposer({ ...env.reviewer.ports, store });
+  env.register(TOML, { digest: sha256(bytes) });
+  await assert.rejects(
+    reviewer.validate(env.context, "cfg_api1"),
+    code("invalid_request", /not UTF-8/),
+  );
 });

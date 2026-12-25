@@ -1,4 +1,10 @@
-import { decodeUtf8, sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
+import {
+  decodeUtf8,
+  isPlainObject,
+  sha256,
+  structuredDigest,
+  type Sha256,
+} from "@generatedart/contracts";
 import {
   compileSchema,
   ConnectorError,
@@ -15,7 +21,14 @@ import {
   type Schema,
 } from "../../core/contracts/index.ts";
 import { closed, FOREIGN, orNull, PLAN_OPERATION, zoneOf } from "../planner/index.ts";
-import { resolveConfig, type ConfigBinding, type ResolvedConfig } from "../workers/index.ts";
+import {
+  looksSecret,
+  resolveConfig,
+  shown,
+  type ConfigBinding,
+  type Preview,
+  type ResolvedConfig,
+} from "../workers/index.ts";
 import { parseSource, type Value } from "./parse.ts";
 
 // Reviews of declared infrastructure. They read registered files and exports by reference. None
@@ -126,12 +139,13 @@ export interface InventoryComparison {
   readonly observedAt: string;
   /** Declared and not deployed. */
   readonly missing: readonly string[];
-  /** Declared, but the inventory could not see everything. */
+  /** Declared, but the inventory could not see it, or what it leads to is not known. */
   readonly unknown: readonly string[];
   /** Deployed and not declared. The next deployment removes them. */
   readonly undeclared: readonly string[];
   /** Declared and deployed with another type or resource. */
   readonly different: readonly string[];
+  /** Same names, types and resources. The values of variables are not compared. */
   readonly isSame: boolean;
   readonly evidenceClass: "synthetic";
   readonly digest: Sha256;
@@ -234,13 +248,52 @@ export class ReviewDesk {
     if (sha256(bytes) !== wanted) {
       throw new ConnectorError("plan_mismatch", "the file is not the registered one");
     }
-    return decodeUtf8(bytes);
+    try {
+      return decodeUtf8(bytes);
+    } catch {
+      throw invalid("the file is not UTF-8 text");
+    }
   }
 }
 
 const KINDS: Partial<Record<ConfigBinding["type"], ResourceKind>> = {
   ...{ kv_namespace: "kv_namespace", r2_bucket: "r2_bucket", d1: "d1_database", service: "worker" },
 };
+
+/** They lead to something, but no alias says to what. */
+const UNRESOLVED = new Set<ConfigBinding["type"]>(["queue", "durable_object_namespace"]);
+
+/**
+ * Where a file seems to hold a secret, in any of its environments. Names under
+ * `secrets.required` are only names.
+ */
+export function secretsIn(value: Value, at = "", isTelling = false): string[] {
+  if (Array.isArray(value)) return value.flatMap((one) => secretsIn(one, at, isTelling));
+  if (typeof value !== "object" || value === null) {
+    return looksSecret(isTelling ? "secret" : "", value) ? [at] : [];
+  }
+  return Object.entries(value).flatMap(([key, one]) => {
+    const isList = key === "required" && at.endsWith("/secrets");
+    const inside = !isList && (isTelling || looksSecret(key, "x"));
+    return secretsIn(one, `${at}/${shown(key)}`, inside);
+  });
+}
+
+/** Each part is compared with the top level, so their number is bounded, like all lists. */
+const MAX_SECTIONS = 50;
+const MAX_ROUTES = 1000;
+const MAX_PROBLEMS = 200;
+
+/** The first ones. If there are more, that is one of them. */
+const bounded = (problems: readonly Problem[]): readonly Problem[] =>
+  problems.length <= MAX_PROBLEMS
+    ? problems
+    : [...problems.slice(0, MAX_PROBLEMS), { at: "/", what: "more is wrong than is listed" }];
+
+/** What Cloudflare takes: a host, with a star only at its start, and a path. */
+const ROUTE =
+  /^(?:https?:\/\/)?(\*|(?:\*\.?)?[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9])?)(\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?$/i;
+const ROUTE_FIELDS = ["pattern", "zone_name", "zone_id", "custom_domain"];
 
 const sorted = (bindings: readonly BindingReview[]) =>
   bindings.toSorted((a, b) => (a.name < b.name ? -1 : 1));
@@ -276,7 +329,10 @@ export class ConfigReviewer extends ReviewDesk {
           const there = new Map(deployed.bindings.map((one) => [one.name, one]));
           const here = new Map(review.bindings.map((one) => [one.name, one]));
           const absent = [...here.keys()].filter((name) => !there.has(name));
-          const undeclared = [...there.keys()].filter((name) => !here.has(name)).toSorted();
+          const undeclared = [...there.keys()]
+            .filter((name) => !here.has(name))
+            .map(shown)
+            .toSorted();
           const different = [...here.values()]
             .filter(({ name, type, alias }) => {
               const other = there.get(name);
@@ -284,12 +340,20 @@ export class ConfigReviewer extends ReviewDesk {
             })
             .map(({ name }) => name);
           const { isComplete, observedAt } = deployed;
+          const unresolved = [...here.values()]
+            .filter(({ name, type, alias }) => {
+              const isUnclear = alias === null || (there.get(name)?.alias ?? null) === null;
+              return UNRESOLVED.has(type) && there.get(name)?.type === type && isUnclear;
+            })
+            .map(({ name }) => name);
+          const unknown = [...(isComplete ? [] : absent), ...unresolved].toSorted();
+          const changes = absent.length + undeclared.length + different.length;
           const comparison: Omit<InventoryComparison, "digest"> = {
             ...{ schema: "InventoryComparison", version: 1, worker: source.worker, baselineRef },
             ...{ commit: source.commit, sourceDigest: source.digest, observedAt },
-            ...{ missing: isComplete ? absent : [], unknown: isComplete ? [] : absent },
-            ...{ undeclared, different },
-            isSame: isComplete && absent.length + undeclared.length + different.length === 0,
+            ...{ missing: isComplete ? absent : [], unknown, undeclared },
+            different: different.filter((name) => !unresolved.includes(name)),
+            isSame: isComplete && changes + unresolved.length === 0,
             evidenceClass: "synthetic",
           };
           return { ...comparison, digest: structuredDigest("iac-comparison/v1", comparison) };
@@ -314,7 +378,13 @@ export class ConfigReviewer extends ReviewDesk {
     const pick = (wanted: "error" | "warning") =>
       diagnostics.filter(({ level }) => level === wanted).map(({ at, what }) => ({ at, what }));
     problems.push(...pick("error"));
-    const warnings = pick("warning");
+    const known = new Set(problems.map(({ at }) => at));
+    for (const at of new Set(secretsIn(value))) {
+      if (!known.has(at)) problems.push({ at, what: "looks like a secret" });
+    }
+    const others = this.#others(value, source.section);
+    problems.push(...others.problems);
+    const warnings = [...pick("warning"), ...others.warnings];
     const bindings: BindingReview[] = [];
     if (config !== null) {
       this.#owner(context, worker, config, problems);
@@ -323,12 +393,21 @@ export class ConfigReviewer extends ReviewDesk {
         bindings.push({ name: binding.name, type: binding.type, alias: alias ?? null });
         if (alias === FOREIGN) {
           problems.push({
-            at: `/${binding.name}`,
+            at: `/${shown(binding.name)}`,
             what: "what it binds is not granted in this environment",
           });
         }
         if (binding.type === "queue") {
-          warnings.push({ at: `/${binding.name}`, what: "a queue is bound by name; not resolved" });
+          warnings.push({
+            at: `/${shown(binding.name)}`,
+            what: "a queue is bound by name; not resolved",
+          });
+        }
+      }
+      for (const preview of config.previews) {
+        if (this.#alias(context, worker, preview) === FOREIGN) {
+          const what = "what it binds for a preview is not granted in this environment";
+          problems.push({ at: `/${shown(preview.name)}`, what });
         }
       }
       problems.push(...this.#routes(context, value, source.section));
@@ -336,10 +415,52 @@ export class ConfigReviewer extends ReviewDesk {
     const review: Omit<ConfigReview, "digest"> = {
       ...{ schema: "ConfigReview", version: 1, worker, commit: source.commit },
       ...{ sourceDigest: sha256(text), lockDigest: source.lockDigest },
-      ...{ bindings: sorted(bindings), problems, warnings },
-      ...{ isValid: problems.length === 0, evidenceClass: "synthetic" },
+      ...{ bindings: sorted(bindings), problems: bounded(problems) },
+      ...{ warnings, isValid: problems.length === 0, evidenceClass: "synthetic" },
     };
     return { ...review, digest: structuredDigest("iac-config-review/v1", review) };
+  }
+
+  /** What is wrong in the rest of the file, and what deletes data. */
+  #others(value: Value, section: string | null): { problems: Problem[]; warnings: Problem[] } {
+    // What has another form was refused already.
+    const top = isPlainObject(value) ? (value as Record<string, Value>) : {};
+    const table = isPlainObject(top["env"]) ? top["env"] : {};
+    const environments = table as Record<string, Record<string, Value> | null>;
+    const sections = [null, ...Object.keys(environments)].filter((name) => name !== section);
+    if (sections.length > MAX_SECTIONS) {
+      const what = `more than ${MAX_SECTIONS} environments`;
+      return { problems: [{ at: "/env", what }], warnings: [] };
+    }
+    const own = section === null ? top : environments[section];
+    const migrations = own?.["migrations"] ?? top["migrations"];
+    const isDeleting =
+      Array.isArray(migrations) &&
+      migrations.some((one) => {
+        const deleted = (one as Record<string, Value> | null)?.["deleted_classes"];
+        return Array.isArray(deleted) && deleted.length > 0;
+      });
+    const errors: Problem[] = [];
+    for (const name of sections) {
+      if (errors.length > MAX_PROBLEMS) break;
+      for (const { level, at, what } of resolveConfig(value, name).diagnostics) {
+        if (level === "error") errors.push({ at, what: `another part of the file: ${what}` });
+      }
+    }
+    const isTooMany = errors.length > MAX_PROBLEMS;
+    const warnings = [
+      ...bounded(errors),
+      ...(isDeleting
+        ? [
+            {
+              at: "/migrations",
+              what: "a migration deletes Durable Object classes with their data",
+            },
+          ]
+        : []),
+    ];
+    const what = "other parts of the file have more mistakes than are listed";
+    return { problems: isTooMany ? [{ at: "/env", what }] : [], warnings };
   }
 
   /** The file must configure the Worker it is registered for. */
@@ -348,7 +469,7 @@ export class ConfigReviewer extends ReviewDesk {
     if (id !== name) problems.push({ at: "/name", what: "it names another Worker" });
   }
 
-  #alias(context: Context, worker: ResourceRef, binding: ConfigBinding): string | null {
+  #alias(context: Context, worker: ResourceRef, binding: ConfigBinding | Preview): string | null {
     const kind = KINDS[binding.type];
     if (kind === undefined || !("provider" in binding)) return null;
     const { directory } = this.ports;
@@ -366,6 +487,9 @@ export class ConfigReviewer extends ReviewDesk {
     const single = pick("route");
     const several = pick("routes") ?? [];
     if (!Array.isArray(several)) return [{ at: "/routes", what: "not a list" }];
+    if (several.length > MAX_ROUTES) {
+      return [{ at: "/routes", what: `more than ${MAX_ROUTES} entries` }];
+    }
     const problems: Problem[] = [];
     for (const [i, route] of [...(single === undefined ? [] : [single]), ...several].entries()) {
       const table =
@@ -376,10 +500,24 @@ export class ConfigReviewer extends ReviewDesk {
         report("it has no pattern");
         continue;
       }
-      const host = pattern
-        .replace(/^https?:\/\//, "")
-        .replace(/[/?].*$/s, "")
-        .toLowerCase();
+      const other = Object.keys(table).find((name) => !ROUTE_FIELDS.includes(name));
+      if (other !== undefined) {
+        report(`the setting ${shown(other)} is not supported`);
+        continue;
+      }
+      const [, name = "", path] = ROUTE.exec(pattern) ?? [];
+      const host = name.toLowerCase();
+      const { custom_domain: isDomain = false } = table;
+      // A custom domain is one host and nothing else.
+      const isBare = path === undefined && !host.includes("*") && !pattern.includes("://");
+      if (host === "" || host.includes("..") || (isDomain !== false && !isBare)) {
+        report("its pattern is malformed");
+        continue;
+      }
+      if (typeof isDomain !== "boolean") {
+        report("custom_domain is not true or false");
+        continue;
+      }
       const zone = zones
         .filter(({ name }) => host === name || host.endsWith(`.${name}`))
         .toSorted((a, b) => b.name.length - a.name.length)[0];

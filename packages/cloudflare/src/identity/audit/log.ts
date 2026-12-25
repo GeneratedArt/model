@@ -14,6 +14,7 @@ import {
   type Provenance,
   refKey,
   requireContext,
+  type ResourceRef,
   succeed,
 } from "../../core/contracts/index.ts";
 import type { GrantRegistry } from "../grants/registry.ts";
@@ -34,6 +35,7 @@ import {
   text,
 } from "../grants/shape.ts";
 import type { IdentityStore, Row } from "../grants/store.ts";
+import type { ApprovalStore } from "../policy/approvals.ts";
 
 const code = text(/^[a-z][a-z0-9_]{0,63}$/);
 const eventId = text(/^evt_[0-9a-f-]{36}$/);
@@ -89,12 +91,27 @@ const signatureShape = object({
   schema: oneOf(["activity-signature/1"]),
   about: eventId,
 });
+/** Says that a step was never sent. From then on no intent for it is taken. */
+const unsentShape = object({
+  ...common,
+  schema: oneOf(["activity-unsent/1"]),
+  principalId: principal,
+  approvalRef: text(/^apr_[0-9a-f]{32}$/),
+  operationId: operationName,
+  target: resourceRef,
+  beforeDigest: nullable(digest),
+});
 const SHAPES = {
   "activity-receipt/1": receiptShape,
   "activity-tombstone/1": tombstoneShape,
   "activity-signature/1": signatureShape,
+  "activity-unsent/1": unsentShape,
 } as const;
-type Entry = ActivityReceipt | Parsed<typeof tombstoneShape> | Parsed<typeof signatureShape>;
+type Entry =
+  | ActivityReceipt
+  | Parsed<typeof tombstoneShape>
+  | Parsed<typeof signatureShape>
+  | Parsed<typeof unsentShape>;
 
 export interface Checkpoint {
   readonly projectKey: string;
@@ -138,8 +155,26 @@ export interface OpenChange {
 }
 
 interface Change extends OpenChange {
+  /** The state it started from, null if nobody said so. */
+  readonly beforeDigest: string | null;
   readonly principalId: string;
   readonly isOpen: boolean;
+}
+
+/** One step of an approved plan whose sender was interrupted. The planner names it. */
+export interface UnsentChange {
+  readonly context: Context;
+  readonly approvalRef: string;
+  readonly planDigest: Sha256;
+  readonly operationId: string;
+  readonly target: ResourceRef;
+  readonly beforeDigest: Sha256 | null;
+}
+
+/** What the log needs to answer for a step that has no receipt of its own. */
+export interface AuditHost {
+  readonly approvals: Pick<ApprovalStore, "usedFor">;
+  readonly evidenceClass: "synthetic" | "observed";
 }
 
 /** A change as it follows from the chain. */
@@ -153,6 +188,7 @@ const changeIn = (row: Row): Omit<Change, "isOpen"> => ({
   ...{ id: String(row["id"]), requestId: String(row["requestId"]) },
   ...{ principalId: String(row["principalId"]), approvalRef: String(row["approvalRef"]) },
   ...{ operationId: String(row["operationId"]), target: String(row["target"]) },
+  beforeDigest: row["beforeDigest"] as string | null,
   signed: row["signedAt"] !== null,
 });
 
@@ -161,7 +197,7 @@ const changeIn = (row: Row): Omit<Change, "isOpen"> => ({
  *
  * A result belongs to the request and principal that sent it. One that sent nothing says nothing
  * about a change that was signed before. A reading comes later, perhaps from somebody else. It
- * names the approval and is about the last step that was sent: it may confirm or correct the answer, but not
+ * names the approval and is about the open change of its target, else the last step that was sent: it may confirm or correct the answer, but not
  * rewrite a step that others were built on.
  */
 function changeOf<C extends Change>(
@@ -169,17 +205,26 @@ function changeOf<C extends Change>(
   changes: readonly C[],
 ): C | undefined {
   const { kind, operationId, target, requestId, principalId, approvalRef, attempt } = receipt;
+  const { beforeDigest } = receipt;
   if (target === null) return undefined;
   const isIt = (c: C) => c.operationId === operationId && c.target === refKey(target);
   if (kind === "reconciliation") {
     const steps = changes.filter((c) => c.approvalRef === approvalRef);
-    // An intent that was refused before it was signed changed nothing, so it closes no step.
+    // Nobody knows yet how an open one ended, and a target has one at most.
+    const open = steps.find((c) => c.isOpen && isIt(c));
+    // Two steps on one target start from different states, so a late reading of one gives itself away.
+    const starts = (c: C) => startsFrom(c.beforeDigest, beforeDigest);
+    if (open !== undefined) return starts(open) ? open : undefined;
+    // An intent that ended without being signed changed nothing, so it closes no step.
     const last = steps.findLast((c) => c.signed) ?? steps.at(-1);
-    return last !== undefined && isIt(last) ? last : undefined;
+    return last !== undefined && isIt(last) && starts(last) ? last : undefined;
   }
   const isOwn = (c: C) => c.requestId === requestId && c.principalId === principalId;
   return changes.find((c) => c.isOpen && isIt(c) && isOwn(c) && (!c.signed || attempt > 0));
 }
+/** Unknown on either side fits everything. */
+const startsFrom = (a: string | null, b: string | null) => a === null || b === null || a === b;
+
 /** After `unknown` and `partial` nobody can say yet that the step is done, or that it is not. */
 const outcomeOf = ({ status }: ActivityReceipt) =>
   status === "unknown" || status === "partial" ? null : status;
@@ -200,17 +245,20 @@ export class ActivityLog implements AuditSink {
   readonly #store: IdentityStore;
   readonly #grants: GrantRegistry;
   readonly #clock: Pick<Clock, "now">;
+  readonly #host: AuditHost;
   readonly #cursors: CursorSealer;
 
   constructor(
     store: IdentityStore,
     grants: GrantRegistry,
     clock: Pick<Clock, "now">,
+    host: AuditHost,
     cursors = new CursorSealer(),
   ) {
     this.#store = store;
     this.#grants = grants;
     this.#clock = clock;
+    this.#host = host;
     this.#cursors = cursors;
   }
 
@@ -285,6 +333,95 @@ export class ActivityLog implements AuditSink {
         }),
       );
       return true;
+    });
+  }
+
+  /**
+   * True only if no request was signed for this step. An intent that is still open is closed in
+   * the same transaction, so a late signature finds an outcome and is refused. The chain keeps a
+   * mark, so an intent that comes later, from a sender that slept, is refused too. False if a
+   * request was signed. It throws when it cannot tell.
+   */
+  closeUnsent(given: UnsentChange): Promise<boolean> {
+    return Promise.resolve().then(() => {
+      const { approvalRef, planDigest, operationId, target, beforeDigest } = given;
+      const {
+        projectKey: project,
+        principalId,
+        requestId,
+        environment,
+      } = requireContext(given.context);
+      const key = refKey(target);
+      return this.#store.transaction(() => {
+        const binding = this.#host.approvals.usedFor(approvalRef);
+        const steps = binding?.steps.filter(
+          (step) => step.operationId === operationId && refKey(step.target) === key,
+        );
+        if (
+          steps === undefined ||
+          steps.length === 0 ||
+          binding?.projectKey !== project ||
+          binding.environment !== environment ||
+          binding.planDigest !== planDigest
+        ) {
+          throw refuse("this is not a step of a plan in use");
+        }
+        // The one who asked for the plan may settle it, also after the grant has ended.
+        // Anybody else needs a grant for this operation on this target.
+        const held = this.#grants.holdings(given.context);
+        const isGranted =
+          !("reason" in held) &&
+          held.grant.allowedOperationIds.includes(operationId) &&
+          held.items.some((item) => refKey(item.ref) === key);
+        if (binding.requestedBy !== principalId && !isGranted) {
+          throw refuse("this caller has no part in the plan");
+        }
+        const all = this.#store
+          .all(
+            `SELECT * FROM changes WHERE project = ? AND approvalRef = ? AND operationId = ?
+               AND target = ?`,
+            ...[project, approvalRef, operationId, key],
+          )
+          .map((row) => ({ ...changeIn(row), isOpen: row["outcome"] === null }));
+        const about = all.filter(({ beforeDigest: from }) => startsFrom(from, beforeDigest));
+        const others = all.filter((change) => !about.includes(change));
+        // The start that the caller names is wrong, or there is one step more than the plan has.
+        if (
+          others.some((change) => change.isOpen) ||
+          (about.length === 0 && others.filter((change) => change.signed).length >= steps.length)
+        ) {
+          throw refuse("the step began from another state");
+        }
+        const isSigned = about.some((change) => change.signed);
+        const open = about.find((change) => change.isOpen);
+        if (isSigned) {
+          if (about.every((change) => change.signed)) return false;
+          throw refuse("two steps cannot be told apart");
+        }
+        const step = { approvalRef, operationId, target, beforeDigest };
+        if (!this.#isUnsent(project, step)) {
+          const { evidenceClass } = this.#host;
+          this.#write(
+            unsentShape({
+              ...{ schema: "activity-unsent/1", ...this.#stamp(), projectKey: project },
+              ...{ evidenceClass, principalId, ...step },
+            }),
+          );
+        }
+        if (open === undefined) return true;
+        const row = this.#store.get("SELECT body FROM events WHERE id = ?", open.id);
+        const intent = row === undefined ? null : tryParse(row);
+        if (intent?.schema !== "activity-receipt/1") throw refuse("the intent cannot be read");
+        const stamp = this.#stamp();
+        const receipt = receiptShape({
+          ...{ ...intent, ...stamp, kind: "reconciliation", principalId, requestId },
+          ...{ attempt: 0, status: "failed", errorCode: "network_failure" },
+          ...{ startedAt: stamp.at, finishedAt: stamp.at },
+        });
+        this.#write(receipt);
+        this.#track(receipt);
+        return true;
+      });
     });
   }
 
@@ -458,6 +595,28 @@ export class ActivityLog implements AuditSink {
   }
 
   /** Opens and settles changes. A receipt that contradicts what is known is not written. */
+  /** Whether this step was closed as never sent. */
+  #isUnsent(
+    project: string,
+    step: Pick<UnsentChange, "approvalRef" | "operationId" | "target" | "beforeDigest">,
+  ): boolean {
+    return this.#store
+      .all(
+        `SELECT body FROM events WHERE project = ? AND json_extract(body, '$.schema') = ?
+           AND json_extract(body, '$.approvalRef') = ?`,
+        ...[project, "activity-unsent/1", step.approvalRef],
+      )
+      .some((row) => {
+        const mark = tryParse(row);
+        if (mark?.schema !== "activity-unsent/1") throw refuse("a mark cannot be read");
+        return (
+          mark.operationId === step.operationId &&
+          refKey(mark.target) === refKey(step.target) &&
+          startsFrom(mark.beforeDigest, step.beforeDigest)
+        );
+      });
+  }
+
   #track(receipt: ActivityReceipt): void {
     const { kind, projectKey: project, requestId, operationId, approvalRef } = receipt;
     const { status } = receipt;
@@ -470,10 +629,14 @@ export class ActivityLog implements AuditSink {
       if (approvalRef === null || receipt.target === null || receipt.planDigest === null) {
         throw refuse("an intent names its plan, approval and target");
       }
+      const { target, beforeDigest } = receipt;
+      if (this.#isUnsent(project, { approvalRef, operationId, target, beforeDigest })) {
+        throw refuse("this step was closed as never sent");
+      }
       this.#store.run(
-        "INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+        "INSERT INTO changes VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
         ...[receipt.id, project, requestId, receipt.principalId, approvalRef, operationId],
-        refKey(receipt.target),
+        ...[refKey(receipt.target), receipt.beforeDigest],
       );
       return;
     }
@@ -509,7 +672,7 @@ export class ActivityLog implements AuditSink {
   #changesAgree(project: string, entries: readonly Entry[]): boolean {
     const replayed: Replayed[] = [];
     for (const entry of entries) {
-      if (entry.schema === "activity-tombstone/1") continue;
+      if (entry.schema === "activity-tombstone/1" || entry.schema === "activity-unsent/1") continue;
       if (entry.schema === "activity-signature/1") {
         const change = replayed.find((c) => c.id === entry.about);
         if (change === undefined || change.signed || !change.isOpen) return false;
@@ -518,10 +681,11 @@ export class ActivityLog implements AuditSink {
       }
       if (entry.target === null) continue;
       if (entry.kind === "intent") {
-        const { id, requestId, principalId, approvalRef, operationId, target } = entry;
+        const { id, requestId, principalId, approvalRef, operationId, target, beforeDigest } =
+          entry;
         replayed.push({
           ...{ id, requestId, principalId, approvalRef: approvalRef ?? "", operationId },
-          ...{ target: refKey(target), signed: false, isOpen: true, outcome: null },
+          ...{ target: refKey(target), beforeDigest, signed: false, isOpen: true, outcome: null },
         });
       } else if (entry.kind !== "decision") {
         const change = changeOf(entry, replayed);

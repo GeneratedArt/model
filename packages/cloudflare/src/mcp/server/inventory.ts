@@ -98,14 +98,20 @@ export function directoryOf(grants: GrantRegistry): InventoryDirectory {
   };
 }
 
-/** What the inventory calls the parts and reasons that are more than one word. */
+/** What the inventory and the usage report call the parts and reasons that are more than one word. */
 const PHRASES = [
   ...["source files", "rest of the list", "rest of the schema", "zone rulesets"],
   ...["account rulesets", "application type", "table, column or index", "version numbers"],
   ...["rules of zone", "rules of account", "routes of", "setting"],
   ...["page budget", "row limit", "not in the provider's list", "no zone is granted"],
   ...["the provider listed only some", "its zone is not granted"],
-  ...["more parts are missing", "the whole answer", "some parts are missing"],
+  ...["shared usage", "not attributed", "days without a row", "older incidents", "left out"],
+  ...[
+    "more parts are missing",
+    "not read under the current grant",
+    "the whole answer",
+    "some parts are missing",
+  ],
 ];
 /**
  * The registry lets no sentence through, wherever it comes from. So a phrase from this list

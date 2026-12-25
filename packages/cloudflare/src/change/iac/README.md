@@ -24,8 +24,20 @@ Each method takes a reference that the host registered in an `IacStore`. A path,
 - a route outside the granted zones, or one that names another zone
 - a name that belongs to another Worker
 - another version of Wrangler than the pinned one
+- a route pattern that Cloudflare would not take, or an unknown setting in a route
+- a `preview_id` or `preview_bucket_name` that the grant does not know
+- more than 50 environments, 1,000 entries in one list, or more mistakes than are listed
+- something that looks like a secret, in any environment of the file
 
-A queue is bound by name and is not resolved. That is a warning.
+A name in the file that looks like a key is refused as the name of a binding and shown as `(unnamed)` everywhere. A lowercase name such as `skip_authentication` looks like one too, because it starts like a known kind of key.
+
+A queue is bound by name and is not resolved. That is a warning. So are mistakes in the other environments of the file, and a migration that deletes Durable Object classes.
+
+## `compare` and `propose`
+
+`compare` looks at names, types and resources, not at the values of variables. A queue without an alias and any Durable Object binding is `unknown`, and then the two are not the same.
+
+`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. A line of more than 1,000 characters is hidden as a whole. If the former text holds a secret or cannot be read, none of its lines is shown. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
 
 ## `inspect`
 
@@ -34,15 +46,17 @@ The export must be cleaned first, by one person, and reviewed by another. It is 
 | Tool      | Kept fields                                                                                                                                                             |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Terraform | `format_version`, `terraform_version`, `complete` (must be true), `errored`, `applyable`, `resource_drift`, `resource_changes` with `depends_on` added from the sources |
-| Pulumi    | `steps` with `op`, `urn`, `oldState`, `newState` (type, inputs, id, dependencies), and `changeSummary`                                                                  |
+| Pulumi    | `steps` with `op`, `urn`, `oldState`, `newState` (type, inputs, id, dependencies), and `changeSummary`, which must fit the steps                                        |
 
-The result names each resource, its kind, action, alias, the settings that change, those that are not known yet, and a risk. It never has a value or a provider ID. Deleting and replacing are `DESTRUCTIVE`. The plan is blocked by an unsupported type, a foreign account or zone, an ID the grant does not confirm, an account or zone that is not known yet, a secret, a missing or circular dependency, drift, or another version of the tool or provider.
+The result names each resource, its kind, action, alias, the settings that change, those that are not known yet, and a risk. It never has a value or a provider ID. Deleting and replacing are `DESTRUCTIVE`. The plan is blocked by an unsupported type, a foreign account or zone, an ID the grant does not confirm, an account or zone that is not known yet or not given, a secret, a binding or setting that leads to something not granted or that cannot be checked, a resource that is said to stay the same but differs, a new or changed Pulumi provider, a missing or circular dependency, drift, or another version of the tool or provider.
 
 A review is never applicable. The change is planned again with the connector's own planner. `reviewRef(review)` goes into the intent as its reason, so the digest of that plan covers the review, and with it the source and the lockfile.
 
 ## Limits
 
-- Exported plans are taken as the two people left them. A secret under an innocent name that nobody marked is not recognised.
+- That two people were involved is a check for mistakes. It sees through case, spaces, a leading `@` and invisible characters, but not through a second name or look-alike letters.
+- Exported plans are taken as the two people left them. A secret under an innocent name that nobody marked is not recognised, in a plan or in a file. A short one in a comment is not either.
+- A plan that binds a queue is blocked, because the export has only its name. So is one that binds something it also creates.
 - Only names of supported resources are known, not their full provider schemas. An unknown setting is listed, not judged.
 - `compare` depends on an inventory that the host registers. If it is incomplete, what is absent is `unknown`.
 - Neither Wrangler, Terraform nor Pulumi was run. The fixtures follow their public documentation and source.

@@ -1,136 +1,19 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { MANIFEST } from "../../../src/core/operations/index.ts";
+import { CATALOGUE, manifestView, schemaProblems } from "../../../src/mcp/registry/index.ts";
+import { asName, HOST_MANIFEST, INVENTORY, withInventory } from "../../../src/mcp/server/index.ts";
+import { answer, grant, id, keys } from "../../identity/grants/world.ts";
+import { OPERATIONS, queue, setUp } from "./hosted.ts";
 import { NOT_LISTED } from "../../../src/inventory/graph/index.ts";
 import type { ResourceMap } from "../../../src/identity/grants/index.ts";
-import type { Context, HttpRequest } from "../../../src/core/contracts/index.ts";
-import { MANIFEST } from "../../../src/core/operations/index.ts";
-import { createIdentity } from "../../../src/identity/policy/index.ts";
-import { CATALOGUE, manifestView, schemaProblems } from "../../../src/mcp/registry/index.ts";
-import {
-  asName,
-  Connector,
-  connectorPorts,
-  INVENTORY,
-  type LogEvent,
-  withInventory,
-} from "../../../src/mcp/server/index.ts";
-import {
-  answer,
-  grant,
-  id,
-  keys,
-  maps,
-  Recorder,
-  verified,
-  World,
-} from "../../identity/grants/world.ts";
-
-// The real registry, connector, policy, grants, broker, receipts, inventory and transport. Only
-// the provider, the vault and the signing keys are fixtures.
-
-const TOOLS = ["get_account", "list_workers", "get_worker_configuration", "get_zone", "list_zones"];
-const OPERATIONS = [
-  "accounts.get",
-  "workers.scripts.list",
-  "zones.get",
-  "zones.list",
-  "workers.settings.get",
-];
-const READS = ["Account Settings Read", "Workers Scripts Read", "Zone Read"];
-const at = "2026-01-01T00:00:00Z";
-
-/** What the account holds. Two of the four Workers belong to nobody in this project's grant. */
-function provider(request: HttpRequest) {
-  const { pathname } = new URL(request.url);
-  const path = pathname.replace("/client/v4", "");
-  if (path.endsWith("/tokens/verify")) return verified();
-  if (path === `/accounts/${id("account shared")}`)
-    return answer({
-      ...{ success: true, errors: [] },
-      result: { id: id("account shared"), name: "Shared", type: "standard", created_on: at },
-    });
-  if (path === `/accounts/${id("account shared")}/workers/scripts`)
-    return answer({
-      ...{ success: true, errors: [] },
-      result: ["alpha-api-development", "alpha-jobs-development", "beta-only", "unmapped"].map(
-        (script) => ({ id: script, created_on: at, modified_on: at }),
-      ),
-    });
-  const zone = {
-    ...{ id: id("zone main"), name: "example.test", status: "active", type: "full" },
-    ...{ paused: false, created_on: at, account: { id: id("account shared") } },
-  };
-  if (path === `/zones/${zone.id}`) return answer({ success: true, errors: [], result: zone });
-  if (path === "/zones") {
-    const foreign = { ...zone, id: id("zone other"), name: "other.test" };
-    return answer({
-      ...{ success: true, errors: [], result: [zone, foreign] },
-      result_info: { page: 1, per_page: 50, count: 2, total_count: 2, total_pages: 1 },
-    });
-  }
-  const setting = /\/settings\/(\w+)$/.exec(path)?.[1];
-  if (setting) {
-    const value = setting === "ssl" ? "strict" : "1.2";
-    return answer({ success: true, errors: [], result: { id: setting, value, modified_on: at } });
-  }
-  if (path.endsWith("/r2/buckets/alpha-media")) {
-    const result = { name: "alpha-media", creation_date: at, storage_class: "Standard" };
-    return answer({ success: true, errors: [], result });
-  }
-  return answer({ success: false, errors: [{ code: 7003, message: "no route" }] }, 404);
-}
-
-const queue = (alias: string, name: string | null, exists = true) => ({
-  ...({ kind: "queue", alias, scopeAlias: "shared", environment: "development", name } as const),
-  path: exists ? [{ name: "queue_id", id: id(`queue ${alias}`) }] : [],
-});
 
 const TLS: Readonly<Record<string, string>> = { "tls-mode": "ssl", "tls-floor": "min_tls_version" };
 const TLS_ROWS: ResourceMap["resources"] = Object.entries(TLS).map(([alias, setting]) => ({
   ...{ kind: "zone_setting", alias, scopeAlias: "main-zone", environment: "development" },
   ...{ name: null, path: [{ name: "setting_id", id: setting }] },
 }));
-
-async function setUp(
-  over: Parameters<typeof grant>[0] = {},
-  queues: ResourceMap["resources"] = [],
-  permissions = READS,
-) {
-  const http = new Recorder();
-  http.respond = (request) => Promise.resolve(provider(request));
-  const world = new World({ http });
-  const identity = createIdentity({
-    ...{ path: ":memory:", http, clock: world.clock },
-    keys: [keys.issuer.trusted],
-    manifest: MANIFEST,
-    localOperations: [],
-    vault: { read: (name, generation) => world.vaultRead(`${name}/${generation}`) },
-    planIsCurrent: () => Promise.resolve(true),
-  });
-  Object.assign(world, { identity });
-  const alpha = { ...maps.alpha, resources: [...maps.alpha.resources, ...queues] };
-  for (const map of [alpha, maps.beta, maps.gamma])
-    identity.grants.loadMap(keys.issuer.seal("resource-map", map));
-  const allowed = { allowedToolIds: TOOLS, allowedOperationIds: OPERATIONS };
-  world.load(
-    grant({ ...allowed, ...over }),
-    grant({ ...allowed, principalId: "ops-a", role: "operator" }),
-  );
-  await world.credential("alpha-read", "read", { permissions });
-  http.requests.length = 0;
-  const logged: LogEvent[] = [];
-  const log = (event: LogEvent) => void logged.push(event);
-  const connector = new Connector(
-    connectorPorts({ identity, http, log, clock: world.clock, random: () => 1 }),
-  );
-  let calls = 0;
-  const invoke = (tool: string, input: unknown, context: Partial<Context> = {}) =>
-    world.clock.drive(
-      connector.invoke(tool, input, world.context({ requestId: `request-${++calls}`, ...context })),
-    );
-  return { world, identity, http, connector, invoke, logged };
-}
 
 test("a real read passes every lane and shows only what was granted", async () => {
   const { invoke, http, logged, identity, world } = await setUp();
@@ -140,7 +23,7 @@ test("a real read passes every lane and shows only what was granted", async () =
   assert.deepEqual(items.map((i) => i.ref.alias).sort(), ["api-dev", "jobs-dev"]);
   assert.equal(http.requests.length, 1);
   assert.equal(got.provenance.evidenceClass, "synthetic");
-  assert.equal(got.provenance.manifestDigest, MANIFEST.digest);
+  assert.equal(got.provenance.manifestDigest, HOST_MANIFEST.digest);
   // Neither the other names, nor an ID, nor the token.
   const text = JSON.stringify(got);
   for (const hidden of ["beta-only", "unmapped", "alpha-api", id("account shared")])
@@ -273,7 +156,7 @@ test("a cancelled call sends no further request", async () => {
   const { http, world, connector } = await setUp(
     { ...tools, allowedOperationIds: ["zones.settings.get"], resourceAliases: Object.keys(TLS) },
     TLS_ROWS,
-    ["Zone Settings Read"],
+    { permissions: ["Zone Settings Read"] },
   );
   const stop = new AbortController();
   const { respond } = http;
@@ -317,13 +200,15 @@ test("settings and buckets work with the real map, builds are off and objects ar
         ],
       },
     ],
-    [
-      "Zone Settings Read",
-      "Workers Scripts Read",
-      "Workers CI Read",
-      "com.cloudflare.edge.r2.bucket.read",
-      "Workers R2 Storage Bucket Item Read",
-    ],
+    {
+      permissions: [
+        "Zone Settings Read",
+        "Workers Scripts Read",
+        "Workers CI Read",
+        "com.cloudflare.edge.r2.bucket.read",
+        "Workers R2 Storage Bucket Item Read",
+      ],
+    },
   );
   const tls = await invoke("inspect_tls_configuration", { zoneAlias: "main-zone" });
   const { settings } = tls.data as { settings: { setting: string; value: string }[] };

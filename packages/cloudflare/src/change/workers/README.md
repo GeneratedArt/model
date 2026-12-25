@@ -37,7 +37,7 @@ Routes, schedules and log settings in the file are not applied by an upload. The
 
 ## Rolling back
 
-Not possible, and so not planned, if the version is no longer listed, if Durable Object classes changed since, or if a namespace, bucket, database or queue it needs is gone. Neither a rollback nor a deployment is planned while a version that has traffic is not listed, because nothing would lead back. **Stored data, migrations, routes, schedules and secrets are never rolled back.** `force` is not used.
+Not possible, and so not planned, if the version is no longer listed or not among the 100 newest, if Durable Object classes changed since, or if a namespace, bucket, database, queue or Worker it needs is gone. The plan names bindings of other types, which are not checked. All of this is asked again before the approval is used and before each step. A plan that undoes a change is the exception: it checks the state it starts from and nothing else, so the provider may refuse it. Neither a rollback nor a deployment is planned while a version that has traffic is not listed or too old, because nothing would lead back. **Stored data, migrations, routes, schedules and secrets are never rolled back.** `force` is not used.
 
 ## Sources and assumptions
 
@@ -46,6 +46,7 @@ Based on Cloudflare's documentation, read on 2026-12-24: [upload metadata](https
 - that the settings of a Worker are those of its newest version, not of the deployed one;
 - that the list of versions includes annotations. The published schema does not mention them. Without them an upload is reported as `unknown`;
 - the file names that a Wrangler build writes;
+- what the provider does with log settings that a request leaves out. `worker.configure` therefore refuses a Worker that has any besides the two it sets, such as `logs` or `traces`;
 - whether a change of log settings creates a new version.
 
 A version is recognised by its tag. Somebody who can upload to the Worker could copy the tag onto other code.
