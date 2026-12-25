@@ -14,6 +14,7 @@ import {
 import { fixtureContext, fixtureRef } from "../../../src/core/fixtures/index.ts";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
 import {
+  bindingOf,
   plannedChanges,
   planRefOf,
   Workflow,
@@ -297,6 +298,48 @@ test("a stop holds back the next request", async () => {
   await t.drive(t.flow.planRecovery(as("planner"), id));
   assert.equal((await t.run(id)).state, "recovered");
   assert.deepEqual(t.now(), [0, 60]);
+});
+
+test("a run that hangs does not take the stop away from the next one", async () => {
+  const t = world();
+  const ref = await t.cloudPlan();
+  const binding = bindingOf(t.changes.load(as("planner"), ref)!);
+  t.approvals.allow({ approvalRef: "apr_two", binding });
+  const use = { planRef: ref, approvalRef: "apr_two" };
+  const { approvals } = t;
+  const consume = approvals.consume.bind(approvals);
+  const hanging = new Set<string>();
+  approvals.consume = () => {
+    hanging.add("first");
+    return new Promise(() => undefined);
+  };
+  const soon = as("executor", { deadline: new Date(t.clock.now() + 60_000).toISOString() });
+  void t.changes.execute(soon, use, new AbortController().signal);
+  while (hanging.size === 0) await new Promise(setImmediate);
+  approvals.consume = consume;
+  t.clock.advance(91_000);
+
+  const stop = new AbortController();
+  const run = () => {
+    stop.abort();
+  };
+  t.cloud.faults.push({ on: PATCH, kind: "run", run });
+  const { status } = await t.drive(t.changes.execute(as("executor"), use, stop.signal));
+  assert.equal(status, "recovery_required");
+  assert.deepEqual(t.now(), [5, 60]);
+});
+
+test("a plan that another executor holds is not called unstarted", async () => {
+  const t = world();
+  const id = await t.reviewed();
+  const busy = {
+    ...t.changes,
+    execute: () => Promise.reject(new ConnectorError("conflict", "another executor has it")),
+  };
+  const flow = new Workflow({ ...t.ports, changes: busy }, t.log.events);
+  await rejects(flow.execute(as("executor"), id, t.approve(id)), "conflict");
+  assert.equal(flow.list(as("planner"))[0]?.state, "executing");
+  assert.equal((await t.drive(flow.settle(as("executor"), id))).state, "reviewed");
 });
 
 test("a stop before the first request does not use the approval up", async () => {

@@ -602,8 +602,10 @@ export class Workflow {
     try {
       receipt = await changes.execute(context, { planRef, approvalRef }, signal);
     } catch (error) {
-      // Otherwise something may have begun, and `settle` finds out what.
-      if (changes.load(context, planRef)?.status === "validated")
+      // Otherwise something may have begun, and `settle` finds out what. After a conflict another
+      // executor can hold the plan and be about to start.
+      const isBusy = error instanceof ConnectorError && error.code === "conflict";
+      if (!isBusy && changes.load(context, planRef)?.status === "validated")
         await this.#one(() => this.#record(context, item.id, { kind: "not_started" }));
       throw error;
     }

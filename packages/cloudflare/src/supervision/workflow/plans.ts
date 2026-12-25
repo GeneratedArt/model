@@ -21,7 +21,10 @@ export interface PlannedChanges {
   readonly synthetic: true;
   /** Null for a plan that is unknown or belongs to another project or environment. */
   load(context: Context, planRef: string): StoredPlan | null;
-  /** Throws if nothing was tried. Once `signal` is aborted, no further step is sent. */
+  /**
+   * Throws if nothing was tried. Once `signal` is aborted, no further step begins. One whose last
+   * question was already answered is still sent.
+   */
   execute(
     context: Context,
     use: { readonly planRef: string; readonly approvalRef: string },
@@ -41,11 +44,12 @@ const STOPPED = "the run was stopped";
 /** The planner and an executor of its own, which asks for a stop right before each step. */
 export function plannedChanges(ports: ExecutorPorts): PlannedChanges {
   const { approvals, journal, planner } = ports;
-  const running = new Map<Sha256, AbortSignal>();
+  const running = new Map<Sha256, Set<AbortSignal>>();
   const unlessStopped =
     (ask: ApprovalGate["confirm"]): ApprovalGate["confirm"] =>
     async (context, use) => {
-      const isStopped = () => running.get(use.binding.planDigest)?.aborted === true;
+      const isStopped = () =>
+        [...(running.get(use.binding.planDigest) ?? [])].some(({ aborted }) => aborted);
       const no: AuthorizationDecision = {
         ...{ allowed: false, reason: STOPPED },
         ...{
@@ -73,12 +77,15 @@ export function plannedChanges(ports: ExecutorPorts): PlannedChanges {
     load,
     async execute(context, use, signal) {
       const digest = load(context, use.planRef)?.plan.digest;
-      if (digest === undefined || running.has(digest)) return executor.execute(context, use);
-      running.set(digest, signal);
+      if (digest === undefined) return executor.execute(context, use);
+      // Any of several callers can stop the plan. Only one of them gets it from the planner.
+      const signals = running.get(digest) ?? new Set();
+      running.set(digest, signals.add(signal));
       try {
         return await executor.execute(context, use);
       } finally {
-        running.delete(digest);
+        signals.delete(signal);
+        if (signals.size === 0) running.delete(digest);
       }
     },
     reconcile: (context, planRef) => executor.reconcile(context, planRef),
