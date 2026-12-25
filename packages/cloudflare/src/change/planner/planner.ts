@@ -126,7 +126,13 @@ export class ChangePlanner {
     return found.kind;
   }
 
-  reader(context: Context, kind: ChangeKind): PlanReader {
+  /** The operations with their permissions and the revision of the API they follow. */
+  get manifestDigest(): Sha256 {
+    return this.#ports.manifest.digest;
+  }
+
+  /** Without a kind it only reads operations, and has no observers. */
+  reader(context: Context, kind: Pick<ChangeKind, "observers"> = { observers: {} }): PlanReader {
     const { client, directory, manifest } = this.#ports;
     return new PlanReader(client, directory, context, kind, manifest);
   }

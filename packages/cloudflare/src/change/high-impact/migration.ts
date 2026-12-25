@@ -2,11 +2,18 @@ import { canonicalize, structuredDigest, type Sha256 } from "@generatedart/contr
 import {
   compileSchema,
   ConnectorError,
+  requireContext,
   RESOURCE_REF_SCHEMA,
+  type Clock,
+  type Context,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
-import { closed, isSamePerson } from "../planner/index.ts";
-import type { MigrationFile, MigrationReport } from "../storage/index.ts";
+import { closed, isSamePerson, type ChangePlanner } from "../planner/index.ts";
+import {
+  parseMigrationReport,
+  type MigrationFile,
+  type MigrationReport,
+} from "../storage/index.ts";
 import { daysSince, DIGEST, INSTANT, isAbout, isOpaqueRef, lookUp, ownCopy } from "./evidence.ts";
 
 // Judges whether an owner could be asked to apply a D1 migration. Nothing here applies one, and
@@ -37,7 +44,13 @@ export interface MigrationEvidence {
 
 export interface MigrationSimulation {
   readonly schema: "D1MigrationSimulation";
-  readonly version: 1;
+  readonly version: 2;
+  readonly projectKey: string;
+  /** In force when it was judged. A dry run made under others is a problem. */
+  readonly policyRevision: string;
+  readonly grantRevision: string;
+  /** Of the dry run, like the evidence class. */
+  readonly manifestDigest: Sha256;
   readonly database: ResourceRef;
   readonly migrationRef: string;
   readonly commit: string | null;
@@ -50,7 +63,7 @@ export interface MigrationSimulation {
   readonly isEligible: boolean;
   /** Always false. */
   readonly isApplied: false;
-  readonly evidenceClass: "synthetic";
+  readonly evidenceClass: MigrationReport["evidenceClass"];
   readonly digest: Sha256;
 }
 
@@ -75,24 +88,41 @@ const checkRehearsal = compileSchema<Rehearsal>(
   }),
 );
 
+/**
+ * Judges a dry run of the caller's own project. No approval is asked for, because nothing is
+ * applied: `isEligible` only means that an owner can be asked for one.
+ */
 export async function simulateMigration(
+  context: Context,
   input: { readonly migrationRef: string; readonly report: MigrationReport },
-  { evidence, now }: { readonly evidence: MigrationEvidence; readonly now: number },
+  ports: {
+    readonly planner: Pick<ChangePlanner, "authorize">;
+    readonly evidence: MigrationEvidence;
+    readonly clock: Pick<Clock, "now">;
+  },
 ): Promise<MigrationSimulation> {
-  const { migrationRef, report } = ownCopy(input);
-  const { digest, ...content } = report;
-  if (structuredDigest("d1-migration-dry-run/v1", content) !== digest) {
-    throw new ConnectorError("plan_mismatch", "the dry run was changed");
-  }
+  requireContext(context);
+  const { migrationRef, report: value } = ownCopy(input);
+  const report = parseMigrationReport(value);
+  const { digest } = report;
   if (!isOpaqueRef(migrationRef)) {
     throw new ConnectorError("invalid_request", "not a migration reference");
   }
+  const isOurs =
+    report.projectKey === context.projectKey && report.database.environment === context.environment;
+  if (!isOurs) throw new ConnectorError("policy_denied", "the dry run is of another project");
+  const { evidence, clock, planner } = ports;
+  const { policyRevision, grantRevision } = await planner.authorize(context, report.database);
+  const now = clock.now();
   const isFresh = (instant: string) => {
     const age = daysSince(instant, now);
     return age >= 0 && age <= FRESH_DAYS;
   };
   const problems = [...report.problems];
   if (!isFresh(report.inspectedAt)) problems.push("the dry run is too old");
+  if (report.policyRevision !== policyRevision || report.grantRevision !== grantRevision) {
+    problems.push("the grant or policy changed since the dry run");
+  }
   const change = await lookUp(() => evidence.change(migrationRef), checkChange);
   if (change === null) problems.push("no approved repository change is known");
   else {
@@ -125,7 +155,9 @@ export async function simulateMigration(
   }
   const all = [...new Set(problems)];
   const simulation: Omit<MigrationSimulation, "digest"> = {
-    ...{ schema: "D1MigrationSimulation", version: 1, database: report.database, migrationRef },
+    ...{ schema: "D1MigrationSimulation", version: 2, projectKey: context.projectKey },
+    ...{ policyRevision, grantRevision, manifestDigest: report.manifestDigest },
+    ...{ database: report.database, migrationRef },
     ...{ commit: change?.commit ?? null, reportDigest: digest, problems: all },
     isDestructive: report.isDestructive,
     procedure: [
@@ -138,7 +170,8 @@ export async function simulateMigration(
     compensation: report.isDestructive
       ? "restore the noted point; every row written after it is lost"
       : "correct it with another migration",
-    ...{ isEligible: all.length === 0, isApplied: false, evidenceClass: "synthetic" },
+    ...{ isEligible: all.length === 0, isApplied: false },
+    evidenceClass: report.evidenceClass,
   };
-  return { ...simulation, digest: structuredDigest("d1-migration-simulation/v1", simulation) };
+  return { ...simulation, digest: structuredDigest("d1-migration-simulation/v2", simulation) };
 }

@@ -28,7 +28,7 @@ export class PlanReader implements Reader {
   readonly #client: OperationClient;
   readonly #directory: AliasDirectory;
   readonly #context: Context;
-  readonly #kind: ChangeKind;
+  readonly #kind: Pick<ChangeKind, "observers">;
   readonly #manifest: OperationManifest;
   /** Turns true with the first answer that did not come from a fixture. */
   observed = false;
@@ -37,7 +37,7 @@ export class PlanReader implements Reader {
     client: OperationClient,
     directory: AliasDirectory,
     context: Context,
-    kind: ChangeKind,
+    kind: Pick<ChangeKind, "observers">,
     manifest: OperationManifest,
   ) {
     this.#client = client;
