@@ -578,6 +578,14 @@ void test("a route or domain can be tied to the version that has all traffic", a
       ],
       ["unknown version", "policy_denied", /version/, nothing, target, { ...to, version: "none" }],
     ]);
+    // It leads there already. That is only an answer if the named version has the traffic.
+    await assert.rejects(w.plan(kind, target, to), code("invalid_request", /already/));
+    w.state.served = share(hex(61));
+    await assert.rejects(w.plan(kind, target, to), code("conflict", /named version/));
+    await assert.rejects(
+      w.plan(kind, target, { worker: "api" }),
+      code("invalid_request", /already/),
+    );
     // Without a part of the traffic, another version does not matter.
     const v = world();
     v.state.served = [...share(hex(61), 0), ...share(hex(60))];

@@ -139,7 +139,15 @@ export function routeKind(policy: NetworkPolicy): ChangeKind {
     },
     async plan({ target, spec: next, before, reader }) {
       const old = before as Pointer | null;
-      if (old?.worker === next.worker) return NOTHING;
+      if (old?.worker === next.worker) {
+        // Nothing to send, but it must not look as if another version were the named one.
+        await requireDeployed(
+          reader,
+          workerRef(target, registered(policy.routes, target).account, next.worker),
+          next.version,
+        );
+        return NOTHING;
+      }
       if (old?.worker === FOREIGN) throw conflict("the route leads to a Worker without an alias");
       const found = await find(reader, target);
       const { host, account, all, route, patternAt } = found;
@@ -212,7 +220,15 @@ export function domainKind(policy: NetworkPolicy): ChangeKind {
     },
     async plan({ target, spec: next, before, reader }) {
       const old = before as Pointer | null;
-      if (old?.worker === next.worker) return NOTHING;
+      if (old?.worker === next.worker) {
+        // Nothing to send, but it must not look as if another version were the named one.
+        await requireDeployed(
+          reader,
+          workerRef(target, target.scopeAlias, next.worker),
+          next.version,
+        );
+        return NOTHING;
+      }
       if (old?.worker === FOREIGN) throw conflict("the domain leads to a Worker without an alias");
       const { zone, nameAt } = await requireFree(reader, target, next, old !== null);
       const send = (to: Pointer) => {
