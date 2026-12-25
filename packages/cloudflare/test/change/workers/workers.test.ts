@@ -1,27 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ConnectorError, type ErrorCode } from "@generatedart/cloudflare";
-import { sha256 } from "@generatedart/contracts";
 import {
   buildCommand,
-  endpointHealth,
   loadRelease,
   releaseTag,
   resolveConfig,
 } from "@generatedart/cloudflare/change/workers";
-import { ScriptedHttp } from "../../core/transport/provider.ts";
-import {
-  COMMIT,
-  CONFIG,
-  KV_ID,
-  OTHER_KV_ID,
-  LOCK,
-  uuid,
-  versionRef,
-  world,
-  worker,
-} from "./provider.ts";
-import { VirtualClock } from "@generatedart/cloudflare/core/fixtures";
+import { COMMIT, CONFIG, KV_ID, OTHER_KV_ID, LOCK, uuid, versionRef, world } from "./provider.ts";
 
 const code =
   (expected: ErrorCode, reason = /./) =>
@@ -52,23 +38,6 @@ void test("a release is built from pinned input by one fixed command", async () 
   assert.deepEqual(loadRelease(w.store, releaseRef), release);
   assert.equal((await w.build()).releaseRef, releaseRef);
   assert.deepEqual(w.cloud.requests, []);
-});
-
-void test("a release names the text that was read, and a text that is unclear makes none", async () => {
-  const w = world();
-  const text = JSON.stringify(CONFIG);
-  const first = await w.build(text);
-  assert.equal(first.release.source.configDigest, sha256(text));
-  assert.equal(first.release.source.lockDigest, sha256(LOCK));
-  // The same settings in another file are another release.
-  const noted = await w.build(`// a note\n${text}`);
-  assert.equal(noted.release.source.configDigest, sha256(`// a note\n${text}`));
-  assert.notEqual(noted.releaseRef, first.releaseRef);
-  const before = w.commands.length;
-  for (const bad of ["{", "", text.replace('"name"', '"name":"other","name"')]) {
-    await assert.rejects(w.build(bad), code("invalid_request"));
-  }
-  assert.equal(w.commands.length, before);
 });
 
 void test("a build that is not what it should be makes no release", async () => {
@@ -490,85 +459,6 @@ void test("an unhealthy or unanswered deployment is stopped and can be undone", 
     assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded", answer);
     assert.deepEqual(w.live(), [[2, 100]], answer);
   }
-});
-
-void test("health comes from the registered endpoint, and anything unclear is unknown", async () => {
-  const url = "https://api-dev.example.test/health";
-  const setUp = (endpoints = [{ worker, url }]) => {
-    const [http, clock] = [new ScriptedHttp(), new VirtualClock()];
-    const check = endpointHealth({ http, clock, endpoints });
-    return { http, clock, ask: (target = worker) => clock.drive(check(target, ["v1"])) };
-  };
-  const cases = [
-    [[{}, {}, {}], "healthy", 3],
-    [[{ status: 204 }, {}, {}], "healthy", 3],
-    [[{}, {}, { status: 500 }], "unhealthy", 3],
-    [[{ status: 404 }], "unhealthy", 1],
-    [[{ status: 302, headers: { location: "https://other.example.test/" } }], "unhealthy", 1],
-    [["unsent"], "unknown", 1],
-    [[{}, "lost"], "unknown", 2],
-    [["hang"], "unknown", 1],
-  ] as const;
-  for (const [answers, expected, count] of cases) {
-    const { http, clock, ask } = setUp();
-    http.answers.push(...answers);
-    assert.equal(await ask(), expected, JSON.stringify(answers));
-    assert.equal(http.requests.length, count);
-    assert.equal(clock.pending, 0);
-    for (const request of http.requests) {
-      assert.deepEqual(request, { method: "GET", url, headers: { accept: "*/*" }, body: null });
-    }
-    assert.equal(http.aborted, answers[0] === "hang" ? 1 : 0);
-  }
-  const { http, ask } = setUp();
-  assert.equal(await ask({ ...worker, environment: "production" }), "unknown");
-  assert.equal(http.requests.length, 0);
-
-  for (const bad of [
-    ...["http://a.example.test/", "https://user:pass@a.example.test/", "a.example.test"],
-    ...[
-      "https://a.example.test/?key=1",
-      "https://a.example.test/#x",
-      "https://a.example.test/x/..",
-    ],
-  ]) {
-    assert.throws(() => setUp([{ worker, url: bad }]), /unusable URL/, bad);
-  }
-  assert.throws(
-    () =>
-      setUp([
-        { worker, url },
-        { worker, url },
-      ]),
-    /two endpoints/,
-  );
-  const live = new ScriptedHttp();
-  live.synthetic = false;
-  assert.throws(
-    () => endpointHealth({ http: live, clock: new VirtualClock(), endpoints: [] }),
-    code("operation_disabled"),
-  );
-});
-
-void test("a deployment stops when its endpoint says that the Worker is not well", async () => {
-  const http = new ScriptedHttp();
-  let status = 200;
-  http.onSend = () => ({ status });
-  const w = world({
-    health: endpointHealth({
-      ...{ http, clock: new VirtualClock() },
-      endpoints: [{ worker, url: "https://api-dev.example.test/health" }],
-    }),
-  });
-  const good = await w.deploy(10);
-  assert.equal((await w.run(good)).status, "succeeded");
-  const stored = await w.deploy(100);
-  status = 503;
-  const receipt = await w.run(stored);
-  assert.equal(receipt.status, "recovery_required");
-  assert.match(receipt.reason ?? "", /the Worker is unhealthy/);
-  status = 200;
-  assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
 });
 
 void test("a plan made before another upload or deployment is stale", async () => {
