@@ -206,6 +206,10 @@ export function tighten(schema: unknown): unknown {
       return [key, ["items", "anyOf", "oneOf"].includes(key) ? tighten(value) : value];
     }),
   );
+  // The registry wants a type beside each choice of numbers.
+  const { enum: choices } = node;
+  if (type === undefined && Array.isArray(choices) && choices.every(Number.isInteger))
+    out["type"] = "integer";
   if (type === "string" && !("enum" in node)) out["maxLength"] ??= TEXT;
   if (type === "array") out["maxItems"] ??= LIST;
   return out;

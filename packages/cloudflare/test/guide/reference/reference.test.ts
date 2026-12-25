@@ -76,7 +76,7 @@ test("a tool that cannot run says why", () => {
   assert.match(page, /unavailable: `zones\.get` is not in the manifest/);
   assert.match(read("tools.md"), /`signals\.worker_invocations\.settings` is off/);
   assert.match(read("tools.md"), /\[get_zone\][^\n]*connected, for fixtures only/);
-  assert.match(read("tools.md"), /\[deploy_worker\][^\n]*no adapter yet/);
+  assert.match(read("tools.md"), /\[deploy_configuration\][^\n]*no adapter yet/);
 });
 
 test("every rule that can stop a call is explained", () => {

@@ -135,7 +135,7 @@ const PULUMI_SECRET = "4dabf18193072939515e22adb298388d";
 const HIDDEN = "[secret]";
 const SECRET_KEY = /secret|token|password|passwd|private|credential|api_?key|access_?key/i;
 const SECRET_TEXT =
-  /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,}\.[\w-]{10,}\./;
+  /-----BEGIN |\bBearer\s+\S{8}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{10,4000}\.[\w-]{10,}\./;
 
 /** Refuses a value that should have been removed before anybody reviewed the export. */
 function requireClean(value: unknown, key = ""): void {
