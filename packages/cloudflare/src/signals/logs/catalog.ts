@@ -53,11 +53,19 @@ const FAILED_NOTHING = isNothing(FAILED);
 
 const GOOD =
   "ok|passed|succeeded|successful|success|uploaded|stored|written|saved|done|finished|completed?";
-const UNIT = "objects|files|items|images|writes|uploads";
-/** The rest of a line that adds nothing but more counts, sizes and times. */
-const QUIET_END =
-  `(?:[\\s,;.|)\\]}:-]|\\b(?:of|in) (?=\\d)|\\b(?:total|${GOOD})(?:=\\d+)?\\b|\\bexit code (?:0\\b|(?=\\d+ bytes))|` +
-  `\\b0 (?:failed|failures|errors)\\b|\\b\\d+(?:\\.\\d+)? ?(?:ms|s|min|bytes|[km]b|total|${UNIT}|${GOOD})\\b)*$`;
+const UNIT = "objects|files|items|images|records|rows|messages|parts|writes|uploads";
+const AMOUNT = `ms|s|min|seconds?|minutes?|bytes|[kmg]b|total|skipped|retries|warnings?|${UNIT}`;
+/** What may stand after a zero count: more counts, sizes and times, and fields such as `ok=12`. */
+const HARMLESS = new RegExp(
+  `"\\w+"\\s*:\\s*"[^"]*"|` +
+    `(?!(?:exit|code|status|reason)\\b)\\b\\w+["']?\\s*[:=]\\s*["']?(?:\\d+(?:\\.\\d+)?|true|false|none|null|${GOOD})\\b|` +
+    `\\b0 (?:failed|failures|errors)\\b|\\bexit code (?:0\\b|\\d+ bytes\\b)|` +
+    `\\b\\d+(?:[.,]\\d+)* ?(?:${AMOUNT}|${GOOD})\\b|\\b(?:of|in|took|after) (?=\\d)|\\b(?:total|${GOOD})\\b`,
+  "gi",
+);
+const isQuiet = (rest: string): boolean =>
+  /^[\s,;.|()[\]{}"':-]*$/.test(rest.replace(HARMLESS, " "));
+
 /**
  * "0 failed" as a count. In "part 0 failed" the zero is a name, and nobody can list all names.
  * So it is a count only after and before something that says so. Everything else stays a failure:
@@ -67,7 +75,7 @@ const NONE_FAILED = new RegExp(
   `(?<=^\\s*|[,;|(]\\s*|\\b(?:with|and|summary|results?|total|${GOOD}):?\\s+(?:- )?|` +
     `\\b(?:put|write|upload)s?:\\s*|\\b\\d+ (?:${UNIT})\\s+|` +
     `\\b(?:${GOOD})=\\d+\\s+)` +
-    `0 (?:failed|failures|errors)\\b(?=${QUIET_END})`,
+    `0 (?:failed|failures|errors)\\b`,
   "gi",
 );
 /** With one of these beside it, "0 failed" or "failed: 0" is no good news either. */
@@ -83,7 +91,12 @@ const MAX_TEXT = 2000;
 
 function withoutGoodNews(line: string): string {
   const rest = DENIED.reduce((text, denied) => text.replace(denied, " "), line);
-  const left = rest.replace(FAILED_NOTHING, " ").replace(NONE_FAILED, " ");
+  let left = rest;
+  for (const zero of [FAILED_NOTHING, NONE_FAILED]) {
+    const end = [...left.matchAll(zero)].map((found) => found.index + found[0].length)[0];
+    // What follows the first zero count also covers what follows the others.
+    if (end !== undefined && isQuiet(left.slice(end))) left = left.replace(zero, " ");
+  }
   return TROUBLE.test(left) ? rest : left;
 }
 
