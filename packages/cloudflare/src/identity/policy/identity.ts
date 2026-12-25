@@ -51,7 +51,7 @@ export function createIdentity(options: IdentityOptions) {
   const store = new IdentityStore(path);
   const grants = new GrantRegistry(store, keys, clock);
   const approvals = new ApprovalStore(store, keys, clock);
-  const log = new ActivityLog(store, grants, clock, cursors ?? new CursorSealer());
+  const log = new ActivityLog(store, grants, clock, approvals, cursors ?? new CursorSealer());
   const policy = new Policy({
     ...{ store, grants, approvals, log, clock, planIsCurrent },
     ...{ manifest: (operationId: string) => operations.get(operationId), namedInBody },
