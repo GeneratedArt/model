@@ -1194,6 +1194,7 @@ void test("a request that provably never left ends its step, whatever the target
   const receipt = await w.reconcile(stored.ref);
   assert.equal(receipt.status, "failed");
   assert.match(receipt.reason ?? "", /never sent/);
+  assert.equal(w.clock.pending, 0);
   assert.deepEqual(states(receipt), ["not_applied", "not_started"]);
   assert.equal(w.cloud.changes.length, sent);
   const [asked] = w.audit.asked;
