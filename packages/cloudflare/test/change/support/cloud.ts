@@ -18,7 +18,7 @@ import {
   VirtualClock,
 } from "@generatedart/cloudflare/core/fixtures";
 import { MANIFEST, type OperationManifest } from "@generatedart/cloudflare/core/operations";
-import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
+import { CloudflareTransport, requireSignable } from "@generatedart/cloudflare/core/transport";
 import {
   approvalUse,
   ChangePlanner,
@@ -203,6 +203,12 @@ export function setup(
     ...{ manifest, http: cloud, directory, authorizer, broker, audit, clock },
     random: () => 0,
   });
+  // Every change in these tests also passes the check of an independent signer.
+  broker.onSign = (request, call) => {
+    if (call === null) return;
+    const now = fixtureContext({ ...{ environment, projectKey: "atlas" } });
+    requireSignable({ request, call, context: now, manifest, directory });
+  };
   const journal = new PlanJournal(options.journal ?? ":memory:");
   const planner = new ChangePlanner({
     ...{ kinds, client, directory, authorizer, manifest, journal, clock },

@@ -48,10 +48,22 @@ An observer can also report a `problem`, such as a failed health check. The plan
 
 - **Nothing is sent twice.** A step is stored before its request leaves. After that it is only read, also after a restart.
 - **Nothing is sent on old facts.** Before each step the executor checks the plan's expiry (one hour by default), the approval, the policy and grant revisions and the state of the target.
-- **One plan at a time per resource.** A stopped plan keeps its resources until it is cleared up. An executor that was replaced can store nothing more.
+- **A stop holds until a change is being signed.** Once the `signal` given to `execute` is aborted, no further change is begun, and the plan ends as `failed` or `recovery_required`. One whose signing had begun is followed to its end, and the caller waits for that, up to the deadline. A stop before the approval is used leaves the plan `validated`.
+- **A plan that has not begun can be closed.** `close` makes sure that nobody starts it any more. `validated` alone does not say that nobody is about to: an executor may be in its first reads, and then `close` throws `conflict`. It needs the same permission as making the plan (`PLAN_OPERATION`), for every target of the plan. It is also the way out for an expired plan whose executor ended in its first reads.
+- **One plan at a time per resource.** A stopped plan keeps its resources until it is cleared up. An executor that was replaced can store nothing more and frees nothing.
+- **A request that never left is known as such.** An executor can stop between its record and the request. If the activity log offers `closeUnsent` and proves that nothing was signed, the step counts as never made, even if the target already looks as wanted. The plan ends and frees its resources.
 - **Doubt stays doubt.** If an unanswered request shows no effect for five minutes, the step counts as never made. An accepted one that shows no effect, or any other state, stays `unknown` until a person decides.
 
 `execute` throws a `ConnectorError` if nothing was tried. Otherwise the receipt tells how it ended, step by step.
+
+## For approvers and signers
+
+- The binding of an approval has a `requestDigest` for each step. It covers operation, target, parameters, body and files, with the placeholders still in place.
+- The transport refuses a call unless its approval has the digest and filling in the placeholders is the only difference. An ID must be the one the directory gives. A value from an observer is only known to be one line of text, so a reviewer should read `$see` as "whatever the provider or the policy file says at that moment".
+- `CredentialLease.sign(request, call)` gets the approved call for a change and null for a read. `requireSignable` of `core/transport` builds the request again and compares every byte. It returns a copy of the request, and a signer should sign that copy. It is pure, so a signer in another process can use it with its own manifest and directory.
+- `planner.planIsCurrent(context, digest)` tells an approver whether the plan is untried, not expired and still fits its targets, `recheck` included. If that cannot be told, it throws.
+- Making a plan asks policy about `PLAN_OPERATION` (`change.plan`). It is local, so a host that only knows the provider's operations must add it.
+- An interrupted plan is continued with the same approval. A gate that also binds the `requestId` needs the one the plan was started with.
 
 ## Limits
 

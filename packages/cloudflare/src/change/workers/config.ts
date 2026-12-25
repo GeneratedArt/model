@@ -19,12 +19,20 @@ export type ConfigBinding =
       readonly className: string;
     };
 
+export interface Preview {
+  readonly type: "kv_namespace" | "r2_bucket";
+  readonly name: string;
+  readonly provider: string;
+}
+
 export interface ResolvedConfig {
   readonly name: string;
   readonly main: string;
   readonly compatibilityDate: string;
   readonly compatibilityFlags: readonly string[];
   readonly bindings: readonly ConfigBinding[];
+  /** What `wrangler dev` binds instead. No upload uses it, but it must be granted as well. */
+  readonly previews: readonly Preview[];
   /** Tag of the last Durable Object migration. Null when there is none. */
   readonly migrationTag: string | null;
   /** Parts of the file that a Worker upload does not apply. */
@@ -33,7 +41,7 @@ export interface ResolvedConfig {
 
 export interface Diagnostic {
   readonly level: "error" | "warning";
-  /** Where, as a path of known keys. */
+  /** Where, as a path of keys and of positions in lists, which start at 0. */
   readonly at: string;
   readonly what: string;
 }
@@ -54,14 +62,56 @@ const KNOWN = new Set([...NOT_INHERITED, ...INHERITED, ...APPLIED_ELSEWHERE, ...
 
 const SECRET_NAME = /SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE|CREDENTIAL|KEY$|_KEY_/i;
 /** A URL with a password, a key file, or the usual start of a token. */
-const SECRET_VALUE =
-  /:\/\/[^/\s@]*:[^/\s@]+@|-----BEGIN|^(sk|rk|whsec|gh[a-z]|github_pat|xox[a-z]|AKIA|eyJ)[\w-]{12}/;
+const SECRET_VALUE = new RegExp(
+  [
+    ":\\/\\/[^/\\s@:]*:[^/\\s@]+@|-----BEGIN",
+    // Without the separator, words such as "skip" or "ghost" would be taken for keys.
+    "^(?:sk|rk|whsec|gh[a-z]|github_pat|xox[a-z])[_-][\\w-]{11}|^(?:AKIA|eyJ)[\\w-]{12}",
+    "^[sr]k(?=[A-Za-z]*\\d)[A-Za-z0-9]{24}",
+  ].join("|"),
+);
+/** Long, with letters and digits and nothing between them, or the start of a UUID. */
+const OPAQUE = /(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{24}|[0-9a-f]{8}-[0-9a-f]{4}-/;
 const BINDING_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+
+/** More entries of one list, or more diagnostics, are not looked at, and nothing is valid then. */
+const MAX_ENTRIES = 1000;
+const MAX_DIAGNOSTICS = 100;
+
+const isFlag = (value: unknown) => typeof value === "boolean";
+const isRoute = (value: unknown) => typeof value === "string" || isPlainObject(value);
+/** The form of settings that an upload does not apply. */
+const FORMS: Readonly<Record<string, (value: unknown) => boolean>> = {
+  route: isRoute,
+  routes: (value) => Array.isArray(value) && value.every(isRoute),
+  triggers: (value) => {
+    if (!isPlainObject(value)) return false;
+    const { crons = [], ...rest } = value;
+    const isList = Array.isArray(crons) && crons.every((one) => typeof one === "string");
+    return isList && Object.keys(rest).length === 0;
+  },
+  ...{ workers_dev: isFlag, preview_urls: isFlag, logpush: isFlag, observability: isPlainObject },
+};
 
 type Table = Readonly<Record<string, unknown>>;
 
-/** Key names in diagnostics come from the file, so odd ones are not repeated. */
-const shown = (key: string) => (/^[$A-Za-z][A-Za-z0-9_-]{0,40}$/.test(key) ? key : "(unnamed)");
+/** Whether a setting is named like a secret, or its text looks like one. No proof either way. */
+export const looksSecret = (name: string, text: unknown): boolean =>
+  typeof text === "string" && text !== "" && (SECRET_NAME.test(name) || SECRET_VALUE.test(text));
+
+/**
+ * Names in diagnostics come from the file. Somebody may have written a key where a name belongs,
+ * so what looks like one is not repeated.
+ */
+export const shown = (key: string) =>
+  /^[$A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(key) && !SECRET_VALUE.test(key) && !OPAQUE.test(key)
+    ? key
+    : "(unnamed)";
+
+const isDate = (text: string) => {
+  const time = Date.parse(`${text}T00:00:00.000Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(text);
+};
 
 /**
  * The configuration of one environment, or of the top level if `env` is null, together with
@@ -73,7 +123,10 @@ export function resolveConfig(
 ): { readonly config: ResolvedConfig | null; readonly diagnostics: readonly Diagnostic[] } {
   const diagnostics: Diagnostic[] = [];
   const report = (level: Diagnostic["level"], at: string, what: string) => {
-    diagnostics.push({ level, at, what });
+    if (diagnostics.length < MAX_DIAGNOSTICS) diagnostics.push({ level, at, what });
+    else if (diagnostics.length === MAX_DIAGNOSTICS) {
+      diagnostics.push({ level: "error", at: "/", what: "more is wrong than is listed" });
+    }
   };
   const error = (at: string, what: string) => {
     report("error", at, what);
@@ -85,6 +138,7 @@ export function resolveConfig(
     return stop();
   }
   const { env: environments, ...top } = value;
+  if (environments !== undefined && !isPlainObject(environments)) error("/env", "not a table");
   let own: Table = top;
   if (env !== null) {
     const found = isPlainObject(environments) && Object.hasOwn(environments, env);
@@ -103,8 +157,10 @@ export function resolveConfig(
         [own, at],
       ] as const)) {
     for (const key of Object.keys(table)) {
+      if (diagnostics.length > MAX_DIAGNOSTICS) break;
       if (key === "account_id") error(`${where}/${key}`, "the account comes from the grant");
       else if (!KNOWN.has(key)) error(`${where}/${shown(key)}`, "this setting is not supported");
+      else if (FORMS[key]?.(table[key]) === false) error(`${where}/${key}`, "has the wrong form");
     }
   }
 
@@ -115,11 +171,11 @@ export function resolveConfig(
     error(`${at}/${key}`, "missing or malformed");
     return "";
   };
-  const names = readBindings(own, at, error);
+  const { bindings: names, previews } = readBindings(own, at, error);
   if (env !== null) {
-    const expected = readBindings(top, "", () => undefined);
-    for (const { name } of expected) {
-      if (!names.some((binding) => binding.name === name)) {
+    const here = new Set(names.map(({ name }) => name));
+    for (const { name } of readBindings(top, "", () => undefined).bindings) {
+      if (!here.has(name)) {
         error(at, `the binding ${shown(name)} is defined at the top level but not here`);
       }
     }
@@ -140,60 +196,93 @@ export function resolveConfig(
   const base = text("name", /^[a-z0-9][a-z0-9-]{0,62}$/);
   const main = text("main", /^(?!.*\.\.)[A-Za-z0-9_./-]{1,200}\.(js|mjs|ts)$/);
   const compatibilityDate = text("compatibility_date", /^\d{4}-\d{2}-\d{2}$/);
+  if (compatibilityDate !== "" && !isDate(compatibilityDate)) {
+    error(`${at}/compatibility_date`, "there is no such day");
+  }
   if (diagnostics.some(({ level }) => level === "error")) return stop();
   const config: ResolvedConfig = {
     name: env === null || own["name"] !== undefined ? base : `${base}-${env}`,
     ...{ main, compatibilityDate, compatibilityFlags: [...(flags as string[])].sort() },
     bindings: names.toSorted((a, b) => (a.name < b.name ? -1 : 1)),
+    previews,
     migrationTag: typeof tag === "string" ? tag : null,
     notApplied,
   };
   return { config, diagnostics };
 }
 
+const PREVIEW_OF: Readonly<
+  Partial<Record<ConfigBinding["type"], { readonly type: Preview["type"]; readonly field: string }>>
+> = {
+  kv_namespace: { type: "kv_namespace", field: "preview_id" },
+  r2_bucket: { type: "r2_bucket", field: "preview_bucket_name" },
+};
+
 function readBindings(
   table: Table,
   at: string,
   error: (at: string, what: string) => void,
-): ConfigBinding[] {
+): { readonly bindings: readonly ConfigBinding[]; readonly previews: readonly Preview[] } {
   const bindings: ConfigBinding[] = [];
+  const previews: Preview[] = [];
+  const taken = new Set<string>();
   const add = (where: string, binding: ConfigBinding) => {
-    if (!BINDING_NAME.test(binding.name)) error(where, "a binding has no usable name");
-    else if (bindings.some(({ name }) => name === binding.name)) {
-      error(where, `the binding ${binding.name} is defined twice`);
-    } else bindings.push(binding);
+    const { name } = binding;
+    if (!BINDING_NAME.test(name) || shown(name) !== name) {
+      error(where, "a binding has no usable name, or one that looks like a secret");
+    } else if (taken.has(name)) error(where, `the binding ${name} is defined twice`);
+    else bindings.push(binding);
+    taken.add(name);
   };
-  const rows = (key: string, value: unknown, allowed: readonly string[]): Table[] => {
+  const first = <T>(where: string, list: readonly T[]): readonly T[] => {
+    if (list.length > MAX_ENTRIES) error(where, `more than ${MAX_ENTRIES} entries`);
+    return list.slice(0, MAX_ENTRIES);
+  };
+  const rows = (key: string, value: unknown, allowed: readonly string[]): readonly Table[] => {
     if (value === undefined) return [];
     if (!Array.isArray(value) || !value.every(isPlainObject)) {
       error(`${at}/${key}`, "not a list of tables");
       return [];
     }
-    for (const row of value) {
+    const list = first(`${at}/${key}`, value);
+    for (const [i, row] of list.entries()) {
       const other = Object.keys(row).find((name) => !allowed.includes(name));
       if (other !== undefined)
-        error(`${at}/${key}/${shown(other)}`, "this setting is not supported");
+        error(`${at}/${key}/${i}/${shown(other)}`, "this setting is not supported");
     }
-    return value;
+    return list;
   };
   const field = (row: Table, key: string) => (typeof row[key] === "string" ? row[key] : "");
-  const table_ = (key: string): Table => {
-    const found = table[key] ?? {};
-    if (isPlainObject(found)) return found;
-    error(`${at}/${key}`, "not a table");
-    return {};
+  const table_ = (key: string, allowed: readonly string[] | null): Table => {
+    const found = table[key] === undefined ? {} : table[key];
+    if (!isPlainObject(found)) {
+      error(`${at}/${key}`, "not a table");
+      return {};
+    }
+    const other = allowed && Object.keys(found).find((name) => !allowed.includes(name));
+    if (typeof other === "string") {
+      error(`${at}/${key}/${shown(other)}`, "this setting is not supported");
+    }
+    return found;
   };
 
-  for (const [name, text] of Object.entries(table_("vars"))) {
+  const variables = first(`${at}/vars`, Object.entries(table_("vars", null)));
+  for (const [i, [name, text]] of variables.entries()) {
     if (SECRET_NAME.test(name) || (typeof text === "string" && SECRET_VALUE.test(text))) {
       error(`${at}/vars/${shown(name)}`, "looks like a secret; declare it under secrets.required");
     } else if (typeof text !== "string") error(`${at}/vars/${shown(name)}`, "is not text");
-    else add(`${at}/vars`, { type: "plain_text", name, text });
+    else add(`${at}/vars/${shown(name) === name ? name : i}`, { type: "plain_text", name, text });
   }
-  const required = table_("secrets")["required"] ?? [];
+  const required = table_("secrets", ["required"])["required"] ?? [];
   if (!Array.isArray(required)) error(`${at}/secrets/required`, "not a list of names");
   else
-    for (const name of required) add(`${at}/secrets`, { type: "secret_text", name: String(name) });
+    for (const [i, name] of first<unknown>(`${at}/secrets/required`, required).entries()) {
+      // Anything but text gives an empty name, which is refused.
+      add(`${at}/secrets/required/${i}`, {
+        type: "secret_text",
+        name: typeof name === "string" ? name : "",
+      });
+    }
 
   const resources = [
     ["kv_namespaces", "kv_namespace", "binding", "id", ["preview_id"]],
@@ -202,29 +291,39 @@ function readBindings(
     ["services", "service", "binding", "service", []],
   ] as const;
   for (const [key, type, name, provider, ignored] of resources) {
-    for (const row of rows(key, table[key], [name, provider, ...ignored])) {
-      if (field(row, provider) === "") error(`${at}/${key}/${provider}`, "missing");
-      add(`${at}/${key}`, { type, name: field(row, name), provider: field(row, provider) });
+    for (const [i, row] of rows(key, table[key], [name, provider, ...ignored]).entries()) {
+      const where = `${at}/${key}/${i}`;
+      if (field(row, provider) === "") error(`${where}/${provider}`, "missing");
+      add(`${where}/${name}`, { type, name: field(row, name), provider: field(row, provider) });
+      const other = PREVIEW_OF[type];
+      if (other === undefined || row[other.field] === undefined) continue;
+      const preview = field(row, other.field);
+      if (preview === "") error(`${where}/${other.field}`, "is not text");
+      previews.push({ type: other.type, name: field(row, name), provider: preview });
     }
   }
-  const queues = table_("queues");
-  for (const row of rows("queues/producers", queues["producers"], ["binding", "queue"])) {
-    if (field(row, "queue") === "") error(`${at}/queues/producers/queue`, "missing");
+  const queues = table_("queues", ["producers", "consumers"]);
+  const producers = rows("queues/producers", queues["producers"], ["binding", "queue"]);
+  for (const [i, row] of producers.entries()) {
+    const where = `${at}/queues/producers/${i}`;
+    if (field(row, "queue") === "") error(`${where}/queue`, "missing");
     const binding = { name: field(row, "binding"), provider: field(row, "queue") };
-    add(`${at}/queues/producers`, { type: "queue", ...binding });
+    add(`${where}/binding`, { type: "queue", ...binding });
   }
   if (queues["consumers"] !== undefined) {
     error(`${at}/queues/consumers`, "plan a consumer as a change of its queue");
   }
-  const objects = table_("durable_objects")["bindings"];
-  for (const row of rows("durable_objects/bindings", objects, ["name", "class_name"])) {
+  const objects = table_("durable_objects", ["bindings"])["bindings"];
+  const classes = rows("durable_objects/bindings", objects, ["name", "class_name"]);
+  for (const [i, row] of classes.entries()) {
+    const where = `${at}/durable_objects/bindings/${i}`;
     const className = field(row, "class_name");
-    if (className === "") error(`${at}/durable_objects/bindings/class_name`, "missing");
-    add(`${at}/durable_objects/bindings`, {
+    if (className === "") error(`${where}/class_name`, "missing");
+    add(`${where}/name`, {
       ...{ type: "durable_object_namespace", name: field(row, "name"), className },
     });
   }
-  return bindings;
+  return { bindings, previews };
 }
 
 /** The first error as something to throw. */
