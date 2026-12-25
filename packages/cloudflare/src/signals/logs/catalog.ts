@@ -48,6 +48,11 @@ const DENIED = [
 
 const GOOD =
   "ok|passed|succeeded|successful|success|uploaded|stored|written|saved|done|finished|completed?";
+const UNIT = "objects|files|items|images|writes|uploads";
+/** The rest of a line that adds nothing but more counts, sizes and times. */
+const QUIET_END =
+  `(?:[\\s,;.|)\\]}:-]|\\b(?:of|in) (?=\\d)|\\b(?:total|${GOOD})(?:=\\d+)?\\b|\\bexit code (?:0\\b|(?=\\d+ bytes))|` +
+  `\\b0 (?:failed|failures|errors)\\b|\\b\\d+(?:\\.\\d+)? ?(?:ms|s|min|bytes|[km]b|total|${UNIT}|${GOOD})\\b)*$`;
 /**
  * "0 failed" as a count. In "part 0 failed" the zero is a name, and nobody can list all names.
  * So it is a count only after and before something that says so. Everything else stays a failure:
@@ -55,14 +60,14 @@ const GOOD =
  */
 const NONE_FAILED = new RegExp(
   `(?<=^\\s*|[,;|(]\\s*|\\b(?:with|and|summary|results?|total|${GOOD}):?\\s+(?:- )?|` +
-    `\\b(?:put|write|upload)s?:\\s*|\\b\\d+ (?:objects|files|items|images|writes|uploads)\\s+|` +
+    `\\b(?:put|write|upload)s?:\\s*|\\b\\d+ (?:${UNIT})\\s+|` +
     `\\b(?:${GOOD})=\\d+\\s+)` +
-    `0 (?:failed|failures|errors)\\b(?=\\s*(?:$|[,;.|)\\]}]|:\\s*(?:${GOOD})\\b|(?:of|in) \\d))`,
+    `0 (?:failed|failures|errors)\\b(?=${QUIET_END})`,
   "gi",
 );
 /** With one of these beside it, "0 failed" is no good news either. */
 const TROUBLE =
-  /\b(?:errors?|time-?outs?|timed out|refused|reset|denied|unavailable|exceptions?|because|due to|aborted|lost)\b/i;
+  /\b(?:errors?|time-?outs?|timed out|refused|reset|denied|unavailable|exceptions?|because|due to|aborted|lost|cancell?ed|unreachable)\b/i;
 
 /** Then the line reports a failure, whatever it counts. */
 const BAD_STATUS =
