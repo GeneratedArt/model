@@ -919,6 +919,11 @@ void test("a backlog that keeps growing is noticed although some messages are fi
   }
   const slow = (n: number) => ({ written: 60, consumed: 5, lagMs: 50_000, backlog: 55 * n });
   assert.deepEqual(await conditions(slow), ["queue_growing open"]);
+  const small = (n: number) => ({
+    ...{ written: 1, consumed: n % 4 === 0 ? 1 : 0, lagMs: 2000 },
+    backlog: n - Math.floor(n / 4),
+  });
+  assert.deepEqual(await conditions(small), ["queue_growing open"]);
 });
 
 void test("one message now and then ends no stall while more and more wait", async () => {
@@ -971,4 +976,29 @@ void test("a quiet queue whose every message is late is delayed", async () => {
         ? { written: 0, consumed: 1, lagMs: 600_000, backlog: -1 }
         : { silent: true };
   assert.ok((await opened(minute)).some((i) => i.condition === "queue_delay"));
+});
+
+void test("a missing backlog is unknown while less is finished than arrives", async () => {
+  const minute = (finished: number) => (n: number) => {
+    if (n < 30) return { written: 1, consumed: 1, lagMs: 2000, backlog: 0 };
+    return n < 50
+      ? { written: 60, consumed: 0, lagMs: 0, backlog: 60 * (n - 29) }
+      : { written: 60, consumed: finished, lagMs: 2000, backlog: -1 };
+  };
+  for (const finished of [0, 1, 59]) {
+    const found = await conditions(minute(finished));
+    // Finished messages show that the consumer runs, but not that the queue recovers.
+    const stalled = finished === 0 ? "unverified" : "open";
+    assert.deepEqual(found, ["queue_growing unverified", `queue_stalled ${stalled}`]);
+  }
+  const over = await conditions(minute(60));
+  assert.deepEqual(over, ["queue_growing recovered", "queue_stalled recovered"]);
+  // A row every second minute is enough to see the rise.
+  const sparse = (n: number) => ({
+    written: 60,
+    consumed: 3,
+    lagMs: 2000,
+    backlog: n % 2 === 0 ? 57 * n : -1,
+  });
+  assert.equal((await opened(sparse))[0]?.condition, "queue_growing");
 });
