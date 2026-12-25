@@ -499,6 +499,10 @@ void test("a category needs a line that says it happened", () => {
     "r2 put failed=0 total=12 in 3 s",
     '{"op":"r2 put","failed":0,"key":"a/b.png","status":200}',
     '{"op":"r2 put","failed":0,"parts":["a","b"],"meta":{"content-type":"image/png","n":2}}',
+    '{"op":"r2 put","ok":12,"failed":0,"errors":0}',
+    '{"op":"r2 put","failed":0,"message":"done","outcome":"ok"}',
+    "R2 put errors=0 failed=0",
+    ...["dropped=0", "exitCode=0", "result=ok"].map((rest) => `R2 put 10 ok, 0 failed, ${rest}`),
     ...["status 200", "bucket=assets", "key=a/b.png"].map((rest) => `R2 put failed: 0, ${rest}`),
     ...["3 skipped", "0 retries", "0 warnings", "took 3s", "3 seconds", "1,204 KB", "2 GB"].map(
       (rest) => `R2 put 10 ok, 0 failed, ${rest}`,

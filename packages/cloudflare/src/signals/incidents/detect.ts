@@ -240,14 +240,22 @@ function toTrend(
     let [come, gone] = [0, 0];
     // A recovery needs more: arrivals that were reported, or that follow from the backlog.
     let [seenCome, seenGone] = [0, 0];
-    for (const [place, one] of recent.entries()) {
-      const [more, less] = [arrived, finished].map((kind) => countOf(besideOf(one.signal)(kind)));
+    // The backlog of a window is its average, so part of what arrives shows one window later.
+    let ahead = 0;
+    // One window more, only to know what it leaves for the first.
+    for (let at = Math.max(0, oldest - 1); at <= index; at += 1) {
+      const one = (levels[at] as (typeof levels)[number]).signal;
+      const [more, less] = [arrived, finished].map((kind) => countOf(besideOf(one)(kind)));
+      const late = ahead;
+      ahead = 0;
       // Only windows in which both are known can be compared.
       if (more == null || less == null) continue;
+      const implied = impliedArrivals(levels[at - 1]?.signal, one, less);
+      if (implied !== null) ahead = Math.max(0, more - implied);
+      if (at < oldest) continue;
       come += more;
       gone += less;
-      const before = levels[oldest + place - 1]?.signal;
-      const real = more > 0 ? more : impliedArrivals(before, one.signal, less);
+      const real = more > 0 ? more : implied === null ? null : Math.max(0, implied - late);
       if (real === null) continue;
       seenCome += real;
       seenGone += less;

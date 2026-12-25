@@ -66,6 +66,8 @@ const HARMLESS = new RegExp(
     `"${NAME}"\\s*:\\s*(?:"[^"]*"|\\[[^\\]{}]*\\]|(?=[[{]))`,
     `\\b(?:bucket|key|path|file|object|name|id|prefix|region)\\s*[:=]\\s*[^\\s,;]+`,
     `\\b(?!(?:${GOOD})["']?\\s*[:=]\\s*["']?false)${NAME}["']?\\s*[:=]\\s*["']?(?:\\d+(?:\\.\\d+)?|true|false|none|null|${GOOD})\\b`,
+    // Also a telling name, when its value says that there was no trouble.
+    `\\b(?!(?:${GOOD})["']?\\s*[:=])[\\w.-]{1,40}["']?\\s*[:=]\\s*["']?(?:0|false|none|null|${GOOD})\\b(?![.\\w])`,
     `\\b(?:http[ _-]?)?status(?:[ _-]?code)?\\W{0,4}[23]\\d\\d\\b`,
     `\\b0 (?:failed|failures|errors)\\b`,
     `\\bexit code (?:0\\b|\\d+ bytes\\b)`,
@@ -92,7 +94,7 @@ const NONE_FAILED = new RegExp(
 );
 /** With one of these beside it, "0 failed" or "failed: 0" is no good news either. */
 const TROUBLE =
-  /\b(?:errors?|time-?outs?|timed out|refused|reset|denied|unavailable|exceptions?|because|due to|aborted|lost|cancell?ed|unreachable|crash(?:ed)?|dropped|rejected|killed)\b/i;
+  /\b(?:errors?|time-?outs?|timed out|refused|reset|denied|unavailable|exceptions?|because|due to|aborted|lost|cancell?ed|unreachable|crash(?:ed)?|dropped|rejected|killed)\b(?!["']?\s*[:=]\s*["']?(?:0|false|none|null)\b)/i;
 
 /** Then the line reports a failure, whatever it counts. */
 const BAD_STATUS =
