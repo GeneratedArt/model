@@ -268,7 +268,9 @@ const UNRESOLVED = new Set<ConfigBinding["type"]>(["queue", "durable_object_name
  * `secrets.required` are only names.
  */
 export function secretsIn(value: Value, at = "", isTelling = false): string[] {
-  if (Array.isArray(value)) return value.flatMap((one) => secretsIn(one, at, isTelling));
+  if (Array.isArray(value)) {
+    return value.flatMap((one, i) => secretsIn(one, `${at}/${i}`, isTelling));
+  }
   if (typeof value !== "object" || value === null) {
     return looksSecret(isTelling ? "secret" : "", value) ? [at] : [];
   }
@@ -294,6 +296,8 @@ const bounded = (problems: readonly Problem[]): readonly Problem[] =>
 const ROUTE =
   /^(?:https?:\/\/)?(\*|(?:\*\.?)?[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9])?)(\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?$/i;
 const ROUTE_FIELDS = ["pattern", "zone_name", "zone_id", "custom_domain"];
+/** Newer versions of Wrangler take these for a custom domain only. */
+const DOMAIN_FLAGS = ["enabled", "previews_enabled"];
 
 const sorted = (bindings: readonly BindingReview[]) =>
   bindings.toSorted((a, b) => (a.name < b.name ? -1 : 1));
@@ -442,6 +446,7 @@ export class ConfigReviewer extends ReviewDesk {
       });
     const errors: Problem[] = [];
     for (const name of sections) {
+      // Only saves time. The result says the same without it.
       if (errors.length > MAX_PROBLEMS) break;
       for (const { level, at, what } of resolveConfig(value, name).diagnostics) {
         if (level === "error") errors.push({ at, what: `another part of the file: ${what}` });
@@ -500,7 +505,8 @@ export class ConfigReviewer extends ReviewDesk {
         report("it has no pattern");
         continue;
       }
-      const other = Object.keys(table).find((name) => !ROUTE_FIELDS.includes(name));
+      const flags = table["custom_domain"] === true ? DOMAIN_FLAGS : [];
+      const other = Object.keys(table).find((name) => ![...ROUTE_FIELDS, ...flags].includes(name));
       if (other !== undefined) {
         report(`the setting ${shown(other)} is not supported`);
         continue;
@@ -518,12 +524,28 @@ export class ConfigReviewer extends ReviewDesk {
         report("custom_domain is not true or false");
         continue;
       }
-      const zone = zones
-        .filter(({ name }) => host === name || host.endsWith(`.${name}`))
-        .toSorted((a, b) => b.name.length - a.name.length)[0];
-      const id = zone && directory.resolve(context, zoneOf(zone.ref))?.pathIds["zone_id"];
+      if (flags.some((flag) => typeof (table[flag] ?? false) !== "boolean")) {
+        report("enabled or previews_enabled is not true or false");
+        continue;
+      }
+      const idOf = ({ ref }: ZoneName) =>
+        directory.resolve(context, zoneOf(ref))?.pathIds["zone_id"];
+      const { zone_name: zoneName, zone_id: zoneId } = table;
+      if (host === "*" && zoneName === undefined && zoneId === undefined) {
+        report("it matches every host, so it has to name its zone");
+        continue;
+      }
+      // `*example.com` stands for the zone and the hosts in it, and never for another zone.
+      const end = host.replace(/^\*/, "");
+      const zone =
+        host === "*"
+          ? zones.find((one) => one.name === zoneName || idOf(one) === zoneId)
+          : zones
+              .filter(({ name }) => end === name || end.endsWith(`.${name}`))
+              .toSorted((a, b) => b.name.length - a.name.length)[0];
+      const id = zone && idOf(zone);
       if (zone === undefined || id === undefined) report("it is in no granted zone");
-      else if ((table["zone_name"] ?? zone.name) !== zone.name || (table["zone_id"] ?? id) !== id) {
+      else if ((zoneName ?? zone.name) !== zone.name || (zoneId ?? id) !== id) {
         report("it names the wrong zone");
       }
     }

@@ -41,7 +41,7 @@ export interface ResolvedConfig {
 
 export interface Diagnostic {
   readonly level: "error" | "warning";
-  /** Where, as a path of known keys. */
+  /** Where, as a path of keys and of positions in lists, which start at 0. */
   readonly at: string;
   readonly what: string;
 }
@@ -62,8 +62,14 @@ const KNOWN = new Set([...NOT_INHERITED, ...INHERITED, ...APPLIED_ELSEWHERE, ...
 
 const SECRET_NAME = /SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE|CREDENTIAL|KEY$|_KEY_/i;
 /** A URL with a password, a key file, or the usual start of a token. */
-const SECRET_VALUE =
-  /:\/\/[^/\s@:]*:[^/\s@]+@|-----BEGIN|^(sk|rk|whsec|gh[a-z]|github_pat|xox[a-z]|AKIA|eyJ)[\w-]{12}/;
+const SECRET_VALUE = new RegExp(
+  [
+    ":\\/\\/[^/\\s@:]*:[^/\\s@]+@|-----BEGIN",
+    // Without the separator, words such as "skip" or "ghost" would be taken for keys.
+    "^(?:sk|rk|whsec|gh[a-z]|github_pat|xox[a-z])[_-][\\w-]{11}|^(?:AKIA|eyJ)[\\w-]{12}",
+    "^[sr]k(?=[A-Za-z]*\\d)[A-Za-z0-9]{24}",
+  ].join("|"),
+);
 /** Long, with letters and digits and nothing between them, or the start of a UUID. */
 const OPAQUE = /(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{24}|[0-9a-f]{8}-[0-9a-f]{4}-/;
 const BINDING_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
@@ -239,10 +245,10 @@ function readBindings(
       return [];
     }
     const list = first(`${at}/${key}`, value);
-    for (const row of list) {
+    for (const [i, row] of list.entries()) {
       const other = Object.keys(row).find((name) => !allowed.includes(name));
       if (other !== undefined)
-        error(`${at}/${key}/${shown(other)}`, "this setting is not supported");
+        error(`${at}/${key}/${i}/${shown(other)}`, "this setting is not supported");
     }
     return list;
   };
@@ -260,18 +266,22 @@ function readBindings(
     return found;
   };
 
-  for (const [name, text] of first(`${at}/vars`, Object.entries(table_("vars", null)))) {
+  const variables = first(`${at}/vars`, Object.entries(table_("vars", null)));
+  for (const [i, [name, text]] of variables.entries()) {
     if (SECRET_NAME.test(name) || (typeof text === "string" && SECRET_VALUE.test(text))) {
       error(`${at}/vars/${shown(name)}`, "looks like a secret; declare it under secrets.required");
     } else if (typeof text !== "string") error(`${at}/vars/${shown(name)}`, "is not text");
-    else add(`${at}/vars`, { type: "plain_text", name, text });
+    else add(`${at}/vars/${shown(name) === name ? name : i}`, { type: "plain_text", name, text });
   }
   const required = table_("secrets", ["required"])["required"] ?? [];
   if (!Array.isArray(required)) error(`${at}/secrets/required`, "not a list of names");
   else
-    for (const name of first<unknown>(`${at}/secrets/required`, required)) {
+    for (const [i, name] of first<unknown>(`${at}/secrets/required`, required).entries()) {
       // Anything but text gives an empty name, which is refused.
-      add(`${at}/secrets`, { type: "secret_text", name: typeof name === "string" ? name : "" });
+      add(`${at}/secrets/required/${i}`, {
+        type: "secret_text",
+        name: typeof name === "string" ? name : "",
+      });
     }
 
   const resources = [
@@ -281,30 +291,35 @@ function readBindings(
     ["services", "service", "binding", "service", []],
   ] as const;
   for (const [key, type, name, provider, ignored] of resources) {
-    for (const row of rows(key, table[key], [name, provider, ...ignored])) {
-      if (field(row, provider) === "") error(`${at}/${key}/${provider}`, "missing");
-      add(`${at}/${key}`, { type, name: field(row, name), provider: field(row, provider) });
+    for (const [i, row] of rows(key, table[key], [name, provider, ...ignored]).entries()) {
+      const where = `${at}/${key}/${i}`;
+      if (field(row, provider) === "") error(`${where}/${provider}`, "missing");
+      add(`${where}/${name}`, { type, name: field(row, name), provider: field(row, provider) });
       const other = PREVIEW_OF[type];
       if (other === undefined || row[other.field] === undefined) continue;
       const preview = field(row, other.field);
-      if (preview === "") error(`${at}/${key}/${other.field}`, "is not text");
+      if (preview === "") error(`${where}/${other.field}`, "is not text");
       previews.push({ type: other.type, name: field(row, name), provider: preview });
     }
   }
   const queues = table_("queues", ["producers", "consumers"]);
-  for (const row of rows("queues/producers", queues["producers"], ["binding", "queue"])) {
-    if (field(row, "queue") === "") error(`${at}/queues/producers/queue`, "missing");
+  const producers = rows("queues/producers", queues["producers"], ["binding", "queue"]);
+  for (const [i, row] of producers.entries()) {
+    const where = `${at}/queues/producers/${i}`;
+    if (field(row, "queue") === "") error(`${where}/queue`, "missing");
     const binding = { name: field(row, "binding"), provider: field(row, "queue") };
-    add(`${at}/queues/producers`, { type: "queue", ...binding });
+    add(`${where}/binding`, { type: "queue", ...binding });
   }
   if (queues["consumers"] !== undefined) {
     error(`${at}/queues/consumers`, "plan a consumer as a change of its queue");
   }
   const objects = table_("durable_objects", ["bindings"])["bindings"];
-  for (const row of rows("durable_objects/bindings", objects, ["name", "class_name"])) {
+  const classes = rows("durable_objects/bindings", objects, ["name", "class_name"]);
+  for (const [i, row] of classes.entries()) {
+    const where = `${at}/durable_objects/bindings/${i}`;
     const className = field(row, "class_name");
-    if (className === "") error(`${at}/durable_objects/bindings/class_name`, "missing");
-    add(`${at}/durable_objects/bindings`, {
+    if (className === "") error(`${where}/class_name`, "missing");
+    add(`${where}/name`, {
       ...{ type: "durable_object_namespace", name: field(row, "name"), className },
     });
   }
