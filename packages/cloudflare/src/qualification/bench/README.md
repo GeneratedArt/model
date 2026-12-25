@@ -63,7 +63,7 @@ A private suite has the format of the public one. It is refused when it is insid
 | Read all DNS records                           | Ask for the one record | 3 → 1    | 13,875 → 230      | 60 → 20 ms   |
 | Read all DNS records                           | Filter by alias        | 3 → 1    | 13,875 → 232      | 60 → 20 ms   |
 | Pass on the provider's answer (listed Workers) | Use the tool           | 1 → 1    | 1,236 → 884       | 20 → 20 ms   |
-| Read three databases one after another         | Read them together     | 3 → 3    | 704 → 704         | 60 → 20 ms   |
+| Read three databases one after another         | Read them together     | 3 → 3    | 701 → 701         | 60 → 20 ms   |
 
 ## When something fails
 
