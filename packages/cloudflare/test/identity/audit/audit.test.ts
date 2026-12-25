@@ -290,17 +290,53 @@ describe("a step whose sender was interrupted", () => {
 
   it("is closed for good if nothing was signed", async () => {
     const { world, log, store, close } = await prepare();
-    assert.equal(await close(), true, "no intent arrived");
     const { eventId } = await store();
     assert.equal(await close(), true);
     assert.deepEqual(log.open("alpha"), []);
     assert.equal(log.sign(eventId), false, "too late");
     assert.equal(await close(), true, "again");
     const { problems, receipts } = log.verify("alpha");
-    assert.deepEqual([problems, receipts], [[], 2]);
+    assert.deepEqual([problems, receipts], [[], 3], "an intent, a mark and a reading");
     const again = { ...configure, use: world.approve(configure) };
     const context = world.context({ requestId: "request-2" });
     assert.equal((await world.run(context, again)).sent, true, "the target is free");
+  });
+
+  it("takes no intent that arrives after it was closed", async () => {
+    await withFile(async (path) => {
+      const { world, log, wish, close } = await prepare(path);
+      assert.equal(await close(), true, "no intent arrived");
+      // The first process slept, and its clock is behind. It wakes and goes on where it stopped.
+      const first = resume(world, path);
+      const late = (beforeDigest: ActivityEvent["beforeDigest"]) =>
+        first.identity.log.append(first.event(first.context(), wish, { ...intent, beforeDigest }));
+      for (const beforeDigest of [start, null]) {
+        await assert.rejects(late(beforeDigest), /closed as never sent/);
+      }
+      const sent = await first.run(first.context(), wish, { ignore: true, consume: false });
+      assert.equal(sent.sent, false);
+      assert.deepEqual([first.sent, log.open("alpha")], [0, []]);
+      assert.equal(await close(), true, "again");
+      assert.deepEqual([log.verify("alpha").problems, log.verify("alpha").receipts], [[], 1]);
+      // Other steps are not meant: another target, another operation, or another start.
+      const jobs = { ...configure.target, alias: "jobs-dev" };
+      for (const over of [
+        { target: jobs, beforeDigest: start },
+        { operationId: "workers.scripts.delete", beforeDigest: start },
+        { beforeDigest: other },
+      ]) {
+        const event = world.event(world.context(), wish, { ...intent, ...over });
+        await log.append(event);
+        assert.equal(log.open("alpha").length, 1);
+        const done = { kind: "reconciliation", status: "failed", errorCode: "conflict" } as const;
+        await log.append({ ...event, ...done });
+        assert.equal(log.open("alpha").length, 0);
+      }
+      const page = log.page(world.context(), all, { cursor: null, limit: 10 });
+      assert.equal(page.data?.receipts.length, 6, "a mark is no receipt");
+      first.identity.close();
+      world.identity.close();
+    });
   });
 
   it("is not closed once a request was signed, however that ended", async () => {
@@ -311,7 +347,6 @@ describe("a step whose sender was interrupted", () => {
     await log.append(world.event(world.context(), wish, { beforeDigest: start }));
     assert.equal(await close(), false);
     // The second step on the same target began from another state.
-    assert.equal(await close({ beforeDigest: other }), true);
     await store(other);
     await assert.rejects(close({ beforeDigest: null }), /cannot be told apart/);
     assert.equal(log.open("alpha").length, 1);
