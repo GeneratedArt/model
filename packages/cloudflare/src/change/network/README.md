@@ -4,7 +4,7 @@ Plans for DNS records, Worker routes and domains, zone settings, firewall rules,
 
 ```ts
 const planner = new ChangePlanner({ kinds: networkKinds(policy), ... });
-await planner.plan(context, { changeKind: "dns.record", target, desiredSpec: { targetAlias: "spare", ttl: 1, proxied: true }, ... });
+await planner.plan(context, { changeKind: "dns.record", target, desiredSpec: { pointsTo: "spare", ttl: 1, proxied: true }, ... });
 ```
 
 A request picks aliases from a `NetworkPolicy` that a maintainer reviews like code. It cannot bring a hostname, an address, a person or a firewall expression, and a plan contains none of them except the reviewed expression. Every change is `HIGH`, so an owner approves it.
@@ -13,7 +13,7 @@ A plan names each policy entry it uses together with a salted digest of what the
 
 | Change              | Wanted                          | Undo                                  |
 | ------------------- | ------------------------------- | ------------------------------------- |
-| `dns.record`        | `{ targetAlias, ttl, proxied }` | The former record. A new one stays    |
+| `dns.record`        | `{ pointsTo, ttl, proxied }`    | The former record. A new one stays    |
 | `worker.route`      | `{ worker }`                    | The former Worker. A new route stays  |
 | `worker.domain`     | `{ worker }`                    | The former Worker. A new domain stays |
 | `zone.setting`      | `{ value }`                     | The former value                      |

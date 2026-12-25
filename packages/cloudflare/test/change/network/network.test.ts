@@ -179,12 +179,12 @@ const nothing = () => null;
 void test("a record is moved to another target and back", async () => {
   const w = world();
   w.state.routes.push({ id: hex(21), pattern: "api.atlas.example/v1/*", script: "api" });
-  const spec = { targetAlias: "spare", ttl: 1, proxied: true };
+  const spec = { pointsTo: "spare", ttl: 1, proxied: true };
   const stored = await w.plan("dns.record", api, spec);
   assert.equal(stored.plan.risk, "HIGH");
   const [step] = stored.plan.steps;
   assert.equal(step?.recoverability, "reversible");
-  assert.deepEqual(step.differences, [{ path: "/targetAlias", before: "origin", after: "spare" }]);
+  assert.deepEqual(step.differences, [{ path: "/pointsTo", before: "origin", after: "spare" }]);
   assert.deepEqual(stored.plan.impact.notes, [
     "resolvers may give the old answer for 300 seconds",
     "1 Worker routes match this name",
@@ -206,7 +206,7 @@ void test("an entry that was edited after the approval is not sent", async () =>
   const [path] = POLICY.routes;
   const [name] = POLICY.domains;
   assert.ok(first && path && name);
-  const spare = { targetAlias: "spare", ttl: 1, proxied: true };
+  const spare = { pointsTo: "spare", ttl: 1, proxied: true };
   const some = { include: ["team"], exclude: ["guest"], require: ["office"] };
   const cases: [string, ResourceRef, Item, Partial<NetworkPolicy>][] = [
     [
@@ -232,7 +232,7 @@ void test("an entry that was edited after the approval is not sent", async () =>
       },
     ],
     [
-      ...(["dns.record", proof, { targetAlias: "token", ttl: 300, proxied: false }] as const),
+      ...(["dns.record", proof, { pointsTo: "token", ttl: 300, proxied: false }] as const),
       {
         records: [
           first,
@@ -271,7 +271,7 @@ void test("an entry that was edited after the approval is not sent", async () =>
 
 void test("an approver can see what the aliases in a plan stand for", async () => {
   const w = world();
-  const { plan } = await w.plan("dns.record", api, { targetAlias: "spare", ttl: 1, proxied: true });
+  const { plan } = await w.plan("dns.record", api, { pointsTo: "spare", ttl: 1, proxied: true });
   assert.deepEqual(valuesOf(POLICY, plan), [{ alias: "spare", type: "A", value: "93.184.216.35" }]);
   const spec = { include: ["team"], exclude: [], require: ["office"] };
   const restrict = await w.plan("access.policy", access, spec);
@@ -287,11 +287,11 @@ void test("an approver can see what the aliases in a plan stand for", async () =
 void test("a record without the proxy says that its target becomes visible", async () => {
   const w = world();
   w.state.records = [];
-  const spec = { targetAlias: "origin", ttl: 300, proxied: false };
+  const spec = { pointsTo: "origin", ttl: 300, proxied: false };
   const open = await w.plan("dns.record", api, spec);
   assert.match(open.plan.impact.notes.join(), /without the zone's protection/);
   assert.equal(open.plan.risk, "HIGH");
-  const text = await w.plan("dns.record", proof, { ...spec, targetAlias: "token" });
+  const text = await w.plan("dns.record", proof, { ...spec, pointsTo: "token" });
   assert.doesNotMatch(text.plan.impact.notes.join(), /protection/);
   // Going back from a proxied record to one without publishes the target again.
   w.state.records = [record(1, "api.atlas.example", "A", "93.184.216.34", false)];
@@ -303,26 +303,26 @@ void test("a record without the proxy says that its target becomes visible", asy
 });
 
 void test("records are created once, also when the answer is lost", async () => {
-  for (const [target, targetAlias, content] of [
+  for (const [target, pointsTo, content] of [
     [www, "pages", "site.pages.example"],
     [proof, "token", "proof=1"],
   ] as const) {
     const w = world();
-    const stored = await w.plan("dns.record", target, { targetAlias, ttl: 300, proxied: false });
+    const stored = await w.plan("dns.record", target, { pointsTo, ttl: 300, proxied: false });
     w.cloud.faults.push({ on: "POST", kind: "lost_after" });
     assert.equal((await w.run(stored)).status, "succeeded");
     assert.equal(w.state.records.length, 2);
     assert.equal(w.state.records[1]?.["content"], content);
     await assert.rejects(w.recover(stored.ref), code("conflict", /cannot be undone/));
     // It has no granted ID yet.
-    const next = { targetAlias, ttl: 60, proxied: false };
+    const next = { pointsTo, ttl: 60, proxied: false };
     await assert.rejects(w.plan("dns.record", target, next), code("policy_denied", /granted one/));
   }
 });
 
 void test("a record that would break something is refused", async () => {
-  const spec = { targetAlias: "spare", ttl: 1, proxied: true };
-  const cname = { targetAlias: "pages", ttl: 300, proxied: false };
+  const spec = { pointsTo: "spare", ttl: 1, proxied: true };
+  const cname = { pointsTo: "pages", ttl: 300, proxied: false };
   const at =
     (name: string, type: string, content = "x") =>
     (w: W) =>
@@ -332,16 +332,16 @@ void test("a record that would break something is refused", async () => {
     ["CNAME already there", "conflict", /CNAME/, at("api.atlas.example", "CNAME"), api, spec],
     ["two of the same", "conflict", /several/, at("api.atlas.example", "A"), api, spec],
     ["delegated", "conflict", /delegated/, at("api.atlas.example", "NS"), api, spec],
-    ["to itself", "invalid_request", /itself/, nothing, www, { ...cname, targetAlias: "itself" }],
+    ["to itself", "invalid_request", /itself/, nothing, www, { ...cname, pointsTo: "itself" }],
     [
       "target of another type",
       "invalid_request",
       /type A/,
       nothing,
       api,
-      { ...spec, targetAlias: "pages" },
+      { ...spec, pointsTo: "pages" },
     ],
-    ["unknown target", "policy_denied", /alias/, nothing, api, { ...spec, targetAlias: "evil" }],
+    ["unknown target", "policy_denied", /alias/, nothing, api, { ...spec, pointsTo: "evil" }],
     [
       "unknown record",
       "policy_denied",
@@ -350,7 +350,7 @@ void test("a record that would break something is refused", async () => {
       ref("dns_record", "other"),
       spec,
     ],
-    ["proxied TXT", "invalid_request", /TXT/, nothing, proof, { ...spec, targetAlias: "token" }],
+    ["proxied TXT", "invalid_request", /TXT/, nothing, proof, { ...spec, pointsTo: "token" }],
     ["TTL of a proxied record", "invalid_request", /TTL/, nothing, api, { ...spec, ttl: 60 }],
     ["odd TTL", "invalid_request", /./, nothing, api, { ...spec, ttl: 61 }],
     ["address in the request", "invalid_request", /./, nothing, api, { ...spec, value: "1.2.3.4" }],
@@ -374,14 +374,14 @@ void test("a record that would break something is refused", async () => {
 
 void test("a proxy that was turned off meanwhile makes the plan stale", async () => {
   const w = world();
-  const stored = await w.plan("dns.record", api, { targetAlias: "spare", ttl: 1, proxied: true });
+  const stored = await w.plan("dns.record", api, { pointsTo: "spare", ttl: 1, proxied: true });
   Object.assign(w.state.records[0] ?? {}, { proxied: false });
   await assert.rejects(w.run(stored), code("stale_state"));
   assert.deepEqual(w.cloud.changes, []);
 });
 
 void test("a change that did not arrive or was changed again is not reported as done", async () => {
-  const spec = { targetAlias: "spare", ttl: 1, proxied: true };
+  const spec = { pointsTo: "spare", ttl: 1, proxied: true };
   const w = world();
   const stored = await w.plan("dns.record", api, spec);
   w.cloud.faults.push({ on: "PATCH", kind: "lost_before" });
@@ -664,7 +664,7 @@ void test("another zone is refused before any request", async () => {
   const w = world();
   const other = { ...api, scopeAlias: "elsewhere" };
   await assert.rejects(
-    w.plan("dns.record", other, { targetAlias: "spare", ttl: 1, proxied: true }),
+    w.plan("dns.record", other, { pointsTo: "spare", ttl: 1, proxied: true }),
     code("policy_denied"),
   );
   assert.deepEqual(w.cloud.requests, []);
@@ -736,4 +736,19 @@ void test("a network policy with a mistake in it is not accepted", () => {
     () => networkKinds({ ...POLICY, targets: [...address.targets, ...again] }),
     /value of a target is listed twice/,
   );
+});
+
+void test("no field of a change looks like the alias of a resource", () => {
+  // The tools of #69 check every input field of that name against the grant.
+  const names = (value: unknown): string[] =>
+    typeof value !== "object" || value === null
+      ? []
+      : Object.entries(value).flatMap(([key, one]) => [key, ...names(one)]);
+  for (const { kind, spec } of networkKinds(POLICY)) {
+    assert.deepEqual(
+      names(spec).filter((name) => /alias$/i.test(name)),
+      [],
+      kind,
+    );
+  }
 });
