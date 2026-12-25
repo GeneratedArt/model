@@ -343,3 +343,34 @@ void test("a unit is a word, and anything else is not repeated", async () => {
   const p = usagePorts(() => [priced(0, 1, { x_BillableMetricId: IDS.zone })], { owned: true });
   assert.equal((await inspectBilling(p, context(), cost)).error?.code, "malformed_response");
 });
+
+void test("the most lines with the longest names fit the size limit of a tool", async () => {
+  const word = "u".repeat(20);
+  const key = (n: number) => `m${String(n).padStart(99, "_")}`;
+  const long = windowOf(START - 28 * DAY, START + 3 * DAY);
+  const rows = (count: number, metrics: number) => () =>
+    Array.from({ length: count }, (_, i) =>
+      priced((i % 30) - 28, 1234.567891234, {
+        ...{ x_BillableMetricId: key(Math.floor(i / 30) % metrics), x_ZoneId: IDS.zone },
+        ...{ ConsumedUnit: Array(5).fill(word).join(" "), ConsumedQuantity: 123_456.789012345 },
+      }),
+    );
+  const size = (outcome: object) => Buffer.byteLength(JSON.stringify(outcome));
+  const metricKeys = Array.from({ length: 50 }, (_, i) => key(i));
+  const ask = (count: number) => {
+    const p = usagePorts(rows(count, 50));
+    const zone = fixtureRef({ kind: "zone", alias: `z${"o".repeat(62)}`, scopeAlias: "main" });
+    p.directory.add("atlas", zone, "zone_id", IDS.zone);
+    return inspectUsage(p, context(), { ...query, window: long, metricKeys });
+  };
+  const usage = await ask(600);
+  assert.equal(usage.data?.lines.length, 600, usage.error?.reason);
+  // The fixture may show the zone under its short name, so the difference is added.
+  const missing = 63 - (usage.data.lines[0]?.attributedTo.length ?? 0);
+  assert.ok(size(usage) + 600 * missing < 256 * 1024, `${size(usage)} ${missing}`);
+  assert.equal((await ask(601)).error?.code, "response_too_large");
+  const bill = usagePorts(rows(600, 50), { owned: true });
+  const billed = await inspectBilling(bill, context(), { ...cost, window: long });
+  assert.equal(billed.data?.lines.length, 600, billed.error?.reason);
+  assert.ok(size(billed) < 240 * 1024, `${size(billed)}`);
+});

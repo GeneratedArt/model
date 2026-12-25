@@ -51,7 +51,7 @@ const USAGE_OPERATION = "billing.usage.query";
 const MAX_DAYS = 31;
 const MAX_ROWS = 5000;
 /** With the longest names these stay below 256 KiB. */
-const MAX_LINES = 750;
+const MAX_LINES = 600;
 /** A day that ended less than this ago may still grow. Our margin, not a provider figure. */
 export const USAGE_SETTLING_MS = DAY;
 const NANO = 1e9;
