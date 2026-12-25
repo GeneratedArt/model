@@ -146,6 +146,7 @@ void test("each product is created once under the name of its alias", async () =
     const w = world();
     const stored = await w.plan(kind, fresh(ref), spec as never);
     assert.equal(stored.plan.risk, "DEV_WRITE", kind);
+    assert.equal(stored.plan.evidenceClass, "synthetic");
     assert.equal(stored.plan.impact.quota, null);
     assert.match(stored.plan.impact.notes[0] ?? "", /limit and the price are not known/);
     const count = w.state[list].length;

@@ -65,6 +65,8 @@ const record = (id: number, name: string, type: string, content: string, proxied
   ...{ id: hex(id), name, type, content, proxied, ttl: proxied ? 1 : 300 },
 });
 
+const share = (id: string, percentage = 100) => [{ version_id: id, percentage }];
+
 /** With `from`, another process that has the same provider and journal but another policy. */
 function world(
   policy = POLICY,
@@ -81,6 +83,8 @@ function world(
     .add("atlas", route, "route_id", hex(21))
     .add("atlas", ref("worker", "api"), "script_name", "api")
     .add("atlas", ref("worker", "web"), "script_name", "web")
+    .add("atlas", ref("worker_version", "api-v2"), "version_id", hex(60), ref("worker", "api"))
+    .add("atlas", ref("worker_version", "api-v1"), "version_id", hex(61), ref("worker", "api"))
     .add("atlas", ssl, "setting_id", "ssl")
     .add("atlas", firewall, "ruleset_id", hex(30))
     .add("atlas", app, "app_id", hex(41))
@@ -98,6 +102,7 @@ function provider() {
     routes: [{ id: hex(20), pattern: "*.other.example/*", script: "web" }] as Item[],
     domains: [] as Item[],
     deployed: true,
+    served: share(hex(60)),
     setting: { id: "ssl", value: "full" } as Item,
     ruleset: {
       ...{ id: hex(30), kind: "zone", phase: "http_request_firewall_custom", version: "7" },
@@ -142,7 +147,12 @@ function provider() {
       return {};
     },
     [`GET ${A}/workers/scripts/*/deployments`]: () => ({
-      deployments: state.deployed ? [{ id: hex(50) }] : [],
+      deployments: state.deployed
+        ? [
+            { id: hex(49), created_on: "2025-12-01T00:00:00Z", versions: share(hex(61)) },
+            { id: hex(50), created_on: "2026-01-01T00:00:00Z", versions: state.served },
+          ]
+        : [],
     }),
     [`GET ${Z}/settings/*`]: () => state.setting,
     [`PATCH ${Z}/settings/*`]: ({ body }) => Object.assign(state.setting, body),
@@ -535,6 +545,50 @@ void test("a route that could not work or could not be restored is refused", asy
     ["unknown Worker", "policy_denied", /./, nothing, route, { worker: "other" }],
     ["pattern in the request", "invalid_request", /./, nothing, route, { ...spec, pattern: "*/*" }],
   ]);
+});
+
+void test("a route or domain can be tied to the version that has all traffic", async () => {
+  const to = { worker: "api", version: "api-v2" };
+  for (const [kind, target] of [
+    ["worker.route", route],
+    ["worker.domain", domain],
+  ] as const) {
+    const w = world();
+    const stored = await w.plan(kind, target, to);
+    assert.match(stored.plan.impact.notes.join(), /only while api-v2 has all traffic/);
+    assert.deepEqual(stored.plan.steps[0]?.expected, { worker: "api" });
+    assert.equal((await w.run(stored)).status, "succeeded", kind);
+    const open = await world().plan(kind, target, { worker: "api" });
+    assert.match(open.plan.impact.notes.join(), /whichever version of api/);
+    assert.notEqual(open.plan.digest, stored.plan.digest);
+
+    await refuses(kind, [
+      [
+        "another version",
+        "conflict",
+        /named version/,
+        nothing,
+        target,
+        { ...to, version: "api-v1" },
+      ],
+      [
+        ...(["split traffic", "conflict", /named version/] as const),
+        (v) => (v.state.served = [...share(hex(60), 90), ...share(hex(61), 10)]),
+        ...([target, to] as const),
+      ],
+      ["unknown version", "policy_denied", /version/, nothing, target, { ...to, version: "none" }],
+    ]);
+    // Without a part of the traffic, another version does not matter.
+    const v = world();
+    v.state.served = [...share(hex(61), 0), ...share(hex(60))];
+    const next = await v.plan(kind, target, to);
+    // Somebody deploys after the plan.
+    v.state.served = share(hex(61));
+    let asked = 0;
+    v.approvals.onAsk = () => (asked += 1);
+    await assert.rejects(v.run(next), code("conflict", /named version/));
+    assert.deepEqual([v.cloud.changes, asked], [[], 0]);
+  }
 });
 
 void test("a domain is attached, moved and moved back", async () => {
