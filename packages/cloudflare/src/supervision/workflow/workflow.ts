@@ -548,13 +548,9 @@ export class Workflow {
         return this.#one(() => this.#record(context, id, { kind: "plan_closed" }));
       }
       const receipt = await this.#changes().reconcile(context, planRef);
-      const { status, approvalRef } = receipt;
       // Closed like that by a process that could not say so here any more.
-      if (status === "failed" && approvalRef === null)
+      if (receipt.status === "failed" && receipt.approvalRef === null)
         return this.#one(() => this.#record(context, id, { kind: "plan_closed" }));
-      // The end of the plan can be long ago.
-      if (status === "succeeded" && !(await this.#changes().isUnchanged(context, planRef)))
-        return this.#stopFor(context, id, "changed_since");
       return this.#afterPlan(context, item, receipt, signal);
     }
     for (const { part, index, result: known } of [...ran]) {
@@ -657,10 +653,11 @@ export class Workflow {
     if (status === "unknown") return this.#doubt(context, item, "step_result_unknown");
     // Of the way back, nothing was done. The planner can plan it again.
     if (isBack && status === "failed") return this.#needRecovery(context, id, "recovery_refused");
-    if (isBack) return this.#stopFor(context, id, "recovery_failed");
     if (status === "failed") return this.#stopFor(context, id, "nothing_in_place");
     if (status !== "recovery_required") throw refuse("conflict", "the cloud plan is still running");
-    return this.#needRecovery(context, id, signal.aborted ? "stopped" : "change_incomplete");
+    // Also of the way back. The next plan has only what is still missing.
+    const part = isBack ? "recovery_incomplete" : "change_incomplete";
+    return this.#needRecovery(context, id, signal.aborted ? "stopped" : part);
   }
 
   /** With a cloud plan the way stays open: the planner can still find out or plan the way back. */
@@ -791,6 +788,15 @@ export class Workflow {
     const verdict = failed ? false : passed ? true : null;
     await this.#one(() => this.#record(context, id, { kind: "checked", after, passed: verdict }));
     if (verdict === null) return this.#doubt(context, item, "check_not_known");
+    const planRef = this.#nextPlan(item);
+    if (verdict && planRef !== null) {
+      // The plan can be long done, and the checks take time. Somebody can have changed it since.
+      const isSame = await this.#changes()
+        .isUnchanged(context, planRef)
+        .catch(() => null);
+      if (isSame === null) return this.#doubt(context, item, "state_not_known");
+      if (!isSame) return this.#stopFor(context, id, "changed_since");
+    }
     if (verdict) return this.#succeed(context, item, after, signal);
     if (after === "recovery") return this.#stopFor(context, id, "recovery_failed");
     if (plan?.cloudPlan != null) return this.#needRecovery(context, id, "check_failed");
