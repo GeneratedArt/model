@@ -12,7 +12,7 @@ Specified in [#85](https://github.com/GeneratedArt/model/issues/85).
 
 ## Log text never leaves
 
-A log line can hold credentials, visitor data or text written to steer a model. So no function returns any of it. [`catalog.ts`](catalog.ts) maps a line to one of a fixed list of categories, and the rest of a record is time, level, result, status code and version alias. An unknown level or result becomes `unknown`, not the provider's word. A category is a pattern match and can be wrong.
+A log line can hold credentials, visitor data or text written to steer a model. So no function returns any of it. [`catalog.ts`](catalog.ts) maps a line to one of a fixed list of categories, and the rest of a record is time, level, result, status code and version alias. An unknown level or result becomes `unknown`, not the provider's word. A category is a pattern match and can be wrong. "0 failed" is good news only where the line clearly counts, as in "10 ok, 0 failed". Otherwise the line stays a failure, so a success that is written in an unusual way is a false alarm.
 
 Address, path, query, user agent, country and rule of a security event are not even selected in the query.
 

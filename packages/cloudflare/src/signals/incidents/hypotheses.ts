@@ -94,7 +94,8 @@ interface Candidate {
 }
 
 const PIPELINE = [
-  ...(["queue_dead_letters", "queue_delay", "queue_stalled", "worker_error_rate"] as const),
+  ...(["queue_dead_letters", "queue_delay", "queue_stalled", "queue_growing"] as const),
+  "worker_error_rate",
 ];
 
 function deploymentFindings({ related }: Facts): Finding[] {
