@@ -321,3 +321,43 @@ test("every inventory tool fits the registry, and keeps the risk of the catalogu
     /get_zone is not in the catalogue/,
   );
 });
+
+test("a name that holds an identifier leaves its list, and the other names stay", async () => {
+  const names = ["www.example.test", `_${id("a check")}.example.test`];
+  const records = names.map((_, n) => ({
+    ...{ kind: "dns_record", alias: `record-${n}`, scopeAlias: "main-zone" },
+    ...{ environment: "development", name: null },
+    path: [{ name: "dns_record_id", id: id(`record ${n}`) }],
+  })) as unknown as Parameters<typeof setUp>[1];
+  const { http, invoke } = await setUp(
+    {
+      ...{ allowedToolIds: ["list_dns_records"], allowedOperationIds: ["dns.records.list"] },
+      ...{ zoneAliases: ["main-zone"], resourceAliases: ["record-0", "record-1"] },
+    },
+    records,
+    { permissions: ["DNS Read"] },
+  );
+  const send = (some: readonly string[]) => {
+    const result = some.map((name) => ({
+      ...{ id: id(`record ${some.indexOf(name)}`), name, type: "CNAME", content: "o.test" },
+      ...{ proxied: false, ttl: 1, modified_on: "2026-01-01T00:00:00Z" },
+    }));
+    const { length: count } = result;
+    const result_info = { page: 1, per_page: 100, count, total_count: count, total_pages: 1 };
+    http.respond = () =>
+      Promise.resolve(answer({ success: true, errors: [], result, result_info }));
+    return invoke("list_dns_records", { zoneAlias: "main-zone" });
+  };
+  const both = await send(names);
+  assert.equal(both.status, "partial", JSON.stringify(both));
+  assert.deepEqual(both.provenance.coverage.missing, ["entries: identifier_in_name"]);
+  assert.equal(both.provenance.coverage.complete, false);
+  const { items } = both.data as { items: { name: string }[] };
+  assert.deepEqual(
+    items.map(({ name }) => name),
+    ["www.example.test"],
+  );
+  assert.doesNotMatch(JSON.stringify(both), new RegExp(id("a check")));
+  // Without such a name, nothing is left out.
+  assert.equal((await send(["www.example.test", "api.example.test"])).status, "ok");
+});

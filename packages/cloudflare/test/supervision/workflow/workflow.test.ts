@@ -665,6 +665,32 @@ test("agents reach two steps through the connector, and unknown stays unknown", 
   assert.deepEqual([end.status, end.error?.retry], ["unknown", "after_reading"]);
 });
 
+test("the tool leaves it open whether a step is still in place", async () => {
+  const end = async (over: (parts: ReturnType<typeof setUp>) => void) => {
+    const parts = setUp();
+    const { to, flow } = parts;
+    const { id, approval } = await to.approved();
+    over(parts);
+    const tools = workflowAdapters(
+      flow,
+      () => parts.ports.clock.now(),
+      () => approval.expiresAt,
+    );
+    const { planDigest } = flow.list(as("observer")).find((one) => one.id === id)!;
+    const input = { planRef: planRefOf(planDigest!), approvalRef: approval.approvalRef };
+    const call = { context: as("executor"), input } as unknown as AdmittedCall;
+    const got = await tools["execute_remediation"]!(call, new AbortController().signal);
+    assert.ok(parts.executor.ran.length > 0);
+    return [got.status, got.error?.code, got.error?.reason];
+  };
+  const withdrawn = await end(({ approvals, executor }) => {
+    executor.before = () => {
+      approvals.confirm = () => Promise.reject(new Error("withdrawn"));
+    };
+  });
+  assert.deepEqual(withdrawn, ["unknown", "mutation_uncertain", "approval_withdrawn"]);
+});
+
 /** A run whose steps and check are stored, and whose process then ends before the recovery. */
 async function crashedBeforeCheck() {
   const parts = setUp();

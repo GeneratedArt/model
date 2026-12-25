@@ -9,13 +9,14 @@ import {
   type Outcome,
   outcomeSchema,
   parseOutcome,
+  partial,
   type Provenance,
   requireContext,
 } from "../../core/contracts/index.ts";
 import type { ToolDescriptor } from "./descriptor.ts";
 import { refuse, type Rule } from "./envelope.ts";
 import type { GrantView, Registry, Tool } from "./registry.ts";
-import { sanitize } from "./sanitize.ts";
+import { sanitize, withoutHidden } from "./sanitize.ts";
 import { aliasesIn } from "./schema.ts";
 
 export const MAX_INPUT_BYTES = 64 * 1024;
@@ -238,13 +239,22 @@ export async function dispatch(
     return stop(lost("output_blocked"), answer);
   }
   seen.hidden = clean.hidden;
-  const outcome = plainly({ ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>);
-  if (outcome.data !== null) {
+  let outcome = plainly({ ...(clean.value as typeof rest), nextCursor } as Outcome<unknown>);
+  const fits = (data: unknown) => {
     try {
-      tool.checkOutput(outcome.data);
+      tool.checkOutput(data);
+      return true;
     } catch {
-      return stop(lost("malformed_output"), answer);
+      return false;
     }
+  };
+  if (outcome.data !== null && !fits(outcome.data)) {
+    // A name such as that of a certificate check holds what looks like an identifier. Hidden, it
+    // is no name any more. Then that entry is left out of its list, and not the whole answer.
+    const data = clean.hidden > 0 ? withoutHidden(outcome.data) : null;
+    if (isMutation(tool.descriptor.risk) || data === null || !fits(data))
+      return stop(lost("malformed_output"), answer);
+    outcome = shortened(outcome, data);
   }
   return { outcome, rule: null, ...seen };
 }
@@ -283,7 +293,17 @@ const checkAnswer = compileSchema<Outcome<unknown>>(
   "malformed_response",
 );
 
-const NAME = "(?!.*//)[\\w./-]{1,80}";
+/** The same answer with less data, which says so. */
+function shortened(outcome: Outcome<unknown>, data: unknown): Outcome<unknown> {
+  const { provenance, nextCursor } = outcome;
+  const { coverage } = provenance;
+  const missing = [...new Set([...coverage.missing, "entries: identifier_in_name"])];
+  const less = { ...provenance, coverage: { ...coverage, complete: false, missing } };
+  return partial(data, less, outcome.error?.reason ?? "left_out", nextCursor);
+}
+
+/** Long enough for a kind with the alias of a resource and that of its scope. */
+const NAME = "(?!.*//)[\\w./-]{1,160}";
 /** A rule, a place, a place with a rule, or an HTTP status with the provider's code numbers. */
 const NAMED = new RegExp(
   `^(?:${NAME}(?:: ${NAME})?|status \\d{3}(?:, provider codes[ \\d]{1,60})?)$`,

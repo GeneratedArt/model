@@ -185,7 +185,7 @@ test("a file that cannot be read is invalid, and its text stays out", async () =
 
 test("a secret in the place of a name does not come back", async () => {
   const w = await world();
-  const code = "Ab3dEf6hIj9kLm2nOp5q";
+  const code = "Ab3dEf6hIj9kLm2nOp5qRs8t";
   // Put together here, so that no scanner takes this file for a leak.
   const marked = ["sk", "rk", "whsec"].map((start) => `${start}_live_${code}`);
   for (const secret of [...marked, `X${code}`, `CACHE_${code}`]) {
@@ -199,14 +199,17 @@ test("a secret in the place of a name does not come back", async () => {
     }
     assert.ok(dataOf(named).bindings.every(({ name }) => name.includes("(withheld)")));
   }
-  // Also where the file says something wrong about it.
-  const name = `CACHE_${code}`;
+  // Also where the file says something wrong about it. The reviewer does not know this kind.
+  const word = "abcdEfghIjkl";
+  const name = `glpat_${word}`;
   const text = FILE.replace('"CACHE"', `"${name}"`);
   const foreign = await w.check(text.replace(id("kv cache"), id("kv other")));
-  assert.ok(dataOf(foreign).diagnostics.some(({ at }) => at === "/(withheld)"));
+  assert.ok(dataOf(foreign).diagnostics.some(({ at }) => /^\/\((withheld|unnamed)\)$/.test(at)));
   const twice = await w.check(`${text}[vars]\n${name} = "x"\n`);
-  assert.ok(dataOf(twice).diagnostics.some(({ what }) => /\(withheld\) is defined/.test(what)));
-  assert.doesNotMatch(JSON.stringify([foreign, twice]), new RegExp(code));
+  assert.ok(
+    dataOf(twice).diagnostics.some(({ what }) => /\((withheld|unnamed)\) is defined/.test(what)),
+  );
+  assert.doesNotMatch(JSON.stringify([foreign, twice]), new RegExp(word));
   // Ordinary names stay.
   const usual = "DURABLE_STORAGE_FOR_ROOMS_V2";
   const kept = await w.check(FILE.replace('"CACHE"', `"${usual}"`));
@@ -215,7 +218,10 @@ test("a secret in the place of a name does not come back", async () => {
 
 test("words that begin like a key are withheld without any digit", () => {
   const word = "abcdEfghIjkl";
-  const starts = ["sk_live_", "rk_live_", "pk_live_", "whsec_", "ghp_", "github_pat_", "eyJ"];
+  const starts = [
+    ...["sk_live_", "rk_live_", "pk_live_", "whsec_", "ghp_", "github_pat_", "eyJ"],
+    ...["glpat-", "xoxb-", "session_sk_"],
+  ];
   for (const start of starts) {
     const room = new Room("synthetic");
     assert.equal(
@@ -225,13 +231,34 @@ test("words that begin like a key are withheld without any digit", () => {
     assert.deepEqual([...room.missing], ["part"]);
   }
   const room = new Room("synthetic");
-  assert.equal(safe(room, `https://someone:${word}@host.example/x`, "part"), "(withheld)");
+  assert.equal(safe(room, `https://:${word}@host.example/x`, "part"), "(withheld)");
+  assert.equal(safe(room, "-----BEGIN something", "part"), "(withheld)");
+  // Put together here, so that no scanner takes this file for a leak.
+  assert.equal(safe(room, `the AKIA${"QRSTUVWXYZ".repeat(2)}`, "part"), "the (withheld)");
   // What `Room` does with every text happens too.
   assert.equal(safe(room, "a\u202eb", "part"), "a\\u{202e}b");
   assert.equal(
     safe(new Room("synthetic"), "/env/preview/kv_namespaces", "p"),
     "/env/preview/kv_namespaces",
   );
+});
+
+test("ordinary names are not taken for keys", () => {
+  const names = [
+    ...[
+      "RK_SESSION_STORE",
+      "SK_INDEX_NAME",
+      "PK_COLUMN_NAME",
+      "pk_column_name",
+      "GHA_WORKFLOW_RUNS",
+    ],
+    ...["asiaPacificRegion", "notificationDeliveryV2", "task_queue_binding", "disk_usage_history"],
+  ];
+  for (const name of names) {
+    const room = new Room("synthetic");
+    assert.equal(safe(room, name, "part"), name);
+    assert.equal(room.missing.size, 0);
+  }
 });
 
 test("a grant that changes during the check ends it", async () => {

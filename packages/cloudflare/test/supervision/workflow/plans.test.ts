@@ -763,3 +763,22 @@ test("the tool runs the plan and its way back, and calls neither done too early"
   late.cloud.faults.push({ on: PATCH, kind: "run", skip: 1, run });
   assert.equal((await other.call()).error?.code, "mutation_uncertain");
 });
+
+test("the tool says failed only when nothing is in place", async () => {
+  const end = async (over: (t: ReturnType<typeof world>) => void) => {
+    const t = world();
+    over(t);
+    const { status, error, data } = await (await tool(t)).call();
+    return [status, error?.code ?? null, error?.reason ?? (data as { state: string }).state];
+  };
+  const refused = await end((t) => t.cloud.faults.push({ on: PATCH, kind: "status", status: 400 }));
+  assert.deepEqual(refused, ["ok", null, "failed"]);
+  // The change went out, and somebody changed it again during the checks.
+  const changed = await end((t) => {
+    t.executor.check = (names) => {
+      t.queues["q1"] = { delivery_delay: 0, message_retention_period: 61 };
+      return Promise.resolve(names.map((name) => ({ name, status: "passed" as const })));
+    };
+  });
+  assert.deepEqual(changed, ["unknown", "mutation_uncertain", "changed_since"]);
+});
