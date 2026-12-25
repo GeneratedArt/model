@@ -37,10 +37,13 @@ import {
   type ChangeHost,
   FIELDS,
   leaves,
+  nameIn,
   NOTES,
+  pathIn,
   planData,
   planOf,
   releaseOf,
+  renamed,
   Room,
   shown,
   stateOf,
@@ -82,6 +85,20 @@ function kindOf(name: string): ChangeKind {
   return kind;
 }
 
+/** The schema of a kind, with the names that a tool gives its fields. */
+function wordsOf(kind: string): Schema {
+  const { properties, required, ...rest } = tighten(kindOf(kind).spec) as {
+    properties: Record<string, Schema>;
+    required: string[];
+  };
+  const names = renamed(kind, Object.fromEntries(required.map((key) => [key, key])), "tool");
+  return {
+    ...rest,
+    required: Object.keys(names),
+    properties: renamed(kind, properties, "tool"),
+  };
+}
+
 const field = { path: text(VALUE), before: text(VALUE), after: text(VALUE) };
 const risk = oneOf(...RISKS);
 const PLAN = object({
@@ -111,9 +128,7 @@ const TOOLS: Readonly<Record<string, { readonly input: Schema; readonly output: 
     input: object({
       ...{ ...target, baselineRef: ref, "findingRef?": ref },
       change: {
-        oneOf: CONFIGURABLE.map((kind) =>
-          object({ kind: { const: kind }, to: tighten(kindOf(kind).spec) as Schema }),
-        ),
+        oneOf: CONFIGURABLE.map((kind) => object({ kind: { const: kind }, to: wordsOf(kind) })),
       },
     }),
     output: PLAN,
@@ -189,8 +204,8 @@ export function changeAdapters(host: ChangeHost): (toolId: string) => Adapter | 
         ...{ baselineRef: stateRefFor(baselineRef), exists: state !== null },
         fields: room.rows(
           fields.map(([path, value]) => ({
-            path: room.text(path, "state/fields"),
-            value: room.text(shown(value), "state/values"),
+            path: room.text(pathIn(changeKind, path), "state/fields"),
+            value: room.text(shown(value), "state/values", nameIn(path)),
           })),
           "state/fields",
           (count, digest) => ({ path: "(more)", value: `${count} rows, ${digest}` }),
@@ -199,7 +214,7 @@ export function changeAdapters(host: ChangeHost): (toolId: string) => Adapter | 
     },
     configure_resource: planning((input) => {
       const { kind, to } = input["change"] as unknown as { kind: string; to: JsonObject };
-      return { kind, name: input["resourceAlias"], spec: to };
+      return { kind, name: input["resourceAlias"], spec: renamed(kind, to, "own") };
     }),
     deploy_worker: planning(({ workerAlias, artifactRef = "", trafficPercent = 0 }) => ({
       ...{ kind: "worker.deploy", name: workerAlias },

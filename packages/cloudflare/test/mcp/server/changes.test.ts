@@ -9,7 +9,13 @@ import {
 import { networkKinds } from "../../../src/change/network/index.ts";
 import { storageKinds } from "../../../src/change/storage/index.ts";
 import { workerKinds } from "../../../src/change/workers/index.ts";
-import { type Context, type Outcome, succeed } from "../../../src/core/contracts/index.ts";
+import {
+  type AliasDirectory,
+  type Context,
+  type Outcome,
+  type ResourceRef,
+  succeed,
+} from "../../../src/core/contracts/index.ts";
 import { fixtureProvenance, fixtureRef } from "../../../src/core/fixtures/index.ts";
 import { MANIFEST } from "../../../src/core/operations/index.ts";
 import {
@@ -254,7 +260,7 @@ async function shared() {
   };
   const seenBy = (principalId: string, { planRef }: Plan) =>
     host.invoke("get_change_plan", { planRef }, { principalId });
-  return { ...host, plan, seenBy, results, journal };
+  return { ...host, plan, seenBy, results, journal, rights: { ...rights, resourceAliases: all } };
 }
 
 test("a plan shows each reader only what their own grant leads to", async () => {
@@ -278,14 +284,35 @@ test("a plan shows each reader only what their own grant leads to", async () => 
       [step?.change, step?.recovery, step?.differences],
       ["(not granted)", "(not granted)", []],
     );
-    assert.deepEqual(affects, who === "narrow" ? [] : ["api-dev", "jobs-dev"]);
-    const missing = ["plan/differences", "plan/notes", "plan/summaries"];
-    assert.deepEqual(
-      got.provenance.coverage.missing,
-      who === "narrow" ? ["plan/affects", ...missing] : missing,
-    );
-    if (who === "narrow") assert.doesNotMatch(JSON.stringify(got), /api-dev|jobs-dev/);
+    // What it affects says what it does.
+    assert.deepEqual(affects, []);
+    const missing = ["plan/affects", "plan/differences", "plan/notes", "plan/summaries"];
+    assert.deepEqual(got.provenance.coverage.missing, missing);
+    assert.doesNotMatch(JSON.stringify(got), /api-dev|jobs-dev/);
   }
+
+  // A provider that does not answer is not a missing grant.
+  const { respond } = w.http;
+  w.http.respond = () => Promise.resolve(answer({ success: false, errors: [], result: null }, 404));
+  const [unread] = ((await w.seenBy("ops-a", plan)).data as Plan).steps;
+  assert.deepEqual(
+    [unread?.change, unread?.recovery, unread?.differences],
+    ["(could not be read)", "(could not be read)", []],
+  );
+  // A grant that is replaced while the provider is asked counts at once.
+  w.http.respond = (request, signal) => {
+    w.http.respond = respond;
+    w.world.load(
+      grant({
+        ...{ principalId: "ops-a", role: "operator", revision: 3, resourceAliases: ["api-route"] },
+        ...{ allowedToolIds: CHANGE_TOOL_IDS, allowedOperationIds: ["change.plan"] },
+      }),
+    );
+    return respond(request, signal);
+  };
+  const replaced = await w.seenBy("ops-a", plan);
+  assert.deepEqual([replaced.data, replaced.error?.code], [null, "policy_denied"]);
+  w.world.load(grant({ ...w.rights, principalId: "ops-a", role: "operator", revision: 4 }));
 
   // The old Worker is named by the way back alone.
   const newer = await w.seenBy("newer", plan);
@@ -352,6 +379,172 @@ test("a queue that is only named as an output counts too", async () => {
   assert.ok(step!.differences.every(({ before }) => before === "(not granted)"));
 });
 
+/** Something for each kind to change, with a policy that knows it. */
+const recordRef = ref({ kind: "dns_record", alias: "www", scopeAlias: "main-zone" });
+const domain = ref({ kind: "worker_domain", alias: "api-domain" });
+const everyNetworkKind = networkKinds({
+  salt: "s".repeat(32),
+  records: [{ ref: recordRef, label: "api", type: "A" }],
+  targets: [
+    { alias: "old-origin", type: "A", value: "203.0.113.1" },
+    { alias: "new-origin", type: "A", value: "203.0.113.2" },
+  ],
+  routes: [{ ref: route, label: "api", path: "/*", account: "shared" }],
+  domains: [{ ref: domain, label: "api", zone: "main-zone" }],
+  audiences: [{ alias: "staff", type: "email_domain", value: "example.test" }],
+  wafRules: [
+    {
+      alias: "bots",
+      action: "log",
+      expression: '(http.request.uri.path contains "/x")',
+      description: "bots",
+    },
+  ],
+});
+
+test("each change gets past the real policy, and a record is planned by it", async () => {
+  const zone = { scopeAlias: "main-zone" };
+  const consumer = { batchSize: 5, maxWaitMs: 1000, maxRetries: 3, retryDelay: 0 };
+  const wanting: Record<string, [target: string, to: object, scope?: object]> = {
+    "worker.configure": ["api-dev", { observability: true, samplingRate: 1, logpush: false }],
+    "worker.route": ["api-route", { worker: "api-dev" }, zone],
+    "worker.domain": ["api-domain", { worker: "api-dev" }],
+    "dns.record": ["www", { recordTarget: "new-origin", ttl: 300, proxied: false }, zone],
+    "zone.setting": ["min-tls", { value: "1.2" }, zone],
+    "waf.rule": ["firewall", { rule: "bots" }, zone],
+    "access.policy": ["staff-only", { include: ["staff"], exclude: [], require: [] }],
+    "api.configuration": ["shield", { identifiers: [{ type: "header", name: "x-id" }] }, zone],
+    "queue.configure": ["jobs-queue", wanted],
+    "queue.consumer": [
+      "jobs-queue",
+      { ...consumer, worker: "api-dev", maxConcurrency: null, deadLetter: null },
+    ],
+    "r2.public_access": ["media", { enabled: false }],
+    "r2.lifecycle": ["media", { rules: [] }],
+    "d1.configure": ["main-db", { readReplication: true }],
+  };
+  assert.deepEqual(Object.keys(wanting).sort(), CONFIGURABLE.toSorted());
+  const thing = (
+    kind: ResourceRef["kind"],
+    alias: string,
+    path: [name: string, id: string][],
+    scopeAlias = "shared",
+  ) => ({
+    ...({ kind, alias, scopeAlias, environment: "development", name: null } as const),
+    path: path.map(([name, value]) => ({ name, id: value })),
+  });
+  const things = [
+    queue("jobs-queue", "alpha-jobs"),
+    thing("worker_route", "api-route", [["route_id", id("route api")]], "main-zone"),
+    thing("worker_domain", "api-domain", [["domain_id", id("domain api")]]),
+    thing("zone_setting", "min-tls", [["setting_id", "min_tls_version"]], "main-zone"),
+    thing("ruleset", "firewall", [["ruleset_id", id("ruleset")]], "main-zone"),
+    thing("api_shield", "shield", [], "main-zone"),
+    thing("access_policy", "staff-only", [
+      ["app_id", uuid(7)],
+      ["policy_id", uuid(8)],
+    ]),
+    thing("r2_bucket", "media", [["bucket_name", "alpha-media"]]),
+    thing("d1_database", "main-db", [["database_id", uuid(9)]]),
+    thing("worker_version", "api-v1", [
+      ["script_name", "alpha-api-development"],
+      ["version_id", uuid(1)],
+    ]),
+  ];
+  const reads = MANIFEST.list().filter(({ descriptor }) => descriptor.risk === "READ");
+  const store = { get: () => new Uint8Array() };
+  const host = await setUp(
+    {
+      allowedToolIds: CHANGE_TOOL_IDS,
+      allowedOperationIds: ["change.plan", ...reads.map(({ descriptor }) => descriptor.id)],
+      resourceAliases: ["api-dev", "www", ...things.map(({ alias }) => alias)],
+    },
+    things,
+    {
+      permissions: [
+        ...["DNS Read", "Queues Read", "Zone Read", "Workers Routes Read", "D1 Read"],
+        ...["Workers Scripts Read", "Zone Settings Read", "Zone WAF Read"],
+        ...[
+          "Access: Policies Read",
+          "Domain API Gateway Read",
+          "Workers R2 Storage Read",
+          "com.cloudflare.edge.r2.bucket.read",
+        ],
+      ],
+      changes: {
+        kinds: [
+          ...workerKinds({ store, health: () => Promise.resolve("healthy") }),
+          ...storageKinds([]),
+          ...everyNetworkKind,
+        ],
+        journal: new PlanJournal(":memory:"),
+      },
+    },
+  );
+  const { http, invoke } = host;
+  const baselineRef = "state_does-not-exist";
+  const asks: [name: string, tool: string, input: object][] = [
+    ...Object.entries(wanting).map(
+      ([kind, [resourceAlias, to, scope]]): [string, string, object] => [
+        kind,
+        "configure_resource",
+        { scopeAlias: "shared", ...scope, resourceAlias, baselineRef, change: { kind, to } },
+      ],
+    ),
+    [
+      "deploy",
+      "deploy_worker",
+      {
+        ...{ workerAlias: "api-dev", scopeAlias: "shared", baselineRef, trafficPercent: 10 },
+        artifactRef: artifactRefFor(`sha256:${"0".repeat(64)}`),
+      },
+    ],
+    [
+      "rollback",
+      "rollback_worker",
+      {
+        ...{ workerAlias: "api-dev", scopeAlias: "shared", baselineRef },
+        knownVersionAlias: "api-v1",
+      },
+    ],
+  ];
+  for (const [name, tool, input] of asks) {
+    http.requests.length = 0;
+    const got = await invoke(tool, input);
+    if (name === "r2.lifecycle") {
+      // The manifest has switched its read off, because no permission for it is known.
+      assert.deepEqual([got.error?.code, http.requests.length], ["operation_disabled", 0]);
+      continue;
+    }
+    // Whatever the provider says, it was asked.
+    assert.ok(http.requests.length > 0, `${name}: ${JSON.stringify(got)}`);
+  }
+
+  const before = http.respond;
+  const found = { id: id("alpha www"), type: "A", name: "api.example.test" };
+  const lists: Record<string, object[]> = {
+    dns_records: [{ ...found, content: "203.0.113.1", ttl: 300, proxied: false }],
+    routes: [],
+  };
+  http.respond = (request, signal) => {
+    const list = lists[new URL(request.url).pathname.split("/").at(-1) ?? ""];
+    if (!list) return before(request, signal);
+    const count = list.length;
+    const result_info = { page: 1, per_page: 100, count, total_count: count, total_pages: 1 };
+    return Promise.resolve(answer({ success: true, errors: [], result: list, result_info }));
+  };
+  const where = { ...zone, resourceAlias: "www" };
+  const start = await invoke("get_change_baseline", { ...where, changeKind: "dns.record" });
+  const { fields } = dataOf(start) as { fields: Values[] };
+  assert.deepEqual(fields[0], { path: "/recordTarget", value: "old-origin" });
+  const change = { kind: "dns.record", to: wanting["dns.record"]![1] };
+  const made = await invoke("configure_resource", { ...where, baselineRef: refOf(start), change });
+  const { steps } = planIn(made);
+  assert.deepEqual(steps[0]?.differences, [
+    { path: "/recordTarget", before: "old-origin", after: "new-origin" },
+  ]);
+});
+
 test("without change kinds the host offers no plan tool", async () => {
   const { connector, world, baseline } = await queues({}, false);
   const offered = connector.tools(world.context()).map(({ name }) => name);
@@ -365,11 +558,20 @@ test("without change kinds the host offers no plan tool", async () => {
 const evidenceClass = "synthetic";
 function workers() {
   const w = workerWorld();
+  /** Things that are not granted to anybody but the maker. */
+  const hidden = new Set<string>();
+  const directory: AliasDirectory = {
+    resolve: (context, of) =>
+      hidden.has(of.alias) && context.principalId === "agent:other"
+        ? null
+        : w.directory.resolve(context, of),
+    aliasOf: (...asked) => w.directory.aliasOf(...asked),
+  };
   const kinds = workerKinds({ store: w.store, health: () => Promise.resolve("healthy") });
   const tools = HOST_TOOLS.filter(({ id: own }) => CHANGE_TOOL_IDS.includes(own));
   const operations = manifestView(MANIFEST);
   const adapterFor = changeAdapters({
-    ...{ kinds, client: w.client, directory: w.directory, authorizer: w.authorizer },
+    ...{ kinds, client: w.client, directory, authorizer: w.authorizer },
     ...{ journal: w.journal, manifest: MANIFEST, clock: w.clock, evidenceClass },
   });
   const allowed = { allowed: true, reason: "ok", policyRevision: "p1", grantRevision: "g1" };
@@ -382,8 +584,8 @@ function workers() {
     }),
     authorize: () => Promise.resolve(allowed),
   });
-  const invoke = (tool: string, input: object, signal?: AbortSignal) =>
-    w.clock.drive(connector.invoke(tool, input, w.context(), signal));
+  const invoke = (tool: string, input: object, signal?: AbortSignal, over = {}) =>
+    w.clock.drive(connector.invoke(tool, input, w.context(over), signal));
   const where = { scopeAlias: "main" };
   const traffic = async () =>
     refOf(
@@ -391,7 +593,7 @@ function workers() {
         ...{ ...where, resourceAlias: "api", changeKind: "worker.deploy" },
       }),
     );
-  return { ...w, invoke, traffic, on: { ...where, workerAlias: "api" } };
+  return { ...w, invoke, traffic, hidden, on: { ...where, workerAlias: "api" } };
 }
 
 test("a release is planned, and undone by a plan of its own", async () => {
@@ -410,6 +612,28 @@ test("a release is planned, and undone by a plan of its own", async () => {
       ["deploy", "reversible"],
     ],
   );
+  // Whoever decides sees the traffic too, although the version is not there yet.
+  const { planRef: openRef } = plan;
+  const other = { principalId: "agent:other" };
+  const open = await w.invoke("get_change_plan", { planRef: openRef }, undefined, other);
+  assert.deepEqual(planIn(open), plan);
+  // Each thing is read once for the steps, not once for each name, and again for the notes.
+  assert.ok(open.provenance.requests <= 19, String(open.provenance.requests));
+  // Whoever may not see the upload has not seen its name.
+  w.hidden.add("cache");
+  const closed = await w.invoke("get_change_plan", { planRef: openRef }, undefined, other);
+  assert.deepEqual(
+    (closed.data as Plan).steps.map(({ change }) => change),
+    ["(not granted)", "(not granted)"],
+  );
+  w.hidden.clear();
+  // But not if another version is gone that the plan leads back to.
+  const [first] = w.state.versions.splice(1, 1);
+  const gone = await w.invoke("get_change_plan", { planRef: openRef }, undefined, other);
+  const [upload, traffic] = (gone.data as Plan).steps;
+  assert.deepEqual([upload?.step, traffic?.change], ["upload", "(not granted)"]);
+  w.state.versions.splice(1, 0, first!);
+
   // Neither the plan nor its names look like an ID that has to be hidden.
   assert.ok(!JSON.stringify(plan).includes("[provider-id]"));
   const early = await w.invoke("plan_recovery", { planRef: plan.planRef });
@@ -570,16 +794,17 @@ test("each item of a list has a row, and nothing in a text is invisible or half 
   const planned = async (expected: JsonObject) => {
     w.expect(expected);
     const change = { kind: "queue.configure", to: {} };
-    const { baselineRef } = start;
+    const { baselineRef } = (await w.baseline()).data as { baselineRef: string };
     const made = await w.run("configure_resource", { ...w.where, baselineRef, change });
     return (made.data as Plan).steps[0]!.differences;
   };
   // Those that stay are there as well, so two plans that keep different ones look different.
   const include = await planned({ include: [...names.slice(1), "new"] });
   assert.equal(include.length, 12);
-  assert.deepEqual(include[0], { path: "/include", before: names[0], after: "null" });
-  assert.deepEqual(include[1], { path: "/include", before: names[1], after: names[1] });
-  assert.deepEqual(include[11], { path: "/include", before: "null", after: "new" });
+  assert.deepEqual(include[0], { path: "/include/0", before: names[0], after: "(none)" });
+  // Its place is the new one.
+  assert.deepEqual(include[1], { path: "/include/0", before: names[1], after: names[1] });
+  assert.deepEqual(include[11], { path: "/include/10", before: "(none)", after: "new" });
   assert.deepEqual(await planned({ order: ["b", "a"] }), [
     { path: "/order/0", before: "a", after: "b" },
     { path: "/order/1", before: "b", after: "a" },
@@ -588,12 +813,31 @@ test("each item of a list has a row, and nothing in a text is invisible or half 
   assert.deepEqual(await planned({ order: ["a", "b", "b"] }), [
     { path: "/order/0", before: "a", after: "a" },
     { path: "/order/1", before: "b", after: "b" },
-    { path: "/order/2", before: "null", after: "b" },
+    { path: "/order/2", before: "(none)", after: "b" },
   ]);
   assert.deepEqual(await planned({ rules: [{ name: "x", days: 2 }] }), [
     { path: "/rules/0/days", before: "1", after: "2" },
     { path: "/rules/0/name", before: "x", after: "x" },
   ]);
+
+  // Different values never look the same.
+  const alike = [null, "null", 1, "1", "(none)", "a\nb", "a\\u{a}b", "a\\nb"];
+  w.show({ alike });
+  const told = ((await w.baseline()).data as { fields: Values[] }).fields.map((one) => one.value);
+  assert.deepEqual(told.slice(0, 5), ["null", '"null"', "1", '"1"', '"(none)"']);
+  assert.equal(new Set(told).size, alike.length);
+
+  // Neither half of this looks like a secret alone.
+  const phrase = "correct-horse-battery";
+  w.show({ cfg: { password: phrase, name: phrase }, password: [phrase] });
+  const withheld = await w.baseline();
+  assert.deepEqual(
+    (withheld.data as { fields: Values[] }).fields.map(({ value }) => value),
+    ["(withheld)", phrase, "(withheld)"],
+  );
+  assert.deepEqual(withheld.provenance.coverage.missing, ["state/values"]);
+  const [secret] = await planned({ cfg: { password: "another-horse-battery" } });
+  assert.deepEqual(secret, { path: "/cfg/password", before: "(withheld)", after: "(withheld)" });
 
   w.show({ id: digits });
   const hidden = await w.baseline();
