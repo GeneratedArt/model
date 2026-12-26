@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ConnectorError, type Context } from "../../../src/core/contracts/index.ts";
 import type { Adapter } from "../../../src/mcp/registry/index.ts";
 import { account, answer, context } from "../registry/support.ts";
-import { MAIN, never, PLAN, setUp, tick } from "./support.ts";
+import { MAIN, never, PLAN, setUp, tick, untilStopped } from "./support.ts";
 
 const done = { attemptRef: "att_12345678", state: "succeeded" };
 const code = (o: { error: { code: string } | null }) => o.error?.code;
@@ -188,7 +188,7 @@ test("a write that is stopped while its intent is stored does not run", async ()
 });
 
 test("closing ends running calls, refuses new ones and lists nothing", async () => {
-  const { connector } = setUp({ get_account: never });
+  const { connector } = setUp({ get_account: untilStopped });
   const pending = connector.invoke("get_account", MAIN, context());
   await tick();
   assert.equal(await connector.close(), true);
@@ -196,6 +196,29 @@ test("closing ends running calls, refuses new ones and lists nothing", async () 
   const next = await connector.invoke("get_account", MAIN, context());
   assert.equal(next.error?.reason, "shutting_down");
   assert.deepEqual(connector.tools(context()), []);
+});
+
+test("closing says so when an adapter still works, before or after its call ended", async () => {
+  for (const cancelled of [false, true]) {
+    let release = () => {};
+    const deaf = async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return answer(account);
+    };
+    const { connector, clock, logged } = setUp({ get_account: deaf });
+    const stop = new AbortController();
+    const pending = connector.invoke("get_account", MAIN, context(), stop.signal);
+    await tick();
+    if (cancelled) {
+      stop.abort();
+      await pending;
+    }
+    assert.equal(await clock.drive(connector.close()), false);
+    assert.ok(logged.includes("close_timed_out"));
+    release();
+    await tick();
+    assert.equal(await connector.close(), true, "it has ended since");
+  }
 });
 
 test("closing does not wait for ever", async () => {

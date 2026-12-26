@@ -14,6 +14,13 @@ const SECRETS = [
   // Words joined by hyphens are a name, such as the Worker in "Token: rotation-worker".
   /token[\\"']*\s*[:=]\s*[\\"']*(?![a-z]+(?:-[a-z]+)+(?:[\s\\"',;]|$))[^\s\\"',;]{8,}/i,
   /authorization[\\"']*\s*[:=]\s*[\\"']*(?:basic|bearer|token)\s+\S{8,}/i,
+  // Any other scheme. Its value has a digit or a sign that a word does not have.
+  /authorization[\\"']*\s*[:=]\s*[\\"']*[a-z][\w-]*\s+(?=\S*[0-9=+/])\S{8,}/i,
+  /\b(?:pass|passwd|passphrase|pwd)[\\"']*\s*[:=]\s*[\\"']*(?=\S*[0-9A-Z])[^\s\\"',;]{8,}/,
+  // An origin CA key of Cloudflare.
+  /\bv1\.0-[0-9a-f]{16,}-[0-9a-f]{32,}/i,
+  // An API token of Cloudflare without its newer prefix: 40 characters of all three sorts.
+  /(?<![\w-])(?=[\w-]{40}(?![\w-]))(?=[\w-]*[A-Z])(?=[\w-]*[a-z])(?=[\w-]*[0-9])[\w-]{40}/,
   /cf_(?:authorization|appsession)[\\"']*\s*[:=]\s*[\\"']*[^\s\\"',;]{8,}/i,
   /\bcookie[\\"']*\s*[:=]\s*[\\"']*[^\s=;]+=[^\s;]{8,}/i,
   // Signed URLs.

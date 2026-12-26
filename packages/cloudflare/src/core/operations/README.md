@@ -12,7 +12,7 @@ An entry joins two things:
 - [`selection.ts`](selection.ts): what a reviewer decided. Which method and path, what risk, which query parameters and body fields a caller may set.
 - [`upstream.v1.json`](upstream.v1.json): what Cloudflare's OpenAPI document says at one commit of `cloudflare/api-schemas`. Permissions, plans, paging, field names and digests of the request and response.
 
-If the two contradict each other, the manifest does not build. A read must have a read permission, so a write cannot be declared as one. Two reads use POST: the fixed D1 schema query and telemetry.
+If the two contradict each other, the manifest does not build. A read must have a read permission, so a write cannot be declared as one. Three reads use POST: the fixed D1 schema query, telemetry and billable usage.
 
 `MANIFEST.digest` changes with any detail of any operation. Results and receipts name it.
 
@@ -26,20 +26,27 @@ This compares a newer document, read from a local file, with the pinned one. `cr
 
 ## Operations that are off
 
-| Operation                                 | Reason                                    |
-| ----------------------------------------- | ----------------------------------------- |
-| `accounts.list`                           | The provider's schema names no permission |
-| `containers.applications.list`            | The same                                  |
-| `r2.lifecycle.get`, `r2.lifecycle.update` | The same                                  |
-| `billing.usage.get`                       | The provider deprecated it                |
+| Operation                                    | Reason                                                                                                                        |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.list`                              | The provider's schema names no permission                                                                                     |
+| `containers.applications.list`               | The same                                                                                                                      |
+| `r2.lifecycle.get`, `r2.lifecycle.update`    | The same                                                                                                                      |
+| `billing.usage.get`                          | The provider deprecated it                                                                                                    |
+| `telemetry.events.query`, `workers.builds.*` | Issues #85 and #86 ask for it: the schema and the documentation name different permissions. A live check must settle it first |
 
 The provider's schema also names no permission for the two token checks. A token can always check itself, so they are marked `anyToken`.
+
+## Telemetry belongs to one Worker
+
+The provider answers a telemetry query for the whole account. Its target here is a Worker, so that a grant can name one, and `confine` says how the transport keeps the query to it: the filters on `dataset` and `$metadata.service` that [Cloudflare asks for](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/configuration/observability/) to keep tenants apart. Traces are refused, because they show other Workers too. `dry` is always sent, or the provider would store the results.
 
 ## Findings in the provider's schema
 
 - Creating a deployment is documented with the schema of a stored deployment, which requires `id`, `source` and `created_on`. The manifest allows only `strategy`, `versions` and `annotations`. Whether the provider accepts that is not verified.
 - DNS records can be read by page or by cursor, and a cursor is returned only if one was sent. The manifest uses pages, which also give a total.
 - `workers.versions.list` and `ai_gateway.gateways.list` document no total, so only an empty page proves the end.
+- Eleven selected operations have `x-fern-availability: deprecated` but not the standard `deprecated: true`, which is what the pin records. They are eight for Worker scripts, their settings and versions, and three for Access policies. Their descriptions name no replacement, so they stay on. Before a live use, check them again.
+- `workers.settings.update` takes `settings`, and the provider would also accept bindings and Durable Object migrations inside it. The manifest limits only the top level of a body. The one kind of change that uses it, `worker.configure`, sends log settings only, and an approval is bound to those bytes.
 - Rulesets, Access and subscriptions are documented twice, once with a generic path. `overlaps` lists the other path.
 
 ## Limits

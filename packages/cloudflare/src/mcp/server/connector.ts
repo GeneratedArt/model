@@ -57,7 +57,8 @@ export class Connector {
   readonly #ports: ConnectorPorts;
   readonly #limits: ConnectorLimits;
   readonly #running = new Set<{ stop: AbortController; settled: Promise<unknown> }>();
-  /** Adapters that still work although their call has ended. They keep their place. */
+  /** Adapters at work. One can outlive its call, and then keeps the place of it. */
+  readonly #working = new Set<Promise<unknown>>();
   #abandoned = 0;
   #closing = false;
 
@@ -121,7 +122,7 @@ export class Connector {
     }
   }
 
-  /** Stops new calls, ends running ones and waits a bounded time. True if all settled. */
+  /** Stops new calls, ends running ones and waits a bounded time. True if no adapter is left. */
   async close(): Promise<boolean> {
     this.#closing = true;
     const running = [...this.#running];
@@ -132,10 +133,13 @@ export class Connector {
         resolve(false);
       });
     });
-    const all = Promise.allSettled(running.map(({ settled }) => settled)).then(() => true);
+    const all = Promise.allSettled([
+      ...running.map(({ settled }) => settled),
+      ...this.#working,
+    ]).then(() => true);
     const clean = await Promise.race([all, late]);
     disarm();
-    if (!clean) this.#ports.log("close_timed_out", { calls: this.#running.size });
+    if (!clean) this.#ports.log("close_timed_out", { calls: this.#running.size + this.#abandoned });
     return clean;
   }
 
@@ -151,9 +155,12 @@ export class Connector {
       if (!adapter) return undefined;
       const noted: Adapter = async (call, s) => {
         ran = working = true;
+        const work = (async () => adapter(call, s))();
+        this.#working.add(work);
         try {
-          return await adapter(call, s);
+          return await work;
         } finally {
+          this.#working.delete(work);
           working = false;
           if (ended) this.#abandoned--;
         }

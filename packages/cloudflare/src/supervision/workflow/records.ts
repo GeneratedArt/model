@@ -58,8 +58,14 @@ export interface Step {
 export interface PlanInput {
   readonly summary: string;
   readonly risk: Risk;
+  /**
+   * A plan of the change planner, by its name, which follows from its digest. Then `steps` and
+   * `recovery` are left empty, and the workflow fills them in from there. Null for a simulation
+   * of bare steps.
+   */
+  readonly cloudPlan: string | null;
   readonly steps: readonly Step[];
-  /** Undoes the steps, last one first. One for each step. */
+  /** Undoes the steps, last one first. One for each step, unless there is a cloud plan. */
   readonly recovery: readonly Step[];
   readonly requiredChecks: readonly string[];
   readonly postchecks: readonly string[];
@@ -119,8 +125,9 @@ export const checkPlan = compileSchema<PlanInput>(
   object({
     summary: text(500),
     risk: oneOf("DEV_WRITE", "HIGH", "DESTRUCTIVE"),
-    steps: filled(step, 1, 20),
-    recovery: filled(step, 1, 20),
+    cloudPlan: orNull({ type: "string", pattern: "^pln_[0-9a-f]{32}$" }),
+    steps: list(step, 20),
+    recovery: list(step, 20),
     requiredChecks: filled(name, 1, 20),
     postchecks: filled(name, 1, 20),
     repository: { ...text(100), pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },

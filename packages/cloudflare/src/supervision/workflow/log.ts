@@ -18,7 +18,13 @@ export type Happened =
   | { readonly kind: "issue_requested"; readonly draftDigest: Sha256 }
   | { readonly kind: "issue_opened"; readonly issue: number }
   | { readonly kind: "diagnosed"; readonly diagnosis: Diagnosis }
-  | { readonly kind: "planned"; readonly plan: PlanInput; readonly planDigest: Sha256 }
+  | {
+      readonly kind: "planned";
+      readonly plan: PlanInput;
+      readonly planDigest: Sha256;
+      /** Who asked for the cloud plan and has to carry it out. Null without one. */
+      readonly cloudPlanBy: string | null;
+    }
   | { readonly kind: "branch_taken"; readonly leaseRef: string }
   | { readonly kind: "submitted"; readonly patch: Patch; readonly changeDigest: Sha256 }
   | { readonly kind: "reviewed"; readonly review: Review }
@@ -41,6 +47,15 @@ export type Happened =
       readonly after: "steps" | "recovery";
       readonly passed: boolean | null;
     }
+  /** The planner refused before anything was tried. The state from before the start counts. */
+  | { readonly kind: "not_started" }
+  /** Nobody had begun the cloud plan, and nobody can any more. It has to be planned again. */
+  | { readonly kind: "plan_closed" }
+  /** All that was to be sent may be in place, but nobody knows whether it is good. */
+  | { readonly kind: "in_doubt"; readonly reason: string }
+  /** Part of a cloud plan is in place and should not stay. */
+  | { readonly kind: "recovery_needed"; readonly reason: string }
+  | { readonly kind: "recovery_planned"; readonly recoveryRef: string }
   | { readonly kind: "ended"; readonly end: End; readonly reason: string };
 
 /** One entry of a hash chain. */
@@ -61,7 +76,10 @@ export interface WorkflowEvent extends Chained {
   readonly happened: Happened;
 }
 
-/** Resolves once the event is durable. If it throws, the step has not happened. */
+/**
+ * Resolves once the event is durable. If it throws, the step has not happened. A store has to
+ * refuse an event whose sequence number is taken, so that two processes cannot write one log.
+ */
 export interface EventLog<E extends Chained = WorkflowEvent> {
   append(event: E): Promise<void>;
 }

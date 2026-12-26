@@ -8,14 +8,10 @@ import {
   succeed,
 } from "../../core/contracts/index.ts";
 import { FixtureAudit, VirtualClock } from "../../core/fixtures/index.ts";
-import {
-  CATALOGUE,
-  type OperationManifest,
-  Registry,
-  type ToolDescriptor,
-} from "../../mcp/registry/index.ts";
+import { type OperationManifest, Registry, type ToolDescriptor } from "../../mcp/registry/index.ts";
 import { REF_PATTERN } from "../../mcp/registry/schema.ts";
 import { Connector } from "../../mcp/server/connector.ts";
+import { HOST_TOOLS } from "../../mcp/server/host.ts";
 
 const AT = "2026-01-01T00:00:00.000Z";
 
@@ -49,8 +45,13 @@ export function exampleOf(schema: Schema, all = true): unknown {
   }
 }
 
+/** Tried in this order. The first that fits a pattern is the example. */
+const known = [
+  ...["example", "plan_example01", sha256("example"), AT],
+  ...["0123456789abcdef", "a".repeat(40), "TABLE", "images/"],
+  ...["@cf/example/model", "/v1/example"],
+];
 function exampleText({ pattern, maxLength }: Schema): string {
-  const known = ["example", "plan_example01", sha256("example"), AT];
   const text = pattern
     ? known.find((one) => new RegExp(pattern as string).test(one))
     : known[0]?.slice(0, maxLength as number | undefined);
@@ -63,7 +64,7 @@ export const exampleInput = ({ inputSchema }: ToolDescriptor) =>
 
 /** Every operation a tool may name, made up and turned on. It says nothing about the provider. */
 const operations = new Map(
-  CATALOGUE.flatMap((tool) =>
+  HOST_TOOLS.flatMap((tool) =>
     tool.transportOpIds.map((id) => {
       const operation = parseDescriptor({
         ...{ id, version: 1, transport: "rest", method: "GET", path: `/synthetic/${id}` },
@@ -81,7 +82,7 @@ const manifest: OperationManifest = {
   get: (id) => operations.get(id),
 };
 
-const registry = new Registry(CATALOGUE, manifest);
+const registry = new Registry(HOST_TOOLS, manifest);
 
 /** Runs one tool offline, with an answer made from its own output schema. */
 export async function runExample(
@@ -129,7 +130,7 @@ export async function runExample(
 
 if (import.meta.main) {
   const [id = ""] = process.argv.slice(2);
-  const tool = CATALOGUE.find((one) => one.id === id);
+  const tool = HOST_TOOLS.find((one) => one.id === id);
   if (!tool) {
     console.error("Name one tool, for example get_zone. The reference lists them.");
     process.exitCode = 2;

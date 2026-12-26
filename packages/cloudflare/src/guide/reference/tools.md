@@ -2,9 +2,9 @@
 
 <!-- Written by test/guide/reference/write.ts from the tool descriptors. Do not edit. -->
 
-60 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:52c19c04d22947dc43bc6f1131c729965dc92161be5a2685035d73cf44a1757f`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
+63 tools, from the descriptors in [the registry](../../mcp/registry/README.md) and the operation manifest `sha256:55ef9ed1ffd03a5dd359302a39356780c855a5da6f7dfd48f096e702b3a3c6ed`, reviewed against [cloudflare/api-schemas](https://github.com/cloudflare/api-schemas/tree/194ec6f335455631b89ae8d33a1ceb991831076b) at `194ec6f335455631b89ae8d33a1ceb991831076b`.
 
-**None of them runs against Cloudflare.** 10 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
+**None of them runs against Cloudflare.** 7 are unavailable even with an adapter, and the table says why. All results so far are `evidenceClass: "synthetic"`.
 
 Try one offline:
 
@@ -14,68 +14,71 @@ node packages/cloudflare/src/guide/reference/example.ts get_zone
 
 What holds for all of them is in [Errors and answers](answers.md). A permission is a candidate from the provider's schema. Any one of those named may do.
 
-| Tool                                                          | Risk        | Live                                                                                        |
-| ------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------- |
-| [audit_security_configuration](#audit_security_configuration) | `READ`      | no adapter or grant yet                                                                     |
-| [compare_inventory](#compare_inventory)                       | `READ`      | no adapter or grant yet                                                                     |
-| [configure_resource](#configure_resource)                     | `PLAN`      | no adapter or grant yet                                                                     |
-| [create_incident_report](#create_incident_report)             | `READ`      | no adapter or grant yet                                                                     |
-| [create_remediation_plan](#create_remediation_plan)           | `PLAN`      | no adapter or grant yet                                                                     |
-| [deploy_configuration](#deploy_configuration)                 | `PLAN`      | no adapter or grant yet                                                                     |
-| [deploy_worker](#deploy_worker)                               | `PLAN`      | no adapter or grant yet                                                                     |
-| [evaluate_security_snapshot](#evaluate_security_snapshot)     | `READ`      | no adapter or grant yet                                                                     |
-| [execute_remediation](#execute_remediation)                   | `DEV_WRITE` | never: it only simulates                                                                    |
-| [get_account](#get_account)                                   | `READ`      | unavailable: `accounts.list` is off: the provider schema names no permission                |
-| [get_resource_details](#get_resource_details)                 | `READ`      | no adapter or grant yet                                                                     |
-| [get_worker](#get_worker)                                     | `READ`      | no adapter or grant yet                                                                     |
-| [get_worker_configuration](#get_worker_configuration)         | `READ`      | no adapter or grant yet                                                                     |
-| [get_worker_logs](#get_worker_logs)                           | `READ`      | no adapter or grant yet                                                                     |
-| [get_zone](#get_zone)                                         | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_access_policies](#inspect_access_policies)           | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_api_security](#inspect_api_security)                 | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_billing](#inspect_billing)                           | `READ`      | unavailable: `billing.usage.get` is off: the provider deprecated it                         |
-| [inspect_d1_database](#inspect_d1_database)                   | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_d1_schema](#inspect_d1_schema)                       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_dns_record](#inspect_dns_record)                     | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_durable_object](#inspect_durable_object)             | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_incident](#inspect_incident)                         | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_pages_deployments](#inspect_pages_deployments)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_queue](#inspect_queue)                               | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_r2_bucket](#inspect_r2_bucket)                       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_security_events](#inspect_security_events)           | `READ`      | unavailable: `graphql.security_events` is not in the manifest                               |
-| [inspect_security_findings](#inspect_security_findings)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_service_health](#inspect_service_health)             | `READ`      | unavailable: `graphql.worker_metrics` is not in the manifest                                |
-| [inspect_tls_configuration](#inspect_tls_configuration)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_usage](#inspect_usage)                               | `READ`      | unavailable: `billing.usage.get` is off: the provider deprecated it                         |
-| [inspect_waf_rules](#inspect_waf_rules)                       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_worker_deployment](#inspect_worker_deployment)       | `READ`      | no adapter or grant yet                                                                     |
-| [inspect_zero_trust](#inspect_zero_trust)                     | `READ`      | no adapter or grant yet                                                                     |
-| [list_accounts](#list_accounts)                               | `READ`      | unavailable: `accounts.list` is off: the provider schema names no permission                |
-| [list_ai_gateways](#list_ai_gateways)                         | `READ`      | no adapter or grant yet                                                                     |
-| [list_audit_receipts](#list_audit_receipts)                   | `READ`      | no adapter or grant yet                                                                     |
-| [list_capabilities](#list_capabilities)                       | `READ`      | no adapter or grant yet                                                                     |
-| [list_containers](#list_containers)                           | `READ`      | unavailable: `containers.applications.list` is off: the provider schema names no permission |
-| [list_d1_databases](#list_d1_databases)                       | `READ`      | no adapter or grant yet                                                                     |
-| [list_dns_records](#list_dns_records)                         | `READ`      | no adapter or grant yet                                                                     |
-| [list_kv_namespaces](#list_kv_namespaces)                     | `READ`      | no adapter or grant yet                                                                     |
-| [list_pages_projects](#list_pages_projects)                   | `READ`      | no adapter or grant yet                                                                     |
-| [list_r2_buckets](#list_r2_buckets)                           | `READ`      | no adapter or grant yet                                                                     |
-| [list_resources](#list_resources)                             | `READ`      | no adapter or grant yet                                                                     |
-| [list_vectorize_indexes](#list_vectorize_indexes)             | `READ`      | no adapter or grant yet                                                                     |
-| [list_worker_builds](#list_worker_builds)                     | `READ`      | no adapter or grant yet                                                                     |
-| [list_workers](#list_workers)                                 | `READ`      | no adapter or grant yet                                                                     |
-| [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | unavailable: `ai.models.search` is not in the manifest                                      |
-| [list_workflows](#list_workflows)                             | `READ`      | no adapter or grant yet                                                                     |
-| [list_zones](#list_zones)                                     | `READ`      | no adapter or grant yet                                                                     |
-| [query_logs](#query_logs)                                     | `READ`      | no adapter or grant yet                                                                     |
-| [query_queue_metrics](#query_queue_metrics)                   | `READ`      | no adapter or grant yet                                                                     |
-| [query_security_events](#query_security_events)               | `READ`      | unavailable: `graphql.security_events` is not in the manifest                               |
-| [query_worker_analytics](#query_worker_analytics)             | `READ`      | unavailable: `graphql.worker_metrics` is not in the manifest                                |
-| [rollback_worker](#rollback_worker)                           | `PLAN`      | no adapter or grant yet                                                                     |
-| [search_resources](#search_resources)                         | `READ`      | no adapter or grant yet                                                                     |
-| [submit_change_for_review](#submit_change_for_review)         | `PLAN`      | no adapter or grant yet                                                                     |
-| [validate_configuration](#validate_configuration)             | `READ`      | no adapter or grant yet                                                                     |
-| [verify_remediation](#verify_remediation)                     | `READ`      | no adapter or grant yet                                                                     |
+| Tool                                                          | Risk        | Live                                                                                                      |
+| ------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------- |
+| [audit_security_configuration](#audit_security_configuration) | `READ`      | connected, for fixtures only                                                                              |
+| [compare_inventory](#compare_inventory)                       | `READ`      | no adapter yet                                                                                            |
+| [configure_resource](#configure_resource)                     | `PLAN`      | connected, for fixtures only                                                                              |
+| [create_incident_report](#create_incident_report)             | `READ`      | connected, for fixtures only                                                                              |
+| [create_remediation_plan](#create_remediation_plan)           | `PLAN`      | connected, for fixtures only                                                                              |
+| [deploy_configuration](#deploy_configuration)                 | `PLAN`      | no adapter yet                                                                                            |
+| [deploy_worker](#deploy_worker)                               | `PLAN`      | connected, for fixtures only                                                                              |
+| [evaluate_security_snapshot](#evaluate_security_snapshot)     | `READ`      | connected, for fixtures only                                                                              |
+| [execute_remediation](#execute_remediation)                   | `DEV_WRITE` | never: it only simulates                                                                                  |
+| [get_account](#get_account)                                   | `READ`      | connected, for fixtures only                                                                              |
+| [get_change_baseline](#get_change_baseline)                   | `READ`      | connected, for fixtures only                                                                              |
+| [get_change_plan](#get_change_plan)                           | `READ`      | connected, for fixtures only                                                                              |
+| [get_resource_details](#get_resource_details)                 | `READ`      | no adapter yet                                                                                            |
+| [get_worker](#get_worker)                                     | `READ`      | connected, for fixtures only                                                                              |
+| [get_worker_configuration](#get_worker_configuration)         | `READ`      | connected, for fixtures only                                                                              |
+| [get_worker_logs](#get_worker_logs)                           | `READ`      | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions           |
+| [get_zone](#get_zone)                                         | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_access_policies](#inspect_access_policies)           | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_api_security](#inspect_api_security)                 | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_billing](#inspect_billing)                           | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_d1_database](#inspect_d1_database)                   | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_d1_schema](#inspect_d1_schema)                       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_dns_record](#inspect_dns_record)                     | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_durable_object](#inspect_durable_object)             | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_incident](#inspect_incident)                         | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_pages_deployments](#inspect_pages_deployments)       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_queue](#inspect_queue)                               | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_r2_bucket](#inspect_r2_bucket)                       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_security_events](#inspect_security_events)           | `READ`      | unavailable: `signals.security_events.settings` is off: the provider schema does not name a permission    |
+| [inspect_security_findings](#inspect_security_findings)       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_service_health](#inspect_service_health)             | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_tls_configuration](#inspect_tls_configuration)       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_usage](#inspect_usage)                               | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_waf_rules](#inspect_waf_rules)                       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_worker_deployment](#inspect_worker_deployment)       | `READ`      | connected, for fixtures only                                                                              |
+| [inspect_zero_trust](#inspect_zero_trust)                     | `READ`      | connected, for fixtures only                                                                              |
+| [list_accounts](#list_accounts)                               | `READ`      | connected, for fixtures only                                                                              |
+| [list_ai_gateways](#list_ai_gateways)                         | `READ`      | connected, for fixtures only                                                                              |
+| [list_audit_receipts](#list_audit_receipts)                   | `READ`      | no adapter yet                                                                                            |
+| [list_capabilities](#list_capabilities)                       | `READ`      | no adapter yet                                                                                            |
+| [list_containers](#list_containers)                           | `READ`      | unavailable: `containers.applications.list` is off: the provider schema names no permission               |
+| [list_d1_databases](#list_d1_databases)                       | `READ`      | connected, for fixtures only                                                                              |
+| [list_dns_records](#list_dns_records)                         | `READ`      | connected, for fixtures only                                                                              |
+| [list_kv_namespaces](#list_kv_namespaces)                     | `READ`      | connected, for fixtures only                                                                              |
+| [list_pages_projects](#list_pages_projects)                   | `READ`      | connected, for fixtures only                                                                              |
+| [list_r2_buckets](#list_r2_buckets)                           | `READ`      | connected, for fixtures only                                                                              |
+| [list_resources](#list_resources)                             | `READ`      | no adapter yet                                                                                            |
+| [list_vectorize_indexes](#list_vectorize_indexes)             | `READ`      | connected, for fixtures only                                                                              |
+| [list_worker_builds](#list_worker_builds)                     | `READ`      | unavailable: `workers.builds.list` is off: the provider's sources name different permissions              |
+| [list_workers](#list_workers)                                 | `READ`      | connected, for fixtures only                                                                              |
+| [list_workers_ai_models](#list_workers_ai_models)             | `READ`      | connected, for fixtures only                                                                              |
+| [list_workflows](#list_workflows)                             | `READ`      | connected, for fixtures only                                                                              |
+| [list_zones](#list_zones)                                     | `READ`      | connected, for fixtures only                                                                              |
+| [plan_recovery](#plan_recovery)                               | `PLAN`      | connected, for fixtures only                                                                              |
+| [query_logs](#query_logs)                                     | `READ`      | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions           |
+| [query_queue_metrics](#query_queue_metrics)                   | `READ`      | connected, for fixtures only                                                                              |
+| [query_security_events](#query_security_events)               | `READ`      | unavailable: `signals.security_events.settings` is off: the provider schema does not name a permission    |
+| [query_worker_analytics](#query_worker_analytics)             | `READ`      | unavailable: `signals.worker_invocations.settings` is off: the provider schema does not name a permission |
+| [rollback_worker](#rollback_worker)                           | `PLAN`      | connected, for fixtures only                                                                              |
+| [search_resources](#search_resources)                         | `READ`      | no adapter yet                                                                                            |
+| [submit_change_for_review](#submit_change_for_review)         | `PLAN`      | no adapter yet                                                                                            |
+| [validate_configuration](#validate_configuration)             | `READ`      | connected, for fixtures only                                                                              |
+| [verify_remediation](#verify_remediation)                     | `READ`      | no adapter yet                                                                                            |
 
 ## Tools
 
@@ -83,28 +86,28 @@ What holds for all of them is in [Errors and answers](answers.md). A permission 
 
 Compare a stored snapshot with the required profile.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `findings`, `passed`, `unknown`                                            |
+|          |                                                                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                          |
+| Risk     | `READ`                                                                                                     |
+| Approval | none                                                                                                       |
+| Scope    | project                                                                                                    |
+| Live     | connected, for fixtures only                                                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                 |
+| Cursor   | no                                                                                                         |
+| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `evaluatedAt`, `observedFrom`, `findings`, `coverage` |
 
 Sends nothing. Local algorithm `findings.audit`.
 
-| Input         | Required |
-| ------------- | -------- |
-| `snapshotRef` | yes      |
-| `profileRef`  | yes      |
+| Input            | Required |
+| ---------------- | -------- |
+| `scopeAlias`     | yes      |
+| `snapshotDigest` | no       |
+| `profileDigest`  | no       |
 
 ```json
 {
-  "snapshotRef": "ref_example01",
-  "profileRef": "ref_example01"
+  "scopeAlias": "example"
 }
 ```
 
@@ -118,7 +121,7 @@ Compare the current inventory with an earlier snapshot.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `added`, `removed`, `changed`, `unknown`                                   |
@@ -139,35 +142,39 @@ Sends nothing. Local algorithm `inventory.compare`.
 
 Plan one typed change to a resource. Changes nothing.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `PLAN`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `planRef`, `planDigest`, `steps`, `impact`                                 |
+|          |                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                    |
+| Risk     | `PLAN`                                                                                               |
+| Approval | none                                                                                                 |
+| Scope    | resource                                                                                             |
+| Live     | connected, for fixtures only                                                                         |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                           |
+| Cursor   | no                                                                                                   |
+| Returns  | `planRef`, `planDigest`, `state`, `risk`, `expiresAt`, `steps`, `affects`, `notes`, `recoveryLimits` |
 
 Sends nothing. Local algorithm `change.plan.resource`.
 
 | Input           | Required |
 | --------------- | -------- |
 | `resourceAlias` | yes      |
+| `scopeAlias`    | yes      |
 | `baselineRef`   | yes      |
-| `intent`        | yes      |
+| `findingRef`    | no       |
+| `change`        | yes      |
 
 ```json
 {
   "resourceAlias": "example",
+  "scopeAlias": "example",
   "baselineRef": "ref_example01",
-  "intent": {
-    "kind": "dns_record",
-    "recordType": "A",
-    "targetAlias": "example",
-    "ttl": 1,
-    "proxied": false
+  "change": {
+    "kind": "worker.configure",
+    "to": {
+      "observability": false,
+      "samplingRate": 1,
+      "logpush": false
+    }
   }
 }
 ```
@@ -178,14 +185,14 @@ Detect incidents in a window and draft an issue. Posts nothing.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `incidentRefs`, `draftTitle`, `draftBody`                                  |
+| Returns  | `packets`                                                                  |
 
 Sends nothing. Local algorithm `incidents.report`.
 
@@ -198,8 +205,8 @@ Sends nothing. Local algorithm `incidents.report`.
 {
   "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
+    "start": "example",
+    "end": "example"
   }
 }
 ```
@@ -208,28 +215,30 @@ Sends nothing. Local algorithm `incidents.report`.
 
 Turn a finding into a reviewable plan. Changes nothing.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `PLAN`                                                                     |
-| Approval | none                                                                       |
-| Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `planRef`, `planDigest`, `steps`, `impact`                                 |
+|          |                                                                                                                                                                                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                                                                                                                                                                                   |
+| Risk     | `PLAN`                                                                                                                                                                                                                                                              |
+| Approval | none                                                                                                                                                                                                                                                                |
+| Scope    | project                                                                                                                                                                                                                                                             |
+| Live     | connected, for fixtures only                                                                                                                                                                                                                                        |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                                                                                                                                                                          |
+| Cursor   | no                                                                                                                                                                                                                                                                  |
+| Returns  | `findingRef`, `snapshotDigest`, `profileDigest`, `observedAt`, `resourceKind`, `resourceAlias`, `scopeAlias`, `by`, `risk`, `actual`, `expected`, `moreItems`, `summary`, `steps`, `alternatives`, `affects`, `rollback`, `change`, `unsupportedChange`, `audience` |
 
 Sends nothing. Local algorithm `remediation.plan`.
 
-| Input         | Required |
-| ------------- | -------- |
-| `findingRef`  | yes      |
-| `baselineRef` | yes      |
+| Input            | Required |
+| ---------------- | -------- |
+| `scopeAlias`     | yes      |
+| `findingRef`     | yes      |
+| `snapshotDigest` | no       |
+| `profileDigest`  | no       |
 
 ```json
 {
-  "findingRef": "ref_example01",
-  "baselineRef": "ref_example01"
+  "scopeAlias": "example",
+  "findingRef": "ref_example01"
 }
 ```
 
@@ -243,7 +252,7 @@ Plan the difference between a stored configuration and a target.
 | Risk     | `PLAN`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `planRef`, `planDigest`, `steps`, `impact`                                 |
@@ -266,22 +275,23 @@ Sends nothing. Local algorithm `change.plan.configuration`.
 
 Plan a Worker upload and rollout. Changes nothing.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `PLAN`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `planRef`, `planDigest`, `steps`, `impact`                                 |
+|          |                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                    |
+| Risk     | `PLAN`                                                                                               |
+| Approval | none                                                                                                 |
+| Scope    | resource                                                                                             |
+| Live     | connected, for fixtures only                                                                         |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                           |
+| Cursor   | no                                                                                                   |
+| Returns  | `planRef`, `planDigest`, `state`, `risk`, `expiresAt`, `steps`, `affects`, `notes`, `recoveryLimits` |
 
 Sends nothing. Local algorithm `change.plan.worker_deploy`.
 
 | Input            | Required |
 | ---------------- | -------- |
 | `workerAlias`    | yes      |
+| `scopeAlias`     | yes      |
 | `artifactRef`    | yes      |
 | `baselineRef`    | yes      |
 | `trafficPercent` | yes      |
@@ -289,9 +299,10 @@ Sends nothing. Local algorithm `change.plan.worker_deploy`.
 ```json
 {
   "workerAlias": "example",
+  "scopeAlias": "example",
   "artifactRef": "ref_example01",
   "baselineRef": "ref_example01",
-  "trafficPercent": 0
+  "trafficPercent": 1
 }
 ```
 
@@ -299,28 +310,30 @@ Sends nothing. Local algorithm `change.plan.worker_deploy`.
 
 Run a versioned rule set over a stored snapshot.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `findings`, `passed`, `unknown`                                            |
+|          |                                                                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                          |
+| Risk     | `READ`                                                                                                     |
+| Approval | none                                                                                                       |
+| Scope    | project                                                                                                    |
+| Live     | connected, for fixtures only                                                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                 |
+| Cursor   | no                                                                                                         |
+| Returns  | `ruleSetVersion`, `snapshotDigest`, `profileDigest`, `evaluatedAt`, `observedFrom`, `findings`, `coverage` |
 
 Sends nothing. Local algorithm `findings.evaluate`.
 
 | Input            | Required |
 | ---------------- | -------- |
-| `snapshotRef`    | yes      |
+| `scopeAlias`     | yes      |
+| `snapshotDigest` | no       |
+| `profileDigest`  | no       |
 | `ruleSetVersion` | yes      |
 
 ```json
 {
-  "snapshotRef": "ref_example01",
-  "ruleSetVersion": "example"
+  "scopeAlias": "example",
+  "ruleSetVersion": "sha256:50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
 }
 ```
 
@@ -355,22 +368,22 @@ Sends nothing. Local algorithm `change.execute.simulated`.
 
 ### get_account
 
-Show one assigned account.
+Describes one granted Cloudflare account.
 
-|          |                                                                              |
-| -------- | ---------------------------------------------------------------------------- |
-| Version  | 1                                                                            |
-| Risk     | `READ`                                                                       |
-| Approval | none                                                                         |
-| Scope    | account                                                                      |
-| Live     | unavailable: `accounts.list` is off: the provider schema names no permission |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.   |
-| Cursor   | no                                                                           |
-| Returns  | `alias`, `kind`, `name`, `state`, `observedAt`                               |
+|          |                                                                            |
+| -------- | -------------------------------------------------------------------------- |
+| Version  | 2                                                                          |
+| Risk     | `READ`                                                                     |
+| Approval | none                                                                       |
+| Scope    | account                                                                    |
+| Live     | connected, for fixtures only                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
+| Cursor   | no                                                                         |
+| Returns  | `ref`, `type`, `createdAt`                                                 |
 
-| Operation          | Request         | Permission | Paging         | State                                        |
-| ------------------ | --------------- | ---------- | -------------- | -------------------------------------------- |
-| `accounts.list` v1 | `GET /accounts` | not named  | page, up to 50 | off: the provider schema names no permission |
+| Operation         | Request                      | Permission                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Paging | State |
+| ----------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
+| `accounts.get` v1 | `GET /accounts/{account_id}` | Observability Write or Observability Read or Account Security Insights Partner Integrations Write or Account Security Insights Partner Integrations Read or Workers Metadata Read-Only or Workers Editor or Workers Content Read-Only or Workers Admin or Account Abuse Protection PII Read or Workers R2 Storage Metadata Read or AI Search Index Engine or Account Security Center Insights Write or Account Security Center Insights Read or Auto Rag Write Run Engine or Trust and Safety Write or Trust and Safety Read or DNS View Write or DNS View Read or SCIM Provisioning or Load Balancers Account Write or Load Balancers Account Read or Zero Trust: PII Read or DDoS Botnet Feed Write or DDoS Botnet Feed Read or Workers R2 Storage Write or Workers R2 Storage Read or DDoS Protection Write or DDoS Protection Read or Workers Tail Read or Workers KV Storage Write or Workers KV Storage Read or Workers Scripts Write or Workers Scripts Read or Load Balancing: Monitors and Pools Write or Load Balancing: Monitors and Pools Read or Account Firewall Access Rules Write or Account Firewall Access Rules Read or DNS Firewall Write or DNS Firewall Read or Billing Write or Billing Read or Account Settings Write or Account Settings Read | single | on    |
 
 | Input          | Required |
 | -------------- | -------- |
@@ -379,6 +392,64 @@ Show one assigned account.
 ```json
 {
   "accountAlias": "example"
+}
+```
+
+### get_change_baseline
+
+Read what a change would start from. A plan needs the reference and fails if it is outdated.
+
+|          |                                                                            |
+| -------- | -------------------------------------------------------------------------- |
+| Version  | 2                                                                          |
+| Risk     | `READ`                                                                     |
+| Approval | none                                                                       |
+| Scope    | resource                                                                   |
+| Live     | connected, for fixtures only                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
+| Cursor   | no                                                                         |
+| Returns  | `baselineRef`, `exists`, `fields`                                          |
+
+Sends nothing. Local algorithm `change.baseline`.
+
+| Input           | Required |
+| --------------- | -------- |
+| `resourceAlias` | yes      |
+| `scopeAlias`    | yes      |
+| `changeKind`    | yes      |
+
+```json
+{
+  "resourceAlias": "example",
+  "scopeAlias": "example",
+  "changeKind": "worker.deploy"
+}
+```
+
+### get_change_plan
+
+Read a stored plan and how far it is.
+
+|          |                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                    |
+| Risk     | `READ`                                                                                               |
+| Approval | none                                                                                                 |
+| Scope    | project                                                                                              |
+| Live     | connected, for fixtures only                                                                         |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                           |
+| Cursor   | no                                                                                                   |
+| Returns  | `planRef`, `planDigest`, `state`, `risk`, `expiresAt`, `steps`, `affects`, `notes`, `recoveryLimits` |
+
+Sends nothing. Local algorithm `change.read`.
+
+| Input     | Required |
+| --------- | -------- |
+| `planRef` | yes      |
+
+```json
+{
+  "planRef": "ref_example01"
 }
 ```
 
@@ -392,7 +463,7 @@ Show one resource and what it is connected to.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `resource`, `edges`                                                        |
@@ -412,27 +483,27 @@ Sends nothing. Local algorithm `inventory.details`.
 
 ### get_worker
 
-Show one Worker's metadata. Source code is not included.
+Describes one Worker. The digest of its source needs a separate permission.
 
-|          |                                                                                  |
-| -------- | -------------------------------------------------------------------------------- |
-| Version  | 1                                                                                |
-| Risk     | `READ`                                                                           |
-| Approval | none                                                                             |
-| Scope    | resource                                                                         |
-| Live     | no adapter or grant yet                                                          |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.       |
-| Cursor   | no                                                                               |
-| Returns  | `alias`, `kind`, `name`, `state`, `observedAt`, `latestVersionAlias`, `handlers` |
+|          |                                                                            |
+| -------- | -------------------------------------------------------------------------- |
+| Version  | 2                                                                          |
+| Risk     | `READ`                                                                     |
+| Approval | none                                                                       |
+| Scope    | resource                                                                   |
+| Live     | connected, for fixtures only                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
+| Cursor   | no                                                                         |
+| Returns  | `worker`, `source`                                                         |
 
-| Operation                  | Request                                                             | Permission                                                                                                                                                                                                                                                                                                 | Paging | State |
-| -------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
-| `workers.settings.get` v1  | `GET /accounts/{account_id}/workers/scripts/{script_name}/settings` | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | single | on    |
-| `workers.versions.list` v1 | `GET /accounts/{account_id}/workers/scripts/{script_name}/versions` | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | page   | on    |
+| Operation                 | Request                                      | Permission                                                                                                                                                                                                                                                                                                 | Paging  | State |
+| ------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
+| `workers.scripts.list` v1 | `GET /accounts/{account_id}/workers/scripts` | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | unpaged | on    |
 
-| Input         | Required |
-| ------------- | -------- |
-| `workerAlias` | yes      |
+| Input           | Required |
+| --------------- | -------- |
+| `workerAlias`   | yes      |
+| `includeSource` | no       |
 
 ```json
 {
@@ -442,24 +513,25 @@ Show one Worker's metadata. Source code is not included.
 
 ### get_worker_configuration
 
-Show a Worker's bindings and settings, without any values.
+Describes a Worker's settings, bindings, routes and domains, without any value.
 
-|          |                                                                                |
-| -------- | ------------------------------------------------------------------------------ |
-| Version  | 1                                                                              |
-| Risk     | `READ`                                                                         |
-| Approval | none                                                                           |
-| Scope    | resource                                                                       |
-| Live     | no adapter or grant yet                                                        |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.     |
-| Cursor   | no                                                                             |
-| Returns  | `workerAlias`, `compatibilityDate`, `compatibilityFlags`, `bindings`, `routes` |
+|          |                                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| Version  | 2                                                                                                                  |
+| Risk     | `READ`                                                                                                             |
+| Approval | none                                                                                                               |
+| Scope    | resource                                                                                                           |
+| Live     | connected, for fixtures only                                                                                       |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                         |
+| Cursor   | no                                                                                                                 |
+| Returns  | `ref`, `compatibilityDate`, `compatibilityFlags`, `bindings`, `crons`, `variables`, `secrets`, `routes`, `domains` |
 
-| Operation                 | Request                                                             | Permission                                                                                                                                                                                                                                                                                                 | Paging  | State |
-| ------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
-| `workers.settings.get` v1 | `GET /accounts/{account_id}/workers/scripts/{script_name}/settings` | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | single  | on    |
-| `workers.domains.list` v1 | `GET /accounts/{account_id}/workers/domains`                        | Workers Metadata Read-Only or Workers Editor or Workers Content Read-Only or Workers Admin or Workers Scripts Write or Workers Scripts Read                                                                                                                                                                | unpaged | on    |
-| `workers.routes.list` v1  | `GET /zones/{zone_id}/workers/routes`                               | Workers Metadata Read-Only or Workers Routes Write or Workers Routes Read                                                                                                                                                                                                                                  | unpaged | on    |
+| Operation                  | Request                                                              | Permission                                                                                                                                                                                                                                                                                                 | Paging  | State |
+| -------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
+| `workers.settings.get` v1  | `GET /accounts/{account_id}/workers/scripts/{script_name}/settings`  | Workers Tail Read or Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only | single  | on    |
+| `workers.schedules.get` v1 | `GET /accounts/{account_id}/workers/scripts/{script_name}/schedules` | Workers Scripts Write or Workers Scripts Read or Workers Admin or Workers Editor or Workers Content Read-Only or Workers Metadata Read-Only or Individual Workers Admin or Individual Workers Editor or Individual Workers Content Read-Only or Individual Workers Metadata Read-Only                      | single  | on    |
+| `workers.routes.list` v1   | `GET /zones/{zone_id}/workers/routes`                                | Workers Metadata Read-Only or Workers Routes Write or Workers Routes Read                                                                                                                                                                                                                                  | unpaged | on    |
+| `workers.domains.list` v1  | `GET /accounts/{account_id}/workers/domains`                         | Workers Metadata Read-Only or Workers Editor or Workers Content Read-Only or Workers Admin or Workers Scripts Write or Workers Scripts Read                                                                                                                                                                | unpaged | on    |
 
 | Input         | Required |
 | ------------- | -------- |
@@ -475,52 +547,54 @@ Show a Worker's bindings and settings, without any values.
 
 Read a Worker's recent log entries with private fields removed.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                                 |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                               |
+| Risk     | `READ`                                                                                          |
+| Approval | none                                                                                            |
+| Scope    | resource                                                                                        |
+| Live     | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                      |
+| Cursor   | no                                                                                              |
+| Returns  | `records`, `withheld`, `signals`                                                                |
 
-| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State |
-| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ----- |
-| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | on    |
+| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------ |
+| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | off: the provider's sources name different permissions |
 
-| Input         | Required |
-| ------------- | -------- |
-| `workerAlias` | yes      |
-| `window`      | yes      |
-| `limit`       | no       |
-| `cursor`      | no       |
+| Input           | Required |
+| --------------- | -------- |
+| `resourceAlias` | yes      |
+| `scopeAlias`    | yes      |
+| `window`        | yes      |
+| `level`         | yes      |
 
 ```json
 {
-  "workerAlias": "example",
+  "resourceAlias": "example",
+  "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
-  }
+    "start": "example",
+    "end": "example"
+  },
+  "level": "debug"
 }
 ```
 
 ### get_zone
 
-Show one assigned zone.
+Describes one granted zone.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | zone                                                                       |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `alias`, `kind`, `name`, `state`, `observedAt`, `status`                   |
+| Returns  | `ref`, `name`, `status`, `type`, `paused`, `plan`, `createdAt`             |
 
 | Operation      | Request                | Permission                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Paging | State |
 | -------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
@@ -538,50 +612,50 @@ Show one assigned zone.
 
 ### inspect_access_policies
 
-Summarize Access applications and policies, without people.
+Shows the policies of one Access application by decision and kind of condition.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+| Returns  | `ref`, `type`, `policies`                                                  |
 
 | Operation                 | Request                                                    | Permission                                                                                                                                                                                                     | Paging           | State |
 | ------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----- |
 | `access.apps.list` v1     | `GET /accounts/{account_id}/access/apps`                   | Access: Apps Write or Access: Apps Revoke or Access: Apps Read or Access: Apps and Policies Revoke or Zero Trust Read or Zero Trust Write or Access: Apps and Policies Write or Access: Apps and Policies Read | page, up to 1000 | on    |
 | `access.policies.list` v1 | `GET /accounts/{account_id}/access/apps/{app_id}/policies` | Access: Policies Write or Access: Policies Read or Zero Trust Read or Zero Trust Write or Access: Apps and Policies Write or Access: Apps and Policies Read                                                    | page, up to 1000 | on    |
 
-| Input          | Required |
-| -------------- | -------- |
-| `accountAlias` | yes      |
-| `limit`        | no       |
-| `cursor`       | no       |
+| Input              | Required |
+| ------------------ | -------- |
+| `applicationAlias` | yes      |
+| `limit`            | no       |
+| `cursor`           | no       |
 
 ```json
 {
-  "accountAlias": "example"
+  "applicationAlias": "example"
 }
 ```
 
 ### inspect_api_security
 
-Show a zone's API Shield configuration.
+Shows API Shield's saved endpoints and what kinds of session identifier it uses.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | zone                                                                       |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `enabled`, `operationCount`                                                |
+| Returns  | `zone`, `sessionIdentifiers`, `endpoints`                                  |
 
 | Operation                         | Request                                          | Permission                                                                                       | Paging         | State |
 | --------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------ | -------------- | ----- |
@@ -606,18 +680,18 @@ Read costs of one scope. Unassigned shares are named as such.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `billing.usage.get` is off: the provider deprecated it        |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `window`, `lines`                                                          |
+| Returns  | `basis`, `isInvoice`, `lines`, `totals`, `unpriced`, `signals`             |
 
-| Operation              | Request                                    | Permission   | Paging | State                           |
-| ---------------------- | ------------------------------------------ | ------------ | ------ | ------------------------------- |
-| `billing.usage.get` v1 | `GET /accounts/{account_id}/billing/usage` | Billing Read | single | off: the provider deprecated it |
+| Operation                | Request                                      | Permission                    | Paging | State |
+| ------------------------ | -------------------------------------------- | ----------------------------- | ------ | ----- |
+| `billing.usage.query` v1 | `POST /accounts/{account_id}/billable/usage` | Billing Write or Billing Read | single | on    |
 
 | Input        | Required |
 | ------------ | -------- |
@@ -628,26 +702,26 @@ Read costs of one scope. Unassigned shares are named as such.
 {
   "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
+    "start": "example",
+    "end": "example"
   }
 }
 ```
 
 ### inspect_d1_database
 
-Show one D1 database's size and table count.
+Describes one D1 database: size, table count and replication. No contents.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `alias`, `kind`, `name`, `state`, `observedAt`, `sizeBytes`, `tableCount`  |
+|          |                                                                                 |
+| -------- | ------------------------------------------------------------------------------- |
+| Version  | 2                                                                               |
+| Risk     | `READ`                                                                          |
+| Approval | none                                                                            |
+| Scope    | resource                                                                        |
+| Live     | connected, for fixtures only                                                    |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.      |
+| Cursor   | no                                                                              |
+| Returns  | `ref`, `createdAt`, `version`, `jurisdiction`, `tables`, `bytes`, `replication` |
 
 | Operation             | Request                                                | Permission                                                        | Paging | State |
 | --------------------- | ------------------------------------------------------ | ----------------------------------------------------------------- | ------ | ----- |
@@ -665,18 +739,18 @@ Show one D1 database's size and table count.
 
 ### inspect_d1_schema
 
-Show the tables, columns and indexes of a D1 database. No rows.
+Lists tables, columns and indexes with one fixed query. Reads no rows of a table.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `tables`                                                                   |
+| Returns  | `ref`, `tables`                                                            |
 
 | Operation              | Request                                                       | Permission                                    | Paging | State |
 | ---------------------- | ------------------------------------------------------------- | --------------------------------------------- | ------ | ----- |
@@ -694,18 +768,18 @@ Show the tables, columns and indexes of a D1 database. No rows.
 
 ### inspect_dns_record
 
-Show one assigned DNS record. Sensitive content is hidden.
+Describes one granted DNS record, without its content.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `alias`, `type`, `content`, `proxied`, `ttl`                               |
+| Returns  | `ref`, `name`, `type`, `proxied`, `ttl`, `modifiedAt`                      |
 
 | Operation            | Request                                            | Permission            | Paging | State |
 | -------------------- | -------------------------------------------------- | --------------------- | ------ | ----- |
@@ -723,18 +797,18 @@ Show one assigned DNS record. Sensitive content is hidden.
 
 ### inspect_durable_object
 
-Show one Durable Object namespace. No stored objects.
+Describes one Durable Object namespace. Lists no objects and reads no state.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `alias`, `kind`, `name`, `state`, `observedAt`, `workerAlias`, `className` |
+| Returns  | `ref`, `className`, `sqlite`, `worker`                                     |
 
 | Operation                            | Request                                                         | Permission                                                                                                                                                                                                                                                                            | Paging           | State |
 | ------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----- |
@@ -754,74 +828,74 @@ Show one Durable Object namespace. No stored objects.
 
 Show one incident with its evidence and competing explanations.
 
-|          |                                                                                                              |
-| -------- | ------------------------------------------------------------------------------------------------------------ |
-| Version  | 1                                                                                                            |
-| Risk     | `READ`                                                                                                       |
-| Approval | none                                                                                                         |
-| Scope    | project                                                                                                      |
-| Live     | no adapter or grant yet                                                                                      |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                   |
-| Cursor   | no                                                                                                           |
-| Returns  | `incidentRef`, `fingerprint`, `status`, `affected`, `firstSeen`, `lastSeen`, `hypotheses`, `missingEvidence` |
+|          |                                                                            |
+| -------- | -------------------------------------------------------------------------- |
+| Version  | 2                                                                          |
+| Risk     | `READ`                                                                     |
+| Approval | none                                                                       |
+| Scope    | project                                                                    |
+| Live     | connected, for fixtures only                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
+| Cursor   | no                                                                         |
+| Returns  | `report`, `draft`                                                          |
 
 Sends nothing. Local algorithm `incidents.inspect`.
 
-| Input         | Required |
-| ------------- | -------- |
-| `incidentRef` | yes      |
+| Input            | Required |
+| ---------------- | -------- |
+| `incidentDigest` | yes      |
 
 ```json
 {
-  "incidentRef": "ref_example01"
+  "incidentDigest": "sha256:50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
 }
 ```
 
 ### inspect_pages_deployments
 
-List the deployments of one Pages project.
+Lists the deployments of one Pages project, without variables or logs.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+| Returns  | `ref`, `deployments`                                                       |
 
-| Operation                   | Request                                                                | Permission                                       | Paging | State |
-| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------ | ------ | ----- |
-| `pages.deployments.list` v1 | `GET /accounts/{account_id}/pages/projects/{project_name}/deployments` | Pages Metadata Read or Pages Read or Pages Write | page   | on    |
+| Operation                   | Request                                                                | Permission                                       | Paging         | State |
+| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------ | -------------- | ----- |
+| `pages.deployments.list` v1 | `GET /accounts/{account_id}/pages/projects/{project_name}/deployments` | Pages Metadata Read or Pages Read or Pages Write | page, up to 25 | on    |
 
-| Input        | Required |
-| ------------ | -------- |
-| `pagesAlias` | yes      |
-| `limit`      | no       |
-| `cursor`     | no       |
+| Input          | Required |
+| -------------- | -------- |
+| `projectAlias` | yes      |
+| `limit`        | no       |
+| `cursor`       | no       |
 
 ```json
 {
-  "pagesAlias": "example"
+  "projectAlias": "example"
 }
 ```
 
 ### inspect_queue
 
-Show a queue, its consumers and its dead-letter queue. No messages.
+Shows who sends to a queue, who reads it and where failed messages go.
 
-|          |                                                                                |
-| -------- | ------------------------------------------------------------------------------ |
-| Version  | 1                                                                              |
-| Risk     | `READ`                                                                         |
-| Approval | none                                                                           |
-| Scope    | resource                                                                       |
-| Live     | no adapter or grant yet                                                        |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.     |
-| Cursor   | no                                                                             |
-| Returns  | `alias`, `kind`, `name`, `state`, `observedAt`, `deadLetterAlias`, `consumers` |
+|          |                                                                                                     |
+| -------- | --------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                   |
+| Risk     | `READ`                                                                                              |
+| Approval | none                                                                                                |
+| Scope    | resource                                                                                            |
+| Live     | connected, for fixtures only                                                                        |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                          |
+| Cursor   | no                                                                                                  |
+| Returns  | `ref`, `createdAt`, `deliveryPaused`, `retentionSeconds`, `producers`, `consumers`, `consumerState` |
 
 | Operation                  | Request                                                  | Permission                                                                                                                                                                                         | Paging  | State |
 | -------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
@@ -840,15 +914,15 @@ Show a queue, its consumers and its dead-letter queue. No messages.
 
 ### inspect_r2_bucket
 
-Show an R2 bucket and a page of object metadata. No content.
+Describes one R2 bucket. With a granted prefix it also counts one page of objects. Object names and contents are never returned.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `bucket`, `objects`                                                        |
@@ -875,32 +949,35 @@ Show an R2 bucket and a page of object metadata. No content.
 
 Count a zone's security events by kind.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | zone                                                                       |
-| Live     | unavailable: `graphql.security_events` is not in the manifest              |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `window`, `counts`                                                         |
+|          |                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------ |
+| Version  | 2                                                                                                      |
+| Risk     | `READ`                                                                                                 |
+| Approval | none                                                                                                   |
+| Scope    | zone                                                                                                   |
+| Live     | unavailable: `signals.security_events.settings` is off: the provider schema does not name a permission |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                             |
+| Cursor   | no                                                                                                     |
+| Returns  | `events`, `counts`, `signals`                                                                          |
 
-| Operation                 | Request | Permission | Paging  | State               |
-| ------------------------- | ------- | ---------- | ------- | ------------------- |
-| `graphql.security_events` | unknown | unknown    | unknown | not in the manifest |
+| Operation                             | Request                                 | Permission     | Paging | State                                               |
+| ------------------------------------- | --------------------------------------- | -------------- | ------ | --------------------------------------------------- |
+| `signals.security_events.settings` v1 | `POST signals.security_events.settings` | Analytics Read | single | off: the provider schema does not name a permission |
+| `signals.security_events.list` v1     | `POST signals.security_events.list`     | Analytics Read | single | off: the provider schema does not name a permission |
 
-| Input       | Required |
-| ----------- | -------- |
-| `zoneAlias` | yes      |
-| `window`    | yes      |
+| Input        | Required |
+| ------------ | -------- |
+| `zoneAlias`  | yes      |
+| `scopeAlias` | yes      |
+| `window`     | yes      |
 
 ```json
 {
   "zoneAlias": "example",
+  "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
+    "start": "example",
+    "end": "example"
   }
 }
 ```
@@ -911,14 +988,14 @@ List the security findings of one scope.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+| Returns  | `evaluatedAt`, `observedFrom`, `findings`                                  |
 
 Sends nothing. Local algorithm `findings.list`.
 
@@ -941,49 +1018,52 @@ Show the health signals known for one resource.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | unavailable: `graphql.worker_metrics` is not in the manifest               |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `state`, `signals`                                                         |
+| Returns  | `assessment`, `problems`, `signals`                                        |
 
-| Operation                | Request                             | Permission                                | Paging           | State               |
-| ------------------------ | ----------------------------------- | ----------------------------------------- | ---------------- | ------------------- |
-| `health_checks.list` v1  | `GET /zones/{zone_id}/healthchecks` | Health Checks Write or Health Checks Read | page, up to 1000 | on                  |
-| `graphql.worker_metrics` | unknown                             | unknown                                   | unknown          | not in the manifest |
+| Operation               | Request                             | Permission                                | Paging           | State |
+| ----------------------- | ----------------------------------- | ----------------------------------------- | ---------------- | ----- |
+| `health_checks.list` v1 | `GET /zones/{zone_id}/healthchecks` | Health Checks Write or Health Checks Read | page, up to 1000 | on    |
 
 | Input           | Required |
 | --------------- | -------- |
+| `resourceKind`  | yes      |
 | `resourceAlias` | yes      |
+| `scopeAlias`    | yes      |
 | `window`        | yes      |
 
 ```json
 {
+  "resourceKind": "worker",
   "resourceAlias": "example",
+  "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
+    "start": "example",
+    "end": "example"
   }
 }
 ```
 
 ### inspect_tls_configuration
 
-Show a zone's TLS settings.
+Reads the encryption settings of one zone.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | zone                                                                       |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `settings`                                                                 |
+| Returns  | `zone`, `settings`                                                         |
 
 | Operation               | Request                                      | Permission                                                                                                                                                                             | Paging | State |
 | ----------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
@@ -1005,18 +1085,18 @@ Read named usage metrics of one scope.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `billing.usage.get` is off: the provider deprecated it        |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `window`, `series`                                                         |
+| Returns  | `lines`, `hasUnassigned`, `notReported`                                    |
 
-| Operation              | Request                                    | Permission   | Paging | State                           |
-| ---------------------- | ------------------------------------------ | ------------ | ------ | ------------------------------- |
-| `billing.usage.get` v1 | `GET /accounts/{account_id}/billing/usage` | Billing Read | single | off: the provider deprecated it |
+| Operation                | Request                                      | Permission                    | Paging | State |
+| ------------------------ | -------------------------------------------- | ----------------------------- | ------ | ----- |
+| `billing.usage.query` v1 | `POST /accounts/{account_id}/billable/usage` | Billing Write or Billing Read | single | on    |
 
 | Input        | Required |
 | ------------ | -------- |
@@ -1028,8 +1108,8 @@ Read named usage metrics of one scope.
 {
   "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
+    "start": "example",
+    "end": "example"
   },
   "metricKeys": ["example"]
 }
@@ -1037,29 +1117,29 @@ Read named usage metrics of one scope.
 
 ### inspect_waf_rules
 
-Summarize a zone's WAF rules. Expressions are left out.
+Counts firewall and rate limit rules of a zone and its account by phase and action.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | zone                                                                       |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+| Cursor   | no                                                                         |
+| Returns  | `zone`, `phases`                                                           |
 
-| Operation               | Request                                      | Permission                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Paging           | State |
-| ----------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----- |
-| `rulesets.zone.list` v1 | `GET /zones/{zone_id}/rulesets`              | Account Custom Error Rules Write or Account Custom Error Rules Read or Response Compression Write or Response Compression Read or Account Custom Pages Write or Account Custom Pages Read or Custom Pages Write or Custom Pages Read or Config Settings Write or Config Settings Read or Dynamic URL Redirects Write or Dynamic URL Redirects Read or Cache Settings Write or Cache Settings Read or Custom Errors Write or Custom Errors Read or Origin Write or Origin Read or Managed headers Write or Managed headers Read or Zone Transform Rules Write or Zone Transform Rules Read or Mass URL Redirects Write or Mass URL Redirects Read or Magic Firewall Write or Magic Firewall Read or L4 DDoS Managed Ruleset Write or L4 DDoS Managed Ruleset Read or HTTP DDoS Managed Ruleset Write or HTTP DDoS Managed Ruleset Read or Sanitize Write or Sanitize Read or Transform Rules Write or Transform Rules Read or Select Configuration Write or Select Configuration Read or Bot Management Write or Bot Management Read or Zone WAF Write or Zone WAF Read or Account WAF Write or Account WAF Read or Account Rulesets Read or Account Rulesets Write or Logs Write or Logs Read | cursor, up to 50 | on    |
-| `rulesets.zone.get` v1  | `GET /zones/{zone_id}/rulesets/{ruleset_id}` | Account Custom Error Rules Write or Account Custom Error Rules Read or Response Compression Write or Response Compression Read or Account Custom Pages Write or Account Custom Pages Read or Custom Pages Write or Custom Pages Read or Config Settings Write or Config Settings Read or Dynamic URL Redirects Write or Dynamic URL Redirects Read or Cache Settings Write or Cache Settings Read or Custom Errors Write or Custom Errors Read or Origin Write or Origin Read or Managed headers Write or Managed headers Read or Zone Transform Rules Write or Zone Transform Rules Read or Mass URL Redirects Write or Mass URL Redirects Read or Magic Firewall Write or Magic Firewall Read or L4 DDoS Managed Ruleset Write or L4 DDoS Managed Ruleset Read or HTTP DDoS Managed Ruleset Write or HTTP DDoS Managed Ruleset Read or Sanitize Write or Sanitize Read or Transform Rules Write or Transform Rules Read or Select Configuration Write or Select Configuration Read or Bot Management Write or Bot Management Read or Zone WAF Write or Zone WAF Read or Account WAF Write or Account WAF Read or Account Rulesets Read or Account Rulesets Write or Logs Write or Logs Read | single           | on    |
+| Operation                  | Request                                            | Permission                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Paging           | State |
+| -------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----- |
+| `rulesets.zone.list` v1    | `GET /zones/{zone_id}/rulesets`                    | Account Custom Error Rules Write or Account Custom Error Rules Read or Response Compression Write or Response Compression Read or Account Custom Pages Write or Account Custom Pages Read or Custom Pages Write or Custom Pages Read or Config Settings Write or Config Settings Read or Dynamic URL Redirects Write or Dynamic URL Redirects Read or Cache Settings Write or Cache Settings Read or Custom Errors Write or Custom Errors Read or Origin Write or Origin Read or Managed headers Write or Managed headers Read or Zone Transform Rules Write or Zone Transform Rules Read or Mass URL Redirects Write or Mass URL Redirects Read or Magic Firewall Write or Magic Firewall Read or L4 DDoS Managed Ruleset Write or L4 DDoS Managed Ruleset Read or HTTP DDoS Managed Ruleset Write or HTTP DDoS Managed Ruleset Read or Sanitize Write or Sanitize Read or Transform Rules Write or Transform Rules Read or Select Configuration Write or Select Configuration Read or Bot Management Write or Bot Management Read or Zone WAF Write or Zone WAF Read or Account WAF Write or Account WAF Read or Account Rulesets Read or Account Rulesets Write or Logs Write or Logs Read | cursor, up to 50 | on    |
+| `rulesets.zone.get` v1     | `GET /zones/{zone_id}/rulesets/{ruleset_id}`       | Account Custom Error Rules Write or Account Custom Error Rules Read or Response Compression Write or Response Compression Read or Account Custom Pages Write or Account Custom Pages Read or Custom Pages Write or Custom Pages Read or Config Settings Write or Config Settings Read or Dynamic URL Redirects Write or Dynamic URL Redirects Read or Cache Settings Write or Cache Settings Read or Custom Errors Write or Custom Errors Read or Origin Write or Origin Read or Managed headers Write or Managed headers Read or Zone Transform Rules Write or Zone Transform Rules Read or Mass URL Redirects Write or Mass URL Redirects Read or Magic Firewall Write or Magic Firewall Read or L4 DDoS Managed Ruleset Write or L4 DDoS Managed Ruleset Read or HTTP DDoS Managed Ruleset Write or HTTP DDoS Managed Ruleset Read or Sanitize Write or Sanitize Read or Transform Rules Write or Transform Rules Read or Select Configuration Write or Select Configuration Read or Bot Management Write or Bot Management Read or Zone WAF Write or Zone WAF Read or Account WAF Write or Account WAF Read or Account Rulesets Read or Account Rulesets Write or Logs Write or Logs Read | single           | on    |
+| `rulesets.account.list` v1 | `GET /accounts/{account_id}/rulesets`              | Account Custom Error Rules Write or Account Custom Error Rules Read or Account Custom Pages Write or Account Custom Pages Read or Mass URL Redirects Write or Mass URL Redirects Read or Magic Firewall Write or Magic Firewall Read or L4 DDoS Managed Ruleset Write or L4 DDoS Managed Ruleset Read or Transform Rules Write or Transform Rules Read or Select Configuration Write or Select Configuration Read or Account WAF Write or Account WAF Read or Account Rulesets Read or Account Rulesets Write or Logs Write or Logs Read                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | cursor, up to 50 | on    |
+| `rulesets.account.get` v1  | `GET /accounts/{account_id}/rulesets/{ruleset_id}` | Account Custom Error Rules Write or Account Custom Error Rules Read or Account Custom Pages Write or Account Custom Pages Read or Mass URL Redirects Write or Mass URL Redirects Read or Magic Firewall Write or Magic Firewall Read or L4 DDoS Managed Ruleset Write or L4 DDoS Managed Ruleset Read or Transform Rules Write or Transform Rules Read or Select Configuration Write or Select Configuration Read or Account WAF Write or Account WAF Read or Account Rulesets Read or Account Rulesets Write or Logs Write or Logs Read                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | single           | on    |
 
 | Input       | Required |
 | ----------- | -------- |
 | `zoneAlias` | yes      |
-| `limit`     | no       |
-| `cursor`    | no       |
 
 ```json
 {
@@ -1069,18 +1149,18 @@ Summarize a zone's WAF rules. Expressions are left out.
 
 ### inspect_worker_deployment
 
-List a Worker's deployments and their share of traffic.
+Shows which versions of a Worker receive traffic now and did before.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+| Returns  | `ref`, `deployments`                                                       |
 
 | Operation                     | Request                                                                | Permission                                                                                                                                                                                                                                                                                                 | Paging          | State |
 | ----------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ----- |
@@ -1101,15 +1181,15 @@ List a Worker's deployments and their share of traffic.
 
 ### inspect_zero_trust
 
-Summarize Zero Trust Gateway rules, without people or selectors.
+Lists the granted Zero Trust Gateway rules, without their conditions.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1121,6 +1201,7 @@ Summarize Zero Trust Gateway rules, without people or selectors.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1132,22 +1213,22 @@ Summarize Zero Trust Gateway rules, without people or selectors.
 
 ### list_accounts
 
-List the accounts assigned to this project.
+Lists the Cloudflare accounts this project was granted.
 
-|          |                                                                              |
-| -------- | ---------------------------------------------------------------------------- |
-| Version  | 1                                                                            |
-| Risk     | `READ`                                                                       |
-| Approval | none                                                                         |
-| Scope    | project                                                                      |
-| Live     | unavailable: `accounts.list` is off: the provider schema names no permission |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.   |
-| Cursor   | yes, bound to the caller and the query                                       |
-| Returns  | `items`                                                                      |
+|          |                                                                            |
+| -------- | -------------------------------------------------------------------------- |
+| Version  | 2                                                                          |
+| Risk     | `READ`                                                                     |
+| Approval | none                                                                       |
+| Scope    | project                                                                    |
+| Live     | connected, for fixtures only                                               |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
+| Cursor   | yes, bound to the caller and the query                                     |
+| Returns  | `items`                                                                    |
 
-| Operation          | Request         | Permission | Paging         | State                                        |
-| ------------------ | --------------- | ---------- | -------------- | -------------------------------------------- |
-| `accounts.list` v1 | `GET /accounts` | not named  | page, up to 50 | off: the provider schema names no permission |
+| Operation         | Request                      | Permission                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Paging | State |
+| ----------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
+| `accounts.get` v1 | `GET /accounts/{account_id}` | Observability Write or Observability Read or Account Security Insights Partner Integrations Write or Account Security Insights Partner Integrations Read or Workers Metadata Read-Only or Workers Editor or Workers Content Read-Only or Workers Admin or Account Abuse Protection PII Read or Workers R2 Storage Metadata Read or AI Search Index Engine or Account Security Center Insights Write or Account Security Center Insights Read or Auto Rag Write Run Engine or Trust and Safety Write or Trust and Safety Read or DNS View Write or DNS View Read or SCIM Provisioning or Load Balancers Account Write or Load Balancers Account Read or Zero Trust: PII Read or DDoS Botnet Feed Write or DDoS Botnet Feed Read or Workers R2 Storage Write or Workers R2 Storage Read or DDoS Protection Write or DDoS Protection Read or Workers Tail Read or Workers KV Storage Write or Workers KV Storage Read or Workers Scripts Write or Workers Scripts Read or Load Balancing: Monitors and Pools Write or Load Balancing: Monitors and Pools Read or Account Firewall Access Rules Write or Account Firewall Access Rules Read or DNS Firewall Write or DNS Firewall Read or Billing Write or Billing Read or Account Settings Write or Account Settings Read | single | on    |
 
 | Input    | Required |
 | -------- | -------- |
@@ -1160,15 +1241,15 @@ List the accounts assigned to this project.
 
 ### list_ai_gateways
 
-List AI Gateways. Upstream credentials are left out.
+Lists the granted AI Gateways, without upstream credentials or export targets.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1180,6 +1261,7 @@ List AI Gateways. Upstream credentials are left out.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1199,7 +1281,7 @@ List this project's redacted activity receipts.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1226,7 +1308,7 @@ List the tools granted to this project and why any cannot be used.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `registryRevision`, `tools`                                                |
@@ -1242,11 +1324,11 @@ Sends nothing. Local algorithm `registry.capabilities`.
 
 ### list_containers
 
-List container applications.
+Lists the granted container applications, without variables, keys or images.
 
 |          |                                                                                             |
 | -------- | ------------------------------------------------------------------------------------------- |
-| Version  | 1                                                                                           |
+| Version  | 2                                                                                           |
 | Risk     | `READ`                                                                                      |
 | Approval | none                                                                                        |
 | Scope    | account                                                                                     |
@@ -1262,6 +1344,7 @@ List container applications.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1273,15 +1356,15 @@ List container applications.
 
 ### list_d1_databases
 
-List the D1 databases assigned to this project.
+Lists the granted D1 databases of one account.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1293,6 +1376,7 @@ List the D1 databases assigned to this project.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1304,15 +1388,15 @@ List the D1 databases assigned to this project.
 
 ### list_dns_records
 
-List a zone's assigned DNS records. Sensitive content is hidden.
+Lists the granted DNS records of one zone, without their content.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | zone                                                                       |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1324,7 +1408,7 @@ List a zone's assigned DNS records. Sensitive content is hidden.
 | Input       | Required |
 | ----------- | -------- |
 | `zoneAlias` | yes      |
-| `types`     | no       |
+| `filter`    | no       |
 | `limit`     | no       |
 | `cursor`    | no       |
 
@@ -1336,15 +1420,15 @@ List a zone's assigned DNS records. Sensitive content is hidden.
 
 ### list_kv_namespaces
 
-List the KV namespaces assigned to this project.
+Lists the granted KV namespaces of one account. No keys and no values.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1356,6 +1440,7 @@ List the KV namespaces assigned to this project.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1367,15 +1452,15 @@ List the KV namespaces assigned to this project.
 
 ### list_pages_projects
 
-List the Pages projects assigned to this project.
+Lists the granted Pages projects of one account.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1387,6 +1472,7 @@ List the Pages projects assigned to this project.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1398,15 +1484,15 @@ List the Pages projects assigned to this project.
 
 ### list_r2_buckets
 
-List the R2 buckets assigned to this project.
+Lists the granted R2 buckets of one account.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1418,6 +1504,7 @@ List the R2 buckets assigned to this project.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1437,7 +1524,7 @@ List the project's known resources of the given kinds.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1457,15 +1544,15 @@ Sends nothing. Local algorithm `inventory.list`.
 
 ### list_vectorize_indexes
 
-List Vectorize indexes with their dimensions and metric.
+Lists the granted Vectorize indexes. Reads no vectors.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1477,6 +1564,7 @@ List Vectorize indexes with their dimensions and metric.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1488,22 +1576,22 @@ List Vectorize indexes with their dimensions and metric.
 
 ### list_worker_builds
 
-List a Worker's builds. Logs are not included.
+Lists CI builds of one Worker, without logs. Does not say what is deployed.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                            |
+| Risk     | `READ`                                                                                       |
+| Approval | none                                                                                         |
+| Scope    | resource                                                                                     |
+| Live     | unavailable: `workers.builds.list` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                   |
+| Cursor   | yes, bound to the caller and the query                                                       |
+| Returns  | `ref`, `builds`                                                                              |
 
-| Operation                | Request                                                                 | Permission                                                        | Paging          | State |
-| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------- | ----- |
-| `workers.builds.list` v1 | `GET /accounts/{account_id}/builds/workers/{external_script_id}/builds` | Workers Metadata Read-Only or Workers CI Write or Workers CI Read | page, up to 200 | on    |
+| Operation                | Request                                                                 | Permission                                                        | Paging          | State                                                  |
+| ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------- | ------------------------------------------------------ |
+| `workers.builds.list` v1 | `GET /accounts/{account_id}/builds/workers/{external_script_id}/builds` | Workers Metadata Read-Only or Workers CI Write or Workers CI Read | page, up to 200 | off: the provider's sources name different permissions |
 
 | Input         | Required |
 | ------------- | -------- |
@@ -1519,15 +1607,15 @@ List a Worker's builds. Logs are not included.
 
 ### list_workers
 
-List the Workers assigned to this project.
+Lists the granted Workers of one account.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1539,6 +1627,7 @@ List the Workers assigned to this project.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1550,22 +1639,22 @@ List the Workers assigned to this project.
 
 ### list_workers_ai_models
 
-List the Workers AI model catalogue. Nothing is run.
+Lists the Workers AI model catalogue. Runs no model.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | unavailable: `ai.models.search` is not in the manifest                     |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation          | Request | Permission | Paging  | State               |
-| ------------------ | ------- | ---------- | ------- | ------------------- |
-| `ai.models.search` | unknown | unknown    | unknown | not in the manifest |
+| Operation             | Request                                       | Permission                                                                                                             | Paging | State |
+| --------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
+| `ai.models.search` v1 | `GET /accounts/{account_id}/ai/models/search` | Workers AI Metadata Read or AI Search Index Engine or Auto Rag Write Run Engine or Workers AI Write or Workers AI Read | page   | on    |
 
 | Input          | Required |
 | -------------- | -------- |
@@ -1581,15 +1670,15 @@ List the Workers AI model catalogue. Nothing is run.
 
 ### list_workflows
 
-List Workflows definitions. No instances.
+Lists the granted Workflows. Reads no instances and starts none.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1601,6 +1690,7 @@ List Workflows definitions. No instances.
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
 
@@ -1612,29 +1702,29 @@ List Workflows definitions. No instances.
 
 ### list_zones
 
-List the zones assigned to this project in one account.
+Lists the granted zones of one account. Other zones are neither shown nor counted.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | account                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
 
-| Operation       | Request      | Permission     | Paging         | State |
-| --------------- | ------------ | -------------- | -------------- | ----- |
-| `zones.list` v1 | `GET /zones` | Zone Zone Read | page, up to 50 | on    |
+| Operation       | Request      | Permission | Paging         | State |
+| --------------- | ------------ | ---------- | -------------- | ----- |
+| `zones.list` v1 | `GET /zones` | Zone Read  | page, up to 50 | on    |
 
 | Input          | Required |
 | -------------- | -------- |
 | `accountAlias` | yes      |
+| `filter`       | no       |
 | `limit`        | no       |
 | `cursor`       | no       |
-| `nameContains` | no       |
 
 ```json
 {
@@ -1642,40 +1732,72 @@ List the zones assigned to this project in one account.
 }
 ```
 
+### plan_recovery
+
+Plan how to undo what another plan left behind. Changes nothing.
+
+|          |                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                    |
+| Risk     | `PLAN`                                                                                               |
+| Approval | none                                                                                                 |
+| Scope    | project                                                                                              |
+| Live     | connected, for fixtures only                                                                         |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                           |
+| Cursor   | no                                                                                                   |
+| Returns  | `planRef`, `planDigest`, `state`, `risk`, `expiresAt`, `steps`, `affects`, `notes`, `recoveryLimits` |
+
+Sends nothing. Local algorithm `change.plan.recovery`.
+
+| Input     | Required |
+| --------- | -------- |
+| `planRef` | yes      |
+
+```json
+{
+  "planRef": "ref_example01"
+}
+```
+
 ### query_logs
 
 Search one resource's logs by level and time.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                                 |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                               |
+| Risk     | `READ`                                                                                          |
+| Approval | none                                                                                            |
+| Scope    | resource                                                                                        |
+| Live     | unavailable: `telemetry.events.query` is off: the provider's sources name different permissions |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                      |
+| Cursor   | yes, bound to the caller and the query                                                          |
+| Returns  | `records`, `withheld`, `signals`                                                                |
 
-| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State |
-| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ----- |
-| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | on    |
+| Operation                   | Request                                                             | Permission                                                                                                                           | Paging | State                                                  |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------ |
+| `telemetry.events.query` v1 | `POST /accounts/{account_id}/workers/observability/telemetry/query` | Observability Write or Observability Read or Workers Metadata Read-Only or Workers Observability Write or Workers Observability Read | single | off: the provider's sources name different permissions |
 
 | Input           | Required |
 | --------------- | -------- |
 | `resourceAlias` | yes      |
+| `scopeAlias`    | yes      |
 | `window`        | yes      |
-| `level`         | no       |
-| `limit`         | no       |
-| `cursor`        | no       |
+| `level`         | yes      |
+| `limit`         | yes      |
+| `cursor`        | yes      |
 
 ```json
 {
   "resourceAlias": "example",
+  "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
-  }
+    "start": "example",
+    "end": "example"
+  },
+  "level": "debug",
+  "limit": 1,
+  "cursor": "example"
 }
 ```
 
@@ -1685,14 +1807,14 @@ Read backlog, dead-letter and consumer metrics of one queue.
 
 |          |                                                                            |
 | -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
+| Version  | 2                                                                          |
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
+| Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `window`, `series`                                                         |
+| Returns  | `signals`                                                                  |
 
 | Operation               | Request                                                | Permission                                                                                                                                                                                         | Paging | State |
 | ----------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----- |
@@ -1701,17 +1823,21 @@ Read backlog, dead-letter and consumer metrics of one queue.
 | Input         | Required |
 | ------------- | -------- |
 | `queueAlias`  | yes      |
+| `scopeAlias`  | yes      |
 | `metricNames` | yes      |
 | `window`      | yes      |
+| `granularity` | yes      |
 
 ```json
 {
   "queueAlias": "example",
-  "metricNames": ["example"],
+  "scopeAlias": "example",
+  "metricNames": ["queue.written"],
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
-  }
+    "start": "example",
+    "end": "example"
+  },
+  "granularity": "minute"
 }
 ```
 
@@ -1719,36 +1845,40 @@ Read backlog, dead-letter and consumer metrics of one queue.
 
 List a zone's security events. Visitor details are removed.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | zone                                                                       |
-| Live     | unavailable: `graphql.security_events` is not in the manifest              |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | yes, bound to the caller and the query                                     |
-| Returns  | `items`                                                                    |
+|          |                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------ |
+| Version  | 2                                                                                                      |
+| Risk     | `READ`                                                                                                 |
+| Approval | none                                                                                                   |
+| Scope    | zone                                                                                                   |
+| Live     | unavailable: `signals.security_events.settings` is off: the provider schema does not name a permission |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                             |
+| Cursor   | no                                                                                                     |
+| Returns  | `events`, `counts`, `signals`                                                                          |
 
-| Operation                 | Request | Permission | Paging  | State               |
-| ------------------------- | ------- | ---------- | ------- | ------------------- |
-| `graphql.security_events` | unknown | unknown    | unknown | not in the manifest |
+| Operation                             | Request                                 | Permission     | Paging | State                                               |
+| ------------------------------------- | --------------------------------------- | -------------- | ------ | --------------------------------------------------- |
+| `signals.security_events.settings` v1 | `POST signals.security_events.settings` | Analytics Read | single | off: the provider schema does not name a permission |
+| `signals.security_events.list` v1     | `POST signals.security_events.list`     | Analytics Read | single | off: the provider schema does not name a permission |
 
 | Input        | Required |
 | ------------ | -------- |
 | `zoneAlias`  | yes      |
+| `scopeAlias` | yes      |
 | `window`     | yes      |
-| `eventKinds` | no       |
-| `limit`      | no       |
-| `cursor`     | no       |
+| `eventKinds` | yes      |
+| `limit`      | yes      |
 
 ```json
 {
   "zoneAlias": "example",
+  "scopeAlias": "example",
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
-  }
+    "start": "example",
+    "end": "example"
+  },
+  "eventKinds": ["block"],
+  "limit": 1
 }
 ```
 
@@ -1756,36 +1886,41 @@ List a zone's security events. Visitor details are removed.
 
 Read named metrics of one Worker over a time window.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | unavailable: `graphql.worker_metrics` is not in the manifest               |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `window`, `series`                                                         |
+|          |                                                                                                           |
+| -------- | --------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                         |
+| Risk     | `READ`                                                                                                    |
+| Approval | none                                                                                                      |
+| Scope    | resource                                                                                                  |
+| Live     | unavailable: `signals.worker_invocations.settings` is off: the provider schema does not name a permission |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                |
+| Cursor   | no                                                                                                        |
+| Returns  | `signals`                                                                                                 |
 
-| Operation                | Request | Permission | Paging  | State               |
-| ------------------------ | ------- | ---------- | ------- | ------------------- |
-| `graphql.worker_metrics` | unknown | unknown    | unknown | not in the manifest |
+| Operation                                 | Request                                     | Permission             | Paging | State                                               |
+| ----------------------------------------- | ------------------------------------------- | ---------------------- | ------ | --------------------------------------------------- |
+| `signals.worker_invocations.settings` v1  | `POST signals.worker_invocations.settings`  | Account Analytics Read | single | off: the provider schema does not name a permission |
+| `signals.worker_invocations.by_minute` v1 | `POST signals.worker_invocations.by_minute` | Account Analytics Read | single | off: the provider schema does not name a permission |
+| `signals.worker_invocations.by_hour` v1   | `POST signals.worker_invocations.by_hour`   | Account Analytics Read | single | off: the provider schema does not name a permission |
 
 | Input         | Required |
 | ------------- | -------- |
 | `workerAlias` | yes      |
+| `scopeAlias`  | yes      |
 | `metricNames` | yes      |
 | `window`      | yes      |
-| `granularity` | no       |
+| `granularity` | yes      |
 
 ```json
 {
   "workerAlias": "example",
-  "metricNames": ["example"],
+  "scopeAlias": "example",
+  "metricNames": ["worker.requests"],
   "window": {
-    "start": "2026-01-01T00:00:00.000Z",
-    "end": "2026-01-01T00:00:00.000Z"
-  }
+    "start": "example",
+    "end": "example"
+  },
+  "granularity": "minute"
 }
 ```
 
@@ -1793,28 +1928,30 @@ Read named metrics of one Worker over a time window.
 
 Plan a return to an earlier Worker version. Stored data is not rolled back.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `PLAN`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `planRef`, `planDigest`, `steps`, `impact`                                 |
+|          |                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                    |
+| Risk     | `PLAN`                                                                                               |
+| Approval | none                                                                                                 |
+| Scope    | resource                                                                                             |
+| Live     | connected, for fixtures only                                                                         |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                           |
+| Cursor   | no                                                                                                   |
+| Returns  | `planRef`, `planDigest`, `state`, `risk`, `expiresAt`, `steps`, `affects`, `notes`, `recoveryLimits` |
 
 Sends nothing. Local algorithm `change.plan.worker_rollback`.
 
 | Input               | Required |
 | ------------------- | -------- |
 | `workerAlias`       | yes      |
+| `scopeAlias`        | yes      |
 | `knownVersionAlias` | yes      |
 | `baselineRef`       | yes      |
 
 ```json
 {
   "workerAlias": "example",
+  "scopeAlias": "example",
   "knownVersionAlias": "example",
   "baselineRef": "ref_example01"
 }
@@ -1830,7 +1967,7 @@ Search the project's known resources by name, kind or alias.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | yes, bound to the caller and the query                                     |
 | Returns  | `items`                                                                    |
@@ -1860,7 +1997,7 @@ Hand a plan and its evidence to an independent reviewer.
 | Risk     | `PLAN`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `proposalRef`, `state`                                                     |
@@ -1883,28 +2020,30 @@ Sends nothing. Local algorithm `workflow.submit`.
 
 Check a stored configuration against a target. Changes nothing.
 
-|          |                                                                            |
-| -------- | -------------------------------------------------------------------------- |
-| Version  | 1                                                                          |
-| Risk     | `READ`                                                                     |
-| Approval | none                                                                       |
-| Scope    | resource                                                                   |
-| Live     | no adapter or grant yet                                                    |
-| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
-| Cursor   | no                                                                         |
-| Returns  | `valid`, `diagnostics`                                                     |
+|          |                                                                                                                             |
+| -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Version  | 2                                                                                                                           |
+| Risk     | `READ`                                                                                                                      |
+| Approval | none                                                                                                                        |
+| Scope    | resource                                                                                                                    |
+| Live     | connected, for fixtures only                                                                                                |
+| Retry    | Safe. The transport retries within the deadline and honours `Retry-After`.                                                  |
+| Cursor   | no                                                                                                                          |
+| Returns  | `configRef`, `workerAlias`, `scopeAlias`, `result`, `sourceDigest`, `lockDigest`, `reviewDigest`, `bindings`, `diagnostics` |
 
 Sends nothing. Local algorithm `change.validate`.
 
 | Input         | Required |
 | ------------- | -------- |
 | `configRef`   | yes      |
-| `targetAlias` | yes      |
+| `workerAlias` | yes      |
+| `scopeAlias`  | yes      |
 
 ```json
 {
   "configRef": "ref_example01",
-  "targetAlias": "example"
+  "workerAlias": "example",
+  "scopeAlias": "example"
 }
 ```
 
@@ -1918,7 +2057,7 @@ Check fresh evidence against a plan's expected result.
 | Risk     | `READ`                                                                     |
 | Approval | none                                                                       |
 | Scope    | project                                                                    |
-| Live     | no adapter or grant yet                                                    |
+| Live     | no adapter yet                                                             |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
 | Returns  | `disposition`                                                              |

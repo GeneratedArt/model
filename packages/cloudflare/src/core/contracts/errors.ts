@@ -32,6 +32,8 @@ export const ERROR_STATUS = {
   malformed_response: "failed",
   response_too_large: "failed",
   internal_error: "failed",
+  /** A plan stopped halfway. What it changed is known and still in place. */
+  recovery_required: "failed",
   /** Data arrived, but not all of it. */
   incomplete: "partial",
   /** A change may or may not have happened. Read the provider before doing anything else. */

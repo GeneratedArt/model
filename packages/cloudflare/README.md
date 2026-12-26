@@ -27,6 +27,7 @@ Each issue owns `src/<path>/` and `test/<path>/`, with its README in `src/<path>
 | `compileSchema`                                                    | A strict JSON Schema check. Open objects do not compile.                      |
 | `HttpPort`, `Clock`                                                | Network and time.                                                             |
 | `AliasDirectory`, `Authorizer`, `ApprovalGate`, `CredentialBroker` | Identity, for #67, #72 and #74.                                               |
+| `GrantDirectory`                                                   | An `AliasDirectory` that can also list what is granted and find it by name.   |
 | `AuditSink`                                                        | Receipts, for #75.                                                            |
 | `OperationClient`                                                  | The only way to read from the provider, from #76.                             |
 

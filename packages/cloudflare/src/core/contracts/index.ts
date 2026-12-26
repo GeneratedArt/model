@@ -4,5 +4,6 @@ export * from "./descriptor.ts";
 export * from "./errors.ts";
 export * from "./outcome.ts";
 export * from "./ports.ts";
+export * from "./proposal.ts";
 export * from "./resource.ts";
 export * from "./schema.ts";

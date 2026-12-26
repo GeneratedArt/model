@@ -10,7 +10,7 @@ import type { Outcome } from "../../../src/core/contracts/index.ts";
 import type { Adapter } from "../../../src/mcp/registry/index.ts";
 import { logTo, serve, type Session } from "../../../src/mcp/server/index.ts";
 import { account, answer } from "../registry/support.ts";
-import { MAIN, never, setUp, tick } from "./support.ts";
+import { MAIN, setUp, tick, untilStopped } from "./support.ts";
 
 const SERVER = fileURLToPath(new URL("../../../src/mcp/server/synthetic.ts", import.meta.url));
 const SESSION: Session = {
@@ -255,14 +255,15 @@ test("a repeated request ID does not start a second call", async () => {
   assert.equal(lines.filter((l) => l.id === 1).length, 1);
   await call(1);
   assert.equal(calls, 2, "a finished ID may be used again");
+  release();
   await host.close();
 });
 
 test("a cancelled request stops its call and frees its ID", async () => {
   let aborted = 0;
-  const { open, call, say, lines, connector, host } = raw((_, signal) => {
+  const { open, call, say, lines, connector, host } = raw((call, signal) => {
     signal.addEventListener("abort", () => (aborted += 1));
-    return never();
+    return untilStopped(call, signal);
   });
   await open();
   await call(1);
@@ -280,7 +281,7 @@ test("a client that goes away, or sends far too much, ends its calls", async () 
     (stdin: PassThrough) => stdin.end(),
     (stdin: PassThrough) => stdin.write("x".repeat(1_100_000)),
   ]) {
-    const { open, call, stdin, host, connector } = raw(never);
+    const { open, call, stdin, host, connector } = raw(untilStopped);
     await open();
     await call(1);
     leave(stdin);

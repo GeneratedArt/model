@@ -16,14 +16,33 @@ export interface Paging {
   readonly parameter: string;
   /** Query parameter for the page size. Null when the provider has none. */
   readonly sizeParameter: string | null;
+  /** The provider refuses a smaller page size. */
+  readonly minPageSize: number;
   /** Where the answer holds the token of the next page. Null for numbered pages and for S3. */
   readonly nextAt: string | null;
 }
 
+/**
+ * How a telemetry query is kept to its target. The provider answers for the whole account, so
+ * the transport puts these filters around whatever a caller asks for.
+ */
+export interface Confinement {
+  /** What a caller may set in `parameters`. */
+  readonly parameters: readonly string[];
+  readonly equals: Readonly<Record<string, string>>;
+  /** The field that names the resource, and the provider ID it must have. */
+  readonly targetKey: string;
+  readonly targetId: string;
+  readonly views: readonly string[];
+}
+
 export interface OperationBody {
   readonly contentType: string;
+  /** What a caller may set. */
   readonly fields: readonly string[];
+  /** What is always sent, whatever the caller sets. */
   readonly fixed: Readonly<Record<string, unknown>> | null;
+  readonly confine?: Confinement;
 }
 
 export interface ManifestEntry {
@@ -31,6 +50,8 @@ export interface ManifestEntry {
   /** Closed schema of the query parameters a caller may set. */
   readonly query: Schema;
   readonly paging: Paging | null;
+  /** Items one call may return, if that is not the usual limit of the transport. */
+  readonly maxItems?: number;
   /** Field of `result` that holds the list. Empty when `result` is the list itself. */
   readonly itemsAt: string;
   readonly body: OperationBody | null;
@@ -43,9 +64,15 @@ function freeze<T>(value: T): T {
   return Object.freeze(value);
 }
 
+/**
+ * Names that the schema spells with the scope in front. The token of a customer carries the
+ * name on the right, as the documentation writes it: "Zone, Zone, Read".
+ */
+const SPELLING: Readonly<Record<string, string>> = { "Zone Zone Read": "Zone Read" };
+
 const problem = (id: string, what: string) => new TypeError(`${id}: ${what}`);
 
-function paging(id: string, isList: boolean, upstream: UpstreamOperation) {
+function paging({ id, list: isList, maxPageSize }: Selection, upstream: UpstreamOperation) {
   const has = (name: string) => upstream.parameters[name]?.in === "query";
   const answers = (name: string) => upstream.pageInfo.includes(name);
   const cursors = ["result_info.cursor", "result_info.cursors.after", "result.cursor"];
@@ -71,16 +98,19 @@ function paging(id: string, isList: boolean, upstream: UpstreamOperation) {
   }
   if (parameter === undefined) return { mode: "unpaged" as const, paging: null, maxPageSize: null };
   const sizeParameter = ["per_page", "limit"].find(has) ?? null;
-  const size: unknown =
-    sizeParameter === null ? null : upstream.parameters[sizeParameter]?.schema?.["maximum"];
+  const { minimum, maximum } =
+    (sizeParameter === null ? null : upstream.parameters[sizeParameter]?.schema) ?? {};
+  if (maxPageSize !== null && maximum !== undefined) {
+    throw problem(id, "the provider names its own page size");
+  }
   const mode = { cursor: "cursor", page_token: "token", page: "page" } as const;
   return {
     mode: mode[parameter],
     paging: {
-      ...{ parameter, sizeParameter },
+      ...{ parameter, sizeParameter, minPageSize: typeof minimum === "number" ? minimum : 1 },
       nextAt: { cursor: cursorAt, page_token: tokenAt, page: null }[parameter],
     },
-    maxPageSize: typeof size === "number" ? size : null,
+    maxPageSize: typeof maximum === "number" ? maximum : maxPageSize,
   };
 }
 
@@ -90,7 +120,7 @@ function build(
   revision: string,
   drifted: readonly string[] | undefined,
 ): ManifestEntry {
-  const { id, path, bodyFields, fixedBody } = selection;
+  const { id, path, bodyFields, fixedBody, confine } = selection;
   const properties: Record<string, Schema> = {};
   const required: string[] = [];
   for (const name of selection.query) {
@@ -113,27 +143,38 @@ function build(
     (field) => !upstream.bodyFields.includes(field),
   );
   if (unknown.length > 0) throw problem(id, `the provider has no field ${unknown.join(", ")}`);
-  if (fixedBody !== null && bodyFields.length > 0) throw problem(id, "a fixed body has no fields");
+  if (bodyFields.some((field) => Object.hasOwn(fixedBody ?? {}, field))) {
+    throw problem(id, "a fixed field cannot be set by a caller");
+  }
+  if (confine !== null && !["parameters", "view"].every((name) => bodyFields.includes(name))) {
+    throw problem(id, "there is nothing to confine");
+  }
   const sendsBody = fixedBody !== null || bodyFields.length > 0;
   if (sendsBody && upstream.contentType === null) throw problem(id, "the provider takes no body");
 
   if (selection.anyToken && upstream.permissions.length > 0) {
     throw problem(id, "the provider does ask for a permission");
   }
-  const permissions = selection.anyToken ? ["(any active token)"] : upstream.permissions;
+  const permissions = selection.anyToken
+    ? ["(any active token)"]
+    : upstream.permissions.map((name) => SPELLING[name] ?? name);
   // The HTTP verb says little: some reads are POST requests. The permissions say more.
   const canRead = permissions.some((name) => /\bread\b|any active token/i.test(name));
   if (selection.risk === "READ" && permissions.length > 0 && !canRead) {
     throw problem(id, "is declared a read, but the provider asks for write access");
   }
-  const pages = paging(id, selection.list, upstream);
+  const pages = paging(selection, upstream);
+  const { maxItems } = selection;
+  if (maxItems !== null && (pages.paging === null || pages.paging.sizeParameter !== null)) {
+    throw problem(id, "only a list whose pages the provider sizes has its own limit");
+  }
   const disabledReason = upstream.deprecated
     ? "the provider deprecated it"
     : drifted !== undefined
       ? `the provider schema changed: ${drifted.join(", ")}`
       : permissions.length === 0
         ? "the provider schema names no permission"
-        : null;
+        : selection.disabled;
   return {
     descriptor: parseDescriptor({
       ...{ id, version: selection.version, transport: "rest", method: selection.method, path },
@@ -150,9 +191,13 @@ function build(
     }),
     query: { type: "object", additionalProperties: false, required, properties },
     paging: pages.paging,
+    ...(maxItems === null ? {} : { maxItems }),
     itemsAt: selection.list ? upstream.itemsAt : "",
     body: sendsBody
-      ? { contentType: upstream.contentType ?? "", fields: bodyFields, fixed: fixedBody }
+      ? {
+          ...{ contentType: upstream.contentType ?? "", fields: bodyFields, fixed: fixedBody },
+          ...(confine === null ? {} : { confine }),
+        }
       : null,
     document: null,
   };

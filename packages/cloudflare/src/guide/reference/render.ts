@@ -17,10 +17,11 @@ export function blockedBy(tool: ToolDescriptor, lookup: Lookup): string | null {
 }
 
 /** The one line about what stands between a tool and a live call. */
-function live(tool: ToolDescriptor, lookup: Lookup): string {
+function live(tool: ToolDescriptor, { lookup, connected }: Source): string {
   if (tool.approvalClass !== "none") return "never: it only simulates";
   const blocked = blockedBy(tool, lookup);
-  return blocked === null ? "no adapter or grant yet" : `unavailable: ${blocked}`;
+  if (blocked !== null) return `unavailable: ${blocked}`;
+  return connected.has(tool.id) ? "connected, for fixtures only" : "no adapter yet";
 }
 
 const RETRY = {
@@ -47,7 +48,8 @@ function operationRow(id: string, lookup: Lookup): string[] {
   ];
 }
 
-function toolSection(tool: ToolDescriptor, lookup: Lookup): string {
+function toolSection(tool: ToolDescriptor, source: Source): string {
+  const { lookup } = source;
   const isWrite = tool.approvalClass !== "none";
   const inputs = tool.inputSchema["properties"] as Record<string, unknown>;
   const required = tool.inputSchema["required"] as string[];
@@ -63,7 +65,7 @@ function toolSection(tool: ToolDescriptor, lookup: Lookup): string {
         ["Risk", `\`${tool.risk}\``],
         ["Approval", approval[tool.approvalClass]],
         ["Scope", tool.scopeClass],
-        ["Live", live(tool, lookup)],
+        ["Live", live(tool, source)],
         ["Retry", RETRY[isWrite ? "write" : "read"]],
         ["Cursor", "cursor" in inputs ? "yes, bound to the caller and the query" : "no"],
         ["Returns", outputs.map((name) => `\`${name}\``).join(", ") || "one of several shapes"],
@@ -86,6 +88,8 @@ function toolSection(tool: ToolDescriptor, lookup: Lookup): string {
 }
 
 export interface Source {
+  /** Tools that have an adapter in the host. */
+  readonly connected: ReadonlySet<string>;
   readonly tools: readonly ToolDescriptor[];
   readonly lookup: Lookup;
   readonly manifestDigest: string;
@@ -94,7 +98,8 @@ export interface Source {
 }
 
 /** The reference page, as a function of the descriptors and the manifest alone. */
-export function renderReference({ tools, lookup, manifestDigest, schemaRevision }: Source): string {
+export function renderReference(source: Source): string {
+  const { tools, lookup, manifestDigest, schemaRevision } = source;
   const sorted = [...tools].sort((a, b) => (a.id < b.id ? -1 : 1));
   const blocked = sorted.filter((tool) => blockedBy(tool, lookup) !== null).length;
   return `${[
@@ -107,9 +112,9 @@ export function renderReference({ tools, lookup, manifestDigest, schemaRevision 
     "What holds for all of them is in [Errors and answers](answers.md). A permission is a candidate from the provider's schema. Any one of those named may do.",
     table(
       ["Tool", "Risk", "Live"],
-      sorted.map((tool) => [`[${tool.id}](#${tool.id})`, `\`${tool.risk}\``, live(tool, lookup)]),
+      sorted.map((tool) => [`[${tool.id}](#${tool.id})`, `\`${tool.risk}\``, live(tool, source)]),
     ),
     "## Tools",
-    ...sorted.map((tool) => toolSection(tool, lookup)),
+    ...sorted.map((tool) => toolSection(tool, source)),
   ].join("\n\n")}\n`;
 }
