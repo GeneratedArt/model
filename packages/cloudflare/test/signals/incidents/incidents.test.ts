@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileSchema, ConnectorError } from "@generatedart/cloudflare";
-import { signalGaps, windowOf, type Signal } from "@generatedart/cloudflare/signals/contracts";
+import {
+  incidentFingerprint,
+  parseChange,
+  signalDigest,
+  signalGaps,
+  windowOf,
+  type Signal,
+} from "@generatedart/cloudflare/signals/contracts";
 import {
   buildReport,
   CANDIDATES,
@@ -13,6 +20,7 @@ import {
   inspectIncident,
   noteFromModel,
   PACKET_OUTCOME_SCHEMA,
+  PACKET_SCHEMA,
   PACKETS_OUTCOME_SCHEMA,
   type DetectionRule,
   type IncidentPacket,
@@ -23,6 +31,7 @@ import { SCENARIOS, stage, TIMEOUT, WINDOW, type Minute, type Scenario } from ".
 const query = { scopeAlias: "main", window: WINDOW };
 const checkPackets = compileSchema(PACKETS_OUTCOME_SCHEMA, "malformed_response");
 const checkPacket = compileSchema(PACKET_OUTCOME_SCHEMA, "malformed_response");
+const checkPacketData = compileSchema(PACKET_SCHEMA, "malformed_response");
 
 async function investigate(scenario: Scenario) {
   const p = stage(scenario);
@@ -1081,5 +1090,105 @@ void test("growth also ends when messages arrive in lumps", async () => {
   };
   for (const every of [3, 5, 7, 15]) {
     assert.deepEqual(await conditions(average(every)), ["queue_growing recovered"]);
+  }
+});
+
+void test("a report with many incidents stays small and names what it leaves out", async () => {
+  const p = stage({
+    ...SCENARIOS.revived,
+    minute: (n) => (n % 20 < 14 ? { deadLettered: 1, lagMs: 90_000, errors: 50 } : {}),
+  });
+  const outcome = await createIncidentReport(p, context(), query);
+  checkPackets(JSON.parse(JSON.stringify(outcome)));
+  assert.ok(outcome.data);
+  const { packets, leftOut: left } = outcome.data;
+  assert.ok(Buffer.byteLength(JSON.stringify(outcome)) < 256 * 1024);
+  assert.ok(outcome.provenance.coverage.missing.includes("older incidents: left out"));
+  assert.ok(packets.length > 0 && left.length > 0, `${packets.length} ${left.length}`);
+  assert.equal(outcome.status, "partial");
+  // As many as fit into 200 KiB and not one more.
+  const size = (list: readonly IncidentPacket[]) =>
+    list.reduce((sum, packet) => sum + Buffer.byteLength(JSON.stringify(packet)), 0);
+  const next = await inspectIncident(p, context(), { incidentRef: left.at(-1) });
+  assert.ok(next.data);
+  assert.ok(size(packets) <= 200 * 1024);
+  assert.ok(size([next.data, ...packets]) > 200 * 1024);
+  // The newest are kept, and the others can still be read.
+  for (const incidentRef of left) {
+    const one = await inspectIncident(p, context(), { incidentRef });
+    assert.ok(one.data);
+    const { firstSeen } = one.data.report.incident;
+    assert.ok(packets.every((packet) => packet.report.incident.firstSeen >= firstSeen));
+  }
+});
+
+void test("a long incident names its first and last signals", () => {
+  const signals = run(
+    Array.from({ length: 1200 }, () => 5),
+    { observedAt: new Date(NOW + 1200 * MIN).toISOString() },
+  );
+  const [found] = detect("main", signals, NOW + 1200 * MIN, [rule]);
+  assert.ok(found);
+  assert.deepEqual([found.incident.signals.length, found.evidence.length], [1000, 1200]);
+  const at = (n: number) => signalDigest(signals[n] as (typeof signals)[number]);
+  assert.deepEqual(
+    [0, 99, 100, 999].map((n) => found.incident.signals[n]),
+    [0, 99, 300, 1199].map(at),
+  );
+  const report = buildReport({
+    ...{ detected: found, all: [found], signals, changes: [], gaps: [] },
+    correlation: DEFAULT_CORRELATION,
+  });
+  assert.ok(report.missing.includes("signals: 200 not named"));
+});
+
+void test("the largest report fits, and says what it does not list", () => {
+  const long = (n: number) => `${"r".repeat(59)}${String(n).padStart(4, "0")}`;
+  const now = NOW + 1200 * MIN;
+  const signals = run(
+    Array.from({ length: 1200 }, () => 123_456_789),
+    { observedAt: new Date(now).toISOString(), scopeAlias: long(0) },
+  );
+  const [found] = detect(long(1), signals, now, [rule]);
+  assert.ok(found);
+  const { project, environment, firstSeen } = found.incident;
+  const changes = Array.from({ length: 300 }, (_, n) =>
+    parseChange({
+      ...{ version: 1, project, environment, kind: "deployment", alias: long(n) },
+      ...{ revision: "a".repeat(40), at: new Date(Date.parse(firstSeen) - n * MIN).toISOString() },
+      ...{ status: "succeeded", log: "unavailable", receiptRef: `sha256:${"b".repeat(64)}` },
+      evidenceClass: "synthetic",
+    }),
+  );
+  const others = Array.from({ length: 300 }, (_, n) => ({
+    ...found,
+    incident: {
+      ...found.incident,
+      fingerprint: `sha256:${String(n).padStart(64, "0")}` as const,
+    },
+  }));
+  const gaps = Array.from({ length: 300 }, (_, n) => `logs ${long(n)}: deadline_exceeded`);
+  const conditions = CANDIDATES.flatMap((one) => (one.conditions === "any" ? [] : one.conditions));
+  for (const condition of new Set(conditions)) {
+    const incident = { ...found.incident, condition };
+    const detected = {
+      ...found,
+      incident: { ...incident, fingerprint: incidentFingerprint(incident) },
+    };
+    const report = buildReport({
+      ...{ detected, all: [detected, ...others], signals, changes, gaps },
+      correlation: DEFAULT_CORRELATION,
+    });
+    const packet = { report, draft: draftIssue(report) };
+    checkPacketData(JSON.parse(JSON.stringify(packet)));
+    const size = Buffer.byteLength(JSON.stringify(packet));
+    assert.ok(size < 200 * 1024, `${size}`);
+    assert.deepEqual(report.missing.slice(-5), [
+      ...["gaps: 250 more", "timeline: 1440 more", "related: 250 more"],
+      ...["concurrent: 250 more", "signals: 200 not named"],
+    ]);
+    // The nearest to the onset.
+    assert.equal(report.related[0]?.change.alias, long(0));
+    assert.equal(report.related.at(-1)?.change.alias, long(49));
   }
 });

@@ -6,6 +6,7 @@ import {
   type Authorizer,
   type Clock,
   type Context,
+  effectiveRisk,
   isMutation,
   type OperationDescriptor,
   refKey,
@@ -21,6 +22,7 @@ import {
   type AccessPolicy,
   approvalProblems,
   type Facts,
+  higherRisk,
   type Manifest,
   nextStep,
   operationProblems,
@@ -227,6 +229,24 @@ export class Policy implements Authorizer, ApprovalGate {
       return null;
     }
     return reason;
+  }
+
+  /**
+   * The risk that decides which token signs: that of the plan behind the caller's stored intent,
+   * and never less than that of the operation in this environment.
+   */
+  riskOf(given: Context, descriptor: OperationDescriptor): Risk {
+    const { projectKey, requestId, environment } = requireContext(given);
+    const least = effectiveRisk(descriptor.risk, environment);
+    if (!isMutation(descriptor.risk)) return least;
+    return this.#p.log
+      .open(projectKey)
+      .filter((c) => c.requestId === requestId && c.operationId === descriptor.id)
+      .map((c) => this.#p.approvals.look(c.approvalRef))
+      .reduce(
+        (risk, a) => ("approval" in a ? higherRisk(risk, a.approval.binding.risk) : risk),
+        least,
+      );
   }
 
   /** What speaks against an approval, however it is used. */

@@ -2,7 +2,10 @@ import { Ajv, type SchemaObject } from "ajv";
 import { canonicalize, isPlainObject } from "@generatedart/contracts";
 import { ConnectorError, type ErrorCode } from "./errors.ts";
 
-/** Version of every shape in this directory. A breaking change needs a new number. */
+/**
+ * One version for every shape in this directory: context, resource, descriptor, outcome, proposal,
+ * event. They change together, so a breaking change to any of them needs a new number.
+ */
 export const CONTRACT_VERSION = 1;
 
 /** Larger inputs and results are refused before they are checked. */

@@ -4,6 +4,7 @@ import {
   approvalFor,
   APPROVAL_CLASSES,
   type Context,
+  effectiveRisk,
   isMutation,
   type OperationDescriptor,
   parseDescriptor,
@@ -84,6 +85,10 @@ function standing({ context, held, policy, synthetic, now }: Facts): string[] {
   });
 }
 
+/** The higher of two risks. */
+export const higherRisk = (a: Risk, b: Risk): Risk =>
+  RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b;
+
 const allows = (policy: AccessPolicy, risk: Risk, role: Role) =>
   Object.hasOwn(policy.allow, risk) && policy.allow[risk].includes(role);
 
@@ -150,7 +155,10 @@ export function approvalProblems(facts: Facts, found: ApprovalState): string[] {
   const { approval, approverId, classes } = found;
   const { binding, approvedAt } = approval;
   const age = now - Date.parse(approvedAt);
-  const risks = binding.steps.map((step) => manifest(step.operationId)?.risk);
+  const risks = binding.steps.map((step) => {
+    const risk = manifest(step.operationId)?.risk;
+    return risk && effectiveRisk(risk, binding.environment);
+  });
   const level = (risk: Risk | undefined) => (risk === undefined ? Infinity : RISKS.indexOf(risk));
   const strength = Math.max(0, ...classes.map((c) => APPROVAL_CLASSES.indexOf(c)));
   const needed = requiredApproval(binding.risk, binding.environment);
@@ -171,6 +179,8 @@ export function approvalProblems(facts: Facts, found: ApprovalState): string[] {
       "risk_understated",
     );
     when(!isMutation(binding.risk), "approval_not_expected");
+    // A plan can carry more risk than each of its operations. Who may run it follows the plan.
+    when(!allows(policy, binding.risk, held.grant.role), "role_not_allowed");
     when(APPROVAL_CLASSES.indexOf(needed) > strength, "approval_class_too_low");
     when(found.state === "consumed" && found.by !== callerKey(context), "approval_used");
     const steps = binding.steps.flatMap(({ operationId, target }) => {

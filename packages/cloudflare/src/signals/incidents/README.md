@@ -61,6 +61,9 @@ A report has a timeline, changes near the onset, other incidents at the same tim
 - A sudden load of many times the usual, or a consumer that empties the queue every 20 minutes, can open `queue_growing` until the backlog falls.
 - `queue_growing` starts where the backlog began to rise. A queue that finishes more than half of what arrives does not open it, however long it falls behind. That shows as `queue_delay` when messages wait for a minute or more. The same holds when messages arrive in steps more than 5 minutes apart. When it is `recovered`, an old backlog can still wait: look at `queue_delay` too.
 - No row can also mean that the metrics were lost. Such minutes are skipped as idle, so they can lie between the good minutes that end an incident.
+- An answer has at most 20 packets and 200 KiB of them. The newest are kept. The answer is then partial, `older incidents: left out`. `leftOut` has the references of those that only did not fit, and `inspectIncident` returns them.
+- A report lists at most 60 entries of its timeline and 50 each of related changes, concurrent incidents and gaps. `missing` counts the rest. The hypotheses weigh everything.
+- An incident names at most 1,000 signals, the first 100 and the last 900. The report says how many it does not name.
 - `IncidentStore` keeps the time and the gaps of a report, and `inspectIncident` repeats them.
 - Storage trouble is seen through log categories. Bucket state itself is not read yet.
 - Cost spikes are found in [usage](../usage/README.md) and do not open incidents.

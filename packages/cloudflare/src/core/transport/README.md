@@ -37,7 +37,7 @@ There is no implementation of `HttpPort` that reaches a network. Adding one is a
 | Longest wait the provider may ask for     | 30 s    |
 | Size of one answer                        | 4 MiB   |
 
-The deadline of the `Context` ends everything.
+The deadline of the `Context` ends everything, also a question to policy that gets no answer. The clock is read again right before a request is signed and right before it is sent, because a timer is late if the process was busy.
 
 ## Changing
 
@@ -53,3 +53,9 @@ The deadline of the `Context` ends everything.
 ## Not verified
 
 No request was sent to Cloudflare. The GraphQL error codes `authz` and `budget`, that telemetry applies the outer filters to every view and search, the exact meaning of each `total_count` and the behaviour of R2 with these requests come from documentation or are assumptions. The deadline uses the clock that the host injects. A call that is refused before its operation and target are known leaves no receipt, only an outcome.
+
+## Tests
+
+```bash
+node --test "packages/cloudflare/test/core/transport/*.test.ts"
+```

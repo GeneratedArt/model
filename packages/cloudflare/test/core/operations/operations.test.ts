@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { ConnectorError, isMutation, type ErrorCode } from "@generatedart/cloudflare";
+import { CATALOGUE } from "@generatedart/cloudflare/mcp/registry";
 import {
+  compareSdk,
   createManifest,
   detectDrift,
+  inventory,
   MANIFEST,
   OperationManifest,
   S3_OPERATIONS,
@@ -419,4 +422,73 @@ void test("the fixed D1 query returns the schema and no row", () => {
       ["works", "table", "title", 0],
     ],
   );
+});
+
+void test("every tool names operations of the manifest, or its gap is listed here", () => {
+  const { tools, operations, manifestDigest } = inventory(MANIFEST, CATALOGUE);
+  assert.equal(manifestDigest, MANIFEST.digest);
+  assert.equal(tools.length, CATALOGUE.length);
+  const gaps = tools.filter(({ missing }) => missing.length > 0);
+  // Fixed GraphQL queries that the shared manifest does not hold. The tools stay unavailable.
+  assert.deepEqual(
+    gaps.map(({ id, missing }) => [id, ...missing]),
+    [
+      ["inspect_security_events", "graphql.security_events"],
+      ["inspect_service_health", "graphql.worker_metrics"],
+      ["query_security_events", "graphql.security_events"],
+      ["query_worker_analytics", "graphql.worker_metrics"],
+    ],
+  );
+  // A tool without operations has to be a local one.
+  for (const { id, transportOpIds, localAlgorithm } of CATALOGUE) {
+    assert.equal(transportOpIds.length === 0, localAlgorithm !== null, id);
+  }
+  assert.deepEqual(
+    operations.map(({ id }) => id),
+    MANIFEST.list().map(({ descriptor }) => descriptor.id),
+  );
+});
+
+void test("the inventory says what is off, why, and whom it concerns", () => {
+  const off = createManifest([select({ disabled: "not reviewed" }), create], pin);
+  const tool = (id: string, ...transportOpIds: string[]) => ({
+    ...{ id, transportOpIds, localAlgorithm: transportOpIds.length === 0 ? "sum" : null },
+  });
+  const found = inventory(off, [
+    tool("second", "widgets.list", "widgets.create", "widgets.gone"),
+    tool("first", "widgets.list"),
+    tool("local"),
+  ]);
+  const { create: creates, list } = Object.fromEntries(
+    found.operations.map((one) => [one.id.slice("widgets.".length), one]),
+  );
+  assert.deepEqual([list?.disabledReason, list?.tools], ["not reviewed", ["first", "second"]]);
+  assert.deepEqual([creates?.risk, creates?.tools], ["DEV_WRITE", ["second"]]);
+  assert.deepEqual(creates?.permissionCandidates, ["Widgets Write"]);
+  assert.deepEqual(found.tools, [
+    { id: "first", localAlgorithm: null, missing: [], disabled: ["widgets.list"] },
+    { id: "local", localAlgorithm: "sum", missing: [], disabled: [] },
+    ...[
+      { id: "second", localAlgorithm: null, missing: ["widgets.gone"], disabled: ["widgets.list"] },
+    ],
+  ]);
+});
+
+void test("the comparison with the SDK counts only what its text shows", () => {
+  const wanted = (["GET", "POST", "DELETE"] as const).flatMap((method) =>
+    ["/accounts/{account_id}/widgets", "/zones/{zone_id}/widgets/{widget_id}"].map((path, i) => ({
+      ...{ id: `${method}.${["account", "zone"][i]}`, method, path },
+    })),
+  );
+  const source = [
+    "this._client.getAPIList(path`/accounts/${account_id}/widgets`, Page, { query });",
+    "this._client.getAPIList(path`/accounts/${a}/widgets`, Page, { body, method: 'post' });",
+    "this._client.delete(\n  path`/${accountOrZone}/${accountOrZoneID}/widgets/${id}`, options);",
+    "this._client.get(address, options);",
+  ].join("\n");
+  assert.deepEqual(compareSdk([source], wanted), {
+    covered: ["DELETE.zone", "GET.account", "POST.account"],
+    absent: ["DELETE.account", "GET.zone", "POST.zone"],
+    unread: 1,
+  });
 });

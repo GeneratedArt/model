@@ -6,10 +6,20 @@ import {
   type OperationCall,
   type Outcome,
 } from "@generatedart/cloudflare";
-import { total, windowOf, type Signal } from "@generatedart/cloudflare/signals/contracts";
+import {
+  GAP_REASONS,
+  METRIC_KINDS,
+  METRICS,
+  ORIGINS,
+  parseSignal,
+  total,
+  windowOf,
+  type Signal,
+} from "@generatedart/cloudflare/signals/contracts";
 import {
   GRAPHQL_QUERIES,
   inspectServiceHealth,
+  MAX_ANSWER_POINTS,
   METRIC_OPERATIONS,
   queryQueueMetrics,
   queryWorkerAnalytics,
@@ -641,4 +651,46 @@ void test("a queue is judged by what is finished and not only by dead letters", 
   const odd = await health(100, 100, 0, [{}]);
   assert.equal(odd?.assessment, "unknown");
   assert.ok(odd.signals.every((s) => s.value === null && s.coverage.reason === "schema_drift"));
+});
+
+void test("an answer that would be too large is refused before anything is asked", async () => {
+  const settings = () => settingsData(accountData);
+  const rows = () => accountData({ rows: [] });
+  const p = ports({
+    "signals.queue_operations.settings": settings,
+    "signals.queue_operations.by_minute": rows,
+  });
+  const ask = (minutes: number) =>
+    queryQueueMetrics(p, context(), {
+      ...{ queueAlias: "previews", scopeAlias: "main", granularity: "minute" },
+      metricNames: ["queue.written", "queue.consumed", "queue.dead_lettered", "queue.lag"],
+      window: lastMinutes(minutes),
+    });
+  for (const minutes of [91, 180, 360]) {
+    const refused = await ask(minutes);
+    assert.equal(refused.error?.code, "invalid_request");
+    assert.equal(refused.provenance.requests, 0);
+  }
+  assert.equal(p.client.calls.length, 0);
+  assert.equal(signalsOf(await ask(90)).length, MAX_ANSWER_POINTS);
+});
+
+void test("the largest answer fits the size limit of a tool", () => {
+  const longest = (list: readonly string[]) =>
+    list.reduce((a, b) => (JSON.stringify(b).length > JSON.stringify(a).length ? b : a));
+  const { kind, unit } = METRIC_KINDS.map((one) => ({ kind: one, unit: METRICS[one].unit })).reduce(
+    (a, b) => ((a.kind + a.unit).length >= (b.kind + b.unit).length ? a : b),
+  );
+  const name = `a${"b".repeat(62)}`;
+  const signal = parseSignal({
+    ...{ version: 1, project: name, environment: "production", kind, scopeAlias: name, unit },
+    ...{ windowStart: "2026-01-10T10:00:00.000Z", windowEnd: "2026-01-10T10:01:00.000Z" },
+    ...{ value: null, sampling: { method: "adaptive", interval: 1234.567890123456 } },
+    coverage: { state: "none", reason: longest(GAP_REASONS) },
+    ...{ observedAt: "2026-01-10T12:00:00.000Z", receiptRef: `sha256:${"a".repeat(64)}` },
+    ...{ origin: longest(ORIGINS), evidenceClass: "synthetic" },
+  });
+  // A value takes 16 characters more than null. The rest is room for the envelope.
+  const size = (JSON.stringify(signal).length + 16 + 1) * (MAX_ANSWER_POINTS + 2);
+  assert.ok(size < 240 * 1024, `${size}`);
 });

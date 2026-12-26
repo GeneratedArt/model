@@ -4,7 +4,8 @@ Plans for creating and configuring D1 databases, R2 buckets, KV namespaces and q
 
 ```ts
 const planner = new ChangePlanner({ kinds: storageKinds(registered), ... });
-const report = await dryRunMigration({ database, files, applied, restoreTest }, { reader, store, now });
+const input = { database, files, applied, restoreTest };
+const report = await dryRunMigration(context, input, { planner, store, clock });
 ```
 
 | Change                                                | Undo                                                 | Raised risk                                                         |
@@ -36,6 +37,8 @@ The provider's schema names no permission for reading or changing lifecycle rule
 
 `dryRunMigration` copies tables and columns into an SQLite database in memory, puts one row of nulls into each table, and runs the pending schema statements there. **Nothing here can run SQL at the provider.**
 
+- The input has a closed schema, and policy is asked whether the caller may plan changes of the database. Both come before the provider is read.
+- The report names the project, the operations it read with, the policy and grant revisions, `manifestDigest` and `evidenceClass`. `parseMigrationReport` checks its shape and digest.
 - Files are named by the digest of the reviewed bytes. A changed or reordered applied migration is a conflict.
 - Only `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` and `DROP` run. Statements that change rows are counted. Everything else, such as `ATTACH`, `PRAGMA`, triggers and `CREATE TABLE ... AS`, makes the migration ineligible.
 - Removing or rewriting something, which includes `INSERT ... DO UPDATE` and every `ALTER TABLE` but `ADD`, needs a test restore of the same database in the last 7 days. The proof is the caller's statement and is not checked here.
