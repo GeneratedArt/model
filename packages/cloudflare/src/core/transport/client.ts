@@ -672,6 +672,8 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       await this.#ports.audit.append({
         ...{ kind, projectKey, principalId, environment, requestId, target, status, errorCode },
         operationId: entry.descriptor.id,
+        operationVersion: entry.descriptor.version,
+        manifestDigest: this.#ports.manifest.digest,
         argumentDigest: state.argumentDigest,
         policyRevision: decision?.policyRevision ?? null,
         grantRevision: decision?.grantRevision ?? null,

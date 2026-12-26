@@ -66,6 +66,9 @@ void test("a read sends exactly the reviewed request and says where the answer c
       [projectKey, operationId, policyRevision, grantRevision, evidenceClass],
       ["atlas", "queues.get", "policy-1", "grant-1", "synthetic"],
     );
+    // The receipt and the answer say the same about where the operation is defined.
+    assert.equal(event.operationVersion, outcome.provenance.operationVersion);
+    assert.equal(event.manifestDigest, outcome.provenance.manifestDigest);
   }
   // Before sending, for the request, and before the answer is handed over.
   assert.equal(authorizer.asked.length, 3);

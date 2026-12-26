@@ -422,6 +422,8 @@ export class World {
     return {
       ...{ kind: "result", projectKey, principalId, environment, requestId },
       ...{ operationId: wish.descriptor.id, target: wish.target },
+      operationVersion: wish.descriptor.version,
+      manifestDigest: wish.descriptor.transport === "local" ? null : OPERATIONS.digest,
       argumentDigest: sha256(wish.body ?? ""),
       policyRevision: this.identity.policy.revision,
       grantRevision: null,

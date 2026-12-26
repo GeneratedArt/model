@@ -176,13 +176,15 @@ export interface ActivityEvent {
   readonly environment: Context["environment"];
   readonly requestId: string;
   readonly operationId: string;
+  readonly operationVersion: number;
   /**
-   * Which version of the operation, and the digest of the manifest that defines it, or null for
-   * an operation that no manifest has. The same values as in the provenance of its outcome.
-   * They are optional until the log (#75) stores them, and nobody sends them before that.
+   * The manifest that the writer had, as in the provenance of an outcome. Null for an operation
+   * that it does not have, such as a local one. The version is then 1 and says nothing about
+   * an operation that has left the manifest; the intent of the change has the right one.
+   * The receipt of a tool call names the registry of tools instead, also if it refuses a tool
+   * that is not in it.
    */
-  readonly operationVersion?: number;
-  readonly manifestDigest?: Sha256 | null;
+  readonly manifestDigest: Sha256 | null;
   readonly target: ResourceRef | null;
   /** Of the arguments. The arguments themselves are never stored. */
   readonly argumentDigest: Sha256;

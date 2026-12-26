@@ -16,6 +16,7 @@ import {
   apply,
   approvalUse,
   ChangePlanner,
+  PlanExecutor,
   covers,
   differences,
   planDigest,
@@ -709,6 +710,48 @@ void test("without evidence a change is not made, or stays in doubt", async () =
   assert.match(receipt.reason ?? "", /audit_unavailable/);
   w.audit.append = append;
   assert.equal((await w.reconcile(stored.ref)).status, "recovery_required");
+});
+
+void test("a receipt names the version and manifest of its operation, also after an update", async () => {
+  const entries = MANIFEST.list().map((entry) => ({
+    ...entry,
+    descriptor: { ...entry.descriptor, version: 3 },
+  }));
+  const manifest = new OperationManifest(entries);
+  const w = world({ manifest });
+  const stored = await w.plan("queue.one", queueRef, { delay: 5 });
+  const append = w.audit.append.bind(w.audit);
+  w.audit.append = (event) =>
+    event.kind === "reconciliation" ? Promise.reject(new Error("full")) : append(event);
+  assert.equal((await w.run(stored)).status, "unknown");
+  w.audit.append = append;
+  const seen = () =>
+    w.audit.events.map((one) => [one.kind, one.operationVersion, one.manifestDigest]);
+  const sent = seen();
+  assert.ok(sent.length > 1);
+  for (const [, version, digest] of sent) {
+    assert.deepEqual([version, digest], [3, manifest.digest]);
+  }
+
+  // The program was updated, and its manifest does not have the operation any more.
+  const id = stored.plan.steps[0]?.operationId;
+  const updated = new OperationManifest(entries.filter(({ descriptor }) => descriptor.id !== id));
+  const { directory, client, journal, clock, authorizer, approvals, artifacts, audit } = w;
+  const ports = { directory, journal, clock };
+  const planner = new ChangePlanner({
+    ...{ ...ports, kinds: [pair, one], client, authorizer, manifest: updated },
+  });
+  assert.deepEqual(planner.originOf("queues.get"), {
+    ...{ operationVersion: 3, manifestDigest: updated.digest },
+  });
+  const executor = new PlanExecutor({
+    ...{ ...ports, planner, mutations: client, approvals, artifacts, audit },
+    manifestDigest: updated.digest,
+  });
+  const settled = await clock.drive(executor.reconcile(w.context(), stored.ref));
+  assert.equal(settled.status, "succeeded");
+  const last = w.audit.events.findLast(({ kind }) => kind === "reconciliation");
+  assert.deepEqual([last?.operationVersion, last?.manifestDigest], [1, null]);
 });
 
 void test("a plan made for other operations is not carried out", async () => {

@@ -609,6 +609,7 @@ export class PlanExecutor {
           principalId: context.principalId,
         },
         ...{ environment: plan.environment, requestId: context.requestId, operationId, target },
+        ...this.#ports.planner.originOf(operationId),
         argumentDigest: structuredDigest("cloudflare-step/v1", { params, body, files }),
         ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
         planDigest: plan.digest,

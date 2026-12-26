@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ConnectorError, type Context } from "../../../src/core/contracts/index.ts";
-import type { Adapter } from "../../../src/mcp/registry/index.ts";
-import { account, answer, context } from "../registry/support.ts";
+import { type Adapter, CATALOGUE, Registry } from "../../../src/mcp/registry/index.ts";
+import { account, answer, context, manifest } from "../registry/support.ts";
 import { MAIN, never, PLAN, setUp, tick, untilStopped } from "./support.ts";
 
 const done = { attemptRef: "att_12345678", state: "succeeded" };
@@ -127,6 +127,29 @@ test("a write has a durable intent before its adapter runs", async () => {
       ["result", "apr_12345678", "policy-1"],
     ],
   );
+});
+
+test("a receipt names the same version and manifest as the provenance", async () => {
+  const third = CATALOGUE.map((tool) => ({ ...tool, version: 3 }));
+  const { connector, audit, state } = setUp(
+    { execute_remediation: async () => answer(done) },
+    { registry: new Registry(third, manifest()) },
+  );
+  await connector.invoke("execute_remediation", PLAN, context());
+  const origin = (e: {
+    operationId: string;
+    operationVersion: number;
+    manifestDigest: unknown;
+  }) => [e.operationId, e.operationVersion, e.manifestDigest];
+  assert.deepEqual(origin(audit.events[0]!), origin(audit.events[1]!));
+  state.grant = null;
+  for (const tool of ["execute_remediation", "run_shell"]) {
+    const { provenance } = await connector.invoke(tool, PLAN, context());
+    assert.deepEqual(origin(audit.events.at(-1)!), origin(provenance));
+    assert.notEqual(provenance.manifestDigest, null);
+  }
+  // Both stages of the write named the tool as it is listed.
+  assert.deepEqual(origin(audit.events[0]!), origin(audit.events[2]!));
 });
 
 test("without a receipt nothing is written, and no answer leaves", async () => {
