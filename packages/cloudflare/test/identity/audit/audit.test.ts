@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import type { Readable } from "node:stream";
 import { describe, it } from "node:test";
+import { canonicalize, structuredDigest } from "@generatedart/contracts";
 import type { ActivityEvent } from "../../../src/core/contracts/index.ts";
 import type { ReceiptFilter, UnsentChange } from "../../../src/identity/audit/index.ts";
 import {
@@ -270,34 +271,56 @@ describe("activity receipts", () => {
 
 describe("the version of an operation in a receipt", () => {
   const other = `sha256:${"3".repeat(64)}` as const;
-  /** As a program wrote it that did not know these fields. */
-  const early = ({ operationVersion: _v, manifestDigest: _m, ...event }: ActivityEvent) =>
-    event as ActivityEvent;
+  /** Stores an event as a program did that did not know these fields. The log cannot any more. */
+  const appendOld = async (world: World, path: string, event: ActivityEvent) => {
+    const { eventId } = await world.identity.log.append(event);
+    const db = new DatabaseSync(path);
+    const row = db.prepare("SELECT * FROM events WHERE id = ?").get(eventId) ?? {};
+    const { operationVersion, manifestDigest, ...rest } = JSON.parse(String(row["body"])) as Record<
+      string,
+      unknown
+    >;
+    assert.ok(operationVersion !== undefined && manifestDigest !== undefined);
+    const body = { ...rest, schema: "activity-receipt/1" };
+    const bodyDigest = structuredDigest("cloudflare-activity-body/v1", body);
+    const linked = [row["project"], row["seq"], row["prior"], bodyDigest];
+    const digest = structuredDigest("cloudflare-activity-link/v1", linked);
+    db.prepare("UPDATE events SET body = ?, bodyDigest = ?, digest = ? WHERE id = ?").run(
+      ...[canonicalize(body), bodyDigest, digest, eventId],
+    );
+    db.close();
+    return eventId;
+  };
   const shown = (world: World) =>
     world.identity.log
       .page(world.context(), all, { cursor: null, limit: 100 })
       .data?.receipts.map((r) => [r.kind, r.operationVersion, r.manifestDigest]);
 
   it("is kept with its manifest, and is unknown where nobody named it", async () => {
-    const world = await ready();
-    const { log } = world.identity;
-    const event = world.event(world.context(), readSettings);
-    await log.append({ ...event, operationVersion: 7, manifestDigest: other });
-    await log.append({ ...event, operationVersion: 2, manifestDigest: null });
-    await log.append(early(event));
-    assert.deepEqual(shown(world), [
-      ["result", 7, other],
-      ["result", 2, null],
-      ["result", "unknown", "unknown"],
-    ]);
-    assert.deepEqual(log.verify("alpha").problems, []);
+    await withFile(async (path) => {
+      const world = await ready({ path });
+      const { log } = world.identity;
+      const event = world.event(world.context(), readSettings);
+      await appendOld(world, path, event);
+      await log.append({ ...event, operationVersion: 7, manifestDigest: other });
+      await log.append({ ...event, operationVersion: 2, manifestDigest: null });
+      assert.deepEqual(shown(world), [
+        ["result", "unknown", "unknown"],
+        ["result", 7, other],
+        ["result", 2, null],
+      ]);
+      assert.deepEqual(log.verify("alpha").problems, []);
+    });
   });
 
-  it("is refused in halves or in another form", async () => {
+  it("is refused when missing, in halves or in another form", async () => {
     const world = await ready();
     const { log } = world.identity;
-    const event = early(world.event(world.context(), readSettings));
+    const full = world.event(world.context(), readSettings);
+    const { operationVersion: _v, manifestDigest: _m, ...event } = full;
     for (const part of [
+      {},
+      { schema: "activity-receipt/1" },
       { operationVersion: 1 },
       { manifestDigest: other },
       { manifestDigest: null },
@@ -305,7 +328,7 @@ describe("the version of an operation in a receipt", () => {
       { operationVersion: 0, manifestDigest: other },
       { operationVersion: 1.5, manifestDigest: other },
       { operationVersion: 1, manifestDigest: "latest" },
-      { schema: "activity-receipt/2" },
+      { operationVersion: 1, manifestDigest: other, schema: "activity-receipt/1" },
     ]) {
       await assert.rejects(log.append({ ...event, ...part } as never), JSON.stringify(part));
     }
@@ -319,9 +342,7 @@ describe("the version of an operation in a receipt", () => {
       const wish: Wish = { ...configure, use };
       const context = world.context();
       await world.identity.policy.consume(context, use);
-      const { eventId } = await world.identity.log.append(
-        early(world.event(context, wish, intent)),
-      );
+      const eventId = await appendOld(world, path, world.event(context, wish, intent));
       assert.ok(world.identity.log.sign(eventId));
       // The program was replaced, and with it the manifest.
       const next = resume(world, path);
@@ -344,27 +365,31 @@ describe("the version of an operation in a receipt", () => {
   });
 
   it("is that of the intent when a step is closed as never sent, or its receipt withdrawn", async () => {
-    for (const isEarly of [false, true]) {
-      const world = await ready();
-      const { log, policy } = world.identity;
-      const use = world.approve(configure);
-      await policy.consume(world.context(), use);
-      const event = world.event(world.context(), { ...configure, use }, intent);
-      await log.append(isEarly ? early(event) : event);
-      const closed = await log.closeUnsent({
-        ...{ context: world.ops(), approvalRef: use.approvalRef, beforeDigest: null },
-        ...{ planDigest: use.binding.planDigest, operationId: configure.descriptor.id },
-        target: configure.target,
+    for (const isOld of [false, true]) {
+      await withFile(async (path) => {
+        const world = await ready({ path });
+        const store = async (event: ActivityEvent) =>
+          isOld ? appendOld(world, path, event) : (await world.identity.log.append(event)).eventId;
+        const { log, policy } = world.identity;
+        const use = world.approve(configure);
+        await policy.consume(world.context(), use);
+        const event = world.event(world.context(), { ...configure, use }, intent);
+        await store(event);
+        const closed = await log.closeUnsent({
+          ...{ context: world.ops(), approvalRef: use.approvalRef, beforeDigest: null },
+          ...{ planDigest: use.binding.planDigest, operationId: configure.descriptor.id },
+          target: configure.target,
+        });
+        assert.equal(closed, true);
+        const [first, last] = shown(world) ?? [];
+        assert.deepEqual(last, ["reconciliation", ...(first ?? []).slice(1)]);
+        assert.equal(first?.[1], isOld ? "unknown" : 1);
+        const lone = world.event(world.context({ requestId: "request-9" }), readSettings);
+        const eventId = await store(lone);
+        log.withdraw("alpha", eventId, "asked_to");
+        const { problems, withdrawn } = log.verify("alpha");
+        assert.deepEqual([problems, withdrawn], [[], 1]);
       });
-      assert.equal(closed, true);
-      const [first, last] = shown(world) ?? [];
-      assert.deepEqual(last, ["reconciliation", ...(first ?? []).slice(1)]);
-      assert.equal(first?.[1], isEarly ? "unknown" : 1);
-      const lone = world.event(world.context({ requestId: "request-9" }), readSettings);
-      const { eventId } = await log.append(isEarly ? early(lone) : lone);
-      log.withdraw("alpha", eventId, "asked_to");
-      const { problems, withdrawn } = log.verify("alpha");
-      assert.deepEqual([problems, withdrawn], [[], 1]);
     }
   });
 });

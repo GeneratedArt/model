@@ -75,7 +75,10 @@ const receiptFields = {
   startedAt: instant,
   finishedAt: nullable(instant),
 } as const;
-/** From before a receipt named what defines its operation. Kept as it was written. */
+/**
+ * From before a receipt named what defines its operation. These are read as they were written. A
+ * new one comes only from closing an intent of this version, which says no more than that intent.
+ */
 const firstReceiptShape = object({ ...receiptFields, schema: oneOf(["activity-receipt/1"]) });
 const receiptShape = object({
   ...receiptFields,
@@ -285,10 +288,7 @@ export class ActivityLog implements AuditSink {
     return Promise.resolve().then(() => {
       let receipt: ActivityReceipt;
       try {
-        // Each shape refuses an event that has only one of the two, and none is made up.
-        receipt = Object.hasOwn(event, "operationVersion")
-          ? receiptShape({ schema: "activity-receipt/2", ...this.#stamp(), ...event })
-          : firstReceiptShape({ schema: "activity-receipt/1", ...this.#stamp(), ...event });
+        receipt = receiptShape({ schema: "activity-receipt/2", ...this.#stamp(), ...event });
       } catch (error) {
         throw refuse(error instanceof ShapeError ? error.message : "event is not plain data");
       }
