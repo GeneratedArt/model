@@ -10,6 +10,11 @@
   "dependencies": {
     "@generatedart/contracts": "workspace:*",
     "@generatedart/evidence-store": "workspace:*",
+    "@generatedart/gateway": "workspace:*",
+    "@modelcontextprotocol/server": "2.6.0",
     "ajv": "8.20.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0"
   }
 }
