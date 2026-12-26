@@ -12,6 +12,8 @@ log.verify("alpha", checkpoint);
 
 A receipt has only codes, aliases, digests, numbers and times. No field takes text, so a provider message, a token or customer data cannot get in. [`log.ts`](log.ts) has the exact shape.
 
+`activity-receipt/2` also names the version of the operation and the digest of the manifest that defines it, or null for an operation that no manifest has. An event with neither is stored as `activity-receipt/1`, and `page` shows null for both. An event with only one is refused. Receipts of version 1 stay as they were written, and one chain can hold both. Which change a receipt is about does not depend on these fields, so a reading after a manifest update can settle an older change. An older program that reads a file with version 2 reports `changed_receipt`.
+
 ## Changes
 
 1. `intent` is stored before anything is sent. If that fails, nothing is sent. A target has at most one open change.
@@ -44,6 +46,6 @@ Each project has its own chain, and each link covers the one before. `verify` fi
 
 A process can stop between storing an intent and signing it. Nothing was sent, but the target stays blocked. If the target meanwhile looks as if the change was made, for example by hand, every `ok` reading is refused and the plan ends as `unknown`. `closeUnsent` answers this for the planner. It returns true only if no request was signed for the step, and closes an open intent in the same transaction, so that none can be signed later. It also leaves a mark in the chain. An intent for that step that arrives later, from a process that slept or whose clock is wrong, is refused. If a request was signed it returns false, and the provider has to be read. It throws if the approval does not have that step, if the state it is said to start from fits nothing that is known, or if it cannot tell two steps apart. Only the one who asked for the plan, or somebody with a grant for this operation on this target, can ask. It still answers after the approval was revoked, because closing allows nothing.
 
-**It helps only with a planner that asks.** That is [PR 133](https://github.com/GeneratedArt/model/pull/133). Until then the journal keeps its lock, and the target has to be set back by hand.
+**It helps only with a planner that asks**, as [this one](../../change/planner/README.md) does.
 
 A mark is about one starting state, or about every state if the caller names none. If a plan makes the same change from the same state twice, its second one always needs a person.

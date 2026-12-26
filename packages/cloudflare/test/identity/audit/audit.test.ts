@@ -268,6 +268,106 @@ describe("activity receipts", () => {
   });
 });
 
+describe("the version of an operation in a receipt", () => {
+  const other = `sha256:${"3".repeat(64)}` as const;
+  /** As a program wrote it that did not know these fields. */
+  const early = ({ operationVersion: _v, manifestDigest: _m, ...event }: ActivityEvent) => event;
+  const shown = (world: World) =>
+    world.identity.log
+      .page(world.context(), all, { cursor: null, limit: 100 })
+      .data?.receipts.map((r) => [r.kind, r.operationVersion, r.manifestDigest]);
+
+  it("is kept with its manifest, and null stays null where nobody named it", async () => {
+    const world = await ready();
+    const { log } = world.identity;
+    const event = world.event(world.context(), readSettings);
+    await log.append({ ...event, operationVersion: 7, manifestDigest: other });
+    await log.append({ ...event, operationVersion: 2, manifestDigest: null });
+    await log.append(early(event));
+    assert.deepEqual(shown(world), [
+      ["result", 7, other],
+      ["result", 2, null],
+      ["result", null, null],
+    ]);
+    assert.deepEqual(log.verify("alpha").problems, []);
+  });
+
+  it("is refused in halves or in another form", async () => {
+    const world = await ready();
+    const { log } = world.identity;
+    const event = early(world.event(world.context(), readSettings));
+    for (const part of [
+      { operationVersion: 1 },
+      { manifestDigest: other },
+      { manifestDigest: null },
+      { operationVersion: undefined, manifestDigest: undefined },
+      { operationVersion: 0, manifestDigest: other },
+      { operationVersion: 1.5, manifestDigest: other },
+      { operationVersion: 1, manifestDigest: "latest" },
+      { schema: "activity-receipt/2" },
+    ]) {
+      await assert.rejects(log.append({ ...event, ...part } as never), JSON.stringify(part));
+    }
+    assert.equal(log.verify("alpha").receipts, 0);
+  });
+
+  it("does not matter for which change a receipt is about, in one chain or after a restart", async () => {
+    await withFile(async (path) => {
+      const world = await ready({ path });
+      const use = world.approve(configure);
+      const wish: Wish = { ...configure, use };
+      const context = world.context();
+      await world.identity.policy.consume(context, use);
+      const { eventId } = await world.identity.log.append(
+        early(world.event(context, wish, intent)),
+      );
+      assert.ok(world.identity.log.sign(eventId));
+      // The program was replaced, and with it the manifest.
+      const next = resume(world, path);
+      const { log } = next.identity;
+      const found = { ...reading, operationVersion: 2, manifestDigest: other } as const;
+      await log.append(next.event(next.ops(), wish, found));
+      assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
+      assert.deepEqual(shown(next), [
+        ["intent", null, null],
+        ["reconciliation", 2, other],
+      ]);
+      // Somebody edits the file and gives the old receipt a version.
+      const db = new DatabaseSync(path);
+      db.exec("UPDATE events SET body = replace(body, 'activity-receipt/1', 'activity-receipt/2')");
+      db.close();
+      assert.deepEqual(log.verify("alpha").problems.slice(0, 1), ["changed_receipt_at_1"]);
+      const page = log.page(next.context(), all, { cursor: null, limit: 10 });
+      assert.deepEqual([page.data, page.error?.code], [null, "audit_unavailable"]);
+    });
+  });
+
+  it("is that of the intent when a step is closed as never sent, or its receipt withdrawn", async () => {
+    for (const isEarly of [false, true]) {
+      const world = await ready();
+      const { log, policy } = world.identity;
+      const use = world.approve(configure);
+      await policy.consume(world.context(), use);
+      const event = world.event(world.context(), { ...configure, use }, intent);
+      await log.append(isEarly ? early(event) : event);
+      const closed = await log.closeUnsent({
+        ...{ context: world.ops(), approvalRef: use.approvalRef, beforeDigest: null },
+        ...{ planDigest: use.binding.planDigest, operationId: configure.descriptor.id },
+        target: configure.target,
+      });
+      assert.equal(closed, true);
+      const [first, last] = shown(world) ?? [];
+      assert.deepEqual(last, ["reconciliation", ...(first ?? []).slice(1)]);
+      assert.equal(first?.[1], isEarly ? null : 1);
+      const lone = world.event(world.context({ requestId: "request-9" }), readSettings);
+      const { eventId } = await log.append(isEarly ? early(lone) : lone);
+      log.withdraw("alpha", eventId, "asked_to");
+      const { problems, withdrawn } = log.verify("alpha");
+      assert.deepEqual([problems, withdrawn], [[], 1]);
+    }
+  });
+});
+
 describe("a step whose sender was interrupted", () => {
   const start = `sha256:${"1".repeat(64)}` as const;
   const other = `sha256:${"2".repeat(64)}` as const;
