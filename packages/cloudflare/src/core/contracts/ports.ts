@@ -176,6 +176,13 @@ export interface ActivityEvent {
   readonly environment: Context["environment"];
   readonly requestId: string;
   readonly operationId: string;
+  /**
+   * Which version of the operation, and the digest of the manifest that defines it, or null for
+   * an operation that no manifest has. The same values as in the provenance of its outcome.
+   * They are optional until the log (#75) stores them, and nobody sends them before that.
+   */
+  readonly operationVersion?: number;
+  readonly manifestDigest?: Sha256 | null;
   readonly target: ResourceRef | null;
   /** Of the arguments. The arguments themselves are never stored. */
   readonly argumentDigest: Sha256;
