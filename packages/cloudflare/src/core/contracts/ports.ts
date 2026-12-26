@@ -179,7 +179,8 @@ export interface ActivityEvent {
   readonly operationVersion: number;
   /**
    * The manifest that the writer had, as in the provenance of an outcome. Null for an operation
-   * that it does not have, such as a local one. The version is then 1.
+   * that it does not have, such as a local one. The version is then 1 and says nothing about
+   * an operation that has left the manifest; the intent of the change has the right one.
    */
   readonly manifestDigest: Sha256 | null;
   readonly target: ResourceRef | null;
