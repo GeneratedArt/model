@@ -22,6 +22,7 @@ import {
   ReviewDesk,
   type PlanArtifact,
   type Problem,
+  type ReviewBasis,
 } from "./review.ts";
 
 export type IacAction = "none" | "read" | "create" | "update" | "delete" | "replace";
@@ -43,7 +44,7 @@ export interface IacChange {
 
 export interface IacPlanReview {
   readonly schema: "IacPlanReview";
-  readonly version: 1;
+  readonly version: 2;
   readonly tool: PlanArtifact["tool"];
   readonly commit: string;
   readonly artifactDigest: Sha256;
@@ -60,6 +61,7 @@ export interface IacPlanReview {
   readonly isBlocked: boolean;
   /** Always false. A change is planned again with the connector's own planner. */
   readonly isApplicable: false;
+  readonly basis: ReviewBasis;
   readonly evidenceClass: "synthetic";
   readonly digest: Sha256;
 }
@@ -407,11 +409,11 @@ export class PlanInspector extends ReviewDesk {
     return this.run(context, REVIEW_OPERATIONS.inspect, async () => {
       const { store } = this.ports;
       const artifact = await this.find(planArtifactRef, (ref) => store.plan(ref), checkArtifact);
-      return { target: artifact.account, work: () => this.#review(context, artifact) };
+      return { target: artifact.account, work: (basis) => this.#review(context, artifact, basis) };
     });
   }
 
-  #review(context: Context, artifact: PlanArtifact): IacPlanReview {
+  #review(context: Context, artifact: PlanArtifact, basis: ReviewBasis): IacPlanReview {
     const { pinned } = this.ports;
     const { tool, account } = artifact;
     if (account.kind !== "account") throw invalid("a plan belongs to an account");
@@ -480,17 +482,17 @@ export class PlanInspector extends ReviewDesk {
       problems.push({ at: "/", what: `${drift.length} resources changed outside the tool` });
     }
     const review: Omit<IacPlanReview, "digest"> = {
-      ...{ schema: "IacPlanReview", version: 1, tool, commit: artifact.commit },
+      ...{ schema: "IacPlanReview", version: 2, tool, commit: artifact.commit },
       ...{ artifactDigest: artifact.digest, sourceDigest: artifact.sourceDigest },
       ...{ lockDigest: artifact.lockDigest, changes, order: order?.map(name) ?? null },
       drift: drift.map((address, i) => names.get(address) ?? shown(address, i)),
       risk: changes
         .map((change) => change.risk)
         .reduce<Risk>((a, b) => (RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b), "READ"),
-      ...{ problems, isBlocked: problems.length > 0, isApplicable: false },
+      ...{ problems, isBlocked: problems.length > 0, isApplicable: false, basis },
       evidenceClass: "synthetic",
     };
-    return { ...review, digest: structuredDigest("iac-plan-review/v1", review) };
+    return { ...review, digest: structuredDigest("iac-plan-review/v2", review) };
   }
 
   /** Checks everything that the new settings lead to, bindings above all, against the grant. */

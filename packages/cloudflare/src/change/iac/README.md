@@ -10,7 +10,7 @@ await reviewer.propose(context, { configRef, text });
 await new PlanInspector(ports).inspect(context, planArtifactRef);
 ```
 
-Each method takes a reference that the host registered in an `IacStore`. A path, a URL or a command is not a reference. Policy is asked before the lookup, for the target, and again after the work.
+Each method takes a reference that the host registered in an `IacStore`. A path, a URL or a command is not a reference. Policy is asked before the lookup, for the target, and again after the work. If the policy or the grant changed in between, there is no result. Every result has a `basis`: project, operation, policy revision and grant revision. It is part of the digest, so the same file reviewed under another policy has another digest.
 
 ## Files
 
@@ -39,7 +39,7 @@ A queue is bound by name and is not resolved. That is a warning. So are mistakes
 
 `compare` looks at names, types and resources, not at the values of variables. A queue without an alias and any Durable Object binding is `unknown`, and then the two are not the same.
 
-`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. A line of more than 1,000 characters is hidden as a whole. If the former text holds a secret or cannot be read, none of its lines is shown. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
+`propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. A line of more than 1,000 characters is hidden as a whole. If the former text holds a secret or cannot be read, none of its lines is shown. `test` is a command for a person that builds the new text and sends nothing. It runs the build of the project, and nothing here starts it. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
 
 ## `inspect`
 

@@ -20,6 +20,9 @@ import {
   type DeployedBindings,
   type PlanArtifact,
 } from "@generatedart/cloudflare/change/iac";
+import { networkKinds } from "@generatedart/cloudflare/change/network";
+import { FixtureCloud, setup } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
 
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const ZONE = "fedcba9876543210fedcba9876543210";
@@ -374,6 +377,127 @@ void test("a comparison tells missing, undeclared, different and unknown apart",
   await assert.rejects(compare(), code("invalid_request", /not valid/));
 });
 
+void test("a result names what it was made under, and nothing may change meanwhile", async () => {
+  const env = world();
+  const { reviewer, inspector, authorizer, context } = env;
+  const configRef = env.register(TOML);
+  env.deployed.set("inv_api1", {
+    ...{ worker, observedAt: "2026-01-01T00:00:00.000Z", isComplete: true, bindings: [] },
+  });
+  await env.artifact(terraform([]));
+  const runs = {
+    "iac.configuration.validate": () => reviewer.validate(context, configRef),
+    "iac.inventory.compare": () =>
+      reviewer.compare(context, { baselineRef: "inv_api1", configRef }),
+    "iac.source.propose": () => reviewer.propose(context, { configRef, text: `${TOML}# x` }),
+    "iac.plan.inspect": () => inspector.inspect(context, "tfp_main"),
+  };
+  for (const [operationId, run] of Object.entries(runs)) {
+    const first = await run();
+    assert.deepEqual(first.basis, {
+      ...{ projectKey: "atlas", operationId },
+      ...{ policyRevision: "policy-1", grantRevision: "grant-1" },
+    });
+    assert.equal(first.evidenceClass, "synthetic");
+    for (const field of ["policyRevision", "grantRevision"] as const) {
+      const before = authorizer[field];
+      authorizer.asked.length = 0;
+      authorizer.rule = () => {
+        if (authorizer.asked.length === 3) authorizer[field] = "changed";
+        return true;
+      };
+      await assert.rejects(run(), code("policy_denied", /changed during/), operationId);
+      // Under the new revision it is another result.
+      assert.notEqual((await run()).digest, first.digest);
+      authorizer.rule = () => true;
+      authorizer[field] = before;
+    }
+  }
+});
+
+void test("the test command of a proposal names the file and its environment", async () => {
+  const env = world();
+  const preview = fixtureContext({ environment: "preview" });
+  const text = TOML.replace(/routes = .*/, "");
+  const configRef = env.register(text, {
+    ...{ worker: { ...worker, environment: "preview" }, section: "preview" },
+    path: "apps/api/wrangler.toml",
+  });
+  env.directory.add(
+    ...([
+      "atlas",
+      fixtureRef({ kind: "kv_namespace", alias: "other", environment: "preview" }),
+    ] as const),
+    ...(["namespace_id", KV_PREVIEW] as const),
+  );
+  const proposal = await env.reviewer.propose(preview, { configRef, text: `${text}# x` });
+  assert.match(proposal.test, / --config=apps\/api\/wrangler\.toml --env=preview$/);
+});
+
+void test("the digest of a real plan follows from the source that was reviewed", async () => {
+  const setting = fixtureRef({ kind: "zone_setting", alias: "tls-mode" });
+  const cloud = new FixtureCloud({
+    "GET /zones/*/settings/*": () => ({ id: "ssl", value: "full" }),
+  });
+  const empty = {
+    salt: "x".repeat(32),
+    records: [],
+    targets: [],
+    routes: [],
+    domains: [],
+    audiences: [],
+    wafRules: [],
+  };
+  const planned = async (source: string, lock = "lock") => {
+    // The same request at the same time, so that only the review can make a difference.
+    const w = setup(networkKinds(empty), cloud);
+    w.directory.add("atlas", setting, "setting_id", "ssl");
+    const context = w.context();
+    const review = await world().check(source, { lockDigest: sha256(lock) });
+    const { baselineRef } = await w.planner.baseline(context, "zone.setting", setting);
+    const { plan } = await w.planner.plan(context, {
+      ...{ changeKind: "zone.setting", target: setting, desiredSpec: { value: "strict" } },
+      ...{ baselineRef, findingRef: reviewRef(review) },
+    });
+    return plan.digest;
+  };
+  const first = await planned(TOML);
+  assert.equal(await planned(TOML), first);
+  assert.notEqual(await planned(`${TOML}# x`), first);
+  assert.notEqual(await planned(TOML, "other lock"), first);
+});
+
+void test("reviews send nothing, as the pinned baseline says", async (t) => {
+  const reviewed = (run: (env: ReturnType<typeof world>) => Promise<string>) => async () => {
+    let requests = 0;
+    const real = globalThis.fetch;
+    globalThis.fetch = () => {
+      requests += 1;
+      return Promise.reject(new Error("no network"));
+    };
+    try {
+      return { status: await run(world()), requests, changes: 0 };
+    } finally {
+      globalThis.fetch = real;
+    }
+  };
+  const validity = ({ isValid }: { isValid: boolean }) => (isValid ? "valid" : "invalid");
+  const blocked = ({ isBlocked }: { isBlocked: boolean }) => (isBlocked ? "blocked" : "clear");
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    valid: reviewed(async (env) => validity(await env.check(TOML))),
+    foreign_id: reviewed(async (env) =>
+      validity(await env.check(TOML.replace(KV, "c".repeat(32)))),
+    ),
+    wrong_zone: reviewed(async (env) =>
+      validity(await env.check(TOML.replaceAll("example.com", "example.org"))),
+    ),
+    empty_plan: reviewed(async (env) => blocked(await env.artifact(terraform([])))),
+    unknown_type: reviewed(async (env) =>
+      blocked(await env.artifact(terraform([change("made_up", "x", ["create"], {})]))),
+    ),
+  });
+});
+
 void test("a new text is shown as a diff, and only if it is valid", async () => {
   const env = world();
   const configRef = env.register(TOML);
@@ -388,6 +512,10 @@ void test("a new text is shown as a diff, and only if it is valid", async () => 
     `+${from + 2}: database_id = "(ID of d1_database catalogue)"`,
   ]);
   assert.match(proposal.rollback, /revert/);
+  assert.equal(
+    proposal.test,
+    'pnpm exec wrangler deploy --dry-run --config=wrangler.toml --env=""',
+  );
   assert.notEqual(proposal.beforeDigest, proposal.afterDigest);
   await assert.rejects(propose(TOML), code("invalid_request", /same/));
   await assert.rejects(
