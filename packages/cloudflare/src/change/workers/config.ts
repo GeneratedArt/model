@@ -172,6 +172,8 @@ export function resolveConfig(
     return "";
   };
   const { bindings: names, previews } = readBindings(own, at, error);
+  // Each of them is looked up in the grant later.
+  if (names.length + previews.length > MAX_ENTRIES) error(at, `more than ${MAX_ENTRIES} bindings`);
   if (env !== null) {
     const here = new Set(names.map(({ name }) => name));
     for (const { name } of readBindings(top, "", () => undefined).bindings) {
