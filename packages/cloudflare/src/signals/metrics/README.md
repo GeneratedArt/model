@@ -8,7 +8,7 @@ Worker, queue and zone metrics. Specified in [#86](https://github.com/GeneratedA
 | `queryQueueMetrics`    | `queueAlias, scopeAlias, metricNames, window, granularity`  | signals                       |
 | `inspectServiceHealth` | `resourceKind, resourceAlias, scopeAlias, window`           | signals, assessment, problems |
 
-The schemas are exported as `*_QUERY_SCHEMA` and `*_OUTCOME_SCHEMA`. `granularity` is `minute`, up to 6 hours, or `hour`, up to 31 days. One answer has at most 1500 points and one call makes at most 12 requests.
+The schemas are exported as `*_QUERY_SCHEMA` and `*_OUTCOME_SCHEMA`. `granularity` is `minute`, up to 6 hours, or `hour`, up to 31 days. One call makes at most 12 requests. One answer has at most 360 points, buckets times metrics, because a tool may answer with 256 KiB: by minute that is 6 hours of one metric or 90 minutes of four. A larger question is refused before anything is asked.
 
 ## How a dataset is read
 

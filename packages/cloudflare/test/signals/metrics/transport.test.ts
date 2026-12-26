@@ -16,6 +16,7 @@ import {
 } from "@generatedart/cloudflare/core/fixtures";
 import { CursorSealer } from "@generatedart/cloudflare";
 import {
+  inspectBuild,
   queryLogs,
   querySecurityEvents,
   SECURITY_ENTRIES,
@@ -26,6 +27,7 @@ import {
   queryQueueMetrics,
   queryWorkerAnalytics,
 } from "@generatedart/cloudflare/signals/metrics";
+import { inspectBilling, inspectUsage, QueryBudget } from "@generatedart/cloudflare/signals/usage";
 import { ScriptedHttp, type Answer } from "../../core/transport/provider.ts";
 import {
   accountData,
@@ -267,4 +269,55 @@ void test("the present state of a queue and the health checks of a zone are REST
   );
   assert.deepEqual(health.data?.problems, ["health.checks_unhealthy"], health.error?.reason);
   assert.ok(zone.http.requests[0]?.url.includes(`/zones/${IDS.zone}/healthchecks?`));
+});
+
+void test("a build and its long log are read through the shared operations", async () => {
+  const record = {
+    ...{ build_uuid: IDS.build, status: "stopped", build_outcome: "fail" },
+    ...{ created_on: "2026-01-10T11:00:00Z", running_on: null, stopped_on: "2026-01-10T11:02:00Z" },
+    build_trigger_metadata: { commit_hash: "3".repeat(40) },
+  };
+  const lines = Array.from({ length: 6000 }, (_, i) => [i, i === 5500 ? "Out of memory" : "ok"]);
+  const { http, clock, ports } = connectWith(
+    SWITCHED_ON,
+    [],
+    rest(record),
+    rest({ lines: lines.slice(0, 5000), cursor: "c1", truncated: false }),
+    rest({ lines: lines.slice(5000), truncated: true }),
+  );
+  const query = { buildAlias: "render-build", scopeAlias: "main" };
+  const outcome = await clock.drive(inspectBuild(ports, context(), query));
+  assert.equal(http.requests.length, 3);
+  // The provider cut the end, so the log counts and is not complete.
+  assert.deepEqual([outcome.data?.log.lines, outcome.data?.log.gap], [6000, "truncated"]);
+  assert.equal(outcome.data?.log.findings[0]?.firstLine, 5501);
+  const off = connect([]);
+  const refused = await off.clock.drive(inspectBuild(off.ports, context(), query));
+  assert.deepEqual([refused.error?.code, off.http.requests.length], ["operation_disabled", 0]);
+});
+
+void test("usage and cost are one shared operation with a filter in the body", async () => {
+  const day = (n: number) => `2026-01-0${n}T00:00:00Z`;
+  const row = {
+    ...{ ChargePeriodStart: day(5), ChargePeriodEnd: day(6) },
+    ...{ x_BillableMetricId: "workers_requests", ConsumedUnit: "Requests", ConsumedQuantity: 3 },
+    ...{ BilledCost: 0.5, BillingCurrency: "USD" },
+  };
+  const { http, clock, ports } = connectWith(SWITCHED_ON, [], rest([row]), rest([row]));
+  const all = { ...ports, budget: new QueryBudget(5, 60_000), ownsAccount: () => true };
+  const query = {
+    scopeAlias: "main",
+    window: { start: "2026-01-05T00:00:00.000Z", end: "2026-01-06T00:00:00.000Z" },
+  };
+  const usage = await clock.drive(
+    inspectUsage(all, context(), { ...query, metricKeys: ["workers_requests"] }),
+  );
+  assert.equal(usage.data?.lines[0]?.quantity, 3, usage.error?.reason);
+  const cost = await clock.drive(inspectBilling(all, context(), query));
+  assert.equal(cost.data?.totals[0]?.amountNano, 500_000_000, cost.error?.reason);
+  const bodies = http.requests.map(({ body }) => JSON.parse(String(body)) as { Metric: string });
+  assert.deepEqual(
+    bodies.map(({ Metric }) => Metric),
+    ["usage", "cost"],
+  );
 });
