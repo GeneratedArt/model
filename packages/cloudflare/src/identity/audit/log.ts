@@ -434,11 +434,11 @@ export class ActivityLog implements AuditSink {
         const intent = row === undefined ? null : tryParse(row);
         if (!isReceipt(intent)) throw refuse("the intent cannot be read");
         const stamp = this.#stamp();
-        const receipt: ActivityReceipt = {
+        const receipt = SHAPES[intent.schema]({
           ...{ ...intent, ...stamp, kind: "reconciliation", principalId, requestId },
           ...{ attempt: 0, status: "failed", errorCode: "network_failure" },
           ...{ startedAt: stamp.at, finishedAt: stamp.at },
-        };
+        });
         this.#write(receipt);
         this.#track(receipt);
         return true;
