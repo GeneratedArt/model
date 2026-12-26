@@ -9,6 +9,8 @@ import {
   fixtureRef,
   VirtualClock,
 } from "@generatedart/cloudflare/core/fixtures";
+import { structuredDigest } from "@generatedart/contracts";
+import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import {
   rotationApproval,
   SecretRotator,
@@ -49,12 +51,18 @@ function world() {
   const provider = new Map([["MAIL_KEY", OLD]]);
   const channel = {
     live: false,
+    /** How often it was asked anything. */
+    reads: 0,
     puts: 0,
     workers: [] as string[],
     answer: "stored" as "stored" | "refused" | "unknown" | "throw",
     onPut: () => undefined as unknown,
-    names: () => Promise.resolve([...provider.keys()]),
+    names: () => {
+      channel.reads += 1;
+      return Promise.resolve([...provider.keys()]);
+    },
     inUse: () => {
+      channel.reads += 1;
       const [ref = null] =
         [...values].find(([, value]) => value === provider.get("MAIL_KEY")) ?? [];
       return Promise.resolve(ref);
@@ -98,6 +106,10 @@ void test("a secret is rotated and put back, and its value is seen by nobody", a
   const { rotator, context, approve, provider, audit, channel } = world();
   const plan = await rotator.plan(context, request);
   assert.equal(plan.risk, "HIGH");
+  assert.deepEqual(
+    [plan.version, plan.operationId, plan.manifestDigest, plan.evidenceClass],
+    [2, "workers.secrets.put", MANIFEST.digest, "synthetic"],
+  );
   assert.equal(channel.puts, 0);
   const result = await rotator.run(context, plan, approve(plan));
   assert.equal(result.status, "rotated");
@@ -193,7 +205,8 @@ void test("malformed, unregistered and foreign requests are refused", async () =
   await assert.rejects(rotator.plan({ ...context }, request), ConnectorError);
   authorizer.rule = () => false;
   await assert.rejects(ask({}), code("policy_denied", /refused/));
-  assert.equal(channel.puts, 0);
+  // Nobody was asked for the names of a Worker's secrets either.
+  assert.deepEqual([channel.puts, channel.reads], [0, 0]);
 });
 
 void test("only the approved plan runs, once, while everything still holds", async () => {
@@ -321,4 +334,21 @@ void test("changing a plan or request while it is used has no effect", async () 
     assert.deepEqual(env.channel.workers, ["api"], when);
     assert.ok(!JSON.stringify(env.audit.events).includes(other));
   }
+});
+
+void test("a plan of another manifest does not run, and what it began can be settled", async () => {
+  const { rotator, context, approve, channel, provider } = world();
+  const { digest: _, ...content } = await rotator.plan(context, request);
+  const other = { ...content, manifestDigest: structuredDigest("x/v1", {}) };
+  const plan: RotationPlan = {
+    ...other,
+    digest: structuredDigest("cloudflare-secret-rotation/v2", other),
+  };
+  const before = channel.reads;
+  const refused = code("plan_mismatch", /another manifest/);
+  await assert.rejects(rotator.run(context, plan, approve(plan)), refused);
+  assert.deepEqual([channel.puts, channel.reads], [0, before]);
+  // An open change blocks its Worker, so an update of the manifest must not leave it open.
+  provider.set("MAIL_KEY", NEW);
+  assert.equal((await rotator.settle(context, plan, "apr_owner")).status, "rotated");
 });
