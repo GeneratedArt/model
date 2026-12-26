@@ -46,14 +46,22 @@ Nothing here empties a bucket. The provider refuses to delete one that holds an 
 `SecretRotator` plans, runs and undoes one rotation. No type has a place for a value: the channel, which only the trusted broker implements, takes it from the vault. The [planner](../planner/README.md) and the [transport](../../core/transport/README.md) still refuse every operation of data class `secret`.
 
 - Only a registered secret can be rotated. The vault must hold the new value and the one in use now, both usable for 7 more days. It must also say that the old one is in use (`isInUse`), or `undo` could bring back something else. The provider cannot confirm that.
-- The approval is for one plan and is used once.
+- The approval is for one plan and is used once. The plan names the operation and the digest of the manifest, and does not run with another one. What it began can still be settled or undone.
+- A real channel must compute the digest it passes to `policy.signing` from the reference of the value it is about to send. Copying it from the approval would prove nothing. The fixture channel copies it.
 - `rotated` needs a stored value, a record and a healthy Worker. `unknown` means that either value may be in use. `unhealthy` means that `undo` is due, which is another plan with another approval.
+
+With the real `createIdentity`, the owner's desk connects two things. `planIsCurrent` also asks the rotator, because the planner does not know these plans. The channel asks `policy.signing` right before the value leaves, or the log takes no `stored`:
+
+```ts
+const planIsCurrent = async (context, digest) =>
+  (await rotator.planIsCurrent(context, digest)) || (await planner.planIsCurrent(context, digest));
+```
 
 A model may see the plan. The vault references are the operator's input and never arguments of a tool.
 
 ## Migrations
 
-`simulateMigration` judges a [dry run](../storage/README.md). `isEligible` needs an approved repository change with exactly these files, whose author did not approve it, and a dry run, a test restore and a rehearsal on a restored copy that are each at most 7 days old and whose questions about the rows all passed. `isApplied` is always `false`: no operation of the connector applies a migration.
+`simulateMigration` judges a [dry run](../storage/README.md). `isEligible` needs an approved repository change with exactly these files, whose author did not approve it, and a dry run, a test restore and a rehearsal on a restored copy that are each at most 7 days old and whose questions about the rows all passed. `isApplied` is always `false`: no operation of the connector applies a migration. That is also why it takes no approval. It refuses a dry run of another project or environment, asks policy whether the caller may plan changes of the database, and counts a grant or policy that changed since the dry run as a problem.
 
 ## Tools
 
@@ -67,7 +75,11 @@ A model may see the plan. The vault references are the operator's input and neve
 
 - The provider does not show writes to KV and R2, so a write after the retirement goes unseen there. A D1 write shows only if it changes the size of the file.
 - Requests to a `workers.dev` address, other accounts, and tokens that reach a resource directly are not seen.
-- A rotation has no journal. After `unknown`, run a new plan with the same two references: storing the same value twice does no harm. `undo` works once the vault says which value is in use. Two processes are not kept apart, except by the approval.
+- A rotation has no journal, so keep the plan. After `unknown`, policy refuses every other change of the Worker until `settle` found out which value is in use. The channel has to see that for itself (`inUse`), because what the vault handed over may have got lost. If it cannot tell, the Worker stays blocked. If the old value is still in use after a signature, `settle` waits until 30 seconds after the plan expired.
+- `settle` finds no end, and the Worker stays blocked, if a third value is in use, or if somebody else stored the new value and the run had signed nothing.
+- The log only knows what was signed. If a channel breaks its contract and stores a value without that, `closeUnsent` of the log says that nothing was sent.
+- `undo` works once the vault says which value is in use. Two processes are not kept apart, except by the approval.
+- No real channel exists. Nobody has tried how it could see which value a Worker uses.
 - The provider's permission names come from its pinned schema and were not tried.
 
 ```bash

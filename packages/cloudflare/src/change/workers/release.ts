@@ -16,6 +16,7 @@ import {
   type ResourceKind,
   type ResourceRef,
 } from "../../core/contracts/index.ts";
+import { parseJsonc } from "../iac/parse.ts";
 import { requireConfig, type ConfigBinding } from "./config.ts";
 
 /** Content-addressed bytes, such as the `DigestStore` of `@generatedart/evidence-store`. */
@@ -193,9 +194,8 @@ const MAX_BYTES = 10 * 1024 * 1024;
 
 export interface ReleaseInput {
   readonly scopeAlias: string;
-  /** The parsed `wrangler.json` and the digest of its bytes. */
-  readonly config: unknown;
-  readonly configDigest: Sha256;
+  /** The text of `wrangler.json`, exactly as it is at the commit. Its digest is computed here. */
+  readonly configText: string;
   /** The text of `pnpm-lock.yaml`. */
   readonly lock: string;
   readonly commit: string;
@@ -232,7 +232,7 @@ export async function buildRelease(
 ): Promise<{ readonly releaseRef: Sha256; readonly release: WorkerRelease }> {
   requireContext(context);
   const { scopeAlias, commit, wranglerEnv } = input;
-  const config = requireConfig(input.config, wranglerEnv);
+  const config = requireConfig(parseJsonc(input.configText), wranglerEnv);
   const wrangler = lockedWrangler(input.lock);
   const command = buildCommand(commit, wranglerEnv);
   const granted = (kind: ResourceKind, provider: string): ResourceRef => {
@@ -267,7 +267,12 @@ export async function buildRelease(
   const release = checkRelease({
     ...{ schema: "WorkerRelease", version: 1, target, environment: context.environment },
     source: {
-      ...{ commit, configDigest: input.configDigest, lockDigest: sha256(input.lock), wrangler },
+      ...{
+        commit,
+        configDigest: sha256(input.configText),
+        lockDigest: sha256(input.lock),
+        wrangler,
+      },
       buildDigest: structuredDigest("worker-build/v1", command),
     },
     ...{ mainModule, modules, bindings },

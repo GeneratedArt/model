@@ -1,0 +1,342 @@
+{
+  "evidenceClass": "synthetic",
+  "three": "0.188.0",
+  "browser": "chromium 159.0.8154.112",
+  "transforms": {
+    "environment": {
+      "engine": "chromium",
+      "engineVersion": "159.0.8154.112",
+      "graphicsApi": "webgl2",
+      "adapterClass": "software",
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "measured": {
+      "0": [
+        {
+          "name": "arm-mark-0",
+          "distance": 0.3806616738883936
+        },
+        {
+          "name": "arm-mark-1",
+          "distance": 0.3379480789373202
+        },
+        {
+          "name": "arm-mark-2",
+          "distance": 0.5803122791681505
+        },
+        {
+          "name": "arm-mark-3",
+          "distance": 0.37582515690090695
+        },
+        {
+          "name": "hand-mark-0",
+          "distance": 0.41606865178002933
+        },
+        {
+          "name": "hand-mark-1",
+          "distance": 0.42794765833681736
+        },
+        {
+          "name": "hand-mark-2",
+          "distance": 0.3247399541133529
+        },
+        {
+          "name": "hand-mark-3",
+          "distance": 0.46675419602731516
+        },
+        {
+          "name": "tip-mark-0",
+          "distance": 0.5183889273736846
+        },
+        {
+          "name": "tip-mark-1",
+          "distance": 0.3180365591688514
+        },
+        {
+          "name": "tip-mark-2",
+          "distance": 0.432730946063134
+        },
+        {
+          "name": "tip-mark-3",
+          "distance": 0.615192432109989
+        }
+      ]
+    }
+  },
+  "swatches": {
+    "environment": {
+      "engine": "chromium",
+      "engineVersion": "159.0.8154.112",
+      "graphicsApi": "webgl2",
+      "adapterClass": "software",
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "measured": {
+      "0": [
+        {
+          "name": "srgb-hex",
+          "expected": [60, 140, 200],
+          "seen": [60, 140, 200],
+          "delta": 0
+        },
+        {
+          "name": "linear-value",
+          "expected": [188, 188, 188],
+          "seen": [188, 188, 188],
+          "delta": 0
+        },
+        {
+          "name": "color-texture",
+          "expected": [200, 100, 50],
+          "seen": [200, 100, 50],
+          "delta": 0
+        },
+        {
+          "name": "data-texture",
+          "expected": [188, 137, 99],
+          "seen": [188, 137, 99],
+          "delta": 0
+        },
+        {
+          "name": "lit-white",
+          "expected": [203, 203, 203],
+          "seen": [203, 203, 203],
+          "delta": 0
+        },
+        {
+          "name": "lit-color",
+          "expected": [184, 134, 97],
+          "seen": [184, 134, 97],
+          "delta": 0
+        },
+        {
+          "name": "bright",
+          "expected": [255, 255, 137],
+          "seen": [255, 255, 137],
+          "delta": 0
+        },
+        {
+          "name": "bright-untoned",
+          "expected": [255, 255, 137],
+          "seen": [255, 255, 137],
+          "delta": 0
+        },
+        {
+          "name": "half-white",
+          "expected": [128, 128, 128],
+          "seen": [127, 127, 127],
+          "delta": 1
+        }
+      ]
+    }
+  },
+  "motion": {
+    "environment": {
+      "engine": "chromium",
+      "engineVersion": "159.0.8154.112",
+      "graphicsApi": "webgl2",
+      "adapterClass": "software",
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "measured": {
+      "0": [
+        {
+          "name": "bar-mark-0",
+          "distance": 0.7071067811865476
+        },
+        {
+          "name": "bar-mark-1",
+          "distance": 0.7071067811865476
+        }
+      ],
+      "15": [
+        {
+          "name": "bar-mark-0",
+          "distance": 0.7071067811865476
+        },
+        {
+          "name": "bar-mark-1",
+          "distance": 0.45437839883665465
+        }
+      ],
+      "45": [
+        {
+          "name": "bar-mark-0",
+          "distance": 0.7071067811865476
+        },
+        {
+          "name": "bar-mark-1",
+          "distance": 0.45437839883666997
+        }
+      ]
+    }
+  },
+  "lifecycle": {
+    "cycles": 10,
+    "growth": [],
+    "first": {
+      "three": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "gl": {
+        "Buffer": 0,
+        "Framebuffer": 3,
+        "Program": 0,
+        "Query": 0,
+        "Renderbuffer": 0,
+        "Sampler": 0,
+        "Shader": 0,
+        "Texture": 4,
+        "TransformFeedback": 0,
+        "VertexArray": 0
+      }
+    },
+    "last": {
+      "three": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "gl": {
+        "Buffer": 0,
+        "Framebuffer": 3,
+        "Program": 0,
+        "Query": 0,
+        "Renderbuffer": 0,
+        "Sampler": 0,
+        "Shader": 0,
+        "Texture": 4,
+        "TransformFeedback": 0,
+        "VertexArray": 0
+      }
+    }
+  },
+  "nodeRenderer": {
+    "webgl2": {
+      "outcome": "completed",
+      "backend": "webgl2",
+      "swatches": [
+        {
+          "name": "srgb-hex",
+          "expected": [60, 140, 200],
+          "seen": [60, 140, 200],
+          "delta": 0
+        },
+        {
+          "name": "linear-value",
+          "expected": [188, 188, 188],
+          "seen": [188, 188, 188],
+          "delta": 0
+        },
+        {
+          "name": "color-texture",
+          "expected": [200, 100, 50],
+          "seen": [200, 100, 50],
+          "delta": 0
+        },
+        {
+          "name": "data-texture",
+          "expected": [188, 137, 99],
+          "seen": [188, 137, 99],
+          "delta": 0
+        },
+        {
+          "name": "lit-white",
+          "expected": [203, 203, 203],
+          "seen": [203, 203, 203],
+          "delta": 0
+        },
+        {
+          "name": "lit-color",
+          "expected": [184, 134, 97],
+          "seen": [184, 134, 97],
+          "delta": 0
+        },
+        {
+          "name": "bright",
+          "expected": [255, 255, 137],
+          "seen": [255, 255, 137],
+          "delta": 0
+        },
+        {
+          "name": "bright-untoned",
+          "expected": [255, 255, 137],
+          "seen": [255, 255, 137],
+          "delta": 0
+        },
+        {
+          "name": "half-white",
+          "expected": [128, 128, 128],
+          "seen": [188, 188, 188],
+          "delta": 60
+        }
+      ]
+    },
+    "webgpu": {
+      "outcome": "completed",
+      "backend": "webgpu",
+      "swatches": [
+        {
+          "name": "srgb-hex",
+          "expected": [60, 140, 200],
+          "seen": [60, 140, 200],
+          "delta": 0
+        },
+        {
+          "name": "linear-value",
+          "expected": [188, 188, 188],
+          "seen": [188, 188, 188],
+          "delta": 0
+        },
+        {
+          "name": "color-texture",
+          "expected": [200, 100, 50],
+          "seen": [200, 100, 50],
+          "delta": 0
+        },
+        {
+          "name": "data-texture",
+          "expected": [188, 137, 99],
+          "seen": [188, 137, 99],
+          "delta": 0
+        },
+        {
+          "name": "lit-white",
+          "expected": [203, 203, 203],
+          "seen": [203, 203, 203],
+          "delta": 0
+        },
+        {
+          "name": "lit-color",
+          "expected": [184, 134, 97],
+          "seen": [184, 134, 97],
+          "delta": 0
+        },
+        {
+          "name": "bright",
+          "expected": [255, 255, 137],
+          "seen": [255, 255, 137],
+          "delta": 0
+        },
+        {
+          "name": "bright-untoned",
+          "expected": [255, 255, 137],
+          "seen": [255, 255, 137],
+          "delta": 0
+        },
+        {
+          "name": "half-white",
+          "expected": [128, 128, 128],
+          "seen": [188, 188, 188],
+          "delta": 60
+        }
+      ]
+    },
+    "webgpu-default-flags": {
+      "outcome": "unsupported",
+      "reason": "webgpu_adapter_unavailable"
+    }
+  }
+}

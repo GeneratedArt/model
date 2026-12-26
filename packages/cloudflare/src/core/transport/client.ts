@@ -328,15 +328,35 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     };
   }
 
+  /** The timer of a call can be late if the process was busy. Then only the clock tells. */
+  #left({ context }: Call): number {
+    const left = Date.parse(context.deadline) - this.#ports.clock.now();
+    if (left <= 0) throw new ConnectorError("deadline_exceeded", "the deadline has passed");
+    return left;
+  }
+
   /** Asks policy, and refuses if the grant changed since this call began. */
-  async #authorize(state: Call): Promise<AuthorizationDecision> {
+  async #authorize(state: Call, stop?: AbortSignal): Promise<AuthorizationDecision> {
     const { context, entry, target, approval } = state;
     let decision: AuthorizationDecision;
+    // The first and the last question are asked while no timer of the call runs.
+    const late = new AbortController();
+    const signal = stop ?? late.signal;
+    const left = this.#left(state);
+    const cancel =
+      stop === undefined
+        ? this.#ports.clock.after(left, () => {
+            late.abort(new ConnectorError("deadline_exceeded", "policy did not answer in time"));
+          })
+        : () => undefined;
     try {
       const request = { context, descriptor: entry.descriptor, target, approval };
-      decision = await this.#ports.authorizer.authorize(request);
+      decision = await race(this.#ports.authorizer.authorize(request), signal);
     } catch {
+      signal.throwIfAborted();
       throw denied("policy did not answer");
+    } finally {
+      cancel();
     }
     if ((decision.allowed as unknown) !== true) throw denied("policy refused");
     const { decision: before } = state;
@@ -366,13 +386,13 @@ export class CloudflareTransport implements OperationClient, MutationClient {
    * caller can no longer end it.
    */
   async #within<T>(
-    { context, entry }: Call,
+    state: Call,
     signal: AbortSignal | undefined,
     work: (lease: CredentialLease, stop: AbortSignal, letGo: () => void) => Promise<T>,
   ): Promise<T> {
+    const { context, entry } = state;
     const { clock, broker } = this.#ports;
-    const remaining = Date.parse(context.deadline) - clock.now();
-    if (remaining <= 0) throw new ConnectorError("deadline_exceeded", "the deadline has passed");
+    const remaining = this.#left(state);
     if (signal?.aborted === true) throw new ConnectorError("cancelled", "stopped by the caller");
     const controller = new AbortController();
     const end = (code: "deadline_exceeded" | "cancelled" | "credential_unavailable") => () => {
@@ -449,13 +469,15 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     const leave = await this.#enter(lane, stop);
     try {
       // Asked for every request, because a grant can end between two of them.
-      await race(this.#authorize(state), stop);
+      await this.#authorize(state, stop);
       const { pathIds } = this.#resolve(state);
       const unsigned = buildRequest({ entry: state.entry, pathIds, ...input });
       stop.throwIfAborted();
+      this.#left(state);
       letGo();
       const signature = await race(lease.sign(unsigned, call), stop);
       stop.throwIfAborted();
+      this.#left(state);
       const request = { ...unsigned, headers: { ...signature, ...unsigned.headers } };
       state.requests += 1;
 
