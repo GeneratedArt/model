@@ -10,6 +10,7 @@ import {
   refKey,
   requireContext,
   RISKS,
+  type ActivityEvent,
   type AliasDirectory,
   type AuthorizationDecision,
   type Authorizer,
@@ -115,6 +116,18 @@ export class ChangePlanner {
   /** The operations with their permissions and the revision of the API they follow. */
   get manifestDigest(): Sha256 {
     return this.#ports.manifest.digest;
+  }
+
+  /**
+   * What a receipt says about where an operation is defined. A change can be settled after its
+   * operation has left the manifest, so that is no reason to refuse.
+   */
+  originOf(operationId: string): Pick<ActivityEvent, "operationVersion" | "manifestDigest"> {
+    const { manifest } = this.#ports;
+    const found = manifest.list().find(({ descriptor }) => descriptor.id === operationId);
+    return found === undefined
+      ? { operationVersion: 1, manifestDigest: null }
+      : { operationVersion: found.descriptor.version, manifestDigest: manifest.digest };
   }
 
   /** Without a kind it only reads operations, and has no observers. */

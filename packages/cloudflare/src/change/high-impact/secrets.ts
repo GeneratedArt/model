@@ -499,6 +499,8 @@ export class SecretRotator {
         ...{ projectKey: context.projectKey, principalId: context.principalId },
         ...{ environment: context.environment, requestId: context.requestId },
         ...{ operationId: OPERATION, target, approvalRef, planDigest: plan.digest, attempt: 1 },
+        // Settling can be done under a newer manifest than the plan names.
+        ...{ operationVersion: this.#descriptor.version, manifestDigest: MANIFEST.digest },
         argumentDigest: structuredDigest("cloudflare-secret-reference/v1", {
           ...{ secretAlias, vaultRef },
         }),
