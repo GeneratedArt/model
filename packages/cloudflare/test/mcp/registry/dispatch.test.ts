@@ -17,6 +17,7 @@ import {
   Registry,
   toCallResult,
 } from "../../../src/mcp/registry/index.ts";
+import { HIDDEN_ID, withoutHidden } from "../../../src/mcp/registry/sanitize.ts";
 import {
   account,
   allows,
@@ -318,6 +319,39 @@ test("provider identifiers are hidden and counted, and a sealed cursor stays", a
   assert.equal(seen.hidden, 2);
   assert.equal((seen.outcome.data as { name: string }).name, "a [provider-id] b [provider-id]");
   assert.equal(seen.outcome.nextCursor, sealed);
+});
+
+test("only an entry that hides an identifier is left out, and only of a read", async () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  const entry = (alias: string) => ({
+    ...{ ...account, alias },
+  });
+  const run = async (data: unknown) =>
+    harness({ adapter: async () => answer(data) }).run("list_accounts");
+  const good = await run({ items: [entry("one")] });
+  assert.equal(good.outcome.status, "ok", JSON.stringify(good.outcome));
+  const some = await run({ items: [entry("one"), entry(`x${id}`), entry(id)] });
+  assert.equal(some.outcome.status, "partial");
+  assert.deepEqual(some.outcome.data, { items: [entry("one")] });
+  // Something else is wrong too, or the identifier is in no list.
+  for (const data of [{ items: [entry("one"), entry(id), {}] }, { items: [], [id]: 1 }])
+    assert.equal((await run(data)).rule, "malformed_output");
+  const write = harness({ adapter: async () => answer({ ...done, attemptRef: [id] }) });
+  assert.equal((await write.run("execute_remediation", PLAN)).outcome.status, "unknown");
+  // The steps of a plan belong together, so no part of a plan is left out.
+  const steps = [{ name: "a" }, { name: HIDDEN_ID }];
+  assert.equal(withoutHidden({ steps }), null);
+  assert.equal(withoutHidden({ items: steps, steps }), null);
+  assert.deepEqual(withoutHidden({ items: steps, steps: [] }), {
+    items: [{ name: "a" }],
+    steps: [],
+  });
+  // A kind with the longest alias is still a name.
+  const part = `durable_object_namespace/${"a".repeat(63)}`;
+  const coverage = { complete: false, items: 1, pages: 1, missing: [part, "b".repeat(161)] };
+  const adapter = async () => partial(account, provenance({ coverage }), "page_limit");
+  const named = await harness({ adapter }).run("get_account", MAIN);
+  assert.deepEqual(named.outcome.provenance.coverage.missing, [part, "withheld"]);
 });
 
 test("a reason that is not a rule name does not reach the caller", async () => {

@@ -1,7 +1,34 @@
 import { DatabaseSync } from "node:sqlite";
-import { decodeUtf8, sha256, structuredDigest, type Sha256 } from "@generatedart/contracts";
-import { ConnectorError, type ResourceRef } from "../../core/contracts/index.ts";
-import { conflict, DAY, row, rows, type Reader, type Row } from "../planner/index.ts";
+import {
+  canonicalize,
+  decodeUtf8,
+  sha256,
+  structuredDigest,
+  type Sha256,
+} from "@generatedart/contracts";
+import {
+  compileSchema,
+  ConnectorError,
+  MAX_DOCUMENT_BYTES,
+  refKey,
+  requireContext,
+  RESOURCE_REF_SCHEMA,
+  type Clock,
+  type Context,
+  type ResourceRef,
+  type Schema,
+} from "../../core/contracts/index.ts";
+import {
+  closed,
+  conflict,
+  DAY,
+  orNull,
+  row,
+  rows,
+  type ChangePlanner,
+  type Reader,
+  type Row,
+} from "../planner/index.ts";
 
 // What a reviewed D1 migration would do. It is worked out on an empty copy of the schema in
 // memory. Nothing here can run SQL at the provider.
@@ -32,7 +59,15 @@ export interface MigrationInput {
 
 export interface MigrationReport {
   readonly schema: "D1MigrationDryRun";
-  readonly version: 1;
+  readonly version: 2;
+  readonly projectKey: string;
+  /** What the provider was asked with. Nothing was changed there. */
+  readonly operations: readonly string[];
+  readonly policyRevision: string;
+  readonly grantRevision: string;
+  /** Names the operations with their permissions and the revision of the API they follow. */
+  readonly manifestDigest: Sha256;
+  readonly evidenceClass: "synthetic" | "observed";
   readonly database: ResourceRef;
   readonly pending: readonly MigrationFile[];
   /** Digest of the schema the dry run started from. */
@@ -59,6 +94,62 @@ export interface MigrationReport {
 const MAX_SQL = 100_000;
 const MAX_STATEMENTS = 200;
 const RESTORE_TEST_DAYS = 7;
+const OPERATIONS = ["d1.schema.inspect", "d1.bookmark.get"] as const;
+
+/** Longer than any name and type that a person would review. */
+const MAX_DIFFERENCE = 2000;
+const text = (maxLength: number): Schema => ({ type: "string", maxLength });
+const matching = (pattern: string): Schema => ({ type: "string", pattern });
+const list = (maxItems: number, items: Schema): Schema => ({ type: "array", maxItems, items });
+const DIGEST = matching("^sha256:[0-9a-f]{64}$");
+const INSTANT = matching("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$");
+const FILES = list(1000, closed({ name: text(100), digest: DIGEST }));
+
+const checkInput = compileSchema<MigrationInput>(
+  closed({
+    ...{ database: RESOURCE_REF_SCHEMA, files: FILES, applied: FILES },
+    restoreTest: orNull(
+      closed({
+        ...{
+          database: RESOURCE_REF_SCHEMA,
+          evidenceRef: matching("^[A-Za-z][A-Za-z0-9_-]{2,79}$"),
+        },
+        restoredAt: INSTANT,
+      }),
+    ),
+  }),
+);
+
+const checkReport = compileSchema<MigrationReport>(
+  closed({
+    ...{ schema: { const: "D1MigrationDryRun" }, version: { const: 2 } },
+    ...{ projectKey: text(63), operations: list(10, { enum: [...OPERATIONS] }) },
+    ...{ policyRevision: text(200), grantRevision: text(200), manifestDigest: DIGEST },
+    ...{ evidenceClass: { enum: ["synthetic", "observed"] }, database: RESOURCE_REF_SCHEMA },
+    ...{ pending: FILES, schemaDigest: DIGEST, differences: list(100_000, text(MAX_DIFFERENCE)) },
+    ...{ dataStatements: { type: "integer", minimum: 0 }, isDestructive: { type: "boolean" } },
+    ...{ restore: { enum: ["proven", "unproven", "unavailable"] }, inspectedAt: INSTANT },
+    ...{
+      restoredAt: orNull(INSTANT),
+      problems: list(1000, text(200)),
+      notes: list(1000, text(200)),
+    },
+    ...{ alternative: text(200), isEligible: { type: "boolean" }, digest: DIGEST },
+  }),
+);
+
+const reportDigest = (report: Omit<MigrationReport, "digest">) =>
+  structuredDigest("d1-migration-dry-run/v2", report);
+
+/** Checks the shape of a report and that nobody changed it. It does not say who made it. */
+export function parseMigrationReport(value: unknown): MigrationReport {
+  const report = checkReport(value);
+  const { digest, ...content } = report;
+  if (reportDigest(content) !== digest) {
+    throw new ConnectorError("plan_mismatch", "the dry run was changed");
+  }
+  return report;
+}
 
 /** Splits SQL into statements without comments. Strings stay as they are. */
 export function splitSql(sql: string): string[] {
@@ -184,16 +275,30 @@ function pendingFiles({ files, applied }: MigrationInput): readonly MigrationFil
   return files.slice(applied.length);
 }
 
-/** Works out what the pending migrations would do, and whether an owner could be asked. */
+/**
+ * Works out what the pending migrations would do, and whether an owner could be asked. The caller
+ * needs the permission to plan changes of the database.
+ */
 export async function dryRunMigration(
-  input: MigrationInput,
+  context: Context,
+  given: MigrationInput,
   ports: {
-    readonly reader: Pick<Reader, "read">;
+    readonly planner: Pick<ChangePlanner, "authorize" | "reader" | "manifestDigest">;
     readonly store: { get(digest: Sha256): Uint8Array };
-    readonly now: number;
+    readonly clock: Pick<Clock, "now">;
   },
 ): Promise<MigrationReport> {
+  requireContext(context);
+  const input = structuredClone(checkInput(given));
   const { database: target, restoreTest } = input;
+  if (target.kind !== "d1_database") {
+    throw new ConnectorError("invalid_request", "the target has the wrong kind");
+  }
+  if (target.environment !== context.environment) {
+    throw new ConnectorError("policy_denied", "the target is in another environment");
+  }
+  const { planner } = ports;
+  const decision = await planner.authorize(context, target);
   const pending = pendingFiles(input);
   if (pending.length === 0) throw new ConnectorError("invalid_request", "nothing is pending");
   const statements = pending.flatMap(({ digest }) => {
@@ -215,7 +320,9 @@ export async function dryRunMigration(
     throw new ConnectorError("invalid_request", "too many statements");
   }
 
-  const [answer] = rows(await ports.reader.read("d1.schema.inspect", target));
+  const now = ports.clock.now();
+  const reader = planner.reader(context);
+  const [answer] = rows(await reader.read("d1.schema.inspect", target));
   const objects = rows(answer?.["results"]);
   if (objects.length >= 2000) throw new ConnectorError("response_too_large", "the schema is cut");
 
@@ -243,7 +350,11 @@ export async function dryRunMigration(
       }
     }
     const after = describe(copy);
-    differences = compare(before, after);
+    const all = compare(before, after);
+    if (all.some((one) => one.length > MAX_DIFFERENCE)) {
+      problems.push("a changed name or type is too long to be reviewed");
+    }
+    differences = all.map((one) => one.slice(0, MAX_DIFFERENCE));
     for (const [key, facts] of after) {
       const table = `table ${key.slice("column ".length).split(".")[0] ?? ""}`;
       const isNew = key.startsWith("column ") && !before.has(key) && before.has(table);
@@ -255,7 +366,7 @@ export async function dryRunMigration(
     copy.close();
   }
 
-  const restore = await restoreState(target, restoreTest, ports);
+  const restore = await restoreState(target, restoreTest, { reader, now });
   const isDestructive = kinds.some((kind) => kind.startsWith("destructive"));
   if (restore === "unavailable") problems.push("the provider offers no point to restore to");
   if (isDestructive && restore === "unproven") {
@@ -266,18 +377,32 @@ export async function dryRunMigration(
     notes.push("statements that change rows were not run");
     notes.push("an INSERT also replaces rows if its table was made with ON CONFLICT REPLACE");
   }
+  // The grant or the policy may have changed while the provider was read.
+  const { policyRevision, grantRevision } = await planner.authorize(context, target);
+  if (policyRevision !== decision.policyRevision || grantRevision !== decision.grantRevision) {
+    throw new ConnectorError("policy_denied", "the grant or policy changed during the dry run");
+  }
   const report: Omit<MigrationReport, "digest"> = {
-    ...{ schema: "D1MigrationDryRun", version: 1, database: target, pending },
+    ...{ schema: "D1MigrationDryRun", version: 2, projectKey: context.projectKey },
+    ...{ operations: OPERATIONS, policyRevision, grantRevision },
+    manifestDigest: planner.manifestDigest,
+    evidenceClass: reader.observed ? "observed" : "synthetic",
+    ...{ database: target, pending },
     schemaDigest: structuredDigest("d1-schema/v1", { objects }),
     ...{ differences, dataStatements, isDestructive, restore, problems, notes },
-    inspectedAt: new Date(ports.now).toISOString(),
+    inspectedAt: new Date(now).toISOString(),
     restoredAt: restore === "proven" ? (restoreTest?.restoredAt ?? null) : null,
     alternative: isDestructive
       ? "add the new shape first, copy rows, move all readers, and remove the old one later"
       : "correct a mistake with another migration; do not restore an older backup over new rows",
     isEligible: problems.length === 0,
   };
-  return { ...report, digest: structuredDigest("d1-migration-dry-run/v1", report) };
+  const whole = { ...report, digest: reportDigest(report) };
+  if (Buffer.byteLength(canonicalize(whole)) > MAX_DOCUMENT_BYTES) {
+    throw new ConnectorError("response_too_large", "the report is too large; split the migration");
+  }
+  // Whoever gets it can read it back.
+  return parseMigrationReport(whole);
 }
 
 async function restoreState(
@@ -293,9 +418,7 @@ async function restoreState(
   }
   if (test === null) return "unproven";
   const age = now - Date.parse(test.restoredAt);
-  const isSameDatabase = JSON.stringify(sorted(test.database)) === JSON.stringify(sorted(target));
+  const isSameDatabase = refKey(test.database) === refKey(target);
   const isRecent = age >= 0 && age <= RESTORE_TEST_DAYS * DAY * 1000;
   return isSameDatabase && isRecent ? "proven" : "unproven";
 }
-
-const sorted = (ref: ResourceRef) => [ref.kind, ref.environment, ref.scopeAlias, ref.alias];

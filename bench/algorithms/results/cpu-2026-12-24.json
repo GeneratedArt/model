@@ -1,0 +1,111 @@
+{
+  "evidenceClass": "observed",
+  "kind": "cpu-wall-time",
+  "runtime": "node v22.24.0 x64",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "warmRuns": 5,
+  "rows": [
+    {
+      "task": "seeded-prng",
+      "size": 1000000,
+      "medianMs": 8.75,
+      "maxMs": 9.61
+    },
+    {
+      "task": "normal-variates",
+      "size": 1000000,
+      "medianMs": 32.6,
+      "maxMs": 40.6
+    },
+    {
+      "task": "gradient-noise",
+      "size": 262144,
+      "medianMs": 25.6,
+      "maxMs": 27.6
+    },
+    {
+      "task": "poisson-disk",
+      "size": 200,
+      "medianMs": 153,
+      "maxMs": 173
+    },
+    {
+      "task": "iterated-function-system",
+      "size": 1000000,
+      "medianMs": 110,
+      "maxMs": 124
+    },
+    {
+      "task": "escape-time",
+      "size": 128,
+      "medianMs": 5,
+      "maxMs": 5.24
+    },
+    {
+      "task": "life-automaton",
+      "size": 512,
+      "medianMs": 33.3,
+      "maxMs": 34.4
+    },
+    {
+      "task": "elementary-automaton",
+      "size": 1000,
+      "medianMs": 17.2,
+      "maxMs": 19.5
+    },
+    {
+      "task": "l-system",
+      "size": 1000000,
+      "medianMs": 22.4,
+      "maxMs": 24.5
+    },
+    {
+      "task": "ode-integrator",
+      "size": 100000,
+      "medianMs": 112,
+      "maxMs": 115
+    },
+    {
+      "task": "logistic-lyapunov",
+      "size": 1000000,
+      "medianMs": 15.2,
+      "maxMs": 15.8
+    },
+    {
+      "task": "euclidean-rhythm",
+      "size": 1000000,
+      "medianMs": 43.1,
+      "maxMs": 43.8
+    },
+    {
+      "task": "delaunay",
+      "size": 2000,
+      "medianMs": 17.8,
+      "maxMs": 25.6
+    },
+    {
+      "task": "voronoi",
+      "size": 500,
+      "medianMs": 92,
+      "maxMs": 94.5
+    },
+    {
+      "task": "torus-mesh",
+      "size": 256,
+      "medianMs": 15.4,
+      "maxMs": 34.2
+    },
+    {
+      "task": "spanning-forest",
+      "size": 20000,
+      "medianMs": 117,
+      "maxMs": 141
+    },
+    {
+      "task": "two-opt-tour",
+      "size": 200,
+      "medianMs": 20.4,
+      "maxMs": 23.8
+    }
+  ]
+}

@@ -108,9 +108,17 @@ export class Room {
 
 /** An address with a password, or a key file. It can span what looks like several words. */
 const SPANNING = /:\/\/[^/\s@]*:[^/\s@]+@|-----BEGIN/;
-/** How keys of known providers begin, and long codes without a gap. */
-const CODE =
-  /(?<![A-Za-z0-9])(?:(?:[spr]k|whsec|gh[a-z]|github_pat|glpat|xox[a-z])[_-][\w-]{8}|A[KS]IA[A-Z0-9]{8}|eyJ[\w-]{8})|(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{20}/i;
+/**
+ * How keys of known providers begin, and long codes without a gap. In capitals, SK_INDEX_NAME is
+ * an ordinary name. The lengths are those of the reviewer.
+ */
+const CODE = new RegExp(
+  [
+    "(?<![A-Za-z0-9])(?:(?:sk|rk|whsec|gh[a-z]|github_pat|glpat|xox[a-z])[_-][\\w-]{11}",
+    "pk_(?:live|test)_\\w{8}|A[KS]IA[A-Z0-9]{12}|eyJ[\\w-]{12})",
+    "(?=[A-Za-z]*\\d)(?=\\d*[A-Za-z])[A-Za-z0-9]{24}",
+  ].join("|"),
+);
 /**
  * Somebody can write a secret where a name belongs, and names come back in the answer. The
  * reviewer looks for that too. This does not rely on it.

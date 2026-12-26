@@ -64,3 +64,20 @@ export function sanitize(value: unknown): { value: unknown; hidden: number } | n
   const copy = visit(value);
   return found.length > 0 ? null : { value: copy, hidden };
 }
+
+/**
+ * A copy of a sanitized answer without the `items` in which something was hidden, or null if
+ * something was hidden elsewhere. Only `items` are independent of each other. The steps of a plan
+ * are not, and nobody may approve a plan that lacks one.
+ */
+export function withoutHidden(value: unknown): unknown {
+  const holds = (node: unknown): boolean => {
+    if (typeof node === "string") return node.includes(HIDDEN_ID);
+    if (typeof node !== "object" || node === null) return false;
+    return Object.entries(node).some(([key, inner]) => key.includes(HIDDEN_ID) || holds(inner));
+  };
+  if (typeof value !== "object" || value === null) return null;
+  const { items, ...rest } = value as Readonly<Record<string, unknown>>;
+  if (!Array.isArray(items) || holds(rest)) return null;
+  return { ...rest, items: items.filter((entry) => !holds(entry)) };
+}

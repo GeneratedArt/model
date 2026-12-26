@@ -100,7 +100,11 @@ export class FixtureProvider implements OperationClient {
       const data = handler(call);
       if (data instanceof Incomplete) {
         const coverage = { complete: false, items: null, pages: 1, missing: ["one node"] };
-        return Promise.resolve(partial(data.data as T, { ...provenance, coverage }, "one node"));
+        const all = { ...provenance, coverage };
+        return Promise.resolve(partial(data.data as T, all, "one node", data.cursor));
+      }
+      if (data instanceof Page) {
+        return Promise.resolve(succeed(data.data as T, provenance, data.cursor));
       }
       return Promise.resolve(succeed(data as T, provenance));
     } catch (error) {
@@ -112,8 +116,20 @@ export class FixtureProvider implements OperationClient {
 /** An answer that the transport marked as incomplete. */
 export class Incomplete {
   readonly data: unknown;
-  constructor(data: unknown) {
+  readonly cursor: string | null;
+  constructor(data: unknown, cursor: string | null = null) {
     this.data = data;
+    this.cursor = cursor;
+  }
+}
+
+/** A list that goes on. */
+export class Page {
+  readonly data: unknown;
+  readonly cursor: string;
+  constructor(data: unknown, cursor: string) {
+    this.data = data;
+    this.cursor = cursor;
   }
 }
 

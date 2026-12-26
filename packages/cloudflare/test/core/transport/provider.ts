@@ -96,6 +96,7 @@ export const refused = (status: number, headers: Record<string, string> = {}): A
 export function setup(
   limits: Partial<TransportLimits> = {},
   manifest: OperationManifest = MANIFEST,
+  random: () => number = () => 1,
 ) {
   const http = new ScriptedHttp();
   const clock = new VirtualClock();
@@ -112,7 +113,7 @@ export function setup(
     .add("borealis", accountRef, "account_id", SIBLING_ID);
   const client = new CloudflareTransport({
     ...{ manifest, http, directory, authorizer, broker, audit, clock, limits },
-    random: () => 1,
+    random,
   });
   const read = (
     operationId: string,

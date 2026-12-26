@@ -52,6 +52,12 @@ An unknown count is `null`, never zero. Synthetic results carry `evidenceClass: 
 - A `ConnectorError` reason names a rule or a location. It never holds input or a provider message.
 - Risk follows the purpose of an operation. A read that needs POST is `READ`. `DEV_WRITE` needs an operator's approval, `HIGH` and `DESTRUCTIVE` the owner's.
 
+The version in every `Outcome` covers all of these shapes. They change together.
+
+```bash
+node --test "packages/cloudflare/test/core/contracts/*.test.ts"
+```
+
 ## Fixtures
 
 `core/fixtures` has a virtual clock and in-memory ports, enough to start any lane. The scripted provider with its fault paths belongs to [#71](https://github.com/GeneratedArt/model/issues/71).

@@ -192,7 +192,7 @@ Detect incidents in a window and draft an issue. Posts nothing.
 | Live     | connected, for fixtures only                                               |
 | Retry    | Safe. The transport retries within the deadline and honours `Retry-After`. |
 | Cursor   | no                                                                         |
-| Returns  | `packets`                                                                  |
+| Returns  | `packets`, `leftOut`                                                       |
 
 Sends nothing. Local algorithm `incidents.report`.
 

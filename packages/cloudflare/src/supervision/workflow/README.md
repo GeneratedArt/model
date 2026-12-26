@@ -85,6 +85,8 @@ Every event, view and draft says that it is synthetic. The log holds the hypothe
 
 `workflowAdapters` gives two tools to the connector: `submit_change_for_review` and `execute_remediation`. There is no tool for a review, an approval or a stop. The tools `create_incident_report` and `create_remediation_plan` belong to #90 and #93, and their results are the input here.
 
+`execute_remediation` says `failed` only if the planner knows that nothing is in place. After any other end without success or recovery it says `mutation_uncertain` with the reason, also if no step had run yet.
+
 ## Limits
 
 - With a cloud plan, the planner, its executor and the transport are the real ones, against a fixture provider. One test also has the real approval gate, broker and log (#75). The checks after a change and the evidence are stand-ins. The orchestrator is the real one in one test.
