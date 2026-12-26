@@ -49,6 +49,16 @@
     "risk": "READ",
     "digest": "sha256:23aae4420e0ecdf14befca266d63827221a461e8f4c77b937ec5d1d7aab6907b"
   },
+  "get_change_baseline": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:6fe22208f2bb1a16caecdb6ceb232340d3dc0e944a2eb66ca75e89557eec1799"
+  },
+  "get_change_plan": {
+    "version": 1,
+    "risk": "READ",
+    "digest": "sha256:d24d00b1460a8955ef85319c4751d6251c59f9118887bf8847f1b9139dfaa028"
+  },
   "get_resource_details": {
     "version": 1,
     "risk": "READ",
@@ -253,6 +263,11 @@
     "version": 1,
     "risk": "READ",
     "digest": "sha256:320d31010ddac9f71aedd9625d38b6963b722404e525db41e01fc49bc19c6ea4"
+  },
+  "plan_recovery": {
+    "version": 1,
+    "risk": "PLAN",
+    "digest": "sha256:a2d15190cc4bb3a8b8586b42f2cf8dbabf7f98cfaa483bb55107722149c90952"
   },
   "query_logs": {
     "version": 1,
