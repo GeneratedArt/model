@@ -91,21 +91,32 @@ async function requireDeployable(
 const inOrder = (shares: readonly Share[]) =>
   shares.toSorted((a, b) => (a.version < b.version ? -1 : 1));
 
+/** The versions that get traffic now, by the provider's ID. Null if it was never deployed. */
+export async function servedNow(
+  reader: Reader,
+  target: ResourceRef,
+): Promise<readonly { readonly id: unknown; readonly percent: number }[] | null> {
+  const deployments = rows(await reader.read("workers.deployments.list", target));
+  const [latest] = deployments
+    .map((one) => ({ one, at: instantOf(one["created_on"]) }))
+    .toSorted((a, b) => b.at - a.at)
+    .map(({ one }) => one);
+  if (latest === undefined) return null;
+  return rows(latest["versions"]).map(({ version_id: id, percentage: percent }) => {
+    if (typeof percent !== "number") throw malformed("a deployment is odd");
+    return { id, percent };
+  });
+}
+
 /** Which versions get which part of the traffic. Null if the Worker was never deployed. */
 const traffic =
   (health: HealthCheck): Observer =>
   async (reader, target) => {
     const versions = await versionsOf(reader, target);
-    const deployments = rows(await reader.read("workers.deployments.list", target));
-    const [latest] = deployments
-      .map((one) => ({ one, at: instantOf(one["created_on"]) }))
-      .toSorted((a, b) => b.at - a.at)
-      .map(({ one }) => one);
-    if (latest === undefined) return { state: null };
-    const shares = rows(latest["versions"]).map((share) => {
-      const { version_id: id, percentage: percent } = share;
+    const served = await servedNow(reader, target);
+    if (served === null) return { state: null };
+    const shares = served.map(({ id, percent }) => {
       const version = versions.find((one) => one.id === id);
-      if (typeof percent !== "number") throw malformed("a deployment is odd");
       return { version: version?.label ?? GONE, percent };
     });
     const answer = await health(
