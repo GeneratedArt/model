@@ -175,6 +175,13 @@ export const ops = {
     },
     "Workers Scripts Write",
   ),
+  secret: op(
+    {
+      ...{ id: "workers.secrets.put", method: "PUT", path: `${SCRIPT}/secrets` },
+      ...{ targetKind: "worker", risk: "HIGH", dataClass: "secret" },
+    },
+    "Workers Scripts Write",
+  ),
   /** As the planner (#83) declares it. */
   plan: parseDescriptor({
     ...{ id: "change.plan", version: 1, transport: "local", method: null, path: null },
@@ -187,6 +194,7 @@ const { plan, ...provider } = ops;
 const FIELDS: Record<string, string[]> = {
   "workers.settings.update": ["mode", "name"],
   "d1.databases.create": ["name"],
+  "workers.secrets.put": ["name"],
 };
 const OPERATIONS = new OperationManifest(
   Object.values(provider).map((descriptor) => {

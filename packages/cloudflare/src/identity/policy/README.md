@@ -20,6 +20,8 @@ policy.explain(request); // every reason against, for an operator
 | `DEV_WRITE`           | session, operator           | operator. Outside development, the owner |
 | `HIGH`, `DESTRUCTIVE` | operator                    | owner                                    |
 
+The risk is that of the whole plan, which can be higher than that of its operations: a change in production counts as `HIGH`, and the planner raises it for some values. So a session can propose such a plan, but only an operator can ask for its approval and run it.
+
 [`rules.ts`](rules.ts) is authoritative. The digest of the policy is its revision.
 
 ## Approvals
