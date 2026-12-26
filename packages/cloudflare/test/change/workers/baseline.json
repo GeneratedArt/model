@@ -1,0 +1,102 @@
+{
+  "1%": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "1%, upload unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "1%, deployment unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "10%": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "10%, upload unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "10%, deployment unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "50%": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "50%, upload unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "50%, deployment unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "90%": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "90%, upload unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "90%, deployment unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 102,
+    "changes": 3
+  },
+  "100%": {
+    "status": "succeeded, succeeded",
+    "requests": 100,
+    "changes": 3
+  },
+  "100%, upload unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 100,
+    "changes": 3
+  },
+  "100%, deployment unanswered": {
+    "status": "succeeded, succeeded",
+    "requests": 100,
+    "changes": 3
+  },
+  "100% after 1% older": {
+    "status": "succeeded, succeeded",
+    "requests": 103,
+    "changes": 3
+  },
+  "100% after 30% older": {
+    "status": "succeeded, succeeded",
+    "requests": 103,
+    "changes": 3
+  },
+  "100% after 50% older": {
+    "status": "succeeded, succeeded",
+    "requests": 103,
+    "changes": 3
+  },
+  "100% after 70% older": {
+    "status": "succeeded, succeeded",
+    "requests": 103,
+    "changes": 3
+  },
+  "100% after 99% older": {
+    "status": "succeeded, succeeded",
+    "requests": 103,
+    "changes": 3
+  }
+}

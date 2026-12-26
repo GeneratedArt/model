@@ -29,6 +29,8 @@ import {
 } from "@generatedart/cloudflare/change/planner";
 import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { FixtureCloud, Refusal, setup, type Fault } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 // Two invented change kinds. `queue.pair` changes two queues, one step each.
 
@@ -131,6 +133,12 @@ void test("a plan is shown, approved, carried out and undone", async () => {
 
   const receipt = await w.run(stored);
   assert.equal(receipt.status, "succeeded");
+  for (const field of [
+    ...(["projectKey", "environment", "policyRevision", "grantRevision"] as const),
+    ...(["manifestDigest", "evidenceClass"] as const),
+  ]) {
+    assert.equal(receipt[field], stored.plan[field], field);
+  }
   assert.deepEqual(states(receipt), ["verified", "verified"]);
   assert.deepEqual(w.now(), [5, 6]);
   assert.equal(w.cloud.commits.length, 2);
@@ -828,6 +836,43 @@ const checkedPair = (ill: { problem: string | null }): ChangeKind => ({
   observers: { settings: async (...args) => ({ ...(await settings(...args)), ...ill }) },
 });
 
+void test("a crash right after a refused step does not lead to a second attempt", async () => {
+  for (const [skip, status] of [
+    [0, "failed"],
+    [1, "recovery_required"],
+  ] as const) {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    w.cloud.faults.push({ on: PATCH, skip, kind: "status", status: 403 });
+    const { journal } = w;
+    const append = journal.append.bind(journal);
+    const finish = journal.finish.bind(journal);
+    let isGone = false;
+    journal.append = (...input) => {
+      if (isGone) throw new Error("crash");
+      append(...input);
+      const [, , event] = input;
+      isGone = event.kind === "result" && event.result === "refused";
+    };
+    journal.finish = () => {
+      throw new Error("crash");
+    };
+    const context = w.context();
+    const use = w.approve(stored);
+    await assert.rejects(w.clock.drive(w.executor.execute(context, use)), /crash/);
+    Object.assign(journal, { append, finish });
+    const requests = w.cloud.changes.length;
+    assert.equal(requests, skip + 1);
+
+    w.clock.advance(100_000);
+    const receipt = await w.clock.drive(w.executor.execute(w.context(), use));
+    assert.equal(receipt.status, status);
+    assert.deepEqual(states(receipt)[skip], "refused");
+    assert.equal(w.cloud.changes.length, requests);
+    assert.deepEqual(w.now(), skip === 0 ? [0, 0] : [5, 0]);
+  }
+});
+
 void test("a problem that was stored before a crash still stops the plan", async () => {
   for (const isLast of [false, true]) {
     const ill = { problem: isLast ? null : "unhealthy" };
@@ -1399,4 +1444,26 @@ void test("an executor that was overtaken frees nothing of its successor", async
   await assert.rejects(w.run(other), code("conflict"));
   w.journal.release(second);
   assert.equal((await w.run(other)).status, "succeeded");
+});
+
+void test("requests of plans match the pinned baseline", async (t) => {
+  const PATCH = "PATCH /accounts/";
+  const run =
+    (kind: string, fault?: Fault, isUndone = false) =>
+    async () => {
+      const w = world();
+      const stored = await w.plan(kind, queueRef, { delay: 5 });
+      if (fault !== undefined) w.cloud.faults.push(fault);
+      return tally(w, stored, isUndone);
+    };
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    oneStep: run("queue.one"),
+    twoSteps: run("queue.pair"),
+    undone: run("queue.pair", undefined, true),
+    lostAnswer: run("queue.pair", { on: PATCH, kind: "lost_after" }),
+    lostRequest: run("queue.pair", { on: PATCH, kind: "lost_before" }),
+    refused: run("queue.pair", { on: PATCH, kind: "status", status: 400 }),
+    secondStepRefused: run("queue.pair", { on: PATCH, skip: 1, kind: "status", status: 400 }),
+    neverSent: run("queue.one", { on: PATCH, kind: "unsent" }),
+  });
 });

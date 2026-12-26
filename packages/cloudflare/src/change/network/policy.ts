@@ -234,6 +234,12 @@ export function registered<T extends { readonly ref: ResourceRef }>(
   return found;
 }
 
+/** A Worker that a request names has to be in the caller's grant. */
+export function requireGranted(isGranted: (ref: ResourceRef) => boolean, ref: ResourceRef): void {
+  if (!isGranted(ref))
+    throw new ConnectorError("policy_denied", "the Worker or its version is not granted");
+}
+
 export function byAlias<T extends { readonly alias: string }>(
   list: readonly T[],
   alias: string,

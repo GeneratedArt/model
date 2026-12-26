@@ -111,6 +111,16 @@ export interface ChangeKind<Spec extends JsonObject = JsonObject> {
   readonly observers: Readonly<Record<string, Observer>>;
   /** The observer whose state is the baseline of the target. */
   readonly baseline: string;
+  /**
+   * Throws if the request alone shows that it cannot be planned, such as a name that nobody
+   * registered. Asked before anything is read. The spec is null if only the state is wanted.
+   */
+  screen?(input: {
+    readonly target: ResourceRef;
+    readonly spec: Spec | null;
+    /** Whether the caller's grant has this resource. */
+    readonly isGranted: (ref: ResourceRef) => boolean;
+  }): void;
   /** Works out the steps. Reads only through `reader`, and throws a `ConnectorError` to refuse. */
   plan(input: {
     readonly target: ResourceRef;
