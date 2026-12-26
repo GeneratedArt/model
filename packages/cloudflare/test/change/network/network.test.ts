@@ -764,6 +764,45 @@ void test("another zone is refused before any request", async () => {
   assert.deepEqual(w.cloud.requests, []);
 });
 
+void test("a name that nobody registered or granted is refused before any request", async () => {
+  const record = { pointsTo: "spare", ttl: 1, proxied: true };
+  const cases: [string, ErrorCode, RegExp, ResourceRef, Item][] = [
+    ["dns.record", "policy_denied", /not in the network/, { ...api, alias: "none" }, record],
+    ["dns.record", "policy_denied", /alias/, api, { ...record, pointsTo: "none" }],
+    ["dns.record", "invalid_request", /type A/, api, { ...record, pointsTo: "pages" }],
+    ["dns.record", "invalid_request", /TTL/, api, { ...record, ttl: 300 }],
+    ["worker.route", "policy_denied", /not in/, { ...route, alias: "none" }, { worker: "api" }],
+    ["worker.route", "policy_denied", /Worker/, route, { worker: "none" }],
+    ["worker.domain", "policy_denied", /not in/, { ...domain, alias: "none" }, { worker: "api" }],
+    ["worker.domain", "policy_denied", /Worker/, domain, { worker: "none" }],
+    ["waf.rule", "policy_denied", /alias/, firewall, { rule: "none" }],
+    ...["include", "exclude", "require"].map(
+      (list): [string, ErrorCode, RegExp, ResourceRef, Item] => [
+        ...(["access.policy", "policy_denied", /alias/, access] as const),
+        { ...OPEN, [list]: ["none"] },
+      ],
+    ),
+  ];
+  for (const [kind, expected, reason, target, spec] of cases) {
+    const w = world();
+    const what = `${kind} ${JSON.stringify(spec)}`;
+    await assert.rejects(w.ask(kind, target, spec as never), code(expected, reason), what);
+    assert.deepEqual(w.cloud.requests, [], what);
+  }
+  // Nor is the state shown of something that is not in the policy.
+  const w = world();
+  for (const [kind, target] of [
+    ["dns.record", api],
+    ["worker.route", route],
+    ["worker.domain", domain],
+  ] as const) {
+    const one = { ...target, alias: "none" };
+    const looked = w.clock.drive(w.planner.baseline(w.context(), kind, one));
+    await assert.rejects(looked, code("policy_denied"));
+  }
+  assert.deepEqual(w.cloud.requests, []);
+});
+
 void test("a network policy with a mistake in it is not accepted", () => {
   const [first, ...others] = POLICY.records;
   const target = (type: "A" | "AAAA" | "CNAME" | "TXT", value: string) => ({
@@ -858,5 +897,17 @@ void test("requests of network changes match the pinned baseline", async (t) => 
     domain: run("worker.domain", domain, { worker: "api" }, false),
     setting: run("zone.setting", ssl, { value: "strict" }, true),
     rule: run("waf.rule", firewall, { rule: "no-x" }, false),
+    access: run("access.policy", access, { ...OPEN, include: ["team"] }, true),
+    identifiers: run(
+      "api.configuration",
+      shield,
+      {
+        identifiers: [
+          { type: "header", name: "authorization" },
+          { type: "cookie", name: "session" },
+        ],
+      },
+      true,
+    ),
   });
 });

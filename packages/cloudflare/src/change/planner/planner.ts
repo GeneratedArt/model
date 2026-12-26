@@ -140,6 +140,7 @@ export class ChangePlanner {
     const kind = this.kind(changeKind);
     await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
+    await this.#screen(context, kind, target, null);
     const state = await this.reader(context, kind).observe(kind.baseline, target);
     await this.authorize(context, target);
     return { state, baselineRef: stateDigest(state) };
@@ -153,6 +154,7 @@ export class ChangePlanner {
     const target = parseResourceRef(intent.target);
     const decision = await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
+    await this.#screen(context, kind, target, spec);
 
     const reader = this.reader(context, kind);
     const before = await reader.observe(kind.baseline, target);
@@ -320,6 +322,14 @@ export class ChangePlanner {
     }
     await this.authorize(context, first.target);
     return isOpen();
+  }
+
+  #screen(context: Context, kind: ChangeKind, target: ResourceRef, spec: JsonObject | null) {
+    const { directory } = this.#ports;
+    const isGranted = (ref: ResourceRef) => directory.resolve(context, ref) !== null;
+    return contained("the request could not be checked", () =>
+      kind.screen?.({ target, spec, isGranted }),
+    );
   }
 
   #requireTarget(context: Context, kind: ChangeKind, target: ResourceRef): void {

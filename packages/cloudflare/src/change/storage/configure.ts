@@ -175,6 +175,19 @@ const queueConsumer: ChangeKind<Consumer> = {
     ...{ maxRetries: integer(0, 100), retryDelay: integer(0, DAY) },
     ...{ maxConcurrency: orNull(integer(1, 250)), deadLetter: orNull(ALIAS_SCHEMA) },
   }),
+  screen({ target, spec, isGranted }) {
+    if (spec === null) return;
+    const refuse = (what: string) => new ConnectorError("policy_denied", what);
+    if (!isGranted({ ...target, kind: "worker", alias: spec.worker })) {
+      throw refuse("the Worker is not granted");
+    }
+    if (spec.deadLetter !== null && !isGranted({ ...target, alias: spec.deadLetter })) {
+      throw refuse("the dead letter queue is not granted");
+    }
+    if (spec.deadLetter === target.alias) {
+      throw new ConnectorError("conflict", "undeliverable messages would go round in a circle");
+    }
+  },
   async plan({ target, spec, before, reader }) {
     const old = before as Consumer | null;
     if (old !== null && (old.worker !== spec.worker || old.deadLetter === FOREIGN)) {

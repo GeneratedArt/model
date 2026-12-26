@@ -95,16 +95,21 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
       ttl: { enum: [1, 60, 300, 3600, 86_400] },
       proxied: { type: "boolean" },
     }),
-    async plan({ target, spec, before, reader }) {
-      const found = await find(reader, target);
-      const { name, type, record, nameAt } = found;
+    screen({ target, spec }) {
+      const { type } = registered(policy.records, target);
+      if (spec === null) return;
       const wanted = byAlias(policy.targets, spec.pointsTo);
       const refuse = (what: string) => new ConnectorError("invalid_request", what);
       if (wanted.type !== type) throw refuse(`the target is not for a record of type ${type}`);
       if (type === "TXT" && spec.proxied) throw refuse("a TXT record cannot be proxied");
       if (spec.proxied && spec.ttl !== 1) throw refuse("the provider sets the TTL if proxied");
+    },
+    async plan({ target, spec, before, reader }) {
+      const found = await find(reader, target);
+      const { name, type, record, nameAt } = found;
+      const wanted = byAlias(policy.targets, spec.pointsTo);
       if (type === "CNAME" && normal(type, wanted.value) === name) {
-        throw refuse("the record would point to itself");
+        throw new ConnectorError("invalid_request", "the record would point to itself");
       }
       const routes = await requireRoom(reader, target, spec, found);
       const old = before as Spec | null;

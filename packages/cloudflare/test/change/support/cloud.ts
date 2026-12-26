@@ -246,6 +246,11 @@ export function setup(
     const intent = { changeKind, target, desiredSpec, baselineRef, findingRef: null };
     return clock.drive(planner.plan(context(), intent));
   };
+  /** Asks without looking at the target first, for requests that are refused before that. */
+  const ask = (changeKind: string, target: ResourceRef, desiredSpec: JsonObject) => {
+    const intent = { changeKind, target, desiredSpec, baselineRef: null, findingRef: null };
+    return clock.drive(planner.plan(context(), intent));
+  };
   const approve = ({ ref, plan: { ...content } }: StoredPlan, name = `apr_${ref}`) => {
     approvals.allow(approvalUse(content, name));
     return { planRef: ref, approvalRef: name };
@@ -256,6 +261,6 @@ export function setup(
   const recover = async (ref: string) => clock.drive(planner.planRecovery(context(), ref));
   return {
     ...{ cloud, clock, audit, broker, authorizer, approvals, directory, client, journal },
-    ...{ planner, executor, artifacts, context, plan, approve, run, reconcile, recover },
+    ...{ planner, executor, artifacts, context, plan, ask, approve, run, reconcile, recover },
   };
 }

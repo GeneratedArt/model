@@ -321,11 +321,15 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
         trafficPercent: { type: "integer", minimum: 0, maximum: 100 },
       },
     },
-    async plan({ target, spec: { releaseRef, trafficPercent }, before, reader }) {
-      const release = loadRelease(store, releaseRef);
+    screen({ target, spec }) {
+      if (spec === null) return;
+      const release = loadRelease(store, spec.releaseRef);
       if (release.environment !== target.environment || release.target.alias !== target.alias) {
         throw new ConnectorError("plan_mismatch", "the release is for another Worker");
       }
+    },
+    async plan({ target, spec: { releaseRef, trafficPercent }, before, reader }) {
+      const release = loadRelease(store, releaseRef);
       const current = sharesOf(before);
       const isUploaded = await requireFit(reader, target, releaseRef, labelsOf(current));
       const label = releaseTag(releaseRef);
@@ -376,6 +380,12 @@ export function workerKinds({ store, health }: WorkerKindPorts): readonly Change
       additionalProperties: false,
       required: ["knownVersionAlias"],
       properties: { knownVersionAlias: ALIAS_SCHEMA },
+    },
+    screen({ target, spec, isGranted }) {
+      if (spec === null) return;
+      if (!isGranted({ ...target, kind: "worker_version", alias: spec.knownVersionAlias })) {
+        throw new ConnectorError("policy_denied", "the version is not granted");
+      }
     },
     async plan({ target, spec: { knownVersionAlias: alias }, before, reader }) {
       const current = sharesOf(before);
