@@ -151,14 +151,15 @@ const filterShape = object({
   to: nullable(instant),
 });
 
+type Origin = Pick<Parsed<typeof receiptShape>, "operationVersion" | "manifestDigest">;
 /**
- * What a caller may see. The salt would make removed content easier to guess. A receipt that does
- * not say which version of its operation it is about has null there.
+ * What a caller may see. The salt would make removed content easier to guess. A receipt of
+ * version 1 does not say what defines its operation. That is `unknown`, and not null, which means
+ * that no manifest has the operation.
  */
-export type ReceiptView = Omit<
-  Parsed<typeof receiptShape>,
-  "salt" | "schema" | "operationVersion"
-> & { readonly operationVersion: number | null };
+export type ReceiptView = Omit<Parsed<typeof receiptShape>, "salt" | "schema" | keyof Origin> & {
+  readonly [K in keyof Origin]: Origin[K] | "unknown";
+};
 
 /** A change that was started and has no known result. */
 export interface OpenChange {
@@ -579,11 +580,11 @@ export class ActivityLog implements AuditSink {
         ...[limit + 1, context.environment],
       );
       const shown = rows.slice(0, limit);
-      const receipts = shown.map((row) => {
+      const receipts = shown.map((row): ReceiptView => {
         const entry = tryParse(row);
         if (!isReceipt(entry)) throw refuse("a receipt cannot be read");
         const { salt: _salt, schema: _schema, ...view } = entry;
-        return { operationVersion: null, manifestDigest: null, ...view };
+        return { operationVersion: "unknown", manifestDigest: "unknown", ...view };
       });
       const next =
         rows.length > limit
