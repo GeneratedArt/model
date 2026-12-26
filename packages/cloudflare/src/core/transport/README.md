@@ -37,7 +37,7 @@ There is no implementation of `HttpPort` that reaches a network. Adding one is a
 | Longest wait the provider may ask for     | 30 s    |
 | Size of one answer                        | 4 MiB   |
 
-The deadline of the `Context` ends everything.
+The deadline of the `Context` ends everything, also a question to policy that gets no answer. The clock is read again right before a request is signed and right before it is sent, because a timer is late if the process was busy.
 
 ## Changing
 
