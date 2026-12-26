@@ -271,13 +271,14 @@ describe("activity receipts", () => {
 describe("the version of an operation in a receipt", () => {
   const other = `sha256:${"3".repeat(64)}` as const;
   /** As a program wrote it that did not know these fields. */
-  const early = ({ operationVersion: _v, manifestDigest: _m, ...event }: ActivityEvent) => event;
+  const early = ({ operationVersion: _v, manifestDigest: _m, ...event }: ActivityEvent) =>
+    event as ActivityEvent;
   const shown = (world: World) =>
     world.identity.log
       .page(world.context(), all, { cursor: null, limit: 100 })
       .data?.receipts.map((r) => [r.kind, r.operationVersion, r.manifestDigest]);
 
-  it("is kept with its manifest, and null stays null where nobody named it", async () => {
+  it("is kept with its manifest, and is unknown where nobody named it", async () => {
     const world = await ready();
     const { log } = world.identity;
     const event = world.event(world.context(), readSettings);
@@ -287,7 +288,7 @@ describe("the version of an operation in a receipt", () => {
     assert.deepEqual(shown(world), [
       ["result", 7, other],
       ["result", 2, null],
-      ["result", null, null],
+      ["result", "unknown", "unknown"],
     ]);
     assert.deepEqual(log.verify("alpha").problems, []);
   });
@@ -329,7 +330,7 @@ describe("the version of an operation in a receipt", () => {
       await log.append(next.event(next.ops(), wish, found));
       assert.deepEqual([log.open("alpha"), log.verify("alpha").problems], [[], []]);
       assert.deepEqual(shown(next), [
-        ["intent", null, null],
+        ["intent", "unknown", "unknown"],
         ["reconciliation", 2, other],
       ]);
       // Somebody edits the file and gives the old receipt a version.
@@ -358,7 +359,7 @@ describe("the version of an operation in a receipt", () => {
       assert.equal(closed, true);
       const [first, last] = shown(world) ?? [];
       assert.deepEqual(last, ["reconciliation", ...(first ?? []).slice(1)]);
-      assert.equal(first?.[1], isEarly ? null : 1);
+      assert.equal(first?.[1], isEarly ? "unknown" : 1);
       const lone = world.event(world.context({ requestId: "request-9" }), readSettings);
       const { eventId } = await log.append(isEarly ? early(lone) : lone);
       log.withdraw("alpha", eventId, "asked_to");

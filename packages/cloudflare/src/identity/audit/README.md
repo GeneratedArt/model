@@ -12,7 +12,7 @@ log.verify("alpha", checkpoint);
 
 A receipt has only codes, aliases, digests, numbers and times. No field takes text, so a provider message, a token or customer data cannot get in. [`log.ts`](log.ts) has the exact shape.
 
-`activity-receipt/2` also names the version of the operation and the digest of the manifest that defines it, or null for an operation that no manifest has. An event with neither is stored as `activity-receipt/1`, and `page` shows null for both. An event with only one is refused. Receipts of version 1 stay as they were written, and one chain can hold both. Which change a receipt is about does not depend on these fields, so a reading after a manifest update can settle an older change. An older program that reads a file with version 2 reports `changed_receipt`.
+`activity-receipt/2` also names the version of the operation and the digest of the manifest that defines it, or null for an operation that no manifest has. An event with neither is stored as `activity-receipt/1`, and `page` shows `unknown` for both. An event with only one is refused. Receipts of version 1 stay as they were written, and one chain can hold both. Which change a receipt is about does not depend on these fields, so a reading after a manifest update can settle an older change. An older program that reads a file with version 2 reports `changed_receipt`.
 
 ## Changes
 
