@@ -9,8 +9,8 @@ import {
   placeholdersIn,
   refKey,
   requireContext,
-  RESOURCE_REF_SCHEMA,
   RISKS,
+  type ActivityEvent,
   type AliasDirectory,
   type AuthorizationDecision,
   type Authorizer,
@@ -44,6 +44,7 @@ import {
   type StepDraft,
 } from "./model.ts";
 import { contained, PlanReader } from "./reader.ts";
+import { parseIntent } from "./schemas.ts";
 
 const MAX_STEPS = 20;
 /** The target, or the proof that a kind of change needs, is not what it was. */
@@ -69,20 +70,6 @@ export interface PlannerPorts {
   /** How long a plan can be approved and started. */
   readonly planMs?: number;
 }
-
-const checkIntent = compileSchema<ChangeIntent>({
-  type: "object",
-  additionalProperties: false,
-  required: ["changeKind", "target", "desiredSpec", "baselineRef", "findingRef"],
-  properties: {
-    changeKind: { type: "string", pattern: "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$" },
-    target: RESOURCE_REF_SCHEMA,
-    // Checked against the closed schema of the change kind right after this.
-    desiredSpec: { type: "object", additionalProperties: true },
-    baselineRef: { type: ["string", "null"], pattern: "^sha256:[0-9a-f]{64}$" },
-    findingRef: { type: ["string", "null"], pattern: "^[A-Za-z][A-Za-z0-9_-]{2,79}$" },
-  },
-});
 
 const highest = (risks: readonly Risk[]): Risk =>
   risks.reduce((a, b) => (RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b));
@@ -131,6 +118,18 @@ export class ChangePlanner {
     return this.#ports.manifest.digest;
   }
 
+  /**
+   * What a receipt says about where an operation is defined. A change can be settled after its
+   * operation has left the manifest, so that is no reason to refuse.
+   */
+  originOf(operationId: string): Pick<ActivityEvent, "operationVersion" | "manifestDigest"> {
+    const { manifest } = this.#ports;
+    const found = manifest.list().find(({ descriptor }) => descriptor.id === operationId);
+    return found === undefined
+      ? { operationVersion: 1, manifestDigest: null }
+      : { operationVersion: found.descriptor.version, manifestDigest: manifest.digest };
+  }
+
   /** Without a kind it only reads operations, and has no observers. */
   reader(context: Context, kind: Pick<ChangeKind, "observers"> = { observers: {} }): PlanReader {
     const { client, directory, manifest } = this.#ports;
@@ -146,6 +145,7 @@ export class ChangePlanner {
     const kind = this.kind(changeKind);
     await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
+    await this.#screen(context, kind, target, null);
     const state = await this.reader(context, kind).observe(kind.baseline, target);
     await this.authorize(context, target);
     return { state, baselineRef: stateDigest(state) };
@@ -153,12 +153,13 @@ export class ChangePlanner {
 
   async plan(context: Context, value: ChangeIntent): Promise<StoredPlan> {
     requireContext(context);
-    const intent = checkIntent(value);
+    const intent = parseIntent(value);
     const kind = this.kind(intent.changeKind);
     const spec = this.#kinds.get(intent.changeKind)?.check(intent.desiredSpec) ?? {};
     const target = parseResourceRef(intent.target);
     const decision = await this.authorize(context, target);
     this.#requireTarget(context, kind, target);
+    await this.#screen(context, kind, target, spec);
 
     const reader = this.reader(context, kind);
     const before = await reader.observe(kind.baseline, target);
@@ -326,6 +327,14 @@ export class ChangePlanner {
     }
     await this.authorize(context, first.target);
     return isOpen();
+  }
+
+  #screen(context: Context, kind: ChangeKind, target: ResourceRef, spec: JsonObject | null) {
+    const { directory } = this.#ports;
+    const isGranted = (ref: ResourceRef) => directory.resolve(context, ref) !== null;
+    return contained("the request could not be checked", () =>
+      kind.screen?.({ target, spec, isGranted }),
+    );
   }
 
   #requireTarget(context: Context, kind: ChangeKind, target: ResourceRef): void {

@@ -52,9 +52,8 @@ const common = {
   evidenceClass: oneOf(["synthetic", "observed"]),
 } as const;
 
-const receiptShape = object({
+const receiptFields = {
   ...common,
-  schema: oneOf(["activity-receipt/1"]),
   kind: oneOf(["decision", "intent", "result", "reconciliation"]),
   principalId: principal,
   environment,
@@ -75,8 +74,17 @@ const receiptShape = object({
   afterDigest: nullable(digest),
   startedAt: instant,
   finishedAt: nullable(instant),
+} as const;
+/** From before a receipt named what defines its operation. Kept as it was written. */
+const firstReceiptShape = object({ ...receiptFields, schema: oneOf(["activity-receipt/1"]) });
+const receiptShape = object({
+  ...receiptFields,
+  schema: oneOf(["activity-receipt/2"]),
+  operationVersion: integer(1, Number.MAX_SAFE_INTEGER),
+  /** Null for an operation that no manifest has, such as a local one. */
+  manifestDigest: nullable(digest),
 });
-export type ActivityReceipt = Parsed<typeof receiptShape>;
+export type ActivityReceipt = Parsed<typeof firstReceiptShape> | Parsed<typeof receiptShape>;
 
 /** Says that a receipt's content was removed, and why. */
 const tombstoneShape = object({
@@ -102,7 +110,8 @@ const unsentShape = object({
   beforeDigest: nullable(digest),
 });
 const SHAPES = {
-  "activity-receipt/1": receiptShape,
+  "activity-receipt/1": firstReceiptShape,
+  "activity-receipt/2": receiptShape,
   "activity-tombstone/1": tombstoneShape,
   "activity-signature/1": signatureShape,
   "activity-unsent/1": unsentShape,
@@ -112,6 +121,8 @@ type Entry =
   | Parsed<typeof tombstoneShape>
   | Parsed<typeof signatureShape>
   | Parsed<typeof unsentShape>;
+const isReceipt = (entry: Entry | null): entry is ActivityReceipt =>
+  entry?.schema === "activity-receipt/1" || entry?.schema === "activity-receipt/2";
 
 export interface Checkpoint {
   readonly projectKey: string;
@@ -140,8 +151,15 @@ const filterShape = object({
   to: nullable(instant),
 });
 
-/** What a caller may see. The salt would make removed content easier to guess. */
-export type ReceiptView = Omit<ActivityReceipt, "salt" | "schema">;
+type Origin = Pick<Parsed<typeof receiptShape>, "operationVersion" | "manifestDigest">;
+/**
+ * What a caller may see. The salt would make removed content easier to guess. A receipt of
+ * version 1 does not say what defines its operation. That is `unknown`, and not null, which means
+ * that no manifest has the operation.
+ */
+export type ReceiptView = Omit<Parsed<typeof receiptShape>, "salt" | "schema" | keyof Origin> & {
+  readonly [K in keyof Origin]: Origin[K] | "unknown";
+};
 
 /** A change that was started and has no known result. */
 export interface OpenChange {
@@ -267,7 +285,10 @@ export class ActivityLog implements AuditSink {
     return Promise.resolve().then(() => {
       let receipt: ActivityReceipt;
       try {
-        receipt = receiptShape({ schema: "activity-receipt/1", ...this.#stamp(), ...event });
+        // Each shape refuses an event that has only one of the two, and none is made up.
+        receipt = Object.hasOwn(event, "operationVersion")
+          ? receiptShape({ schema: "activity-receipt/2", ...this.#stamp(), ...event })
+          : firstReceiptShape({ schema: "activity-receipt/1", ...this.#stamp(), ...event });
       } catch (error) {
         throw refuse(error instanceof ShapeError ? error.message : "event is not plain data");
       }
@@ -411,9 +432,9 @@ export class ActivityLog implements AuditSink {
         if (open === undefined) return true;
         const row = this.#store.get("SELECT body FROM events WHERE id = ?", open.id);
         const intent = row === undefined ? null : tryParse(row);
-        if (intent?.schema !== "activity-receipt/1") throw refuse("the intent cannot be read");
+        if (!isReceipt(intent)) throw refuse("the intent cannot be read");
         const stamp = this.#stamp();
-        const receipt = receiptShape({
+        const receipt = SHAPES[intent.schema]({
           ...{ ...intent, ...stamp, kind: "reconciliation", principalId, requestId },
           ...{ attempt: 0, status: "failed", errorCode: "network_failure" },
           ...{ startedAt: stamp.at, finishedAt: stamp.at },
@@ -437,7 +458,7 @@ export class ActivityLog implements AuditSink {
         id,
       );
       const entry = row === undefined ? null : tryParse(row);
-      if (entry?.schema !== "activity-receipt/1") throw new ShapeError("no such receipt", "");
+      if (!isReceipt(entry)) throw new ShapeError("no such receipt", "");
       const { requestId, approvalRef, evidenceClass } = entry;
       const change = this.#store.get(
         "SELECT id FROM changes WHERE project = ? AND (requestId = ? OR approvalRef = ?)",
@@ -559,9 +580,11 @@ export class ActivityLog implements AuditSink {
         ...[limit + 1, context.environment],
       );
       const shown = rows.slice(0, limit);
-      const receipts = shown.map((row) => {
-        const { salt: _salt, schema: _schema, ...view } = receiptShape(parseJson(row));
-        return view;
+      const receipts = shown.map((row): ReceiptView => {
+        const entry = tryParse(row);
+        if (!isReceipt(entry)) throw refuse("a receipt cannot be read");
+        const { salt: _salt, schema: _schema, ...view } = entry;
+        return { operationVersion: "unknown", manifestDigest: "unknown", ...view };
       });
       const next =
         rows.length > limit
@@ -594,7 +617,6 @@ export class ActivityLog implements AuditSink {
     return { eventId: entry.id, digest };
   }
 
-  /** Opens and settles changes. A receipt that contradicts what is known is not written. */
   /** Whether this step was closed as never sent. */
   #isUnsent(
     project: string,
@@ -617,6 +639,7 @@ export class ActivityLog implements AuditSink {
       });
   }
 
+  /** Opens and settles changes. A receipt that contradicts what is known is not written. */
   #track(receipt: ActivityReceipt): void {
     const { kind, projectKey: project, requestId, operationId, approvalRef } = receipt;
     const { status } = receipt;

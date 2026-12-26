@@ -14,7 +14,7 @@ An entry joins two things:
 
 If the two contradict each other, the manifest does not build. A read must have a read permission, so a write cannot be declared as one. Three reads use POST: the fixed D1 schema query, telemetry and billable usage.
 
-`MANIFEST.digest` changes with any detail of any operation. Results name it. Receipts name the operation without its version and without the digest, which is still open.
+`MANIFEST.digest` changes with any detail of any operation. Results name it. So do receipts, with the version of the operation. A receipt about reading back names the manifest of the program that read, which can be newer than the one the plan names.
 
 ## Provider changes
 

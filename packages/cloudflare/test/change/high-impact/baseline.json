@@ -1,0 +1,77 @@
+{
+  "worker.delete answered": {
+    "status": "succeeded",
+    "requests": 52,
+    "changes": 1
+  },
+  "worker.delete lost_after": {
+    "status": "succeeded",
+    "requests": 52,
+    "changes": 1
+  },
+  "worker.delete lost_before": {
+    "status": "unknown",
+    "requests": 261,
+    "changes": 1
+  },
+  "d1.delete answered": {
+    "status": "succeeded",
+    "requests": 32,
+    "changes": 1
+  },
+  "d1.delete lost_after": {
+    "status": "succeeded",
+    "requests": 32,
+    "changes": 1
+  },
+  "d1.delete lost_before": {
+    "status": "unknown",
+    "requests": 157,
+    "changes": 1
+  },
+  "kv.delete answered": {
+    "status": "succeeded",
+    "requests": 27,
+    "changes": 1
+  },
+  "kv.delete lost_after": {
+    "status": "succeeded",
+    "requests": 27,
+    "changes": 1
+  },
+  "kv.delete lost_before": {
+    "status": "unknown",
+    "requests": 131,
+    "changes": 1
+  },
+  "r2.delete answered": {
+    "status": "succeeded",
+    "requests": 42,
+    "changes": 1
+  },
+  "r2.delete lost_after": {
+    "status": "succeeded",
+    "requests": 42,
+    "changes": 1
+  },
+  "r2.delete lost_before": {
+    "status": "unknown",
+    "requests": 209,
+    "changes": 1
+  },
+  "queue.delete answered": {
+    "status": "succeeded",
+    "requests": 42,
+    "changes": 1
+  },
+  "queue.delete lost_after": {
+    "status": "succeeded",
+    "requests": 42,
+    "changes": 1
+  },
+  "queue.delete lost_before": {
+    "status": "unknown",
+    "requests": 209,
+    "changes": 1
+  }
+}

@@ -16,6 +16,7 @@ import {
   apply,
   approvalUse,
   ChangePlanner,
+  PlanExecutor,
   covers,
   differences,
   planDigest,
@@ -29,6 +30,8 @@ import {
 } from "@generatedart/cloudflare/change/planner";
 import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { FixtureCloud, Refusal, setup, type Fault } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 // Two invented change kinds. `queue.pair` changes two queues, one step each.
 
@@ -131,6 +134,12 @@ void test("a plan is shown, approved, carried out and undone", async () => {
 
   const receipt = await w.run(stored);
   assert.equal(receipt.status, "succeeded");
+  for (const field of [
+    ...(["projectKey", "environment", "policyRevision", "grantRevision"] as const),
+    ...(["manifestDigest", "evidenceClass"] as const),
+  ]) {
+    assert.equal(receipt[field], stored.plan[field], field);
+  }
   assert.deepEqual(states(receipt), ["verified", "verified"]);
   assert.deepEqual(w.now(), [5, 6]);
   assert.equal(w.cloud.commits.length, 2);
@@ -703,6 +712,48 @@ void test("without evidence a change is not made, or stays in doubt", async () =
   assert.equal((await w.reconcile(stored.ref)).status, "recovery_required");
 });
 
+void test("a receipt names the version and manifest of its operation, also after an update", async () => {
+  const entries = MANIFEST.list().map((entry) => ({
+    ...entry,
+    descriptor: { ...entry.descriptor, version: 3 },
+  }));
+  const manifest = new OperationManifest(entries);
+  const w = world({ manifest });
+  const stored = await w.plan("queue.one", queueRef, { delay: 5 });
+  const append = w.audit.append.bind(w.audit);
+  w.audit.append = (event) =>
+    event.kind === "reconciliation" ? Promise.reject(new Error("full")) : append(event);
+  assert.equal((await w.run(stored)).status, "unknown");
+  w.audit.append = append;
+  const seen = () =>
+    w.audit.events.map((one) => [one.kind, one.operationVersion, one.manifestDigest]);
+  const sent = seen();
+  assert.ok(sent.length > 1);
+  for (const [, version, digest] of sent) {
+    assert.deepEqual([version, digest], [3, manifest.digest]);
+  }
+
+  // The program was updated, and its manifest does not have the operation any more.
+  const id = stored.plan.steps[0]?.operationId;
+  const updated = new OperationManifest(entries.filter(({ descriptor }) => descriptor.id !== id));
+  const { directory, client, journal, clock, authorizer, approvals, artifacts, audit } = w;
+  const ports = { directory, journal, clock };
+  const planner = new ChangePlanner({
+    ...{ ...ports, kinds: [pair, one], client, authorizer, manifest: updated },
+  });
+  assert.deepEqual(planner.originOf("queues.get"), {
+    ...{ operationVersion: 3, manifestDigest: updated.digest },
+  });
+  const executor = new PlanExecutor({
+    ...{ ...ports, planner, mutations: client, approvals, artifacts, audit },
+    manifestDigest: updated.digest,
+  });
+  const settled = await clock.drive(executor.reconcile(w.context(), stored.ref));
+  assert.equal(settled.status, "succeeded");
+  const last = w.audit.events.findLast(({ kind }) => kind === "reconciliation");
+  assert.deepEqual([last?.operationVersion, last?.manifestDigest], [1, null]);
+});
+
 void test("a plan made for other operations is not carried out", async () => {
   const w = world({ manifestDigest: `sha256:${"0".repeat(64)}` });
   const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
@@ -826,6 +877,43 @@ void test("a step that is in place but unhealthy stops the plan, and an unused o
 const checkedPair = (ill: { problem: string | null }): ChangeKind => ({
   ...{ ...pair, kind: "queue.checked" },
   observers: { settings: async (...args) => ({ ...(await settings(...args)), ...ill }) },
+});
+
+void test("a crash right after a refused step does not lead to a second attempt", async () => {
+  for (const [skip, status] of [
+    [0, "failed"],
+    [1, "recovery_required"],
+  ] as const) {
+    const w = world();
+    const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
+    w.cloud.faults.push({ on: PATCH, skip, kind: "status", status: 403 });
+    const { journal } = w;
+    const append = journal.append.bind(journal);
+    const finish = journal.finish.bind(journal);
+    let isGone = false;
+    journal.append = (...input) => {
+      if (isGone) throw new Error("crash");
+      append(...input);
+      const [, , event] = input;
+      isGone = event.kind === "result" && event.result === "refused";
+    };
+    journal.finish = () => {
+      throw new Error("crash");
+    };
+    const context = w.context();
+    const use = w.approve(stored);
+    await assert.rejects(w.clock.drive(w.executor.execute(context, use)), /crash/);
+    Object.assign(journal, { append, finish });
+    const requests = w.cloud.changes.length;
+    assert.equal(requests, skip + 1);
+
+    w.clock.advance(100_000);
+    const receipt = await w.clock.drive(w.executor.execute(w.context(), use));
+    assert.equal(receipt.status, status);
+    assert.deepEqual(states(receipt)[skip], "refused");
+    assert.equal(w.cloud.changes.length, requests);
+    assert.deepEqual(w.now(), skip === 0 ? [0, 0] : [5, 0]);
+  }
 });
 
 void test("a problem that was stored before a crash still stops the plan", async () => {
@@ -1399,4 +1487,26 @@ void test("an executor that was overtaken frees nothing of its successor", async
   await assert.rejects(w.run(other), code("conflict"));
   w.journal.release(second);
   assert.equal((await w.run(other)).status, "succeeded");
+});
+
+void test("requests of plans match the pinned baseline", async (t) => {
+  const PATCH = "PATCH /accounts/";
+  const run =
+    (kind: string, fault?: Fault, isUndone = false) =>
+    async () => {
+      const w = world();
+      const stored = await w.plan(kind, queueRef, { delay: 5 });
+      if (fault !== undefined) w.cloud.faults.push(fault);
+      return tally(w, stored, isUndone);
+    };
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    oneStep: run("queue.one"),
+    twoSteps: run("queue.pair"),
+    undone: run("queue.pair", undefined, true),
+    lostAnswer: run("queue.pair", { on: PATCH, kind: "lost_after" }),
+    lostRequest: run("queue.pair", { on: PATCH, kind: "lost_before" }),
+    refused: run("queue.pair", { on: PATCH, kind: "status", status: 400 }),
+    secondStepRefused: run("queue.pair", { on: PATCH, skip: 1, kind: "status", status: 400 }),
+    neverSent: run("queue.one", { on: PATCH, kind: "unsent" }),
+  });
 });

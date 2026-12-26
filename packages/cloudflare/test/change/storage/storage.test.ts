@@ -5,6 +5,8 @@ import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
 import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
 import { storageKinds, storageName } from "@generatedart/cloudflare/change/storage";
 import { ACCOUNT_ID, FixtureCloud, setup } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 type Item = Record<string, unknown>;
 const DAY = 86_400;
@@ -144,6 +146,7 @@ void test("each product is created once under the name of its alias", async () =
     const w = world();
     const stored = await w.plan(kind, fresh(ref), spec as never);
     assert.equal(stored.plan.risk, "DEV_WRITE", kind);
+    assert.equal(stored.plan.evidenceClass, "synthetic");
     assert.equal(stored.plan.impact.quota, null);
     assert.match(stored.plan.impact.notes[0] ?? "", /limit and the price are not known/);
     const count = w.state[list].length;
@@ -324,8 +327,7 @@ void test("a consumer that would lose or misroute messages is refused", async ()
       {},
     ],
     ["no Worker", "conflict", /Worker/, (w) => (w.state.scripts = []), {}],
-    ["Worker not granted", "conflict", /Worker/, () => null, { worker: "other" }],
-    ["dead letters to itself", "conflict", /circle/, () => null, { deadLetter: "jobs" }],
+
     [
       "dead letters in a circle",
       "conflict",
@@ -333,7 +335,7 @@ void test("a consumer that would lose or misroute messages is refused", async ()
       (w) => connect(w, 4, { dead_letter_queue: "jobs" }),
       {},
     ],
-    ["unknown dead letter queue", "conflict", /dead letter/, () => null, { deadLetter: "none" }],
+
     [
       "another Worker reads it",
       "conflict",
@@ -396,6 +398,74 @@ void test("a consumer that would lose or misroute messages is refused", async ()
   w.state.scripts = [{ id: "api" }];
   const stored = await w.plan("queue.consumer", queue, CONSUMER);
   assert.match(stored.plan.impact.notes[0] ?? "", /not known whether/);
+});
+
+void test("a request that cannot be right is refused before any request", async () => {
+  const cases: [string, ErrorCode, RegExp, ResourceRef, Item][] = [
+    ["kv.create", "policy_denied", /not registered/, { ...kv, alias: "other" }, {}],
+    ["kv.create", "invalid_request", /names/, { ...kv, alias: "a".repeat(60) }, {}],
+    ["queue.consumer", "policy_denied", /Worker/, queue, { ...CONSUMER, worker: "other" }],
+    ["queue.consumer", "policy_denied", /dead letter/, queue, { ...CONSUMER, deadLetter: "none" }],
+    ["queue.consumer", "conflict", /circle/, queue, { ...CONSUMER, deadLetter: "jobs" }],
+  ];
+  for (const [kind, expected, reason, target, spec] of cases) {
+    const w = world();
+    await assert.rejects(w.ask(kind, target, spec as never), code(expected, reason), kind);
+    assert.deepEqual(w.cloud.requests, [], kind);
+  }
+  // Nor does anybody learn whether the name is taken.
+  const w = world();
+  const other = { ...kv, alias: "other" };
+  await assert.rejects(
+    w.clock.drive(w.planner.baseline(w.context(), "kv.create", other)),
+    code("policy_denied", /not registered/),
+  );
+  assert.deepEqual(w.cloud.requests, []);
+  // Production is refused even if somebody registers a resource of it.
+  const production = world("production");
+  await assert.rejects(
+    production.ask("kv.create", production.at(fresh(kv)), {}),
+    code("policy_denied", /not registered/),
+  );
+  assert.deepEqual(production.cloud.requests, []);
+});
+
+void test("what a consumer needs must still be there when it is sent", async () => {
+  type W = ReturnType<typeof world>;
+  const consumer = (w: W, id: number, more: Item = {}) =>
+    w
+      .find(hex(id))
+      .consumers.push({ type: "worker", script_name: "api", consumer_id: hex(6), ...more });
+  const cases: [string, ErrorCode, RegExp, boolean, (w: W) => unknown][] = [
+    ["no Worker", "conflict", /Worker/, false, (w) => (w.state.scripts = [])],
+    [
+      ...(["no handler", "conflict", /handler/, false] as const),
+      (w) => (w.state.scripts = [{ id: "api", handlers: ["fetch"] }]),
+    ],
+    // The provider would create it without a word.
+    ["no dead letter queue", "conflict", /dead letter/, false, (w) => w.state.queues.splice(1, 1)],
+    ["a circle", "conflict", /circle/, false, (w) => consumer(w, 4, { dead_letter_queue: "jobs" })],
+    ["changed, no Worker", "conflict", /Worker/, true, (w) => (w.state.scripts = [])],
+    [
+      ...(["a new setting", "conflict", /settings/, true] as const),
+      (w) => Object.assign(w.find(hex(3)).consumers[0] ?? {}, { settings: { new_setting: 1 } }),
+    ],
+    [
+      ...(["another consumer", "stale_state", /changed/, true] as const),
+      (w) => Object.assign(w.find(hex(3)).consumers[0] ?? {}, { consumer_id: hex(7) }),
+    ],
+  ];
+  for (const [name, expected, reason, isThere, change] of cases) {
+    const w = world();
+    if (isThere) consumer(w, 3);
+    const stored = await w.plan("queue.consumer", queue, CONSUMER);
+    change(w);
+    let asked = 0;
+    w.approvals.onAsk = () => (asked += 1);
+    await assert.rejects(w.run(stored), code(expected, reason), name);
+    assert.deepEqual(w.cloud.changes, [], name);
+    assert.equal(asked, 0, name);
+  }
 });
 
 void test("queue settings are changed and restored, and shorter retention is high risk", async () => {
@@ -543,4 +613,26 @@ void test("read replication is switched and restored", async () => {
     w.plan("d1.configure", d1, { readReplication: false }),
     code("invalid_request"),
   );
+});
+
+void test("requests of storage changes match the pinned baseline", async (t) => {
+  const creates = CREATES.flatMap(([kind, ref, spec, , path]) =>
+    ([null, "lost_after", "lost_before"] as const).map((fault) => [
+      `${kind} ${fault ?? "answered"}`,
+      async () => {
+        const w = world();
+        const stored = await w.plan(kind, fresh(ref), spec as never);
+        const on = `POST /accounts/${ACCOUNT_ID}${path}`;
+        if (fault !== null) w.cloud.faults.push({ on, kind: fault });
+        return tally(w, stored);
+      },
+    ]),
+  );
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    ...(Object.fromEntries(creates) as Parameters<typeof matchBaseline>[2]),
+    consumer: async () => {
+      const w = world();
+      return tally(w, await w.plan("queue.consumer", queue, CONSUMER));
+    },
+  });
 });

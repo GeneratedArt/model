@@ -138,10 +138,13 @@ export function createKinds(registered: readonly ResourceRef[]): readonly Change
       ...{ kind: product.kind, targetKind: product.targetKind, baseline: "by_name" },
       observers: { by_name: byName },
       spec: closed(product.spec),
-      async plan({ target, spec, before, reader }) {
+      screen({ target }) {
+        storageName(target);
         if (target.environment === "production" || !allowed.has(refKey(target))) {
           throw new ConnectorError("policy_denied", "this resource is not registered for creation");
         }
+      },
+      async plan({ target, spec, before, reader }) {
         const name = storageName(target);
         const expected = { name, ...product.expected(spec) };
         if (before !== null) {
