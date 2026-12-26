@@ -11,6 +11,8 @@ import {
   type NetworkPolicy,
 } from "@generatedart/cloudflare/change/network";
 import { FixtureCloud, setup, ZONE_ID } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 type Item = Record<string, unknown>;
 const code =
@@ -63,6 +65,8 @@ const record = (id: number, name: string, type: string, content: string, proxied
   ...{ id: hex(id), name, type, content, proxied, ttl: proxied ? 1 : 300 },
 });
 
+const share = (id: string, percentage = 100) => [{ version_id: id, percentage }];
+
 /** With `from`, another process that has the same provider and journal but another policy. */
 function world(
   policy = POLICY,
@@ -79,6 +83,8 @@ function world(
     .add("atlas", route, "route_id", hex(21))
     .add("atlas", ref("worker", "api"), "script_name", "api")
     .add("atlas", ref("worker", "web"), "script_name", "web")
+    .add("atlas", ref("worker_version", "api-v2"), "version_id", hex(60), ref("worker", "api"))
+    .add("atlas", ref("worker_version", "api-v1"), "version_id", hex(61), ref("worker", "api"))
     .add("atlas", ssl, "setting_id", "ssl")
     .add("atlas", firewall, "ruleset_id", hex(30))
     .add("atlas", app, "app_id", hex(41))
@@ -96,6 +102,7 @@ function provider() {
     routes: [{ id: hex(20), pattern: "*.other.example/*", script: "web" }] as Item[],
     domains: [] as Item[],
     deployed: true,
+    served: share(hex(60)),
     setting: { id: "ssl", value: "full" } as Item,
     ruleset: {
       ...{ id: hex(30), kind: "zone", phase: "http_request_firewall_custom", version: "7" },
@@ -140,7 +147,12 @@ function provider() {
       return {};
     },
     [`GET ${A}/workers/scripts/*/deployments`]: () => ({
-      deployments: state.deployed ? [{ id: hex(50) }] : [],
+      deployments: state.deployed
+        ? [
+            { id: hex(49), created_on: "2025-12-01T00:00:00Z", versions: share(hex(61)) },
+            { id: hex(50), created_on: "2026-01-01T00:00:00Z", versions: state.served },
+          ]
+        : [],
     }),
     [`GET ${Z}/settings/*`]: () => state.setting,
     [`PATCH ${Z}/settings/*`]: ({ body }) => Object.assign(state.setting, body),
@@ -372,6 +384,98 @@ void test("a record that would break something is refused", async () => {
   ]);
 });
 
+void test("what the plan found around its target must still hold when it is sent", async () => {
+  const move = { pointsTo: "spare", ttl: 1, proxied: true };
+  const cname = { pointsTo: "pages", ttl: 300, proxied: false };
+  const appears = (name: string, type: string) => (w: W) =>
+    w.state.records.push(record(5, name, type, "x"));
+  const routed = (w: W) =>
+    w.state.routes.push({ id: hex(21), pattern: "api.atlas.example/v1/*", script: "web" });
+  const attached = (w: W) =>
+    w.state.domains.push({ id: hex(25), hostname: "app.atlas.example", service: "web" });
+  const undeployed = (w: W) => (w.state.deployed = false);
+  const to = { worker: "api" };
+  const cases: [
+    string,
+    ErrorCode,
+    RegExp,
+    string,
+    ResourceRef,
+    Item,
+    (w: W) => unknown,
+    ((w: W) => unknown)?,
+  ][] = [
+    [
+      "a CNAME",
+      "conflict",
+      /CNAME/,
+      "dns.record",
+      api,
+      move,
+      appears("api.atlas.example", "CNAME"),
+    ],
+    ["a TXT", "conflict", /CNAME/, "dns.record", www, cname, appears("www.atlas.example", "TXT")],
+    [
+      "a delegation",
+      "conflict",
+      /delegated/,
+      "dns.record",
+      api,
+      move,
+      appears("api.atlas.example", "NS"),
+    ],
+    [
+      ...(["a route", "conflict", /proxied/, "dns.record", www, cname] as const),
+      (w) => w.state.routes.push({ pattern: "*atlas.example/*" }),
+    ],
+    [
+      ...(["another record", "policy_denied", /granted one/, "dns.record", api, move] as const),
+      (w) => Object.assign(w.state.records[0] ?? {}, { id: hex(7) }),
+    ],
+    ["no record", "conflict", /proxied/, "worker.route", route, to, (w) => (w.state.records = [])],
+    ["no Worker", "conflict", /deployed/, "worker.route", route, to, undeployed],
+    ["moved, no Worker", "conflict", /deployed/, "worker.route", route, to, undeployed, routed],
+    [
+      ...(["another route", "policy_denied", /granted one/, "worker.route", route, to] as const),
+      (w) => Object.assign(w.state.routes[1] ?? {}, { id: hex(22) }),
+      routed,
+    ],
+    [
+      "a record",
+      "conflict",
+      /DNS records/,
+      "worker.domain",
+      domain,
+      to,
+      appears("app.atlas.example", "A"),
+    ],
+    ["no Worker", "conflict", /deployed/, "worker.domain", domain, to, undeployed],
+    ["moved, no Worker", "conflict", /deployed/, "worker.domain", domain, to, undeployed, attached],
+  ];
+  for (const [what, expected, reason, kind, target, spec, change, prepare] of cases) {
+    const name = `${kind}: ${what}`;
+    const w = world();
+    prepare?.(w);
+    const stored = await w.plan(kind, target, spec as never);
+    const { digest } = stored.plan;
+    const isCurrent = () => w.clock.drive(w.planner.planIsCurrent(w.context(), digest));
+    assert.equal(await isCurrent(), true, name);
+    change(w);
+    if (expected === "conflict") assert.equal(await isCurrent(), false, name);
+    let asked = 0;
+    w.approvals.onAsk = () => (asked += 1);
+    await assert.rejects(w.run(stored), code(expected, reason), name);
+    assert.deepEqual(w.cloud.changes, [], name);
+    assert.equal(asked, 0, name);
+  }
+  // The record that the provider made for a domain is no reason against moving it.
+  const w = world();
+  attached(w);
+  appears("app.atlas.example", "AAAA")(w);
+  const stored = await w.plan("worker.domain", domain, to);
+  assert.equal((await w.run(stored)).status, "succeeded");
+});
+
 void test("a proxy that was turned off meanwhile makes the plan stale", async () => {
   const w = world();
   const stored = await w.plan("dns.record", api, { pointsTo: "spare", ttl: 1, proxied: true });
@@ -441,6 +545,58 @@ void test("a route that could not work or could not be restored is refused", asy
     ["unknown Worker", "policy_denied", /./, nothing, route, { worker: "other" }],
     ["pattern in the request", "invalid_request", /./, nothing, route, { ...spec, pattern: "*/*" }],
   ]);
+});
+
+void test("a route or domain can be tied to the version that has all traffic", async () => {
+  const to = { worker: "api", version: "api-v2" };
+  for (const [kind, target] of [
+    ["worker.route", route],
+    ["worker.domain", domain],
+  ] as const) {
+    const w = world();
+    const stored = await w.plan(kind, target, to);
+    assert.match(stored.plan.impact.notes.join(), /only while api-v2 has all traffic/);
+    assert.deepEqual(stored.plan.steps[0]?.expected, { worker: "api" });
+    assert.equal((await w.run(stored)).status, "succeeded", kind);
+    const open = await world().plan(kind, target, { worker: "api" });
+    assert.match(open.plan.impact.notes.join(), /whichever version of api/);
+    assert.notEqual(open.plan.digest, stored.plan.digest);
+
+    await refuses(kind, [
+      [
+        "another version",
+        "conflict",
+        /named version/,
+        nothing,
+        target,
+        { ...to, version: "api-v1" },
+      ],
+      [
+        ...(["split traffic", "conflict", /named version/] as const),
+        (v) => (v.state.served = [...share(hex(60), 90), ...share(hex(61), 10)]),
+        ...([target, to] as const),
+      ],
+      ["unknown version", "policy_denied", /version/, nothing, target, { ...to, version: "none" }],
+    ]);
+    // It leads there already. That is only an answer if the named version has the traffic.
+    await assert.rejects(w.plan(kind, target, to), code("invalid_request", /already/));
+    w.state.served = share(hex(61));
+    await assert.rejects(w.plan(kind, target, to), code("conflict", /named version/));
+    await assert.rejects(
+      w.plan(kind, target, { worker: "api" }),
+      code("invalid_request", /already/),
+    );
+    // Without a part of the traffic, another version does not matter.
+    const v = world();
+    v.state.served = [...share(hex(61), 0), ...share(hex(60))];
+    const next = await v.plan(kind, target, to);
+    // Somebody deploys after the plan.
+    v.state.served = share(hex(61));
+    let asked = 0;
+    v.approvals.onAsk = () => (asked += 1);
+    await assert.rejects(v.run(next), code("conflict", /named version/));
+    assert.deepEqual([v.cloud.changes, asked], [[], 0]);
+  }
 });
 
 void test("a domain is attached, moved and moved back", async () => {
@@ -670,6 +826,45 @@ void test("another zone is refused before any request", async () => {
   assert.deepEqual(w.cloud.requests, []);
 });
 
+void test("a name that nobody registered or granted is refused before any request", async () => {
+  const record = { pointsTo: "spare", ttl: 1, proxied: true };
+  const cases: [string, ErrorCode, RegExp, ResourceRef, Item][] = [
+    ["dns.record", "policy_denied", /not in the network/, { ...api, alias: "none" }, record],
+    ["dns.record", "policy_denied", /alias/, api, { ...record, pointsTo: "none" }],
+    ["dns.record", "invalid_request", /type A/, api, { ...record, pointsTo: "pages" }],
+    ["dns.record", "invalid_request", /TTL/, api, { ...record, ttl: 300 }],
+    ["worker.route", "policy_denied", /not in/, { ...route, alias: "none" }, { worker: "api" }],
+    ["worker.route", "policy_denied", /Worker/, route, { worker: "none" }],
+    ["worker.domain", "policy_denied", /not in/, { ...domain, alias: "none" }, { worker: "api" }],
+    ["worker.domain", "policy_denied", /Worker/, domain, { worker: "none" }],
+    ["waf.rule", "policy_denied", /alias/, firewall, { rule: "none" }],
+    ...["include", "exclude", "require"].map(
+      (list): [string, ErrorCode, RegExp, ResourceRef, Item] => [
+        ...(["access.policy", "policy_denied", /alias/, access] as const),
+        { ...OPEN, [list]: ["none"] },
+      ],
+    ),
+  ];
+  for (const [kind, expected, reason, target, spec] of cases) {
+    const w = world();
+    const what = `${kind} ${JSON.stringify(spec)}`;
+    await assert.rejects(w.ask(kind, target, spec as never), code(expected, reason), what);
+    assert.deepEqual(w.cloud.requests, [], what);
+  }
+  // Nor is the state shown of something that is not in the policy.
+  const w = world();
+  for (const [kind, target] of [
+    ["dns.record", api],
+    ["worker.route", route],
+    ["worker.domain", domain],
+  ] as const) {
+    const one = { ...target, alias: "none" };
+    const looked = w.clock.drive(w.planner.baseline(w.context(), kind, one));
+    await assert.rejects(looked, code("policy_denied"));
+  }
+  assert.deepEqual(w.cloud.requests, []);
+});
+
 void test("a network policy with a mistake in it is not accepted", () => {
   const [first, ...others] = POLICY.records;
   const target = (type: "A" | "AAAA" | "CNAME" | "TXT", value: string) => ({
@@ -751,4 +946,30 @@ void test("no field of a change looks like the alias of a resource", () => {
       kind,
     );
   }
+});
+
+void test("requests of network changes match the pinned baseline", async (t) => {
+  const run = (kind: string, target: ResourceRef, spec: Item, isUndone: boolean) => async () => {
+    const w = world();
+    return tally(w, await w.plan(kind, target, spec as never), isUndone);
+  };
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), {
+    record: run("dns.record", api, { pointsTo: "spare", ttl: 1, proxied: true }, true),
+    route: run("worker.route", route, { worker: "api" }, false),
+    domain: run("worker.domain", domain, { worker: "api" }, false),
+    setting: run("zone.setting", ssl, { value: "strict" }, true),
+    rule: run("waf.rule", firewall, { rule: "no-x" }, false),
+    access: run("access.policy", access, { ...OPEN, include: ["team"] }, true),
+    identifiers: run(
+      "api.configuration",
+      shield,
+      {
+        identifiers: [
+          { type: "header", name: "authorization" },
+          { type: "cookie", name: "session" },
+        ],
+      },
+      true,
+    ),
+  });
 });

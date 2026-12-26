@@ -3,6 +3,7 @@ import { canonicalize, type Sha256 } from "@generatedart/contracts";
 import { openPrivateDatabase } from "@generatedart/evidence-store";
 import { ConnectorError, type ErrorCode } from "../../core/contracts/index.ts";
 import { planDigest, planRef, type Plan, type PlanStatus } from "./model.ts";
+import { parsePlan } from "./schemas.ts";
 
 /** What happened to a plan, in order. Events are never changed or removed. */
 export type JournalEvent = { readonly at: number } & (
@@ -106,6 +107,7 @@ export class PlanJournal {
 
   /** Stores a checked plan. The same plan twice is one plan. */
   save(plan: Plan, at: number): string {
+    parsePlan(plan);
     const ref = planRef(plan.digest);
     this.#transaction(() => {
       const { changes } = this.#db

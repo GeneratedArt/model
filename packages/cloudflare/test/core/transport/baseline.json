@@ -1,0 +1,37 @@
+{
+  "single": {
+    "status": "ok",
+    "requests": 1,
+    "changes": 0
+  },
+  "pages": {
+    "status": "ok",
+    "requests": 3,
+    "changes": 0
+  },
+  "busyThenOk": {
+    "status": "ok",
+    "requests": 2,
+    "changes": 0
+  },
+  "alwaysFailing": {
+    "status": "provider_unavailable",
+    "requests": 3,
+    "changes": 0
+  },
+  "notFound": {
+    "status": "not_found",
+    "requests": 1,
+    "changes": 0
+  },
+  "denied": {
+    "status": "policy_denied",
+    "requests": 0,
+    "changes": 0
+  },
+  "withoutCredential": {
+    "status": "credential_unavailable",
+    "requests": 0,
+    "changes": 0
+  }
+}

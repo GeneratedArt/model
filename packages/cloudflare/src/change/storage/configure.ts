@@ -155,6 +155,18 @@ const CONSUMER_SETTINGS = [
   ...["batch_size", "max_wait_time_ms", "max_retries", "retry_delay", "max_concurrency"],
 ];
 
+/** The alias of the queue's consumer, if a plan can change it and put it back. */
+async function requireKnown(reader: Reader, target: ResourceRef): Promise<string> {
+  const [current] = rows(await reader.read("queues.consumers.list", target));
+  if (!hasOnly(row(current?.["settings"] ?? {}), CONSUMER_SETTINGS)) {
+    throw conflict("the consumer has settings that could not be restored");
+  }
+  const id = String(current?.["consumer_id"]);
+  const alias = reader.aliasOf("queue_consumer", target.scopeAlias, id);
+  if (alias === null) throw new ConnectorError("policy_denied", "the consumer is not granted");
+  return alias;
+}
+
 const queueConsumer: ChangeKind<Consumer> = {
   ...{ kind: "queue.consumer", targetKind: "queue", baseline: "consumer" },
   observers: { consumer: consumerOf, consumer_itself: consumerItself },
@@ -163,6 +175,19 @@ const queueConsumer: ChangeKind<Consumer> = {
     ...{ maxRetries: integer(0, 100), retryDelay: integer(0, DAY) },
     ...{ maxConcurrency: orNull(integer(1, 250)), deadLetter: orNull(ALIAS_SCHEMA) },
   }),
+  screen({ target, spec, isGranted }) {
+    if (spec === null) return;
+    const refuse = (what: string) => new ConnectorError("policy_denied", what);
+    if (!isGranted({ ...target, kind: "worker", alias: spec.worker })) {
+      throw refuse("the Worker is not granted");
+    }
+    if (spec.deadLetter !== null && !isGranted({ ...target, alias: spec.deadLetter })) {
+      throw refuse("the dead letter queue is not granted");
+    }
+    if (spec.deadLetter === target.alias) {
+      throw new ConnectorError("conflict", "undeliverable messages would go round in a circle");
+    }
+  },
   async plan({ target, spec, before, reader }) {
     const old = before as Consumer | null;
     if (old !== null && (old.worker !== spec.worker || old.deadLetter === FOREIGN)) {
@@ -200,13 +225,7 @@ const queueConsumer: ChangeKind<Consumer> = {
       };
     }
     // The step targets the queue's consumer, but the queue shows its effect.
-    const [current] = rows(await reader.read("queues.consumers.list", target));
-    if (!hasOnly(row(current?.["settings"] ?? {}), CONSUMER_SETTINGS)) {
-      throw conflict("the consumer has settings that could not be restored");
-    }
-    const id = String(current?.["consumer_id"]);
-    const alias = reader.aliasOf("queue_consumer", target.scopeAlias, id);
-    if (alias === null) throw new ConnectorError("policy_denied", "the consumer is not granted");
+    const alias = await requireKnown(reader, target);
     const consumer: ResourceRef = { ...target, kind: "queue_consumer", alias };
     const update = (to: Consumer, summary: string) =>
       call("queues.consumers.update", consumer, body(to), "consumer_itself", to, summary);
@@ -221,6 +240,10 @@ const queueConsumer: ChangeKind<Consumer> = {
       impact,
       recoveryLimits: ["messages that were delivered or discarded meanwhile stay so"],
     };
+  },
+  async recheck({ target, spec, state, reader }) {
+    await checkConsumer(reader, target, spec);
+    if (state !== null) await requireKnown(reader, target);
   },
 };
 

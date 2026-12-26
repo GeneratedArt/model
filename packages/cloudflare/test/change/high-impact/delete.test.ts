@@ -16,6 +16,8 @@ import {
   type StoredPlan,
 } from "@generatedart/cloudflare/change/planner";
 import { ACCOUNT_ID, FixtureCloud, Refusal, setup, ZONE_ID, zoneRef } from "../support/cloud.ts";
+import { matchBaseline } from "../../core/fixtures/baseline.ts";
+import { tally } from "../support/baseline.ts";
 
 const DAY = 86_400_000;
 const D1_ID = "11111111-2222-4333-8444-555555555555";
@@ -502,12 +504,14 @@ void test("a backup must hold every secret of a Worker and the messages of a que
 void test("the wrong words, a wildcard or another project end the request at once", async () => {
   const env = world();
   await env.prepare("d1.delete", database);
+  const before = env.cloud.requests.length;
   for (const confirm of ["", "yes", confirmation(namespace), "delete *"]) {
     await assert.rejects(
-      env.propose("d1.delete", database, { confirm }),
+      env.ask("d1.delete", database, { ...env.spec(database), confirm }),
       code("invalid_request", /confirmation/),
     );
   }
+  assert.equal(env.cloud.requests.length, before);
   const sent = env.cloud.requests.length;
   const ask = (target: unknown, desiredSpec: object, fields = {}) =>
     env.clock.drive(
@@ -624,4 +628,21 @@ void test("no plan, event or error holds a provider ID or the credential", async
       assert.ok(!text.includes(secret), kind);
     }
   }
+});
+
+void test("requests of deletions match the pinned baseline", async (t) => {
+  const cases = ALL.flatMap(([kind, target]) =>
+    ([null, "lost_after", "lost_before"] as const).map((fault) => [
+      `${kind} ${fault ?? "answered"}`,
+      async () => {
+        const w = world();
+        await w.prepare(kind, target);
+        const stored = await w.propose(kind, target);
+        if (fault !== null) w.cloud.faults.push({ on: "DELETE ", kind: fault });
+        return tally(w, stored);
+      },
+    ]),
+  );
+  const all = Object.fromEntries(cases) as Parameters<typeof matchBaseline>[2];
+  await matchBaseline(t, new URL("baseline.json", import.meta.url), all);
 });

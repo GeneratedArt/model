@@ -110,6 +110,9 @@ function wafKind(policy: NetworkPolicy): ChangeKind {
     ...{ kind: "waf.rule", targetKind: "ruleset", baseline: "ruleset" },
     observers: { ruleset: observe },
     spec: closed({ rule: ALIAS_SCHEMA }),
+    screen({ spec }) {
+      if (spec !== null) byAlias(policy.wafRules, spec.rule);
+    },
     plan({ target, spec: { rule: alias }, before }) {
       const { action, expression, description } = byAlias(policy.wafRules, alias);
       const old = requireState(before) as {
@@ -194,15 +197,18 @@ function accessKind(policy: NetworkPolicy): ChangeKind {
     ...{ kind: "access.policy", targetKind: "access_policy", baseline: "policy" },
     observers: { policy: observe },
     spec: closed({ include: aliases(1), exclude: aliases(0), require: aliases(0) }),
+    screen({ spec }) {
+      if (spec === null) return;
+      for (const alias of [...spec.include, ...spec.exclude, ...spec.require]) {
+        byAlias(policy.audiences, alias);
+      }
+    },
     plan({ target, spec, before }) {
       const { isPlain, ...old } = requireState(before) as Access & { isPlain: boolean };
       const next: Access = {
         ...{ include: spec.include.toSorted(), exclude: spec.exclude.toSorted() },
         ...{ require: spec.require.toSorted(), precedence: old.precedence },
       };
-      for (const alias of [...next.include, ...next.exclude, ...next.require]) {
-        byAlias(policy.audiences, alias);
-      }
       if (!isPlain || [...old.include, ...old.exclude, ...old.require].includes(FOREIGN)) {
         throw conflict("the present policy says something that could not be restored");
       }
