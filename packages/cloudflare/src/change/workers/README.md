@@ -3,7 +3,7 @@
 Plans for uploading, rolling out and rolling back a Worker, for [#88](https://github.com/GeneratedArt/model/issues/88). They run through the [planner](../planner/README.md), against a fixture provider only.
 
 ```ts
-const { releaseRef } = await buildRelease(context, { scopeAlias, config, configDigest, lock, commit, wranglerEnv }, { runner, store, directory });
+const { releaseRef } = await buildRelease(context, { scopeAlias, configText, lock, commit, wranglerEnv }, { runner, store, directory });
 const planner = new ChangePlanner({ kinds: workerKinds({ store, health }), ... });
 await planner.plan(context, { changeKind: "worker.deploy", target, desiredSpec: { releaseRef, trafficPercent: 10 }, ... });
 ```
@@ -16,7 +16,7 @@ await planner.plan(context, { changeKind: "worker.deploy", target, desiredSpec: 
 
 ## Building
 
-A release is one environment of one commit: modules, bindings by alias, compatibility settings, and digests of the configuration, the lockfile and the build command. Its digest names it, and every byte is checked again before it is sent.
+A release is one environment of one commit: modules, bindings by alias, compatibility settings, and digests of the configuration, the lockfile and the build command. They are computed from the text that was read, and none is taken from the caller. Its digest names it, and every byte is checked again before it is sent.
 
 There is one build command, `wrangler deploy --dry-run`, with a fixed environment of three variables. The `BuildRunner` that runs it is a port, and this package has only a fixture. No Wrangler was run here.
 
@@ -33,6 +33,7 @@ Routes, schedules and log settings in the file are not applied by an upload. The
 - The step that moves traffic compares the bindings of the release with those of every version that has traffic. If one is removed, changes its type or leads elsewhere, the step is `HIGH`. It also is if the bindings of such a version cannot be read: only the newest version, and one with an alias, can be. Production always is.
 - `trafficPercent: 0` uploads only, or takes the traffic away from a release that has some.
 - A partial rollout is between two versions. After each change of traffic the health check must say `healthy`, or the plan stops and can be undone. Undoing restores the exact split.
+- `endpointHealth({ http, clock, endpoints })` is such a check. It asks the address that the owner registered for the Worker three times, without a credential, and only 2xx is healthy. No answer is `unknown`, which stops the plan too. It refuses an `http` that is not a fixture. With split traffic it cannot tell which version answered.
 - An upload cannot change Durable Object classes, so such a release is refused.
 
 ## Rolling back
