@@ -41,6 +41,21 @@ A queue is bound by name and is not resolved. That is a warning. So are mistakes
 
 `propose` shows changed lines with the alias of each ID that is granted. It hides lines that look like they hold a secret and masks long codes. A line of more than 1,000 characters is hidden as a whole. If the former text holds a secret or cannot be read, none of its lines is shown. `test` is a command for a person that builds the new text and sends nothing. It runs the build of the project, and nothing here starts it. Only the chosen environment is checked against the grant. If another part of the file changes too, a warning names it.
 
+## From the file to a plan
+
+`new ConfigurationPlanner(ports).change(context, configRef)` gives the planner what it needs for `worker.configure`: the Worker, its log settings as the file has them, and the review as the reason. The file must be valid and must set `observability.enabled`, `observability.head_sampling_rate` and `logpush`. Nothing is assumed for a missing one.
+
+```ts
+const { changeKind, target, desiredSpec, findingRef } = await configurations.change(
+  context,
+  configRef,
+);
+const { baselineRef } = await planner.baseline(context, changeKind, target);
+await planner.plan(context, { changeKind, target, desiredSpec, findingRef, baselineRef });
+```
+
+This is `deploy_configuration` of [#88](https://github.com/GeneratedArt/model/issues/88). Code and bindings go up with a [release](../workers/README.md). Routes, domains and schedules are not part of it: the review names them as not applied.
+
 ## `inspect`
 
 The export must be cleaned first, by one person, and reviewed by another. It is refused as a whole if it still holds state, variables, configuration, a marked value, or something that looks like a secret.
