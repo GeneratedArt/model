@@ -155,6 +155,18 @@ const CONSUMER_SETTINGS = [
   ...["batch_size", "max_wait_time_ms", "max_retries", "retry_delay", "max_concurrency"],
 ];
 
+/** The alias of the queue's consumer, if a plan can change it and put it back. */
+async function requireKnown(reader: Reader, target: ResourceRef): Promise<string> {
+  const [current] = rows(await reader.read("queues.consumers.list", target));
+  if (!hasOnly(row(current?.["settings"] ?? {}), CONSUMER_SETTINGS)) {
+    throw conflict("the consumer has settings that could not be restored");
+  }
+  const id = String(current?.["consumer_id"]);
+  const alias = reader.aliasOf("queue_consumer", target.scopeAlias, id);
+  if (alias === null) throw new ConnectorError("policy_denied", "the consumer is not granted");
+  return alias;
+}
+
 const queueConsumer: ChangeKind<Consumer> = {
   ...{ kind: "queue.consumer", targetKind: "queue", baseline: "consumer" },
   observers: { consumer: consumerOf, consumer_itself: consumerItself },
@@ -200,13 +212,7 @@ const queueConsumer: ChangeKind<Consumer> = {
       };
     }
     // The step targets the queue's consumer, but the queue shows its effect.
-    const [current] = rows(await reader.read("queues.consumers.list", target));
-    if (!hasOnly(row(current?.["settings"] ?? {}), CONSUMER_SETTINGS)) {
-      throw conflict("the consumer has settings that could not be restored");
-    }
-    const id = String(current?.["consumer_id"]);
-    const alias = reader.aliasOf("queue_consumer", target.scopeAlias, id);
-    if (alias === null) throw new ConnectorError("policy_denied", "the consumer is not granted");
+    const alias = await requireKnown(reader, target);
     const consumer: ResourceRef = { ...target, kind: "queue_consumer", alias };
     const update = (to: Consumer, summary: string) =>
       call("queues.consumers.update", consumer, body(to), "consumer_itself", to, summary);
@@ -221,6 +227,10 @@ const queueConsumer: ChangeKind<Consumer> = {
       impact,
       recoveryLimits: ["messages that were delivered or discarded meanwhile stay so"],
     };
+  },
+  async recheck({ target, spec, state, reader }) {
+    await checkConsumer(reader, target, spec);
+    if (state !== null) await requireKnown(reader, target);
   },
 };
 

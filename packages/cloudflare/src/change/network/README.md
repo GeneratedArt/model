@@ -41,6 +41,8 @@ A plan cannot let anybody else in. It is refused if it
 - The provider's ID is not the one that the grant means by the alias.
 - Somebody else changed the firewall rules, before the change or at the same moment. The version and the number of rules must both grow by one.
 
+What a plan found around its target is checked again before the approval is used and right before the change is sent: other records of the name, routes that need the proxy, the deployed Worker, the proxied record of a route, and a free name for a domain. A recovery is not checked like that. It only goes back.
+
 Two aliases cannot have the same value, because reading back could not tell them apart. A record without the proxy is only planned for a name that has none now, and the plan says that its target becomes visible. Names have no wildcards. Targets must be public addresses. `NS`, `MX` and `CAA` records are not planned.
 
 ## Not verified

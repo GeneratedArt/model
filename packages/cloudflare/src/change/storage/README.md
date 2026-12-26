@@ -26,7 +26,7 @@ const report = await dryRunMigration({ database, files, applied, restoreTest }, 
 
 ## Queues
 
-A queue has one consumer. A plan does not take it from another Worker. It checks that the Worker exists and has a queue handler, that the dead letter queue exists, because the provider would silently create a missing one, and that undeliverable messages do not go round in a circle.
+A queue has one consumer. A plan does not take it from another Worker. It checks that the Worker exists and has a queue handler, that the dead letter queue exists, because the provider would silently create a missing one, and that undeliverable messages do not go round in a circle. All of this is checked again before the approval is used and right before the change is sent.
 
 ## Lifecycle rules are off
 

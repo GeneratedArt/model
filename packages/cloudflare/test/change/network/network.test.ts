@@ -374,6 +374,98 @@ void test("a record that would break something is refused", async () => {
   ]);
 });
 
+void test("what the plan found around its target must still hold when it is sent", async () => {
+  const move = { pointsTo: "spare", ttl: 1, proxied: true };
+  const cname = { pointsTo: "pages", ttl: 300, proxied: false };
+  const appears = (name: string, type: string) => (w: W) =>
+    w.state.records.push(record(5, name, type, "x"));
+  const routed = (w: W) =>
+    w.state.routes.push({ id: hex(21), pattern: "api.atlas.example/v1/*", script: "web" });
+  const attached = (w: W) =>
+    w.state.domains.push({ id: hex(25), hostname: "app.atlas.example", service: "web" });
+  const undeployed = (w: W) => (w.state.deployed = false);
+  const to = { worker: "api" };
+  const cases: [
+    string,
+    ErrorCode,
+    RegExp,
+    string,
+    ResourceRef,
+    Item,
+    (w: W) => unknown,
+    ((w: W) => unknown)?,
+  ][] = [
+    [
+      "a CNAME",
+      "conflict",
+      /CNAME/,
+      "dns.record",
+      api,
+      move,
+      appears("api.atlas.example", "CNAME"),
+    ],
+    ["a TXT", "conflict", /CNAME/, "dns.record", www, cname, appears("www.atlas.example", "TXT")],
+    [
+      "a delegation",
+      "conflict",
+      /delegated/,
+      "dns.record",
+      api,
+      move,
+      appears("api.atlas.example", "NS"),
+    ],
+    [
+      ...(["a route", "conflict", /proxied/, "dns.record", www, cname] as const),
+      (w) => w.state.routes.push({ pattern: "*atlas.example/*" }),
+    ],
+    [
+      ...(["another record", "policy_denied", /granted one/, "dns.record", api, move] as const),
+      (w) => Object.assign(w.state.records[0] ?? {}, { id: hex(7) }),
+    ],
+    ["no record", "conflict", /proxied/, "worker.route", route, to, (w) => (w.state.records = [])],
+    ["no Worker", "conflict", /deployed/, "worker.route", route, to, undeployed],
+    ["moved, no Worker", "conflict", /deployed/, "worker.route", route, to, undeployed, routed],
+    [
+      ...(["another route", "policy_denied", /granted one/, "worker.route", route, to] as const),
+      (w) => Object.assign(w.state.routes[1] ?? {}, { id: hex(22) }),
+      routed,
+    ],
+    [
+      "a record",
+      "conflict",
+      /DNS records/,
+      "worker.domain",
+      domain,
+      to,
+      appears("app.atlas.example", "A"),
+    ],
+    ["no Worker", "conflict", /deployed/, "worker.domain", domain, to, undeployed],
+    ["moved, no Worker", "conflict", /deployed/, "worker.domain", domain, to, undeployed, attached],
+  ];
+  for (const [what, expected, reason, kind, target, spec, change, prepare] of cases) {
+    const name = `${kind}: ${what}`;
+    const w = world();
+    prepare?.(w);
+    const stored = await w.plan(kind, target, spec as never);
+    const { digest } = stored.plan;
+    const isCurrent = () => w.clock.drive(w.planner.planIsCurrent(w.context(), digest));
+    assert.equal(await isCurrent(), true, name);
+    change(w);
+    if (expected === "conflict") assert.equal(await isCurrent(), false, name);
+    let asked = 0;
+    w.approvals.onAsk = () => (asked += 1);
+    await assert.rejects(w.run(stored), code(expected, reason), name);
+    assert.deepEqual(w.cloud.changes, [], name);
+    assert.equal(asked, 0, name);
+  }
+  // The record that the provider made for a domain is no reason against moving it.
+  const w = world();
+  attached(w);
+  appears("app.atlas.example", "AAAA")(w);
+  const stored = await w.plan("worker.domain", domain, to);
+  assert.equal((await w.run(stored)).status, "succeeded");
+});
+
 void test("a proxy that was turned off meanwhile makes the plan stale", async () => {
   const w = world();
   const stored = await w.plan("dns.record", api, { pointsTo: "spare", ttl: 1, proxied: true });

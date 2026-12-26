@@ -32,6 +32,29 @@ export function routeCovers(pattern: unknown, host: string): boolean {
 
 /** Creates or changes one registered record. */
 export function dnsKind(policy: NetworkPolicy): ChangeKind {
+  /** What else has the name must leave room for the record. Returns the routes that match it. */
+  const requireRoom = async (
+    reader: Reader,
+    target: ResourceRef,
+    { proxied }: Spec,
+    { name, type, all, record }: Awaited<ReturnType<typeof find>>,
+  ): Promise<Row[]> => {
+    const others = all.filter((one) => one !== record);
+    if (others.some((one) => type === "CNAME" || one["type"] === "CNAME")) {
+      throw conflict("a CNAME cannot share its name with another record");
+    }
+    const isApex = registered(policy.records, target).label === "@";
+    if (!isApex && others.some((one) => one["type"] === "NS")) {
+      throw conflict("the name is delegated to other name servers");
+    }
+    const routes = rows(await reader.read("workers.routes.list", zoneOf(target))).filter((one) =>
+      routeCovers(one["pattern"], name),
+    );
+    if (routes.length > 0 && !proxied && type !== "TXT") {
+      throw conflict("Worker routes of this name need a proxied record");
+    }
+    return routes;
+  };
   const find = async (reader: Reader, target: ResourceRef) => {
     const entry = registered(policy.records, target);
     const { label, type } = entry;
@@ -73,7 +96,8 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
       proxied: { type: "boolean" },
     }),
     async plan({ target, spec, before, reader }) {
-      const { name, type, all, record, nameAt } = await find(reader, target);
+      const found = await find(reader, target);
+      const { name, type, record, nameAt } = found;
       const wanted = byAlias(policy.targets, spec.pointsTo);
       const refuse = (what: string) => new ConnectorError("invalid_request", what);
       if (wanted.type !== type) throw refuse(`the target is not for a record of type ${type}`);
@@ -82,26 +106,13 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
       if (type === "CNAME" && normal(type, wanted.value) === name) {
         throw refuse("the record would point to itself");
       }
-      const others = all.filter((one) => one !== record);
-      if (others.some((one) => type === "CNAME" || one["type"] === "CNAME")) {
-        throw conflict("a CNAME cannot share its name with another record");
-      }
-      const isApex = registered(policy.records, target).label === "@";
-      if (!isApex && others.some((one) => one["type"] === "NS")) {
-        throw conflict("the name is delegated to other name servers");
-      }
+      const routes = await requireRoom(reader, target, spec, found);
       const old = before as Spec | null;
       if (old !== null && (Object.keys(spec) as (keyof Spec)[]).every((k) => old[k] === spec[k])) {
         return NOTHING;
       }
       if (old?.proxied === true && !spec.proxied) {
         throw new ConnectorError("policy_denied", "this would publish the address of the origin");
-      }
-      const routes = rows(await reader.read("workers.routes.list", zoneOf(target))).filter((one) =>
-        routeCovers(one["pattern"], name),
-      );
-      if (routes.length > 0 && !spec.proxied && type !== "TXT") {
-        throw conflict("Worker routes of this name need a proxied record");
       }
 
       const see = (output: string): JsonObject => ({ $see: "record", of: { ...target }, output });
@@ -156,6 +167,11 @@ export function dnsKind(policy: NetworkPolicy): ChangeKind {
         impact: impact(notes),
         recoveryLimits: ["resolvers may keep the new answer after a recovery"],
       };
+    },
+    async recheck({ target, spec, state, reader }) {
+      const found = await find(reader, target);
+      await requireRoom(reader, target, spec, found);
+      if (state !== null) requireGrant(reader, target, found.record?.["id"]);
     },
   };
   return kind;
