@@ -57,6 +57,8 @@ export interface PlanArtifact {
   readonly lockDigest: Sha256;
   readonly toolVersion: string;
   readonly providerVersion: string;
+  /** What the provider prints about its settings, for at least the types in the plan. */
+  readonly providerSchemaDigest: Sha256 | null;
   readonly exportedBy: string;
   readonly reviewedBy: string;
 }
@@ -176,7 +178,12 @@ export const checkArtifact: Check<PlanArtifact> = compileSchema<PlanArtifact>(
   closed({
     ...{ tool: { enum: ["terraform", "pulumi"] }, account: RESOURCE_REF_SCHEMA, digest, commit },
     ...{ sourceDigest: digest, lockDigest: digest, toolVersion: version },
-    ...{ providerVersion: version, exportedBy: word, reviewedBy: word },
+    ...{
+      providerVersion: version,
+      providerSchemaDigest: orNull(digest),
+      exportedBy: word,
+      reviewedBy: word,
+    },
   }),
 );
 const checkDeployed = compileSchema<DeployedBindings>(
@@ -199,7 +206,12 @@ export const REVIEW_OPERATIONS = {
   inspect: local("iac.plan.inspect"),
   compare: local("iac.inventory.compare"),
   propose: local("iac.source.propose"),
+  change: local("iac.configuration.change"),
 } as const;
+
+/** Names a review as the reason of a `ChangeIntent`. The plan's digest then depends on it. */
+export const reviewRef = ({ digest }: { readonly digest: string }): string =>
+  `iac_${digest.slice(7, 39)}`;
 
 export const invalid = (what: string) => new ConnectorError("invalid_request", what);
 const denied = (what: string) => new ConnectorError("policy_denied", what);

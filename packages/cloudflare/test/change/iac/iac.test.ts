@@ -9,6 +9,7 @@ import {
   fixtureRef,
 } from "@generatedart/cloudflare/core/fixtures";
 import {
+  ConfigurationPlanner,
   lineDiff,
   parseJsonc,
   parseSource,
@@ -21,6 +22,7 @@ import {
   type PlanArtifact,
 } from "@generatedart/cloudflare/change/iac";
 import { networkKinds } from "@generatedart/cloudflare/change/network";
+import { workerKinds } from "@generatedart/cloudflare/change/workers";
 import { FixtureCloud, setup } from "../support/cloud.ts";
 import { matchBaseline } from "../../core/fixtures/baseline.ts";
 
@@ -118,6 +120,7 @@ function world() {
       digest: put(typeof root === "string" ? root : JSON.stringify(root)),
       ...{ sourceDigest: sha256("source"), lockDigest: sha256("lock") },
       ...{ toolVersion: "1.14.0", providerVersion: "5.12.0", exportedBy: "a", reviewedBy: "b" },
+      providerSchemaDigest: null,
       ...fields,
     });
     return inspector.inspect(context, "tfp_main");
@@ -126,7 +129,7 @@ function world() {
   const check = (text: string, fields: object = {}) =>
     reviewer.validate(context, register(text, fields));
   return {
-    ...{ files, put, configs, plans, deployed, authorizer, directory, reviewer, inspector },
+    ...{ ports, files, put, configs, plans, deployed, authorizer, directory, reviewer, inspector },
     ...{ register, check, artifact, context },
   };
 }
@@ -467,6 +470,82 @@ void test("the digest of a real plan follows from the source that was reviewed",
   assert.notEqual(await planned(TOML, "other lock"), first);
 });
 
+const withLogs = (logs: string) => TOML.replace("[vars]", `${logs}\n\n[vars]`);
+const LOGS = "logpush = false\nobservability = { enabled = true, head_sampling_rate = 0.5 }";
+
+void test("the log settings of a file become a plan that depends on the file", async () => {
+  const S = "/accounts/*/workers/scripts/*";
+  const cloud = new FixtureCloud({
+    [`GET ${S}/settings`]: () => ({ observability: { enabled: false }, logpush: false }),
+  });
+  const planned = async (text: string) => {
+    const env = world();
+    const w = setup(workerKinds({ store: { get: () => new Uint8Array() }, health }), cloud);
+    w.directory.add("atlas", worker, "script_name", "ga-api");
+    const change = await new ConfigurationPlanner(env.ports).change(
+      env.context,
+      env.register(text),
+    );
+    assert.equal(change.review.basis.operationId, "iac.configuration.change");
+    const { changeKind, target, desiredSpec, findingRef } = change;
+    const context = w.context();
+    const { baselineRef } = await w.planner.baseline(context, changeKind, target);
+    const request = { changeKind, target, desiredSpec, findingRef, baselineRef };
+    return { change, plan: (await w.planner.plan(context, request)).plan };
+  };
+  const health = () => Promise.resolve("healthy" as const);
+  const text = withLogs(LOGS);
+  const { change, plan } = await planned(text);
+  assert.deepEqual(change.desiredSpec, { observability: true, samplingRate: 0.5, logpush: false });
+  assert.deepEqual(change.target, worker);
+  assert.equal(change.findingRef, reviewRef(change.review));
+  assert.deepEqual(plan.steps[0]?.expected, change.desiredSpec);
+  // The same settings from another text.
+  assert.notEqual((await planned(`${text}# x`)).plan.digest, plan.digest);
+  assert.ok(cloud.requests.every(({ method }) => method === "GET"));
+});
+
+void test("a file that leaves a log setting open gives no change", async () => {
+  const ask = (text: string, fields: object = {}, context?: Context) => {
+    const env = world();
+    const planner = new ConfigurationPlanner(env.ports);
+    return planner.change(context ?? env.context, env.register(text, fields));
+  };
+  for (const [logs, reason] of [
+    ["", /has to set/],
+    [LOGS.replace("logpush = false\n", ""), /has to set/],
+    [LOGS.replace("enabled = true, ", ""), /has to set/],
+    [LOGS.replace(", head_sampling_rate = 0.5", ""), /has to set/],
+    [LOGS.replace("0.5", "1.5"), /from 0 to 1/],
+    [LOGS.replace("0.5", "-0.5"), /from 0 to 1/],
+    [LOGS.replace("0.5", "0.5, logs = { enabled = true }"), /does not know/],
+  ] as const) {
+    await assert.rejects(ask(withLogs(logs)), code("invalid_request", reason), logs);
+  }
+  // Another mistake in the file ends it as well.
+  const foreign = withLogs(LOGS).replace(KV, "c".repeat(32));
+  await assert.rejects(ask(foreign), code("invalid_request", /not granted/));
+
+  // An environment has its own settings, and else those of the top level.
+  const fields = { worker: { ...worker, environment: "preview" }, section: "preview" };
+  const env = world();
+  env.directory.add(
+    ...["atlas", fixtureRef({ kind: "kv_namespace", alias: "other", environment: "preview" })],
+    ...["namespace_id", KV_PREVIEW],
+  );
+  const planner = new ConfigurationPlanner(env.ports);
+  const preview = fixtureContext({ environment: "preview" });
+  const text = withLogs(LOGS).replace(/routes = .*/, "");
+  const from = async (own: string) => {
+    const file = env.register(text.replace("[env.preview]", `[env.preview]\n${own}`), fields);
+    return (await planner.change(preview, file)).desiredSpec;
+  };
+  assert.deepEqual(await from(""), { observability: true, samplingRate: 0.5, logpush: false });
+  assert.deepEqual(await from("logpush = true"), {
+    ...{ observability: true, samplingRate: 0.5, logpush: true },
+  });
+});
+
 void test("reviews send nothing, as the pinned baseline says", async (t) => {
   const reviewed = (run: (env: ReturnType<typeof world>) => Promise<string>) => async () => {
     let requests = 0;
@@ -677,6 +756,248 @@ void test("a clean export is put into the connector's terms and order", async ()
     digests.add((await artifact(terraform([]), { [field]: sha256("x") })).digest);
   }
   assert.equal(digests.size, 3);
+});
+
+/** The part of a provider schema that the next tests need, in both forms. */
+const attribute = (type: unknown, fields: object = {}) => ({ type, ...fields });
+const required = attribute("string", { required: true });
+const TERRAFORM_SCHEMA = {
+  format_version: "1.0",
+  provider_schemas: {
+    "registry.terraform.io/cloudflare/cloudflare": {
+      resource_schemas: {
+        // The connector does not support this one.
+        cloudflare_workers_secret: {
+          block: {
+            attributes: {
+              ...{ account_id: required, name: required },
+              content: attribute("string", { sensitive: true }),
+            },
+          },
+        },
+        cloudflare_queue: {
+          version: 0,
+          block: {
+            attributes: {
+              ...{ account_id: required, queue_name: required, id: attribute("string") },
+              pin: attribute("string", { sensitive: true }),
+              settings: {
+                nested_type: {
+                  ...{
+                    nesting_mode: "single",
+                    attributes: { delay: required, pin: attribute("string", { sensitive: true }) },
+                  },
+                },
+              },
+              labels: { nested_type: { nesting_mode: "map", attributes: { text: required } } },
+            },
+            block_types: {
+              timeouts: {
+                nesting_mode: "list",
+                block: { attributes: { create: attribute("string") } },
+              },
+            },
+          },
+        },
+      },
+      data_source_schemas: {
+        cloudflare_zone: { block: { attributes: { zone_id: required, id: attribute("string") } } },
+      },
+    },
+  },
+};
+const PULUMI_SCHEMA = {
+  ...{ name: "cloudflare", version: "6.10.0" },
+  types: {
+    "cloudflare:index/QueueSettings:QueueSettings": {
+      type: "object",
+      properties: {
+        ...{ delay: { type: "number" }, pin: { type: "string", secret: true } },
+        inner: { $ref: "#/types/cloudflare:index%2FQueueSettings:QueueSettings" },
+      },
+      required: ["delay"],
+    },
+  },
+  resources: {
+    "cloudflare:index/queue:Queue": {
+      inputProperties: {
+        ...{ accountId: { type: "string" }, queueName: { type: "string" } },
+        settings: { $ref: "#/types/cloudflare:index/QueueSettings:QueueSettings" },
+        labels: { type: "object", additionalProperties: { type: "string" } },
+      },
+      requiredInputs: ["accountId", "queueName"],
+    },
+  },
+};
+
+void test("settings are compared with a registered schema of the provider", async () => {
+  const env = world();
+  const providerSchemaDigest = env.put(JSON.stringify(TERRAFORM_SCHEMA));
+  const inspect = (after: object, fields: object = {}) =>
+    env.artifact(
+      terraform([
+        queue("jobs", { after: { account_id: ACCOUNT, queue_name: "jobs", ...after }, ...fields }),
+      ]),
+      { providerSchemaDigest },
+    );
+  const good = await inspect({
+    ...{ settings: { delay: "1" }, labels: { any: { text: "x" } }, timeouts: [{ create: "1m" }] },
+    pin: null,
+  });
+  assert.deepEqual(good.problems, []);
+  assert.equal(good.providerSchemaDigest, providerSchemaDigest);
+  assert.equal((await env.artifact(terraform([]))).providerSchemaDigest, null);
+
+  const cases: [string, object, object, RegExp][] = [
+    ["unknown", { colour: "red" }, {}, /does not know its setting colour/],
+    ["nested", { settings: { delay: "1", colour: "red" } }, {}, /does not know its setting colour/],
+    ["in a map", { labels: { any: { colour: "red", text: "x" } } }, {}, /setting colour/],
+    ["in a block", { timeouts: [{ remove: "1m" }] }, {}, /setting remove/],
+    ["form", { settings: "fast" }, {}, /settings has another form/],
+    ["a list in a list", { settings: [[{ delay: "1" }]] }, {}, /settings has another form/],
+    ["missing", { queue_name: null }, {}, /does not set queue_name/],
+    ["missing inside", { settings: {} }, {}, /does not set delay/],
+    ["hidden and not marked", { pin: "[secret]" }, {}, /sets a secret/],
+    ["hidden inside", { settings: { delay: "1", pin: "[secret]" } }, {}, /sets a secret/],
+  ];
+  for (const [name, after, fields, expected] of cases) {
+    const review = await inspect(after, fields);
+    assert.match(review.problems.map(({ what }) => what).join(), expected, name);
+    assert.equal(review.problems.length, 1, name);
+  }
+  // What is not known yet is not missing, and it is listed.
+  for (const [after, unknown] of [
+    [{ queue_name: null }, { queue_name: true }],
+    [{ settings: {} }, { settings: { delay: true } }],
+  ] as const) {
+    const review = await inspect(after, { after_unknown: unknown });
+    assert.deepEqual(review.problems, []);
+    assert.deepEqual(review.changes[0]?.unknown, Object.keys(unknown));
+  }
+  // Nobody marked these, and only the schema tells that they are secret.
+  const secret = { account_id: ACCOUNT, queue_name: "jobs", pin: "canary-1234" };
+  for (const states of [
+    { after: secret },
+    { after: { ...secret, pin: null, settings: { delay: "1", pin: "canary-1234" } } },
+    { before: secret, after: { ...secret, pin: null } },
+  ]) {
+    const root = terraform([queue("jobs", states)]);
+    await assert.rejects(
+      env.artifact(root, { providerSchemaDigest }),
+      (error: Error) =>
+        code("invalid_request", /secret/)(error) && !error.message.includes("canary"),
+    );
+    assert.equal((await env.artifact(root)).schema, "IacPlanReview");
+  }
+
+  // Not in a type without support, in drift, or in a list where none belongs either.
+  const [canary, safe] = ["canary-1234", "[secret]"].map((pin) => {
+    const own = { account_id: ACCOUNT, name: "x", content: pin };
+    const drifted = { ...queue("jobs"), change: { before: { ...secret, pin }, after: null } };
+    const marked = { before: { note: pin }, before_sensitive: { note: true } };
+    return {
+      type: terraform([change("workers_secret", "x", ["create"], { after: own })]),
+      drift: terraform([], { resource_drift: [drifted] }),
+      marked: terraform([], { resource_drift: [{ ...queue("jobs"), change: marked }] }),
+      list: terraform([
+        queue("jobs", { after: { ...secret, pin: null, settings: [[{ delay: "1", pin }]] } }),
+      ]),
+    };
+  });
+  assert.ok(canary && safe);
+  for (const name of ["type", "drift", "marked", "list"] as const) {
+    await assert.rejects(
+      env.artifact(canary[name], { providerSchemaDigest }),
+      code("invalid_request", /secret/),
+      name,
+    );
+    const review = await env.artifact(safe[name], { providerSchemaDigest });
+    assert.equal(review.isBlocked, true, name);
+  }
+
+  const zoneData = {
+    ...change("zone", "main", ["read"], { after: { zone_id: ZONE, id: ZONE } }),
+    mode: "data",
+  };
+  const read = await env.artifact(terraform([zoneData]), { providerSchemaDigest });
+  assert.ok(!read.problems.some(({ what }) => what.includes("schema")));
+  const other = await env.artifact(
+    terraform([
+      change("d1_database", "a", ["create"], { after: { account_id: ACCOUNT, name: "a" } }),
+    ]),
+    { providerSchemaDigest },
+  );
+  assert.deepEqual(
+    other.problems.map(({ what }) => what),
+    ["the provider schema does not have this type"],
+  );
+});
+
+void test("a Pulumi schema must be of the pinned version, and a schema of an unknown form is refused", async () => {
+  const type = "cloudflare:index/queue:Queue";
+  const urn = `urn:pulumi:dev::shop::${type}::jobs`;
+  const inspect = (inputs: object, schema: object = PULUMI_SCHEMA, tool = "pulumi") => {
+    const env = world();
+    const newState = {
+      ...{ type, urn, dependencies: [] },
+      inputs: { accountId: ACCOUNT, queueName: "x", __defaults: [], ...inputs },
+    };
+    const root = { steps: [{ op: "create", urn, newState }], changeSummary: { create: 1 } };
+    return env.artifact(tool === "pulumi" ? root : terraform([]), {
+      ...(tool === "pulumi" ? { tool, toolVersion: "3.200.0", providerVersion: "6.10.0" } : {}),
+      providerSchemaDigest: env.put(JSON.stringify(schema)),
+    });
+  };
+  const deep = {
+    settings: { delay: 1, inner: { delay: 2, __defaults: [] } },
+    labels: { any: "x" },
+  };
+  assert.deepEqual((await inspect(deep)).problems, []);
+  for (const [inputs, expected] of [
+    [{ colour: "red" }, /setting colour/],
+    [{ settings: { delay: 1, inner: { delay: 1, colour: 1 } } }, /setting colour/],
+    [{ settings: { inner: { delay: 1 } } }, /does not set delay/],
+    [{ queueName: null }, /does not set queue_name/],
+  ] as const) {
+    assert.match((await inspect(inputs)).problems.map(({ what }) => what).join(), expected);
+  }
+  await assert.rejects(
+    inspect({ settings: { delay: 1, inner: { delay: 1, pin: "canary" } } }),
+    code("invalid_request", /secret/),
+  );
+
+  const queueOf = (property: object) => ({
+    ...PULUMI_SCHEMA,
+    resources: { [type]: { inputProperties: { settings: property } } },
+  });
+  // A list can be secret as a whole, or each of its entries.
+  for (const property of [
+    { type: "array", secret: true, items: { type: "string" } },
+    { type: "array", items: { type: "string", secret: true } },
+  ]) {
+    await assert.rejects(
+      inspect({ settings: ["canary"] }, queueOf(property)),
+      code("invalid_request", /secret/),
+    );
+  }
+  const wrong: [string, object, string][] = [
+    ["another version", { ...PULUMI_SCHEMA, version: "6.9.0" }, "pulumi"],
+    ["another provider", { ...PULUMI_SCHEMA, name: "random" }, "pulumi"],
+    ["a choice", queueOf({ oneOf: [] }), "pulumi"],
+    ["a list in a list", queueOf({ items: { items: { type: "string" } } }), "pulumi"],
+    ["a type that is missing", queueOf({ $ref: "#/types/none" }), "pulumi"],
+    ["the other tool", PULUMI_SCHEMA, "terraform"],
+    ["another format", { ...TERRAFORM_SCHEMA, format_version: "2.0" }, "terraform"],
+    ["no Cloudflare", { ...TERRAFORM_SCHEMA, provider_schemas: {} }, "terraform"],
+  ];
+  for (const [name, schema, tool] of wrong) {
+    await assert.rejects(inspect({}, schema, tool), code("invalid_request", /schema/), name);
+  }
+  const env = world();
+  await assert.rejects(
+    env.artifact(terraform([]), { providerSchemaDigest: sha256("not there") }),
+    code("plan_mismatch"),
+  );
 });
 
 void test("deletion and replacement are destructive, and the owner's zone is high", async () => {
