@@ -49,6 +49,13 @@ Nothing here empties a bucket. The provider refuses to delete one that holds an 
 - The approval is for one plan and is used once.
 - `rotated` needs a stored value, a record and a healthy Worker. `unknown` means that either value may be in use. `unhealthy` means that `undo` is due, which is another plan with another approval.
 
+With the real `createIdentity`, the owner's desk connects two things. `planIsCurrent` also asks the rotator, because the planner does not know these plans. The channel asks `policy.signing` right before the value leaves, or the log takes no `stored`:
+
+```ts
+const planIsCurrent = async (context, digest) =>
+  (await rotator.planIsCurrent(context, digest)) || (await planner.planIsCurrent(context, digest));
+```
+
 A model may see the plan. The vault references are the operator's input and never arguments of a tool.
 
 ## Migrations
@@ -67,7 +74,11 @@ A model may see the plan. The vault references are the operator's input and neve
 
 - The provider does not show writes to KV and R2, so a write after the retirement goes unseen there. A D1 write shows only if it changes the size of the file.
 - Requests to a `workers.dev` address, other accounts, and tokens that reach a resource directly are not seen.
-- A rotation has no journal. After `unknown`, run a new plan with the same two references: storing the same value twice does no harm. `undo` works once the vault says which value is in use. Two processes are not kept apart, except by the approval.
+- A rotation has no journal, so keep the plan. After `unknown`, policy refuses every other change of the Worker until `settle` found out which value is in use. The channel has to see that for itself (`inUse`), because what the vault handed over may have got lost. If it cannot tell, the Worker stays blocked. If the old value is still in use after a signature, `settle` waits until 30 seconds after the plan expired.
+- `settle` finds no end, and the Worker stays blocked, if a third value is in use, or if somebody else stored the new value and the run had signed nothing.
+- The log only knows what was signed. If a channel breaks its contract and stores a value without that, `closeUnsent` of the log says that nothing was sent.
+- `undo` works once the vault says which value is in use. Two processes are not kept apart, except by the approval.
+- No real channel exists. Nobody has tried how it could see which value a Worker uses.
 - The provider's permission names come from its pinned schema and were not tried.
 
 ```bash
