@@ -57,6 +57,8 @@ export interface PlanArtifact {
   readonly lockDigest: Sha256;
   readonly toolVersion: string;
   readonly providerVersion: string;
+  /** What the provider prints about its settings, for at least the types in the plan. */
+  readonly providerSchemaDigest: Sha256 | null;
   readonly exportedBy: string;
   readonly reviewedBy: string;
 }
@@ -176,7 +178,12 @@ export const checkArtifact: Check<PlanArtifact> = compileSchema<PlanArtifact>(
   closed({
     ...{ tool: { enum: ["terraform", "pulumi"] }, account: RESOURCE_REF_SCHEMA, digest, commit },
     ...{ sourceDigest: digest, lockDigest: digest, toolVersion: version },
-    ...{ providerVersion: version, exportedBy: word, reviewedBy: word },
+    ...{
+      providerVersion: version,
+      providerSchemaDigest: orNull(digest),
+      exportedBy: word,
+      reviewedBy: word,
+    },
   }),
 );
 const checkDeployed = compileSchema<DeployedBindings>(
