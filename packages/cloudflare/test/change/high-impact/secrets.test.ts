@@ -127,6 +127,13 @@ void test("a secret is rotated and put back, and its value is seen by nobody", a
     audit.events.map(({ kind, status }) => `${kind} ${status}`),
     ["intent pending", "result ok", "intent pending", "result ok"],
   );
+  const { descriptor } = MANIFEST.get("workers.secrets.put");
+  for (const event of audit.events) {
+    assert.deepEqual(
+      [event.operationVersion, event.manifestDigest],
+      [descriptor.version, MANIFEST.digest],
+    );
+  }
   const text = JSON.stringify([plan, result, back, audit.events]);
   assert.ok(!text.includes("canary"));
   // The log names neither the vault entry nor the secret.

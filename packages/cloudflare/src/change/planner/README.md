@@ -29,9 +29,17 @@ A lane registers a `ChangeKind`: a closed schema for what is wanted, observers t
 
 Undoing is a change of its own. A recovery call can carry a `risk` above that of its step, and `notes` for whoever approves it: undoing a longer retention deletes messages. If a kind gives no notes, the recovery plan says that they are missing.
 
+A kind can have a `screen` for what the request alone shows, such as a name that nobody registered. The planner asks it before it reads anything, so that such a request costs none.
+
 A kind can also have a `recheck` for what no observer sees, such as the proof of a backup. The executor asks it before it uses the approval and again before each step.
 
 An observer can also report a `problem`, such as a failed health check. The plan then stops with the step in place, ready to be undone. A recovery does not stop for it: once the former state is back, the recovery `succeeded`, its reason names the problem, and the resources are free for another plan. An observer always returns the same fields, with null for what is not set.
+
+## Shapes
+
+`PLAN_SCHEMA`, `RECEIPT_SCHEMA` and `INTENT_SCHEMA` are closed JSON Schemas. `parsePlan` also checks the digest, and that each step has the recovery that its class asks for. The journal checks every plan with it before storing it. `parseReceipt` checks the shape of a receipt, but nobody signs one, so it proves nothing. What is in `desiredSpec`, `params`, `body` and a state is up to the change kind and the manifest. [`examples.v1.json`](../../../test/change/planner/examples.v1.json) has one of each, and the tests say what is refused.
+
+A receipt names the project, the environment, the policy and grant revisions and `manifestDigest`. The manifest behind that digest has the permissions of each operation and the revision of the provider's API description it was reviewed against.
 
 ## States
 

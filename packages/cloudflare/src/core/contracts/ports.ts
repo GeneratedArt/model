@@ -176,6 +176,15 @@ export interface ActivityEvent {
   readonly environment: Context["environment"];
   readonly requestId: string;
   readonly operationId: string;
+  readonly operationVersion: number;
+  /**
+   * The manifest that the writer had, as in the provenance of an outcome. Null for an operation
+   * that it does not have, such as a local one. The version is then 1 and says nothing about
+   * an operation that has left the manifest; the intent of the change has the right one.
+   * The receipt of a tool call names the registry of tools instead, also if it refuses a tool
+   * that is not in it.
+   */
+  readonly manifestDigest: Sha256 | null;
   readonly target: ResourceRef | null;
   /** Of the arguments. The arguments themselves are never stored. */
   readonly argumentDigest: Sha256;

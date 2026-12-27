@@ -16,6 +16,7 @@ import {
   type DispatchPorts,
   refusal,
   type Rule,
+  type ToolDescriptor,
   type ToolListing,
 } from "../registry/index.ts";
 import type { Log } from "./log.ts";
@@ -174,7 +175,7 @@ export class Connector {
     if (result.hidden > 0) ports.log("provider_ids_hidden", { count: result.hidden });
     try {
       await this.#store({
-        ...this.#common(context, known ? `tool.${known.id}` : "tool.unknown", startedAt),
+        ...this.#common(context, known, startedAt),
         kind: reachedAdapter ? "result" : "decision",
         argumentDigest: inputDigest ?? UNCHECKED,
         approvalRef: inputDigest ? approvalIn(input) : null,
@@ -197,11 +198,12 @@ export class Connector {
 
   /** For a write, the intent is durable before the adapter hears of the call. */
   async #withIntent(adapter: Adapter, call: AdmittedCall, signal: AbortSignal, startedAt: number) {
-    const { id, risk } = call.tool.descriptor;
+    const { descriptor } = call.tool;
+    const { id, risk } = descriptor;
     if (!isMutation(risk)) return adapter(call, signal);
     try {
       await this.#store({
-        ...this.#common(call.context, `tool.${id}`, startedAt),
+        ...this.#common(call.context, descriptor, startedAt),
         kind: "intent",
         argumentDigest: call.inputDigest,
         approvalRef: approvalIn(call.input),
@@ -221,11 +223,15 @@ export class Connector {
 
   #common(
     { projectKey, principalId, environment, requestId }: Context,
-    operationId: string,
+    tool: ToolDescriptor | undefined,
     at: number,
   ) {
     return {
-      ...{ projectKey, principalId, environment, requestId, operationId },
+      ...{ projectKey, principalId, environment, requestId },
+      // The same words as in the provenance of a refusal.
+      operationId: tool ? `tool.${tool.id}` : "tool.unknown",
+      operationVersion: tool?.version ?? 1,
+      manifestDigest: this.#ports.registry.manifestDigest,
       // Receipts of the adapter name the targets. One tool can concern several.
       ...{ target: null, planDigest: null, beforeDigest: null, afterDigest: null },
       attempt: 1,
