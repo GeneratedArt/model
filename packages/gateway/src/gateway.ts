@@ -1,6 +1,6 @@
 import { type Clock, systemClock } from "./clock.ts";
 import { chatUpperBound, tokenUpperBound } from "./context.ts";
-import { isUsable } from "./descriptor.ts";
+import { isLocal, isUsable } from "./descriptor.ts";
 import { AdapterError, type Attempt, GatewayError } from "./errors.ts";
 import { isCount, readRequest, requireValid } from "./request.ts";
 import { type Candidate, permits, selectCandidates } from "./routing.ts";
@@ -12,6 +12,8 @@ import {
   type GatewayEvent,
   type GatewayRequest,
   type GatewayResult,
+  type LocalTrustPort,
+  type LocalTrustQuery,
   type ModelAdapter,
   type ModelDescriptor,
   type OperationOutput,
@@ -44,6 +46,8 @@ export interface GatewayOptions {
   readonly policy?: PolicyPort;
   /** Hosted adapters are refused unless this is set, and then still need policy approval. */
   readonly hosted?: "disabled" | "enabled";
+  /** Supply a host verifier for a supervised native route. */
+  readonly localTrust?: LocalTrustPort;
   /** Requests waiting per adapter before new ones are refused. */
   readonly maxQueue?: number;
   readonly clock?: Clock;
@@ -134,6 +138,7 @@ export class Gateway {
   readonly #slots: ReadonlyMap<string, Slots>;
   readonly #policy: PolicyPort;
   readonly #hosted: boolean;
+  readonly #localTrust: LocalTrustPort | undefined;
   readonly #clock: Clock;
   readonly #today: () => string;
   readonly #onEvent: (event: GatewayEvent) => void;
@@ -156,6 +161,7 @@ export class Gateway {
     this.#slots = new Map(options.adapters.map((a) => [a.id, new Slots(a.concurrency, maxQueue)]));
     this.#policy = options.policy ?? denyAll;
     this.#hosted = options.hosted === "enabled";
+    this.#localTrust = options.localTrust;
     this.#clock = options.clock ?? systemClock;
     this.#today = options.today ?? (() => new Date().toISOString());
     this.#onEvent = options.onEvent ?? (() => undefined);
@@ -338,6 +344,29 @@ export class Gateway {
     });
   }
 
+  #requireLocalTrust(
+    adapter: ModelAdapter,
+    model: ModelDescriptor,
+    stage: LocalTrustQuery["stage"],
+  ): void {
+    if (this.#localTrust === undefined || adapter.synthetic || !isLocal(adapter)) return;
+    if (model.weightsDigest === null) throw new GatewayError("policy_denied", "local_trust_denied");
+    const { id, revision, weightsDigest, tokenizer, quantization } = model;
+    let allowed = false;
+    try {
+      allowed =
+        (this.#localTrust({
+          adapterId: adapter.id,
+          runtime: adapter.runtime,
+          model: { id, revision, weightsDigest, tokenizer, quantization },
+          stage,
+        }) as unknown) === true;
+    } catch {
+      // Only a stable, content-free reason crosses the gateway boundary.
+    }
+    if (!allowed) throw new GatewayError("policy_denied", "local_trust_denied");
+  }
+
   async #attempt(
     request: GatewayRequest,
     { model, adapter, policyVersion: selectedUnder }: Candidate,
@@ -381,7 +410,13 @@ export class Gateway {
               temperature: request.sampling?.temperature ?? null,
               seed: request.sampling?.seed ?? null,
             };
+      this.#requireLocalTrust(adapter, model, "count");
+      checkTime();
+      linked.throwIfAborted();
       const promptTokens = await this.#requireContext(request, model, adapter, call, linked);
+      this.#requireLocalTrust(adapter, model, "invoke");
+      checkTime();
+      linked.throwIfAborted();
       const dispatched = this.#clock.now();
       const output =
         call === null

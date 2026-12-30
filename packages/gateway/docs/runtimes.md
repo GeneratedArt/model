@@ -25,3 +25,7 @@ Where no exact count exists, the gateway uses a byte-based upper bound. It is sa
 - **Every server here is reachable by any local process.** Binding to loopback is not authentication.
 
 These are why `LoopbackAdapter` requires `attestedLocal: true`. The gateway can verify that an address is loopback. It cannot verify what the process behind it does.
+
+## Supervised native route
+
+A host configuring a supervised native adapter supplies `GatewayOptions.localTrust`. The gateway passes only adapter and model identity, checks the host verifier before adapter token counting and checks again immediately before inference. A missing weight digest or a revoked verification refuses dispatch. The existing scripted transports continue to work with the legacy configuration. #185 supplies process and artifact verification before an observed native runtime can be qualified.
