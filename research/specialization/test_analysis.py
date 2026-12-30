@@ -50,7 +50,10 @@ class Tests(unittest.TestCase):
     def test_critical_failure_and_tiny_groups_block_upgrade(self):
         samples, outcomes = fixture()
         observed = replace(STUDY, evidence_class="observed")
-        self.assertEqual(analyze(observed, samples, outcomes)["decision"], "request-experiment")
+        self.assertEqual(analyze(observed, samples, outcomes)["decision"], "insufficient-evidence")
+        self.assertEqual(
+            analyze(observed, samples, outcomes, lambda *_: True)["decision"], "request-experiment"
+        )
         result = analyze(observed, samples, (*outcomes[:-1], replace(outcomes[-1], critical_failure=True)))
         self.assertEqual(result["decision"], "keep-baseline")
         tiny = replace(observed, min_groups=4)

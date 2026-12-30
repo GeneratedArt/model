@@ -1,6 +1,7 @@
 """Offline evaluation planning and paired specialization analysis. No training entry point."""
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
 from random import Random
@@ -136,7 +137,12 @@ def _summary(rows: list[Outcome]) -> dict[str, int | float | None]:
     }
 
 
-def analyze(study: Study, samples: tuple[Sample, ...], rows: tuple[Outcome, ...]) -> dict:
+def analyze(
+    study: Study,
+    samples: tuple[Sample, ...],
+    rows: tuple[Outcome, ...],
+    independently_verified: Callable[[Study, tuple[Sample, ...], tuple[Outcome, ...]], bool] | None = None,
+) -> dict:
     validate_splits(samples)
     if (
         study.incumbent not in ARMS
@@ -187,7 +193,12 @@ def analyze(study: Study, samples: tuple[Sample, ...], rows: tuple[Outcome, ...]
     candidate_rows = by_arm[study.candidate]
     if any(row.critical_failure or row.latency_ms > study.identity.latency_budget_ms for row in candidate_rows):
         decision = "keep-baseline"
-    elif interval is None or study.evidence_class == "synthetic":
+    elif (
+        interval is None
+        or study.evidence_class == "synthetic"
+        or independently_verified is None
+        or independently_verified(study, samples, rows) is not True
+    ):
         decision = "insufficient-evidence"
     elif interval[0] < study.min_gain:
         decision = "keep-baseline"

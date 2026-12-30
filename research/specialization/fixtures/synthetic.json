@@ -1,0 +1,330 @@
+{
+  "schema_version": 1,
+  "study": {
+    "identity": {
+      "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "seed": 3,
+      "context_limit": 4096,
+      "latency_budget_ms": 500
+    },
+    "incumbent": "base",
+    "candidate": "retrieval_tools",
+    "min_gain": 0.1,
+    "min_groups": 2,
+    "evidence_class": "synthetic"
+  },
+  "samples": [
+    {
+      "id": "0",
+      "split": "train",
+      "project": "project-0",
+      "algorithm": "family-0",
+      "lineage": "lineage-0",
+      "normalized_code_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "render_fingerprint": "0000000000000000000000000000000000000000000000000000000000000064",
+      "collected_at": 0,
+      "rights": "eligible"
+    },
+    {
+      "id": "1",
+      "split": "validation",
+      "project": "project-1",
+      "algorithm": "family-1",
+      "lineage": "lineage-1",
+      "normalized_code_digest": "0000000000000000000000000000000000000000000000000000000000000001",
+      "render_fingerprint": "0000000000000000000000000000000000000000000000000000000000000065",
+      "collected_at": 1,
+      "rights": "eligible"
+    },
+    {
+      "id": "2",
+      "split": "test",
+      "project": "project-2",
+      "algorithm": "family-2",
+      "lineage": "lineage-2",
+      "normalized_code_digest": "0000000000000000000000000000000000000000000000000000000000000002",
+      "render_fingerprint": "0000000000000000000000000000000000000000000000000000000000000066",
+      "collected_at": 2,
+      "rights": "eligible"
+    },
+    {
+      "id": "3",
+      "split": "test",
+      "project": "project-3",
+      "algorithm": "family-3",
+      "lineage": "lineage-3",
+      "normalized_code_digest": "0000000000000000000000000000000000000000000000000000000000000003",
+      "render_fingerprint": "0000000000000000000000000000000000000000000000000000000000000067",
+      "collected_at": 3,
+      "rights": "eligible"
+    },
+    {
+      "id": "4",
+      "split": "test",
+      "project": "project-4",
+      "algorithm": "family-4",
+      "lineage": "lineage-4",
+      "normalized_code_digest": "0000000000000000000000000000000000000000000000000000000000000004",
+      "render_fingerprint": "0000000000000000000000000000000000000000000000000000000000000068",
+      "collected_at": 4,
+      "rights": "eligible"
+    }
+  ],
+  "outcomes": [
+    {
+      "sample_id": "2",
+      "arm": "template",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "2",
+      "arm": "base",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "2",
+      "arm": "retrieval",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "2",
+      "arm": "tools",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "2",
+      "arm": "retrieval_tools",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.7,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "3",
+      "arm": "template",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "3",
+      "arm": "base",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "3",
+      "arm": "retrieval",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "3",
+      "arm": "tools",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "3",
+      "arm": "retrieval_tools",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.7,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "4",
+      "arm": "template",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "4",
+      "arm": "base",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "4",
+      "arm": "retrieval",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "4",
+      "arm": "tools",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.5,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    },
+    {
+      "sample_id": "4",
+      "arm": "retrieval_tools",
+      "run": {
+        "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "seed": 3,
+        "context_limit": 4096,
+        "latency_budget_ms": 500
+      },
+      "score": 0.7,
+      "accepted": true,
+      "abstained": false,
+      "critical_failure": false,
+      "latency_ms": 100,
+      "peak_bytes": 8000,
+      "cost_micros": null
+    }
+  ]
+}
