@@ -60,3 +60,7 @@ These are capacity probes with exact answers. They do not show engineering or ar
 - Reading memory and building prompts share the event loop with the requests. In review they held it for about 2 ms per reading and 8 ms per 32k prompt.
 - `decideCapacity` answers for one machine, context size and kind of memory. It uses observed warm cells only, and needs measured rendering memory, no swap growth and a safety margin. A discrete accelerator also needs spare VRAM for rendering, taken from the fullest device. A configuration that crashed, timed out or hit the memory floor in any observed result does not qualify. Without measurements it answers `hardware_blocked`.
 - Host memory is read on Linux, and VRAM through `nvidia-smi`. Any other accelerator, integrated ones included, makes memory unknown. Apple unified memory has no reader yet, so macOS cells would be excluded as `memory_not_measured`.
+
+## One-cell fixture preflight
+
+`planFixturePilot(selection, trustedProfile)` checks an explicitly selected warm 4,096-context cell at concurrency one against an injected synthetic host profile. It uses the unchanged matrix rules and also requires runtime version, tokenizer, licence evidence, device profile and approved precision. Preflight returns a plan or stable blockers. It opens no runtime. `runFixturePilot` feeds the selected cell into the existing virtual-clock harness with the pinned fixture identity. The default CLI remains unauthorized. Observed precision comparisons still require #183/#185, approved weights and matching fixtures.

@@ -650,3 +650,25 @@ describe("local log", () => {
     assert.equal(log.read().samples.length, 1);
   });
 });
+
+it("validates a clean snapshot without running arbitrary sample accessors", () => {
+  const input = { ...sample() };
+  const clean = validateSample(input, allowed);
+  Object.assign(input, { workload: "private input" });
+  assert.equal(clean.workload, "repair");
+
+  const accessor = Object.defineProperty(sample(), "workload", {
+    enumerable: true,
+    get: () => assert.fail("sample accessor ran"),
+  });
+  assert.throws(
+    () => validateSample(accessor, allowed),
+    /workload: value is missing or not allowed/,
+  );
+
+  const inherited: unknown = Object.create(sample());
+  assert.throws(
+    () => validateSample(inherited, allowed),
+    /version: value is missing or not allowed/,
+  );
+});

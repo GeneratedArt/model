@@ -125,6 +125,19 @@ export interface PolicyDecision {
 
 export type PolicyPort = (query: PolicyQuery) => PolicyDecision;
 
+/** A host-owned check of current model and process identity. It receives no request content. */
+export interface LocalTrustQuery {
+  readonly adapterId: string;
+  readonly runtime: string;
+  readonly model: Pick<
+    ModelDescriptor,
+    "id" | "revision" | "weightsDigest" | "tokenizer" | "quantization"
+  >;
+  readonly stage: "count" | "invoke";
+}
+
+export type LocalTrustPort = (query: LocalTrustQuery) => boolean;
+
 export interface RoutePolicy {
   readonly route: Route;
   /** Candidates in order of preference. Models not listed here are never used. */

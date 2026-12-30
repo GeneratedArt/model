@@ -1,0 +1,97 @@
+[
+  {
+    "name": "probe",
+    "valid": true,
+    "wire": "{\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"probe\"}\n"
+  },
+  {
+    "name": "cancel",
+    "valid": true,
+    "wire": "{\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"cancel\"}\n"
+  },
+  {
+    "name": "invoke",
+    "valid": true,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "capabilities",
+    "valid": true,
+    "wire": "{\"backend\":\"fixture\",\"devices\":[\"cpu\"],\"protocol_version\":1,\"request_id\":\"job-1\",\"status\":\"synthetic\",\"type\":\"capabilities\"}\n"
+  },
+  {
+    "name": "chunk",
+    "valid": true,
+    "wire": "{\"protocol_version\":1,\"request_id\":\"job-1\",\"sequence\":0,\"text\":\"λ\",\"type\":\"chunk\"}\n"
+  },
+  {
+    "name": "result",
+    "valid": true,
+    "wire": "{\"evidence_class\":\"synthetic\",\"finish\":\"stop\",\"latency\":{\"elapsed_ms\":6,\"first_token_ms\":null},\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"result\",\"usage\":{\"input_tokens\":5,\"output_tokens\":null}}\n"
+  },
+  {
+    "name": "error",
+    "valid": true,
+    "wire": "{\"code\":\"context_overflow\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"error\"}\n"
+  },
+  {
+    "name": "future version",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":2,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "boolean version",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":true,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "float spelling",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1e3,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "unknown operation",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"shell\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "unsafe limit",
+    "valid": false,
+    "wire": "{\"context_limit\":9007199254740992,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "unexpected executable",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"executable\":\"/bin/bash\",\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "duplicate field",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "trailing newline in identity",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"valid\\n\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "unpaired surrogate",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"\\ud800\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}\n"
+  },
+  {
+    "name": "missing newline",
+    "valid": false,
+    "wire": "{\"context_limit\":128,\"deadline_ms\":1000,\"identity\":{\"adapter_id\":\"fixture\",\"artifact_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"model_id\":\"tiny\",\"revision\":\"v1\",\"tokenizer_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"max_output_tokens\":16,\"messages\":[{\"content\":\"λ 😀\",\"role\":\"user\"}],\"operation\":\"generate\",\"protocol_version\":1,\"request_id\":\"job-1\",\"type\":\"invoke\"}"
+  },
+  {
+    "name": "malformed json",
+    "valid": false,
+    "wire": "{\n"
+  },
+  {
+    "name": "oversize frame",
+    "valid": false,
+    "wire": "{\"protocol_version\":1,\"request_id\":\"job-1\",\"sequence\":0,\"text\":\"<oversize>\",\"type\":\"chunk\"}\n"
+  }
+]
