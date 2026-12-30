@@ -1,0 +1,14 @@
+{
+  "artifact_digest": "a84696dbe325fbc022015b74b37f203704661d67185c68e9f27217d427b8d8c6",
+  "backend": "fixture",
+  "family": "synthetic",
+  "format": "json-token-script",
+  "license_evidence": "repository_authored_fixture",
+  "max_context": 128,
+  "max_output_tokens": 16,
+  "model_id": "tiny-synthetic",
+  "quantization": "not_applicable",
+  "revision": "v1",
+  "schema_version": 1,
+  "tokenizer_digest": "191fa1a086a4e85701b0d8468b8245e2362d7c5aaa89fbaf78ac0ec71bd3ea76"
+}
