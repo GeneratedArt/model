@@ -6,7 +6,7 @@ import {
   VirtualClock,
 } from "@generatedart/gateway";
 import type { MemoryProbe } from "./host.ts";
-import type { Cell } from "./matrix.ts";
+import type { Cell, Pinned } from "./matrix.ts";
 import type { RunOptions, Session } from "./run.ts";
 import { LOOKUP_TOOL } from "./workload.ts";
 
@@ -56,6 +56,7 @@ export function syntheticSession(
   clock: VirtualClock,
   timing: SyntheticTiming,
   script?: (call: number, answer: string) => readonly FakeStep[],
+  pin?: Pinned,
 ): Session {
   const steps = (answer: string): FakeStep[] => [
     { type: "wait", ms: timing.firstTokenMs },
@@ -69,7 +70,7 @@ export function syntheticSession(
     },
     { type: "done", finish: "stop" },
   ];
-  const model = syntheticModel(cell);
+  const model = { ...syntheticModel(cell), ...pin };
   return {
     runtimeVersion: null,
     bytesPerToken: 1,
