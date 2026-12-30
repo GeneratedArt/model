@@ -56,3 +56,8 @@ The newer renderer falls back to WebGL2 without being asked, so the backend that
 - Three.js names every object with `Math.random`. Those calls are told apart by the calling function's name, which needs the unminified build.
 
 Three.js is MIT. It is an exact-pinned development dependency, installed from the registry and not vendored or copied into fixtures. To roll back, remove `bench/three` and its lockfile entries.
+
+The instancing fixture uses three measured landmarks and one draw call. A displaced amber instance
+fails its own geometry probe. The compatibility calculation preserves both compositing transfer
+predictions and indicates when switching backend requires an artist decision. The opt-in fixture
+command is `GART_RUN_RENDER_MATRIX=1 pnpm test bench/gpu-pipelines`.

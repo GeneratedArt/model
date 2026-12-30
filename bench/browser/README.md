@@ -25,3 +25,8 @@ Shared by [#24](https://github.com/GeneratedArt/model/issues/24), [#25](https://
 **CI has no browser**, by decision of [#2](https://github.com/GeneratedArt/model/issues/2). There, the browser suites of all three benches are skipped with a `blocked` reason, and the commands exit with 3. A whole suite counts as one skip, so far more tests are missing than the number of skips suggests. A green CI run therefore says nothing about browsers, and a skip is never a pass.
 
 This is not the admission sandbox. Chromium's own sandbox stays on and pages have no network, but unknown artwork belongs in [#23](https://github.com/GeneratedArt/model/issues/23)'s isolated runner. Only Chromium has been tested. Firefox and WebKit are not installed here.
+
+For installed Chromium, set `GART_CHROMIUM_PATH` to its absolute executable path and point
+`NODE_PATH` at the trusted Playwright installation if it is outside this checkout. Launch explicitly
+enables Chromium's own sandbox and refuses options that disable it. An incompatible namespace or
+sandbox reports a blocked launch.

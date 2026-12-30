@@ -283,7 +283,24 @@ export class BrowserLab {
    */
   static async launch(options: { args?: string[] } = {}): Promise<BrowserLab | Blocked> {
     const load = createRequire(import.meta.url);
-    let playwright: { chromium: { launch(o: { args: string[] }): Promise<Browser> } };
+    const executablePath = process.env["GART_CHROMIUM_PATH"];
+    const flags = options.args ?? [];
+    if (
+      flags.some((arg) =>
+        /^--(?:no-sandbox|disable-(?:namespace|setuid|gpu)-sandbox)(?:=|$)/u.test(arg),
+      )
+    ) {
+      return { outcome: "blocked", reason: "chromium_sandbox_override" };
+    }
+    let playwright: {
+      chromium: {
+        launch(o: {
+          args: string[];
+          chromiumSandbox: true;
+          executablePath?: string;
+        }): Promise<Browser>;
+      };
+    };
     try {
       playwright = load("playwright") as typeof playwright;
     } catch {
@@ -291,7 +308,11 @@ export class BrowserLab {
     }
     try {
       return new BrowserLab(
-        await playwright.chromium.launch({ args: [...NO_NETWORK, ...(options.args ?? [])] }),
+        await playwright.chromium.launch({
+          args: [...NO_NETWORK, ...flags],
+          chromiumSandbox: true,
+          ...(executablePath === undefined ? {} : { executablePath }),
+        }),
       );
     } catch {
       return { outcome: "blocked", reason: "chromium_did_not_start" };
