@@ -128,6 +128,13 @@ function semanticProblems(m: ArtworkManifest): ManifestProblem[] {
 
   checkSeed(m, need);
   checkClass(m, need);
+  m.outputs.forEach((output, i) => {
+    need(
+      !output.mediaType.toLowerCase().startsWith("audio/"),
+      `/outputs/${i}/mediaType`,
+      "audio-only evidence needs a separate replay companion",
+    );
+  });
 
   const approval = m.intentApproval;
   if (approval.status === "approved") {

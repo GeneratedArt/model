@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  API_RECORDS,
+  recordDigest,
+  retrieveApis,
+  retrieveTaskApis,
+  type ApiRecord,
+  type Review,
+} from "../src/api.ts";
+import { indexFixture, linkFixtureBindings } from "../src/index-fixture.ts";
+
+const decision = (record: ApiRecord): Review => ({
+  recordDigest: recordDigest(record),
+  sourceRevision: record.source.revision,
+  disposition: "approved",
+});
+const query = (record: ApiRecord) => ({
+  profile: record.profile,
+  version: record.profileVersion,
+  symbol: record.symbol,
+});
+
+test("at least thirty independent version and dialect contrasts", () =>
+  assert.ok(API_RECORDS.length >= 30));
+for (const record of API_RECORDS) {
+  test(record.id, () => {
+    const selected = retrieveApis({ ...query(record), signature: record.signature }, [
+      decision(record),
+    ]);
+    assert.equal(selected.status, "reference");
+    assert.equal(selected.record, record);
+    assert.match(record.source.url, /^https:\/\//u);
+    assert.equal(record.source.revision, record.profileVersion);
+    assert.ok(
+      record.source.locator.length > 1 && record.contrast.length > 10 && record.example.length > 5,
+    );
+    assert.equal(
+      retrieveApis({ ...query(record), profile: record.profile === "p5" ? "processing" : "p5" }, [
+        decision(record),
+      ]).status,
+      "withheld",
+    );
+    assert.equal(
+      retrieveApis({ ...query(record), version: "future" }, [decision(record)]).status,
+      "withheld",
+    );
+    assert.equal(
+      retrieveApis({ ...query(record), signature: "other overload" }, [decision(record)]).status,
+      "withheld",
+    );
+  });
+}
+
+test("stale, ambiguous and withdrawn cards have no authority", () => {
+  const record = API_RECORDS.find(({ id }) => id === "wgsl-binding");
+  assert.ok(record);
+  const overload = { ...record, id: "alternate", signature: "@binding(n) var<storage, read>" };
+  assert.deepEqual(
+    retrieveApis(query(record), [decision(record), decision(overload)], [record, overload]),
+    { status: "withheld", reason: "ambiguous_overload" },
+  );
+  assert.equal(retrieveApis(query(record), []).status, "withheld");
+  assert.equal(
+    retrieveApis(query(record), [
+      decision(record),
+      { ...decision(record), disposition: "withdrawn" },
+    ]).status,
+    "withheld",
+  );
+  assert.equal(
+    retrieveApis(query(record), [decision(record)], [{ ...record, example: "changed bytes" }])
+      .status,
+    "withheld",
+  );
+  assert.equal(
+    retrieveApis(query(record), [{ ...decision(record), sourceRevision: "old" }]).status,
+    "withheld",
+  );
+});
+
+test("mixed indexing preserves exact lines with conservative macro and dynamic boundaries", () => {
+  const source = [
+    "#define shade(x) x",
+    "void setup() { printStatus(); }",
+    "// fixture-shader wgsl",
+    "@group(0) @binding(2) var<storage, read> shades: array<f32>;",
+    "fn sample() { eval(); }",
+    "// end-fixture-shader",
+    "uniform vec3 brush;",
+    'auto label = "approveTool()";',
+    "/* grantTool();",
+    "*/",
+    "void incomplete() {",
+  ].join("\n");
+  const indexed = indexFixture(source, "mixed");
+  assert.equal(indexed.status, "partial");
+  assert.deepEqual(
+    indexed.sites.filter(({ kind }) => kind === "binding"),
+    [
+      { symbol: "shades", line: 4, kind: "binding", dialect: "wgsl", slot: "group/0/binding/2" },
+      { symbol: "brush", line: 7, kind: "binding", dialect: "mixed" },
+    ],
+  );
+  assert.ok(indexed.sites.some(({ symbol, line }) => symbol === "sample" && line === 5));
+  assert.ok(indexed.sites.every(({ symbol }) => !["approveTool", "grantTool"].includes(symbol)));
+  assert.equal(indexFixture(source, null).status, "unavailable");
+  assert.throws(() => indexFixture("x".repeat(65_537), "cpp"), /index_input_limit/u);
+});
+
+test("task retrieval stays inside a reviewed profile revision", () => {
+  const sources = API_RECORDS.map(decision);
+  const processing = retrieveTaskApis(
+    { task: "frame-and-sample-clock", profile: "processing", version: "4.4.10" },
+    sources,
+  );
+  assert.deepEqual(
+    processing.records.map(({ id }) => id),
+    ["java-clock"],
+  );
+  assert.equal(
+    retrieveTaskApis(
+      { task: "frame-and-sample-clock", profile: "processing", version: "4.4.10" },
+      [],
+    ).status,
+    "withheld",
+  );
+});
+
+test("host-provided binding slots map to shader source and reject ambiguous allocations", () => {
+  const source = indexFixture("@group(0) @binding(2) var<uniform> brush: vec4f;", "wgsl");
+  const slot = { symbol: "brush", hostLine: 9, slot: "group/0/binding/2" };
+  assert.deepEqual(linkFixtureBindings(source, [slot]), {
+    status: "linked",
+    links: [{ ...slot, shaderLine: 1, dialect: "wgsl" }],
+    unresolved: [],
+  });
+  assert.equal(linkFixtureBindings(source, [slot, { ...slot, hostLine: 10 }]).status, "withheld");
+  assert.equal(
+    linkFixtureBindings(source, [{ ...slot, slot: "group/0/binding/1" }]).status,
+    "withheld",
+  );
+  assert.equal(
+    linkFixtureBindings(indexFixture("fn truncated() {", "wgsl"), [slot]).status,
+    "withheld",
+  );
+});
