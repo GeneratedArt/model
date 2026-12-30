@@ -1,0 +1,88 @@
+export const PROFILES = {
+  classical: {
+    region: "Aegean and Mediterranean",
+    period: "sixth to fourth centuries BCE",
+    motif: "ordered column, entablature, and spacing",
+    variation: "Doric, Ionic, and Corinthian differ in their orders and proportions",
+    counterexample:
+      "A column without an order and no entablature does not establish a classical system",
+    source: "https://www.metmuseum.org/toah/hd/grarc/hd_grarc.htm",
+    system: "trabeated",
+    ratio: 1.55,
+  },
+  renaissance: {
+    region: "Italian city states",
+    period: "fifteenth and sixteenth centuries",
+    motif: "repeat a bay and proportion openings relative to their supporting module",
+    variation: "Palace and church plans use different proportions and urban constraints",
+    counterexample: "A semicircular opening alone occurs across several traditions",
+    source: "https://www.metmuseum.org/essays/architecture-in-renaissance-italy",
+    system: "round-arch",
+    ratio: 1.42,
+  },
+  romanesque: {
+    region: "western and southern Europe",
+    period: "eleventh and twelfth centuries",
+    motif: "round arches, serial bays, and substantial wall openings",
+    variation: "Regional commissions varied in vaulting, sculpture and mass",
+    counterexample: "Round arches also appear in ancient and Renaissance buildings",
+    source:
+      "https://resources.metmuseum.org/resources/metpublications/pdf/The_Cloisters_Medieval_Art_and_Architecture_2005.pdf",
+    system: "round-arch",
+    ratio: 1.22,
+  },
+  gothic: {
+    region: "France and other parts of Europe",
+    period: "twelfth to sixteenth centuries",
+    motif: "pointed geometry, ribs and repetitive vertical bays",
+    variation: "Profiles, tracery and emphasis vary among regional and period styles",
+    counterexample: "One pointed opening establishes neither ribs nor a Gothic spatial system",
+    source:
+      "https://www.metmuseum.org/ja/exhibitions/gothic-by-design-the-dawn-of-architectural-draftsmanship",
+    system: "pointed-arch",
+    ratio: 1.7,
+  },
+  baroque: {
+    region: "Italy and other parts of Europe",
+    period: "seventeenth and early eighteenth centuries",
+    motif: "axial sequence, threshold compression and directional light",
+    variation:
+      "Court, sacred and urban projects use different intensities of sequence and ornament",
+    counterexample: "An axis alone appears in many classical and modern layouts",
+    source: "https://www.britannica.com/art/Baroque-architecture",
+    system: "axis",
+    ratio: 1.65,
+  },
+  shoin: {
+    region: "Japan",
+    period: "fifteenth through seventeenth centuries",
+    motif: "modular thresholds, screened divisions and directed interior views",
+    variation:
+      "The cited museum room is a documented reconstruction associated with a specific reception-room tradition",
+    counterexample: "A wood lattice outside that context does not establish a shōin room",
+    source: "https://www.metmuseum.org/art/collection/search/640986",
+    system: "screen",
+    ratio: 1.17,
+  },
+  international: {
+    region: "Europe and North America",
+    period: "1920s to 1950s",
+    motif: "legible frame, infill, regular bays and a planar envelope",
+    variation: "Residential, institutional and industrial works interpret the frame differently",
+    counterexample: "A plain white surface does not show how frame and infill relate",
+    source: "https://www.moma.org/collection/terms/international-style",
+    system: "frame",
+    ratio: 1.35,
+  },
+  brutalist: {
+    region: "United Kingdom and international developments",
+    period: "1950s to 1970s",
+    motif: "articulated masses, depth and deliberate solid-to-void rhythm",
+    variation: "The term covers varied social programmes and structural and material expressions",
+    counterexample: "Exposed concrete alone does not establish the spatial logic",
+    source: "https://smarthistory.org/what-is-brutalism/",
+    system: "mass",
+    ratio: 1.18,
+  },
+} as const;
+export type ProfileId = keyof typeof PROFILES;
