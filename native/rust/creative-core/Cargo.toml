@@ -1,0 +1,12 @@
+[package]
+name = "generatedart-creative-core"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "creative-core"
+path = "src/main.rs"
