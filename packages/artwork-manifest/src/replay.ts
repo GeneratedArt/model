@@ -34,11 +34,42 @@ const sameEnvironment = (a: Environment, b: Environment) =>
   a.adapterClass === b.adapterClass &&
   a.adapter === b.adapter;
 
+/** No browser environment is asserted by a trusted CPU reference replay. */
+export type ReferenceReplayObservation = Omit<ReplayObservation, "environment"> & {
+  readonly rendererDigest: string;
+};
+
+export function judgeReferenceReplay(
+  m: ArtworkManifest,
+  seen: ReferenceReplayObservation,
+): ReplayVerdict {
+  if (
+    m.provenance.evidenceClass !== "synthetic" ||
+    m.status !== "draft" ||
+    m.runtime.renderer.name !== "creative-cpu-reference" ||
+    m.runtime.pinnedEnvironment !== null
+  )
+    return { outcome: "inconclusive", reasons: ["reference_replay_not_applicable"] };
+  if (m.runtime.renderer.digest === null || m.runtime.renderer.digest !== seen.rendererDigest) {
+    return { outcome: "fail", reasons: ["reference_renderer_differs"] };
+  }
+  return judgeObservation(m, seen, null, true);
+}
+
 /**
  * Judge a replay by the promise the artist made, and only that promise.
  * This is a technical result. It says nothing about the quality of the work.
  */
 export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): ReplayVerdict {
+  return judgeObservation(m, seen, seen.environment);
+}
+
+function judgeObservation(
+  m: ArtworkManifest,
+  seen: Omit<ReplayObservation, "environment">,
+  environment: Environment | null,
+  matchedReference = false,
+): ReplayVerdict {
   const fail: string[] = [];
   const open: string[] = [];
   if (seen.recipeDigest !== recipeDigest(m)) fail.push("recipe_differs");
@@ -50,7 +81,9 @@ export function judgeReplay(m: ArtworkManifest, seen: ReplayObservation): Replay
   switch (r.class) {
     case "frozen": {
       const pinned = m.runtime.pinnedEnvironment;
-      const at = pinned !== null && sameEnvironment(pinned, seen.environment);
+      const at =
+        matchedReference ||
+        (pinned !== null && environment !== null && sameEnvironment(pinned, environment));
       if (r.checkpoints.length === 0) open.push("no_checkpoints");
       for (const c of r.checkpoints) {
         // A frame reported twice must agree both times.
