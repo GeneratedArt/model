@@ -85,8 +85,9 @@ export class TelemetryLog {
   }
 
   /** Returns false if the size cap dropped the sample. */
-  append(sample: Sample): boolean {
-    const line = `${canonicalize(validateSample(sample, this.#allowed))}\n`;
+  append(input: Sample): boolean {
+    const sample = validateSample(input, this.#allowed);
+    const line = `${canonicalize(sample)}\n`;
     this.#prune();
     if (sample.day > this.#day()) {
       // Its file would outlive the retention window.

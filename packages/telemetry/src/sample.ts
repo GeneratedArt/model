@@ -116,14 +116,21 @@ const FIELDS: Readonly<Record<keyof Sample, (value: unknown, allowed: Dimensions
 /** Accepts exactly the allowlisted fields and values. Errors name the field, not the value. */
 export function validateSample(value: unknown, allowed: Dimensions): Sample {
   if (typeof value !== "object" || value === null) throw new TelemetryError("", "not an object");
-  const unknown = Object.keys(value).find((key) => !Object.hasOwn(FIELDS, key));
+  const unknown = Reflect.ownKeys(value).find((key) => !Object.hasOwn(FIELDS, key));
   if (unknown !== undefined) throw new TelemetryError("", "a field is not allowlisted");
+  const fields: [string, unknown][] = [];
   for (const [field, accepts] of Object.entries(FIELDS)) {
-    if (!accepts((value as Record<string, unknown>)[field], allowed)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, field);
+    if (descriptor === undefined || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) {
       throw new TelemetryError(field, "value is missing or not allowed");
     }
+    const fieldValue: unknown = descriptor.value;
+    if (!accepts(fieldValue, allowed)) {
+      throw new TelemetryError(field, "value is missing or not allowed");
+    }
+    fields.push([field, fieldValue]);
   }
-  return value as Sample;
+  return Object.fromEntries(fields) as unknown as Sample;
 }
 
 export interface JobContext {
