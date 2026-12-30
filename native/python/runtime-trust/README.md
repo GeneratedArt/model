@@ -1,0 +1,7 @@
+# Synthetic process trust preflight
+
+Issue #185. The fixture broker receives process identity through an injected host supervisor. It uses object identity for an in-process, one-use receipt. The receipt binds the request, process incarnation, private channel, configuration, local file measurements and a short expiry. Dispatch can proceed only after a successful consume. Run `python3 -B -m unittest discover -s native/python/runtime-trust` on Linux.
+
+A loopback endpoint can forward requests. MLX and Hugging Face loaders can fetch missing artifacts. A worker can report an arbitrary runtime name or token count. The eventual supervisor must enforce network denial independently, launch with a fixed argv and an environment and descriptor allowlist, and bind the actual opened artifacts to the worker before dispatch. The root must be selected through a trusted host scope. Holding measured descriptors through load is still required to prevent substitution after preflight. Usage and backend-supplied names are not locality evidence.
+
+A real broker, authenticated host evidence and OS enforcement await native integration. A restarted or reconfigured process must be inspected again. A cancelled or stalled worker must keep its #190 reservation until trusted teardown is confirmed. Unsupported enforcement leaves observed inference unavailable. No model or operating-system isolation capability is qualified by this fixture.
