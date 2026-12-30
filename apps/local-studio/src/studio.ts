@@ -53,7 +53,7 @@ export interface StudioPorts {
 
 function blockers(profile: Profile, capability: Capability, now: number): Blocker[] {
   const reasons: Blocker[] = [];
-  if (capability.installation !== "present") reasons.push("runtime_missing");
+  if (capability.installation !== "present" || !capability.runtime) reasons.push("runtime_missing");
   if (capability.authorization !== "allowed") reasons.push("unauthorized");
   if (now >= profile.expiresAtMs) reasons.push("grant_expired");
   if (capability.device === null) reasons.push("device_unavailable");
@@ -64,9 +64,21 @@ function blockers(profile: Profile, capability: Capability, now: number): Blocke
     capability.launchIdentity === null
   )
     reasons.push("identity_mismatch");
-  if (capability.freeBytes === null) reasons.push("memory_unknown");
-  else if (capability.freeBytes < profile.requiredBytes) reasons.push("memory_insufficient");
-  if (capability.qualification !== "synthetic") reasons.push("qualification_unavailable");
+  if (
+    capability.freeBytes === null ||
+    !Number.isSafeInteger(capability.freeBytes) ||
+    capability.freeBytes < 0
+  ) {
+    reasons.push("memory_unknown");
+  } else if (capability.freeBytes < profile.requiredBytes) reasons.push("memory_insufficient");
+  if (
+    capability.qualification !== "synthetic" ||
+    capability.contextTokens === null ||
+    !Number.isSafeInteger(capability.contextTokens) ||
+    capability.contextTokens <= 0
+  ) {
+    reasons.push("qualification_unavailable");
+  }
   return reasons;
 }
 
@@ -78,8 +90,17 @@ export class LocalStudio {
 
   constructor(profiles: readonly Profile[], ports: StudioPorts) {
     this.#profiles = new Map(
-      profiles.map((profile) => [profile.alias, { ...profile, fixtures: [...profile.fixtures] }]),
+      profiles.map((profile) => {
+        if (
+          !Number.isFinite(profile.expiresAtMs) ||
+          !Number.isSafeInteger(profile.requiredBytes) ||
+          profile.requiredBytes < 0
+        )
+          throw new RangeError("invalid studio profile");
+        return [profile.alias, { ...profile, fixtures: [...profile.fixtures] }];
+      }),
     );
+    if (this.#profiles.size !== profiles.length) throw new RangeError("duplicate studio profile");
     this.#ports = ports;
   }
 
@@ -88,7 +109,8 @@ export class LocalStudio {
     if (profile === undefined) {
       return { capability: null, blocked: ["profile_missing"] as readonly Blocker[] };
     }
-    const capability = this.#ports.inspect(profile);
+    const observed = this.#ports.inspect(profile);
+    const capability = { ...observed, fixtures: [...observed.fixtures] };
     return { capability, blocked: blockers(profile, capability, this.#ports.now()) };
   }
 
