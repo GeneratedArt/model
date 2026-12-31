@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DeviceAdmission,
+  runAdmitted,
+  type SupervisedExecution,
   type Admission,
   type AdmissionClock,
   type Capacity,
@@ -317,4 +319,54 @@ test("replays context and concurrency against independent adapter slots", async 
   }
   assert.ok(rows.some(({ independent }) => independent.peakBytes > 8 * GiB));
   t.diagnostic(JSON.stringify({ evidenceClass: "synthetic", rows }));
+});
+
+test("time-stamps a fresh synchronous capacity sample after the admission check starts", () => {
+  const clock = new Clock();
+  const admission = new DeviceAdmission({
+    clock,
+    leases: new Map(),
+    maxSampleAgeMs: 100,
+    maxQueuedPerDevice: 1,
+    sample: () => {
+      clock.advance(clock.now() + 1);
+      return { kind: "unified", epoch: 1, allocatableBytes: 8 * GiB, sampledAtMs: clock.now() };
+    },
+  });
+  assert.equal(grant(admission.reserve(demand("new-sample"))).jobId, "new-sample");
+  assert.deepEqual(admission.reserve(demand("deadline", { deadlineMs: 2 })), {
+    status: "refused",
+    reason: "deadline",
+  });
+});
+
+test("keeps live reservations across cancellation and quarantines unconfirmed teardown", async () => {
+  const { admission, leases } = setup();
+  const abort = new AbortController();
+  const supervised = Promise.withResolvers<SupervisedExecution<string>>();
+  const execution = runAdmitted(
+    admission,
+    demand("worker"),
+    abort.signal,
+    () => supervised.promise,
+  );
+  const render = queued(
+    admission.reserve(
+      demand("render", {
+        modelDigest: null,
+        residentBytes: 0,
+        peakAdditionalBytes: 3 * GiB,
+      }),
+    ),
+  );
+  abort.abort();
+  const worker = leases.get("worker")?.lease;
+  assert.ok(worker);
+  assert.equal(leases.has("render"), false);
+  supervised.resolve({ value: "response-discarded-by-caller", teardown: "unconfirmed" });
+  assert.deepEqual(await execution, { status: "refused", reason: "cancelled" });
+  assert.equal(leases.get("worker")?.quarantined, true);
+  assert.equal(leases.has("render"), false);
+  assert.equal(admission.release(worker, "confirmed_stopped"), true);
+  grant(await render.result);
 });

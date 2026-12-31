@@ -58,3 +58,9 @@ export function decode(wire) {
   }
   return value;
 }
+
+export function encode(value) {
+  const wire = new TextEncoder().encode(JSON.stringify(sorted(value)) + "\n");
+  decode(wire);
+  return wire;
+}

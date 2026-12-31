@@ -349,8 +349,9 @@ export class Gateway {
     model: ModelDescriptor,
     stage: LocalTrustQuery["stage"],
   ): void {
-    if (this.#localTrust === undefined || adapter.synthetic || !isLocal(adapter)) return;
-    if (model.weightsDigest === null) throw new GatewayError("policy_denied", "local_trust_denied");
+    if (adapter.synthetic || !isLocal(adapter)) return;
+    if (this.#localTrust === undefined || model.weightsDigest === null)
+      throw new GatewayError("policy_denied", "local_trust_denied");
     const { id, revision, weightsDigest, tokenizer, quantization } = model;
     let allowed = false;
     try {

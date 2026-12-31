@@ -29,3 +29,7 @@ These are why `LoopbackAdapter` requires `attestedLocal: true`. The gateway can 
 ## Supervised native route
 
 A host configuring a supervised native adapter supplies `GatewayOptions.localTrust`. The gateway passes only adapter and model identity, checks the host verifier before adapter token counting and checks again immediately before inference. A missing weight digest or a revoked verification refuses dispatch. The existing scripted transports continue to work with the legacy configuration. #185 supplies process and artifact verification before an observed native runtime can be qualified.
+
+Non-synthetic local gateway calls require a host verifier even when the adapter advertises loopback or in-process hosting. The scripted HTTP test suite supplies an injected verifier solely to exercise transport behavior. The [studio fixture](../../../apps/local-studio/README.md) demonstrates the native contract with a private Linux child and repository-authored output.
+
+Speech integration uses the additive `readReviewedSpeech` boundary. The local consent broker binds a v1 handle to the current project, principal, purpose and classification. It releases artist-reviewed text at a specific revision. The boundary rechecks authorization after the read and discards late or cancelled results. Existing text requests continue to accept plain strings and reject audio payloads. Audio capture and transcription remain with their respective owners.

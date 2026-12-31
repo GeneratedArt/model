@@ -6,3 +6,4 @@ export * from "./gateway.ts";
 export * from "./loopback.ts";
 export { ToolRegistry } from "./tools.ts";
 export * from "./types.ts";
+export * from "./speech.ts";

@@ -87,3 +87,14 @@ test("missing weights cannot be authorized by an affirmative verifier", async ()
   });
   assert.equal(scripted.calls.length, 0);
 });
+
+test("a local address and configured weight digest cannot replace the verifier", async () => {
+  const { adapter, counting, scripted } = fixture();
+  const { gateway } = setup({ adapters: [adapter], models: [model({ weightsDigest })] });
+  await assert.rejects(gateway.run(request()), {
+    code: "policy_denied",
+    reason: "local_trust_denied",
+  });
+  assert.equal(counting(), 0);
+  assert.equal(scripted.calls.length, 0);
+});

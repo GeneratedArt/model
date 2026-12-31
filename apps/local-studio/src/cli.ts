@@ -1,22 +1,22 @@
-import { arch, availableParallelism, platform } from "node:os";
-import { FIXTURES, LocalStudio } from "./studio.ts";
+import { hardware } from "./hardware.ts";
+import { fixtureStudio } from "./runtime.ts";
+import { FIXTURES } from "./studio.ts";
 
 const args = process.argv.slice(2);
-const studio = new LocalStudio([], {
-  now: () => Date.now(),
-  inspect: () => {
-    throw new Error("no configured profiles");
-  },
-  run: async () => {
-    throw new Error("no configured launcher");
-  },
-});
+const explicit =
+  (args[2] === "--profile" && args[3] === "fixture") ||
+  (args[0] === "run" && args[1] === "--profile" && args[2] === "fixture");
+const studio = fixtureStudio(process.env, explicit);
 
-if (args.length === 2 && args[0] === "doctor" && args[1] === "--json") {
-  const report = studio.doctor("");
+if (
+  (args.length === 2 || (args.length === 4 && explicit)) &&
+  args[0] === "doctor" &&
+  args[1] === "--json"
+) {
+  const report = studio.doctor(explicit ? "fixture" : "");
   console.log(
     JSON.stringify({
-      host: { platform: platform(), arch: arch(), logicalCpus: availableParallelism() },
+      host: hardware(),
       ...report,
     }),
   );
@@ -32,13 +32,25 @@ if (args.length === 2 && args[0] === "doctor" && args[1] === "--json") {
     console.error("invalid_argument");
     process.exitCode = 2;
   } else {
-    const report = await studio.run(alias, fixture);
-    console.log(JSON.stringify(report));
-    if (report.status === "blocked") process.exitCode = 1;
+    const stop = () => {
+      studio.stop();
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    try {
+      const report = await studio.run(alias, fixture);
+      console.log(JSON.stringify(report));
+      if (report.status === "blocked") process.exitCode = 1;
+    } finally {
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+    }
   }
 } else if (args.length === 1 && args[0] === "stop") {
   console.log(JSON.stringify({ status: studio.stop() }));
 } else {
-  console.error("usage: doctor --json | run --profile <alias> --task <fixture> | stop");
+  console.error(
+    "usage: doctor --json [--profile fixture] | run --profile <alias> --task <fixture> | stop",
+  );
   process.exitCode = 2;
 }
