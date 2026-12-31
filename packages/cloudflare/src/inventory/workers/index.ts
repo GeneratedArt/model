@@ -585,21 +585,27 @@ export const listWorkerBuilds = defineTool<
   output: shape({ ref: reference, builds: listOf(build) }),
   run: async (session, { workerAlias, ...asked }) => {
     const ref = findGranted(session, "worker", workerAlias);
-    const target = buildOf(session, ref)?.ref;
-    if (target === undefined) {
+    const granted = buildOf(session, ref);
+    if (granted === null) {
       throw new ConnectorError("operation_disabled", "the grant has no Builds ID for this Worker");
     }
     const { data, ...rest } = await listRows(
       session,
       {
         operationId: "workers.builds.list",
-        target,
+        target: granted.ref,
         noun: "build",
         rows,
-        read: (item): WorkerBuild => ({
-          build: opaque("worker-build", dig(item, "build_uuid")),
-          ...shape(buildFields).read(item),
-        }),
+        identity: (item: WorkerBuild) => item.build,
+        read: (item): WorkerBuild => {
+          const tag = dig(item, "external_script_id");
+          if (tag !== undefined && tag !== null && tag !== granted.tag)
+            throw new ConnectorError("malformed_response", "the build belongs to another Worker");
+          return {
+            build: opaque("worker-build", dig(item, "build_uuid")),
+            ...shape(buildFields).read(item),
+          };
+        },
       },
       asked,
     );

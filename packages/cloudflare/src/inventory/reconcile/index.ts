@@ -4,6 +4,7 @@ import {
   type Context,
   type OperationDescriptor,
   RESOURCE_KINDS,
+  requireContext,
   type Schema,
 } from "../../index.ts";
 import {
@@ -78,7 +79,11 @@ export class Inventory {
   #refreshes = 0;
 
   constructor(options: InventoryOptions) {
-    this.#options = { maxAgeMs: 900_000, ...options };
+    this.#options = {
+      maxAgeMs: 900_000,
+      ...options,
+      configured: structuredClone(options.configured),
+    };
   }
 
   static #owner(context: Context): string {
@@ -87,10 +92,19 @@ export class Inventory {
 
   /** Asks all adapters and returns the digest that names this snapshot as a baseline. */
   async refresh(host: InventoryHost, context: Context): Promise<string> {
+    requireContext(context);
     this.#check(context);
     // Two refreshes can overlap. The one that began last has the newest answers.
     const order = ++this.#refreshes;
     const observation = { ...(await collect(host, context)), order };
+    const accounts = host.directory.granted(context, "account", null);
+    if (
+      accounts.length === 0 ||
+      accounts.some(
+        (ref) => host.directory.resolve(context, ref)?.grantRevision !== observation.grantRevision,
+      )
+    )
+      throw new ConnectorError("policy_denied", "the grant changed before saving inventory");
     const digest = this.#digest(observation);
     const owner = Inventory.#owner(context);
     const known = this.#observations.get(owner) ?? new Map<string, Ordered>();

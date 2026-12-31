@@ -354,3 +354,20 @@ test("an unknown suite and a vague revision are refused", async () => {
   await assert.rejects(evaluateConnector({ suiteRef: shorter, revision }), refused);
   await assert.rejects(evaluateConnector({ suiteRef: PUBLIC_SUITE, revision: "main" }), refused);
 });
+
+test("public diagnostics keep disabled and missing operations visible without changing scores", async () => {
+  const { failureDetails, unavailableOperations } =
+    await import("../../../src/qualification/bench/availability.ts");
+  const failures = failureDetails(await full);
+  assert.deepEqual(
+    failures,
+    OFF.map((id) => ({ id, status: "unavailable", code: "operation_disabled", requests: 0 })),
+  );
+  const unavailable = unavailableOperations(CONNECTOR);
+  assert.ok(
+    unavailable.some(({ id, state }) => id === "workers.builds.list" && state === "disabled"),
+  );
+  assert.ok(
+    unavailable.some(({ id, state }) => id === "workers.scripts.source" && state === "missing"),
+  );
+});

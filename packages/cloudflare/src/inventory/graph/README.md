@@ -52,3 +52,5 @@ node --test "packages/cloudflare/test/inventory/graph/*.test.ts"
 ```
 
 Against the website at `363e142fb9f636478761e80d94e6dfe752e98159`, the default environment gives 23 nodes, 22 edges and 4 issues: nobody confirmed to read `ipfs-pin-jobs`, nobody reading the dead letter queue, a sync job that takes its database from the environment, and an app without a deployment configuration. Graph digest: `sha256:6694c9fe506b0bc07f95a055dd3adc44b41099f9c111d8db29905d30f69daf2f`.
+
+Inventory reads compare the provider's recorded operation and descriptor version with the request and verify any echoed account and zone against the scoped target. A changed policy or grant prevents release. Row continuations bind a split page to its content. A refreshed list is required after a page changes or an old cursor version is rejected. Identity-tracked lists report a partial result when their bounded history cannot safely continue.

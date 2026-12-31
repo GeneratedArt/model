@@ -372,3 +372,31 @@ describe("storage and queues", () => {
     );
   });
 });
+
+it("does not release metadata for a matching database ID with a foreign account", async () => {
+  const h = make();
+  const other = { uuid: D1, account_id: CANARY, num_tables: 2 };
+  h.client.answers.set(`${A}/d1/database/${D1}`, single(other));
+  const detail = await run(inspectD1Database, h, { databaseAlias: "catalogue" });
+  assert.equal(detail.error?.code, "malformed_response");
+  assert.equal(detail.data, null);
+  h.client.answers.set(`${A}/d1/database`, single([other]));
+  const listed = await run(listD1Databases, h, { accountAlias: "main" });
+  assert.equal(listed.status, "partial");
+  assert.deepEqual(listed.data, []);
+  assert.doesNotMatch(JSON.stringify(listed), new RegExp(CANARY));
+});
+
+it("refuses an inventory result whose receipt names another operation or a changed policy", async () => {
+  const h = make();
+  h.client.onProvenance = { operationId: "d1.databases.list" };
+  const detail = await run(inspectD1Database, h, { databaseAlias: "catalogue" });
+  assert.equal(detail.error?.code, "malformed_response");
+  const different = make();
+  different.client.before = () => {
+    different.authorizer.policyRevision = "policy-2";
+  };
+  const stopped = await run(inspectD1Database, different, { databaseAlias: "catalogue" });
+  assert.equal(stopped.error?.code, "policy_denied");
+  assert.equal(stopped.data, null);
+});

@@ -44,7 +44,7 @@ The card lists these as `unmeasured`, never as zero.
 - **Recall and false positives** of the security rules. `scoreDetections` is ready, and the independent labels ([#91](https://github.com/GeneratedArt/model/issues/91)) are not.
 - **Cost.** The mock has no prices, so cost per answer is unknown.
 - **Everything live**: isolated trials, supervised rehearsals, shadow days and drills.
-- `list_accounts`, `get_account`, `list_containers` and `list_workers_ai_models` have no operation in the manifest, so there is nothing to ask. Object prefixes of R2 are not covered either.
+- The fixed corpus has no cases for `list_accounts`, `get_account`, `list_containers`, or `list_workers_ai_models`. The public CLI names missing and disabled operations separately from tools without public cases. Object prefixes of R2 are outside this corpus.
 
 ## Private suites
 
@@ -74,3 +74,5 @@ A private suite has the format of the public one. It is refused when it is insid
 ```bash
 node --test "packages/cloudflare/test/qualification/bench/*.test.ts"
 ```
+
+The public CLI includes per-case failures with status, code and requests, and an unavailable-operation registry for disabled and missing operations. The private output excludes case and tool details. The seven Builds cases remain in the public denominators and stop before sending a request. Run the separate synthetic Builds contract test to exercise those inputs with a fixture-only permission and manifest. That test changes neither the scorecard nor its evidence class.

@@ -1017,3 +1017,17 @@ describe("list, search and details", () => {
     assert.ok(!text.includes("capture"));
   });
 });
+
+it("classifies a binding with two observed targets as ambiguous drift", async () => {
+  const w = world();
+  const bindings = settings["demo-api"]?.bindings ?? [];
+  setSettings(w.host, "demo-api", {
+    bindings: [...bindings, { type: "kv_namespace", name: "ASSETS", namespace_id: SESSIONS }],
+  });
+  await w.inventory.refresh(w.host, context());
+  const result = await compare(w);
+  assert.deepEqual(verdictOf(result, "main/worker/api binding ASSETS"), [
+    "unknown",
+    "conflicting_relationships",
+  ]);
+});

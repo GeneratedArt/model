@@ -365,3 +365,19 @@ describe("DNS, TLS, WAF, Access, API Shield and Zero Trust", () => {
     assert.deepEqual([denied.status, denied.data], ["denied", null]);
   });
 });
+
+it("rejects a matching DNS record ID with the wrong provider zone", async () => {
+  const h = make();
+  const foreign = record(1, { zone_id: id(99) });
+  h.client.answers.set(`${Z}/dns_records/${id(1)}`, single(foreign));
+  const detail = await run(inspectDnsRecord, h, { recordAlias: "api-host" });
+  assert.equal(detail.error?.code, "malformed_response");
+  h.client.answers.set(`${Z}/dns_records`, single([foreign, record(2)]));
+  const listed = await run(listDnsRecords, h, { zoneAlias: "site-zone" });
+  assert.equal(listed.status, "partial");
+  assert.deepEqual(
+    listed.data.map(({ ref }) => ref.alias),
+    ["mail-policy"],
+  );
+  assert.ok(!JSON.stringify(listed).includes(id(99)));
+});
