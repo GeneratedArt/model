@@ -43,3 +43,22 @@ The build fails when a quoted line is missing or ambiguous, so a claim cannot ou
 - Extraction uses patterns for this repository's style, not a compiler. [#9](https://github.com/GeneratedArt/model/issues/9) owns the full symbol graph.
 - No GitHub settings, Actions runs, Cloudflare account or chain were read.
 - Claims are `pending` until someone other than the author reviews them.
+
+## Two-repository source maps
+
+The read-only capture and inspection commands use the #9 graph and keep a separate
+identity and revision for each repository. The archive is a bounded selection. An
+unavailable file or undocumented deploy step stays unknown.
+
+```sh
+node research/product-map/src/capture-archive.ts --repository GeneratedArt/website --revision <full-sha> > /path/outside/checkout/website.json
+node research/product-map/src/inspect-archive.ts --archive /path/outside/checkout/website.json --repository GeneratedArt/website --repository-id 729939093 --revision <full-sha> --namespace website
+```
+
+The pinned website revision is `fe66ead270bf9e67264460c08ba24a794ff25960`. Platform is
+a different repository, ID `1219002684`, checked at
+`dd5ce97aabc52e5c5da1db72b35eb53126b90e4d`. The selection uses source and manifest files.
+Its results carry exact blob and line citations for declared routes, bindings, handlers,
+workflow jobs, SQL and contract declarations, and build paths. Production is unknown.
+The comparison fails closed when passed different repositories. Switching back to an
+earlier map requires reopening that exact commit and rebuilding its source receipts.
