@@ -49,3 +49,7 @@ A process can stop between storing an intent and signing it. Nothing was sent, b
 **It helps only with a planner that asks**, as [this one](../../change/planner/README.md) does.
 
 A mark is about one starting state, or about every state if the caller names none. If a plan makes the same change from the same state twice, its second one always needs a person.
+
+The log assigns event ID, timestamp, salt and receipt schema. Inputs carrying
+any of those storage fields are refused before appending. The old receipt
+reader remains available for archived events.

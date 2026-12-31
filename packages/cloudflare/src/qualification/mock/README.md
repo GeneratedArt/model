@@ -80,3 +80,8 @@ Use `mock.revoke(alias, generation)` to withdraw one generation.
 ```bash
 node --test "packages/cloudflare/test/qualification/mock/*.test.ts"
 ```
+
+The fake provider applies its credential-generation rate budget to REST,
+GraphQL and S3. The fetch adapter bounds bodies, rejects duplicated
+multipart names, and admits only the fixture origins. Rate and retry receipts
+stay synthetic.

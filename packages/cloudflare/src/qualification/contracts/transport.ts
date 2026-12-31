@@ -741,6 +741,48 @@ const privacy: readonly Scenario[] = [
     f.expect(!text.includes("fixture-credential"), "credential_in_receipt", "audit");
     f.expect(!text.includes("sk-value"), "input_in_error", "error");
   }),
+  scenario(
+    "read-only metadata paging leaves foreign keys out of a scoped result",
+    async (f, build) => {
+      const bench = new Bench(build, { credential: "alpha-objects" });
+      const call = {
+        operationId: "r2.objects.list",
+        target: ref("r2_bucket", "gallery-assets"),
+        limit: 2,
+        params: { prefix: "works/" },
+      };
+      const first = await bench.read(call);
+      f.expect(first.status === "ok" && first.nextCursor !== null, "missing_scoped_cursor", "r2");
+      const bounded =
+        Array.isArray(first.data) &&
+        first.data.length === 2 &&
+        first.data.every(
+          (row: unknown) =>
+            isObject(row) && typeof row["key"] === "string" && row["key"].startsWith("works/"),
+        );
+      f.expect(bounded, "metadata_scope", "r2");
+      const start = bench.sent;
+      if (first.nextCursor !== null) {
+        const wrong = await bench.read({
+          ...call,
+          params: { prefix: "other/" },
+          cursor: first.nextCursor,
+        });
+        f.expect(
+          wrong.error?.code === "cursor_invalid" && bench.sent === start,
+          "unbound_cursor",
+          "r2",
+        );
+      }
+      const foreign = await bench.read({ ...call, target: ref("r2_bucket", "not-granted") });
+      f.expect(foreign.data === null && bench.sent === start, "provider_request_on_denial", "r2");
+      f.expect(
+        first.provenance.evidenceClass === "synthetic" && bench.sound(),
+        "fixture_unverified",
+        "r2",
+      );
+    },
+  ),
   scenario("results are labelled synthetic", async (findings, build) => {
     const bench = new Bench(build);
     const outcome = await bench.read(listCall("queues.list", 10));

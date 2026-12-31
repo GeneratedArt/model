@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "entries": {
+    "r2.objects.head": "sha256:aca8eb909138f10823fe6b0c85636b74f89ad1797055f108a2ebd889413c4e06",
+    "r2.objects.list": "sha256:18c663b51e0f659db934a315c74b3e980705f8cfb9b0b413eed8e0adce7cc5b4",
+    "signals.queue_backlog.by_hour": "sha256:73625fce95887fd67d846b2e50fd9bdfd0fdc52ae3b9a5944e08af939fe42893",
+    "signals.queue_backlog.by_minute": "sha256:a1e287bd48cbc58285944fe7803dfeb606e8724e92fc156caf89936d80e520b1",
+    "signals.queue_backlog.settings": "sha256:efed7e1158b858c95a6b054bcb8ed86cde5c914ad498eb96a382a8627637f63e",
+    "signals.queue_consumers.by_hour": "sha256:613286cf4a33db890c04826d3865a7fb896ff370effdd3528c2d093a71470223",
+    "signals.queue_consumers.by_minute": "sha256:c3f2621b1545ae20b450ecccf4f541444e45296ddbbacd368d785c14488934fb",
+    "signals.queue_consumers.settings": "sha256:ebc7132b1f9827401a6a67286d160c019c67eef15f3ba17fe1291540082db58a",
+    "signals.queue_operations.by_hour": "sha256:72c78a9d6931063e44670f011aa8d73849af6a787d602881002e17ebd01c8ccc",
+    "signals.queue_operations.by_minute": "sha256:f7a8b2d0da8d6065d6fa054fa7068309871b456754e33721248b0b60e50680a3",
+    "signals.queue_operations.settings": "sha256:c81a231247cebb9732f06cde56b0800e50679ab683acbcdd52fe6aecca5e22f3",
+    "signals.security_events.list": "sha256:332a311b0398e91ccf19b1765302f4f07c42df3b8799219574fd6548a21c028b",
+    "signals.security_events.settings": "sha256:f2bd6435d08d5278df01383b9734e449a40388858287d67cb23217757a834a40",
+    "signals.worker_invocations.by_hour": "sha256:3dd1fe5eb9e6daa03d344869b2f2b227f0bc58375a895e530838148728531925",
+    "signals.worker_invocations.by_minute": "sha256:6519dc62d88229a7bcd4a425518b6fc55be8883a8cb29ce2d2f847c7e29cc961",
+    "signals.worker_invocations.settings": "sha256:75ee38c1a12e6968fcad80913e00b6882aafe8bcb5802dd76c78af3a4f89c9c1",
+    "signals.zone_errors.by_hour": "sha256:706e1f1b5b127915e9b0a1014d429d072b283774df89f2a55e914331e0a34a33",
+    "signals.zone_errors.by_minute": "sha256:e099ccbe68a95c938d137ec5a2b1b4481944e97b2693758395796b0d8674aa77",
+    "signals.zone_errors.settings": "sha256:0f5a13e4809107aaba613e375e9a1931b5f6cef05f6ba3854724d3caab5bac90",
+    "signals.zone_requests.by_hour": "sha256:3abddcf68994dea026d9e111fa89ed8dd3692d3ef1d01fce8e2f434cb6a05241",
+    "signals.zone_requests.by_minute": "sha256:5a253d5206aef6378beb60cbc55ede01a915ae1ad9194e6f478cac406630ed56",
+    "signals.zone_requests.settings": "sha256:606114088a9ee171daa3d3ab1353e74af3f89ee0d33d666cb60c0f5ec28ef7e9"
+  }
+}

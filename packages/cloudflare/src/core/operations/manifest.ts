@@ -9,6 +9,7 @@ import {
 } from "../contracts/index.ts";
 import type { DriftReport } from "./drift.ts";
 import type { Selection } from "./selection.ts";
+import { bindTransportContracts, type TransportPin } from "./transport-pin.ts";
 import { operationKey, type UpstreamOperation, type UpstreamPin } from "./upstream.ts";
 
 export interface Paging {
@@ -257,9 +258,13 @@ export class OperationManifest {
 export function createManifest(
   selections: readonly Selection[],
   pin: UpstreamPin,
-  options: { drift?: DriftReport; extra?: readonly ManifestEntry[] } = {},
+  options: {
+    drift?: DriftReport;
+    extra?: readonly ManifestEntry[];
+    transportPin?: TransportPin;
+  } = {},
 ): OperationManifest {
-  const { drift, extra = [] } = options;
+  const { drift, extra = [], transportPin } = options;
   if (drift !== undefined && drift.pinnedRevision !== pin.revision) {
     throw new TypeError("the drift report is about another revision");
   }
@@ -269,5 +274,8 @@ export function createManifest(
     if (upstream === undefined) throw problem(selection.id, "is not in the pinned schema");
     return build(selection, upstream, pin.revision, drift?.changed[key]);
   });
-  return new OperationManifest([...entries, ...extra]);
+  return new OperationManifest([
+    ...entries,
+    ...(transportPin === undefined ? extra : bindTransportContracts(transportPin, extra)),
+  ]);
 }

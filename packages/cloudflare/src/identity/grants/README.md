@@ -37,3 +37,8 @@ Both are strict JSON inside an Ed25519 envelope `{ payload, keyId, signature }`.
 - Whoever holds an issuer key decides everything here. Keys are given to `createIdentity`, and there is no tool to create or store them.
 - Discovery of accounts and zones is not here. This package never fetches an inventory.
 - A copy of an older database file brings back what was valid then. Expiry limits that.
+
+Grant and resource-map readback recheck the signed subject against the lookup
+scope. Configured signing purposes are snapshotted when the key ring is made.
+Changing the caller's configuration object cannot expand authority in an
+already loaded ring.

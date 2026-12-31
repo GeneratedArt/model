@@ -1,4 +1,4 @@
-import { canonicalize, sha256, structuredDigest } from "@generatedart/contracts";
+import { canonicalize, isPlainObject, sha256, structuredDigest } from "@generatedart/contracts";
 import {
   ConnectorError,
   CursorSealer,
@@ -101,6 +101,8 @@ interface Position {
   readonly page: string | null;
   /** Items of that page that were already returned. */
   readonly skip: number;
+  /** Digest of a partly delivered page, checked on resume before applying its offset. */
+  readonly pageDigest: string | null;
   /** Items in the pages before it. */
   readonly before: number;
   /** Digest of the page before it, to notice a provider that repeats itself. */
@@ -112,7 +114,7 @@ interface Position {
 }
 
 const START: Position = {
-  ...{ page: null, skip: 0, before: 0, previous: null, pages: 0, tokens: [] },
+  ...{ page: null, skip: 0, pageDigest: null, before: 0, previous: null, pages: 0, tokens: [] },
 };
 /** Enough of a digest to tell the tokens of one list apart. */
 const short = (token: string) => sha256(token).slice(7, 19);
@@ -136,6 +138,12 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   constructor(ports: TransportPorts) {
     this.#ports = ports;
     this.#limits = { ...DEFAULT_LIMITS, ...ports.limits };
+    if (
+      Object.entries(this.#limits).some(
+        ([name, value]) => !Number.isSafeInteger(value) || value < (name === "waitMs" ? 0 : 1),
+      )
+    )
+      throw new TypeError("invalid transport limit");
     this.#cursors = ports.cursors ?? new CursorSealer();
     this.#random = ports.random ?? Math.random;
     this.#pacer = new Pacer(ports.clock, this.#limits.concurrency);
@@ -145,7 +153,23 @@ export class CloudflareTransport implements OperationClient, MutationClient {
     return !this.#ports.http.synthetic;
   }
 
-  async read<T>(context: Context, call: OperationCall, signal?: AbortSignal): Promise<Outcome<T>> {
+  async read<T>(context: Context, given: OperationCall, signal?: AbortSignal): Promise<Outcome<T>> {
+    let call: OperationCall;
+    try {
+      call = plainCopy(given);
+      if (
+        !isPlainObject(call) ||
+        typeof call.operationId !== "string" ||
+        Object.keys(call).some(
+          (key) => !["operationId", "target", "params", "limit", "cursor"].includes(key),
+        ) ||
+        (call.params !== undefined && !isPlainObject(call.params)) ||
+        (call.cursor !== undefined && typeof call.cursor !== "string")
+      )
+        throw new ConnectorError("invalid_request", "the read arguments have the wrong shape");
+    } catch (error) {
+      return fail(asError(error), this.#provenance(null, COMPLETE));
+    }
     return this.#run(context, call, null, null, async (state) => {
       const { entry } = state;
       if (isMutation(entry.descriptor.risk)) throw denied("this operation is not a read");
@@ -158,7 +182,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       if (!Number.isInteger(limit) || limit < 1 || limit > most) {
         throw new ConnectorError("invalid_request", `the limit is 1 to ${most}`);
       }
-      const params = plainCopy(call.params ?? {});
+      const params = call.params ?? {};
       const input = this.#splitParams(entry, params);
       const isFiltered = Object.keys(params).length > 0;
       const decision = await this.#authorize(state);
@@ -198,6 +222,9 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       // The grant may have changed while the provider answered.
       await this.#authorize(state);
       await this.#record(state, "result", outcome.status, outcome.error?.code ?? null);
+      if (signal?.aborted) throw new ConnectorError("cancelled", "stopped by the caller");
+      this.#left(state);
+      this.#resolve(state);
       return outcome as Outcome<T>;
     });
   }
@@ -492,12 +519,20 @@ export class CloudflareTransport implements OperationClient, MutationClient {
           signal,
         );
         const ray = headers["cf-ray"] ?? "";
-        state.providerRequestId = /^[A-Za-z0-9-]{1,64}$/.test(ray) ? ray : null;
+        const providerRay = /^[0-9a-f]{16,32}-[A-Z]{3}$/.test(ray);
+        const fixtureRay = http.synthetic && /^(?:ray|fixture|fixture-ray)-[0-9]{1,12}$/.test(ray);
+        state.providerRequestId = providerRay || fixtureRay ? ray : null;
         const wait = parseRetryAfter(headers["retry-after"], clock.now());
         try {
           const error = statusError(status, bytes, wait);
           if (error !== null) throw error;
-          return decode(state.entry, headers, bytes);
+          const bucket = pathIds["bucket_name"];
+          const prefix = input.params["prefix"];
+          const s3Scope =
+            typeof bucket === "string" && typeof prefix === "string"
+              ? { bucket, prefix }
+              : undefined;
+          return decode(state.entry, headers, bytes, s3Scope);
         } catch (error) {
           if (asError(error).code === "rate_limited") this.#pacer.block(lane, wait ?? 1000);
           throw error;
@@ -521,16 +556,33 @@ export class CloudflareTransport implements OperationClient, MutationClient {
   async #exchange(http: HttpPort, request: HttpRequest, signal: AbortSignal) {
     try {
       const { status, headers, body } = await http.send(request, signal);
+      if (!Number.isInteger(status) || status < 100 || status > 599 || !isPlainObject(headers))
+        throw new ConnectorError("malformed_response", "invalid response metadata");
+      const normalized: Record<string, string> = Object.create(null) as Record<string, string>;
+      for (const [name, value] of Object.entries(headers)) {
+        const lower = name.toLowerCase();
+        if (
+          !/^[a-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(lower) ||
+          typeof value !== "string" ||
+          /[\r\n\0]/u.test(value) ||
+          value.length > 8192 ||
+          Object.hasOwn(normalized, lower)
+        )
+          throw new ConnectorError("malformed_response", "invalid response headers");
+        normalized[lower] = value;
+      }
       const chunks: Uint8Array[] = [];
       let size = 0;
       for await (const chunk of body) {
+        if (!(chunk instanceof Uint8Array))
+          throw new ConnectorError("malformed_response", "response body is not bytes");
         size += chunk.byteLength;
         if (size > this.#limits.responseBytes) {
           throw new ConnectorError("response_too_large", "the answer is over the limit");
         }
         chunks.push(chunk);
       }
-      return { status, headers, bytes: Buffer.concat(chunks) };
+      return { status, headers: normalized, bytes: Buffer.concat(chunks) };
     } catch (error) {
       if (error instanceof ConnectorError) throw error;
       const isUnsent = error instanceof HttpFailure && !error.sent;
@@ -587,6 +639,8 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       pages += 1;
       const all = page.data as unknown[];
       const digest = all.length === 0 ? null : sha256(JSON.stringify(all));
+      if (position.skip > 0 && position.pageDigest !== digest)
+        throw new ConnectorError("cursor_invalid", "the partly delivered page changed");
       if (digest !== null && digest === position.previous) {
         return finish(null, { why: "later pages", reason: "the provider repeated a page" });
       }
@@ -599,7 +653,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       // An incomplete page still has items, and the cursor leads to those that did not fit.
       const gap =
         page.incomplete === null ? undefined : { why: "provider errors", reason: page.incomplete };
-      if (used < all.length) return finish({ ...position, skip: used }, gap);
+      if (used < all.length) return finish({ ...position, skip: used, pageDigest: digest }, gap);
       if (isLast) {
         if (gap !== undefined) return finish(null, gap);
         // Some totals ignore filters, so with a filter a higher total proves nothing.
@@ -618,7 +672,7 @@ export class CloudflareTransport implements OperationClient, MutationClient {
       }
       position = {
         page: paging?.parameter === "page" ? String(Number(position.page ?? "1") + 1) : page.next,
-        ...{ skip: 0, before: seen, previous: digest, pages: position.pages + 1 },
+        ...{ skip: 0, pageDigest: null, before: seen, previous: digest, pages: position.pages + 1 },
         tokens: token === null ? [] : [...position.tokens, token].slice(-REMEMBERED),
       };
       if (items.length >= limit || gap !== undefined) return finish(position, gap);

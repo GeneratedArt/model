@@ -76,3 +76,10 @@ It refuses a tool that changed and kept its version.
 - `authorize` decides about a tool. Each provider request is decided again by the transport.
 - Aborting the signal ends a call at once, but an adapter that ignores it keeps running. Its answer is discarded.
 - Matched with the first manifest of #73 at `94d177f`, these tools stay unavailable. The manifest has no operation yet for `list_workers_ai_models`, `query_worker_analytics`, `inspect_service_health`, `inspect_security_events` and `query_security_events`. It has turned off the one behind `list_accounts`, `get_account`, `list_containers`, `inspect_usage` and `inspect_billing`.
+
+A provider-backed call keeps its admitted grant and policy revision through
+release. Results fetched under an earlier grant are withheld after renewal.
+The reviewed local security-findings list preserves its existing partial
+response when it has re-filtered its own rows under narrower grants, recorded
+the removal, and made no provider request. The final release also checks the
+current policy and grant.

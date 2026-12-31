@@ -169,3 +169,23 @@ void test("every route is listed once, and every change needs a write permission
     else assert.doesNotMatch(JSON.stringify(route["permission"]), /:write"$/u);
   }
 });
+
+void test("fixture quota applies to GraphQL and S3 without mixing credential generations", async () => {
+  const mock = new MockCloudflare({ requestLimit: 1 });
+  const body = {
+    query:
+      "query Q($tag: string!) { viewer { accounts(filter: {accountTag: $tag}) { accountTag } } }",
+    variables: { tag: alpha.id },
+  };
+  const graph = () => ask(mock, "/graphql", { method: "POST", body });
+  assert.equal((await graph()).status, 200);
+  const limited = await graph();
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers["retry-after"]);
+  const s3 = () =>
+    askS3(mock, "/gallery-assets", { query: { "list-type": "2", prefix: "works/" } });
+  assert.equal((await s3()).status, 200);
+  assert.equal((await s3()).status, 429);
+  assert.equal((await ask(mock, "/graphql", { method: "POST", body, generation: 2 })).status, 200);
+  mock.verify();
+});

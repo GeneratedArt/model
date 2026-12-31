@@ -1141,3 +1141,41 @@ describe("the rules", () => {
     }
   });
 });
+
+it("a mutable configuration cannot change the rules behind an issued policy revision", async () => {
+  const { Policy } = await import("../../../src/identity/policy/index.ts");
+  const { IdentityStore } = await import("../../../src/identity/grants/store.ts");
+  await withFile(async (path) => {
+    const world = await ready({ path });
+    const { grants, approvals, log } = world.identity;
+    const store = new IdentityStore(path);
+    try {
+      const readRoles: ("operator" | "session")[] = ["operator"];
+      const policy = new Policy({
+        grants,
+        approvals,
+        log,
+        store,
+        clock: world.clock,
+        synthetic: true,
+        manifest: (id) => (id === ops.settings.id ? ops.settings : undefined),
+        namedInBody: () => [],
+        planIsCurrent: () => Promise.resolve(false),
+        policy: { ...FIXTURE_POLICY, allow: { ...FIXTURE_POLICY.allow, READ: readRoles } },
+      });
+      const request = {
+        context: world.context(),
+        descriptor: ops.settings,
+        target: readSettings.target,
+        approval: null,
+      };
+      const denied = await policy.authorize(request);
+      assert.equal(denied.allowed, false);
+      readRoles.push("session");
+      assert.deepEqual(await policy.authorize(request), denied);
+    } finally {
+      store.close();
+      world.identity.close();
+    }
+  });
+});

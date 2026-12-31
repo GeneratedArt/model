@@ -17,3 +17,8 @@ For [#77](https://github.com/GeneratedArt/model/issues/77). Shared rules, errors
 ```bash
 node --test "packages/cloudflare/test/inventory/accounts/*.test.ts"
 ```
+
+An account continuation is bound to the caller, grant revision and page size.
+An invalidated continuation makes no requests. The list still reads only
+the account IDs from the current grant and never enumerates the provider's
+accounts collection.

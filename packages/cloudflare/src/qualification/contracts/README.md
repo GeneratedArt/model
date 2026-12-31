@@ -32,3 +32,8 @@ None is known. All 11 that this suite found in the transport and the three that 
 - `toolMatrix` uses a stand-in for policy, so it shows that the registry and server obey a refusal. That the real policy refuses rightly is checked in `access.test.ts`, for REST operations only: two projects, their accounts and zones, five states of a token and 22 wrong approvals.
 - The five made-up tools, one for each risk, stand in for writes. The catalogue has one write so far.
 - Provider permissions are names in a schema. Whether a token with one of them is enough was not tested.
+
+The transport scenarios also exercise R2 metadata through the separate
+synthetic provider. A continuation minted for one prefix must be refused
+without a provider request when reused with another prefix. A bucket that
+was not granted must likewise produce zero provider requests.

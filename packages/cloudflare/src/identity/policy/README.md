@@ -41,3 +41,7 @@ A planned call may hold placeholders for provider values. The broker fills in no
 - A signature is not a person. Whoever holds the key of an approver can approve.
 - Phase `fixtures` is the only one. Another phase, or a live provider, is refused.
 - The reasons name rules. Do not show `explain` to a model: it helps with guessing.
+
+A policy instance binds its decision revision to a private snapshot of the
+configuration. To change the rules, initialize a new policy revision and
+invalidate approvals bound to the old one.

@@ -15,6 +15,7 @@ const ajv = new Ajv({
   strict: true,
   allErrors: false,
   strictRequired: false,
+  ownProperties: true,
   allowUnionTypes: true,
 });
 
@@ -56,8 +57,20 @@ function requireClosed(schema: unknown, at: string): void {
 export type Schema = SchemaObject;
 export type Check<T> = (value: unknown) => T;
 
+function snapshotJson(value: unknown, depth = 0): unknown {
+  if (depth > 64) throw new RangeError("nesting is too deep");
+  if (Array.isArray(value)) return Array.from(value, (item) => snapshotJson(item, depth + 1));
+  if (!isPlainObject(value)) return value;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== null && prototype !== Object.prototype)
+    throw new TypeError("only plain objects are serializable");
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, snapshotJson(item, depth + 1)]),
+  );
+}
+
 /**
- * Compiles a JSON Schema into a check that returns its input typed, or throws a
+ * Compiles a JSON Schema into a check that returns the checked plain-data snapshot, or throws a
  * `ConnectorError` that names the location and the rule but not the value. A schema whose
  * objects do not set `additionalProperties` is a programming error and does not compile.
  */
@@ -65,18 +78,20 @@ export function compileSchema<T>(schema: Schema, code: ErrorCode = "invalid_requ
   requireClosed(schema, "#");
   const validate = ajv.compile(schema);
   return (value) => {
+    let snapshot: unknown;
     let bytes: number;
     try {
-      bytes = Buffer.byteLength(canonicalize(value));
+      snapshot = snapshotJson(value);
+      bytes = Buffer.byteLength(canonicalize(snapshot));
     } catch {
       throw new ConnectorError(code, "value is not plain JSON");
     }
     if (bytes > MAX_DOCUMENT_BYTES) throw new ConnectorError(code, "value is too large");
-    if (!validate(value)) {
+    if (!validate(snapshot)) {
       const [error] = validate.errors ?? [];
       throw new ConnectorError(code, `${location(error?.instancePath)}: ${error?.keyword ?? "?"}`);
     }
-    return value as T;
+    return snapshot as T;
   };
 }
 

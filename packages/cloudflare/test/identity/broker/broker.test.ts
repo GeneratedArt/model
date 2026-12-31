@@ -554,3 +554,27 @@ describe("permission audit", () => {
     assert.equal(broker.auditPermissions(elsewhere, "alpha-read", seen([])).state, "denied");
   });
 });
+
+it("a still-allowed renewed grant requires a fresh credential lease and a revoked credential cannot be audited as current", async () => {
+  const world = await ready();
+  const context = world.context();
+  const { broker } = world.identity;
+  const lease = await broker.acquire(context, ops.settings);
+  world.load(grant({ revision: 2, expiresAt: at(9000) }));
+  assert.equal(lease.revoked.aborted, true);
+  const target = world.identity.grants.resolve(context, readSettings.target);
+  assert.ok(target);
+  await assert.rejects(
+    lease.sign(world.request(readSettings, target.pathIds), null),
+    /grant_changed/,
+  );
+  assert.equal((await read(world)).sent, true);
+  broker.revoke("alpha-read");
+  assert.equal(
+    broker.auditPermissions(context, "alpha-read", {
+      permissions: ["DNS Read", "Workers Scripts Read"],
+      observedAt: at(0),
+    }).state,
+    "denied",
+  );
+});

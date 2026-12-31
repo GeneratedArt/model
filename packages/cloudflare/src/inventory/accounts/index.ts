@@ -78,11 +78,13 @@ export const listAccounts = defineTool<Omit<ListInput, "filter">, AccountSummary
     const binding = {
       context,
       operationId: "accounts.get",
-      query: "granted accounts",
+      query: { list: "granted accounts", limit },
       revision: session.revision,
     };
     const now = host.clock.now();
     const from = cursor === undefined ? 0 : Number(host.cursors.open(binding, cursor, now));
+    if (!Number.isSafeInteger(from) || from < 0 || from >= granted.length)
+      throw new ConnectorError("cursor_invalid", "the account page no longer exists");
     const data: AccountSummary[] = [];
     for (const ref of granted.slice(from, from + limit)) {
       const found = await session.part(`account/${ref.alias}`, () => readAccount(session, ref));

@@ -492,3 +492,28 @@ void test("the comparison with the SDK counts only what its text shows", () => {
     unread: 1,
   });
 });
+
+void test("the transport pin detects GraphQL document and S3 permission drift without enabling either", async () => {
+  const { REVIEWED_TRANSPORTS, S3_OPERATIONS, transportDrift } =
+    await import("../../../src/core/operations/index.ts");
+  const { METRIC_ENTRIES } = await import("../../../src/signals/metrics/index.ts");
+  const { SECURITY_ENTRIES } = await import("../../../src/signals/logs/index.ts");
+  const pinned = [...S3_OPERATIONS, ...METRIC_ENTRIES, ...SECURITY_ENTRIES];
+  assert.ok(
+    transportDrift(REVIEWED_TRANSPORTS, pinned).every(({ status }) => status === "matched"),
+  );
+  const head = S3_OPERATIONS[1]!;
+  const metric = METRIC_ENTRIES[0]!;
+  const widened = {
+    ...head,
+    descriptor: { ...head.descriptor, permissionCandidates: ["Unreviewed fixture permission"] },
+  };
+  assert.ok(metric.document);
+  const altered = { ...metric, document: `${metric.document}\n# fixture edit` };
+  const output = createManifest([], UPSTREAM, {
+    extra: [widened, altered],
+    transportPin: REVIEWED_TRANSPORTS,
+  });
+  for (const { descriptor } of [widened, altered])
+    assert.throws(() => output.get(descriptor.id), /differs from its reviewed pin/);
+});

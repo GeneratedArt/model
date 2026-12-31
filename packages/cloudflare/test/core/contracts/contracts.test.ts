@@ -333,3 +333,33 @@ void test("the fixture grant lists and names only what the caller holds", () => 
   directory.add("atlas", dead, "queue_id", hex(7), null, "ga-jobs");
   refuses("operation_disabled", () => directory.aliasOfName(context, "queue", "main", "ga-jobs"));
 });
+
+void test("validation returns the observed JSON snapshot instead of a later accessor value", () => {
+  let reads = 0;
+  const checkAlias = compileSchema<{ alias: string }>({
+    type: "object",
+    additionalProperties: false,
+    required: ["alias"],
+    properties: { alias: { const: "main" } },
+  });
+  const result = checkAlias({
+    get alias() {
+      return ++reads === 1 ? "main" : "another-value";
+    },
+  });
+  assert.equal(result.alias, "main");
+  assert.equal(reads, 1);
+});
+
+void test("validation preserves field order and detaches nested records", () => {
+  const checkMap = compileSchema<Record<string, unknown>>({
+    type: "object",
+    additionalProperties: true,
+  });
+  const input = { project: { kind: "zone", alias: "main" }, account: "first" };
+  const result = checkMap(input);
+  assert.equal(JSON.stringify(result), JSON.stringify(input));
+  input.project.alias = "another-value";
+  assert.deepEqual(result["project"], { kind: "zone", alias: "main" });
+  assert.throws(() => checkMap({ date: new Date(0) }), /not plain JSON/);
+});
