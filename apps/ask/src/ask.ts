@@ -1,6 +1,7 @@
 import {
   CLASSIFICATIONS,
   structuredDigest,
+  validateRecord,
   verifyContent,
   type Claim,
   type SourceRef,
@@ -8,6 +9,7 @@ import {
 import type { Memory } from "@generatedart/memory";
 import {
   analyse,
+  link,
   passages,
   type Finding,
   type Graph,
@@ -16,12 +18,17 @@ import {
   type Project,
 } from "@generatedart/repo-graph";
 import { outside } from "./live.ts";
+import { extractFact, factRows, parseFactQuery } from "./fact-service.ts";
+import { timeline, type Observation } from "../../../packages/change-history/src/history.ts";
+import { rankNative, type NativeMode } from "./native-retrieval.ts";
 import { DEFAULT_VARIANT, Retriever, type Embed, type Ranked, type Variant } from "./retrieve.ts";
 import { PROBLEM, terms, words, type Term } from "./words.ts";
 
 export interface ProjectGrants {
   permits(request: {
     readonly namespace: string;
+    readonly repositoryId: number;
+    readonly revision: string;
     readonly purpose: string;
     readonly at: string;
   }): boolean;
@@ -81,11 +88,30 @@ export interface Question {
   readonly budget?: number;
 }
 
+export interface SourcePolicy {
+  view(request: {
+    readonly repositoryId: number;
+    readonly namespace: string;
+    readonly revision: string;
+    readonly purpose: string;
+    readonly at: string;
+  }): {
+    readonly epoch: string;
+    permits(source: { readonly path: string; readonly blob: string }): boolean;
+  } | null;
+}
+
+interface Scope {
+  readonly key: string;
+  readonly paths: ReadonlySet<string> | undefined;
+}
+
 export interface AskOptions {
   readonly store: GraphStore;
   readonly project: Project;
   readonly grants: ProjectGrants;
   readonly evidenceClass: "synthetic" | "observed";
+  readonly sources?: SourcePolicy;
   readonly memory?: Memory;
   /** A local embedding for the `vector` and `hybrid` variants. Without it they use n-grams. */
   readonly embed?: Embed;
@@ -116,70 +142,227 @@ export class Ask {
     this.#options = options;
   }
 
-  #load(revision: string): Loaded {
-    const { store, project } = this.#options;
-    if (store.report(project.namespace, revision) === null) {
-      this.#loaded.delete(revision);
-      throw new Error("revision is not indexed");
-    }
-    const known = this.#loaded.get(revision);
-    if (known !== undefined) return known;
-    const files = store.files(project.namespace, revision);
-    const graph = store.graph(project.namespace, revision);
-    const loaded = {
-      graph,
-      findings: analyse(graph, files, store.exclusions(project.namespace, revision)),
-      retriever: new Retriever(
-        files.flatMap((f) => passages(f.path, f.source, f.facts)),
-        graph,
-        this.#options.embed ?? null,
-      ),
+  #request(q: Pick<Question, "revision" | "purpose" | "at">) {
+    const { project } = this.#options;
+    return {
+      namespace: project.namespace,
+      repositoryId: project.repositoryId,
+      revision: q.revision,
+      purpose: q.purpose,
+      at: q.at,
     };
-    this.#loaded.set(revision, loaded);
-    return loaded;
   }
 
-  /** Permission is checked before anything is searched, on every call. */
-  search(q: Question, limit = 10): Ranked[] {
-    this.#permit(q);
-    return this.#load(q.revision).retriever.search(q.text, q.variant ?? DEFAULT_VARIANT, limit);
-  }
-
-  #permit(q: Question): void {
-    const { grants, project } = this.#options;
-    const request = { namespace: project.namespace, purpose: q.purpose, at: q.at };
+  #scope(q: Pick<Question, "revision" | "purpose" | "at">): Scope {
+    const { grants, project, store, sources } = this.#options;
+    const request = this.#request(q);
     let ok = false;
     try {
       ok = (grants.permits(request) as unknown) === true;
     } catch {
       // An unavailable policy is a refusal.
     }
-    if (!ok) throw new NotPermitted("no active grant for this project and purpose");
+    if (!ok) {
+      this.#cache.clear();
+      this.#clearLoaded();
+      throw new NotPermitted("no active grant for this project and purpose");
+    }
+    store.assertProject(project);
+    const report = store.report(project.namespace, q.revision);
+    if (report === null) {
+      this.#clearLoaded();
+      this.#cache.clear();
+      throw new Error("revision is not indexed");
+    }
+    if (sources === undefined) return { key: report.graphDigest, paths: undefined };
+    try {
+      const current = sources.view(request);
+      if (current === null || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(current.epoch)) throw new Error();
+      const allowed = store
+        .identities(project.namespace, q.revision)
+        .filter((file) => (current.permits(file) as unknown) === true);
+      return {
+        key: structuredDigest("ask-source-scope/1", [report.graphDigest, current.epoch, allowed]),
+        paths: new Set(allowed.map(({ path }) => path)),
+      };
+    } catch {
+      throw new NotPermitted("source permission unavailable");
+    }
+  }
+
+  #clearLoaded(): void {
+    for (const loaded of this.#loaded.values()) loaded.retriever.close();
+    this.#loaded.clear();
+  }
+
+  #load(revision: string, scope: Scope): Loaded {
+    const { store, project } = this.#options;
+    const known = scope.paths === undefined ? this.#loaded.get(scope.key) : undefined;
+    if (known !== undefined) return known;
+    const files = store.files(project.namespace, revision, scope.paths);
+    const graph =
+      scope.paths === undefined
+        ? store.graph(project.namespace, revision)
+        : link(project.namespace, files);
+    const loaded = {
+      graph,
+      findings:
+        scope.paths === undefined
+          ? analyse(graph, files, store.exclusions(project.namespace, revision))
+          : [],
+      retriever: new Retriever(
+        files.flatMap((f) => passages(f.path, f.source, f.facts)),
+        graph,
+        this.#options.embed ?? null,
+      ),
+    };
+    if (scope.paths === undefined) {
+      if (this.#loaded.size >= 8) this.#clearLoaded();
+      this.#loaded.set(scope.key, loaded);
+    }
+    return loaded;
+  }
+
+  #recheck(q: Question, scope: Scope): void {
+    if (this.#scope(q).key !== scope.key)
+      throw new NotPermitted("source permissions changed during retrieval");
+  }
+
+  /** Permission is checked before anything is searched and again before returning. */
+  search(q: Question, limit = 10): Ranked[] {
+    const scope = this.#scope(q);
+    const { retriever } = this.#load(q.revision, scope);
+    try {
+      const result = retriever.search(q.text, q.variant ?? DEFAULT_VARIANT, limit);
+      this.#recheck(q, scope);
+      return result;
+    } finally {
+      if (scope.paths !== undefined) retriever.close();
+    }
   }
 
   ask(q: Question): Answer {
-    this.#permit(q);
-    const lessons = this.#lessons(q);
-    // Only lessons in force now are part of the key, so a revoked one can never be served again.
-    const key = structuredDigest("answer-key/1", [
+    const scope = this.#scope(q);
+    const lessons = scope.paths === undefined ? this.#lessons(q) : [];
+    const key = structuredDigest("answer-key/2", [
       q.text,
       q.revision,
+      q.purpose,
       q.variant ?? DEFAULT_VARIANT,
       q.budget ?? null,
+      scope.key,
       lessons.map((l) => l.digest),
     ]);
-    this.#load(q.revision);
-    const cached = this.#cache.get(key);
-    if (cached !== undefined) return cached;
-    // The same object is handed out again, so a caller must not be able to change it.
-    const answer = freeze(this.#answer(q, lessons));
-    const live = new Set(lessons.map((l) => l.digest));
-    for (const [k, a] of this.#cache) {
-      const used = a.statements.flatMap((s) => (s.lesson === null ? [] : [s.lesson.digest]));
-      if (a.question === q.text && used.some((d) => !live.has(d))) this.#cache.delete(k);
+    const cached = scope.paths === undefined ? this.#cache.get(key) : undefined;
+    if (cached !== undefined) {
+      this.#recheck(q, scope);
+      return cached;
     }
-    this.#cache.set(key, answer);
+    const loaded = this.#load(q.revision, scope);
+    let answer: Answer;
+    try {
+      answer = freeze(this.#answer(q, lessons, loaded));
+    } finally {
+      if (scope.paths !== undefined) loaded.retriever.close();
+    }
+    this.#recheck(q, scope);
+    if (scope.paths === undefined) {
+      const live = new Set(lessons.map((l) => l.digest));
+      for (const [k, a] of this.#cache) {
+        const used = a.statements.flatMap((s) => (s.lesson === null ? [] : [s.lesson.digest]));
+        if (a.question === q.text && used.some((d) => !live.has(d))) this.#cache.delete(k);
+      }
+      if (this.#cache.size >= 128) this.#cache.clear();
+      this.#cache.set(key, answer);
+    }
     return answer;
+  }
+
+  nativeSearch(q: Question, mode: NativeMode = "lexical") {
+    const scope = this.#scope(q);
+    const { store, project } = this.#options;
+    const rows = rankNative(
+      project,
+      q,
+      store.files(project.namespace, q.revision, scope.paths),
+      scope.key,
+      mode,
+    );
+    const citations = rows.hits.map((row) =>
+      this.#cite(q, { ...row, shows: row.symbol || "matching source" }),
+    );
+    this.#recheck(q, scope);
+    return {
+      version: 1,
+      revision: q.revision,
+      mode,
+      citations,
+      considered: rows.considered,
+      retained: rows.retained,
+    };
+  }
+
+  fact(q: Question, input: unknown) {
+    const scope = this.#scope(q);
+    const query = parseFactQuery(input);
+    const { store, project } = this.#options;
+    const result = extractFact(
+      query,
+      factRows(query, store.files(project.namespace, q.revision, scope.paths)),
+    );
+    const citations = result.evidence.map((row) => this.#cite(q, { ...row, shows: row.name }));
+    this.#recheck(q, scope);
+    const body = {
+      version: 1,
+      query,
+      repositoryId: project.repositoryId,
+      repository: project.repository,
+      revision: q.revision,
+      status: result.status,
+      reason: result.reason,
+      value: result.value,
+      citations,
+    };
+    return { ...body, digest: structuredDigest("grounded-fact/1", body) };
+  }
+
+  verifyFact(q: Question, input: unknown, answer: unknown): boolean {
+    try {
+      return (
+        structuredDigest("verified-grounded-fact/1", answer) ===
+        structuredDigest("verified-grounded-fact/1", this.fact(q, input))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  changes(q: Question, path: string, observations: readonly Observation[]) {
+    const active = this.#scope(q);
+    const { project, store } = this.#options;
+    const changes = timeline(observations, project.repositoryId, path).filter((change) => {
+      // Cite each side in its own immutable graph and require the current policy on both reads.
+      const checks = [
+        { revision: change.beforeRevision, path: change.path, blob: change.before },
+        {
+          revision: change.revision,
+          path: change.rename ?? change.path,
+          blob: change.rename === null ? change.after : change.before,
+        },
+      ];
+      return checks.every((check) => {
+        if (check.blob === null) return true;
+        try {
+          const scope = this.#scope({ ...q, revision: check.revision });
+          if (scope.paths !== undefined && !scope.paths.has(check.path)) return false;
+          return store.file(project.namespace, check.revision, check.path)?.blob === check.blob;
+        } catch {
+          return false;
+        }
+      });
+    });
+    this.#recheck(q, active);
+    return changes;
   }
 
   #lessons(q: Question): Claim[] {
@@ -215,8 +398,8 @@ export class Ask {
     return { ...at, source };
   }
 
-  #answer(q: Question, lessons: readonly Claim[]): Answer {
-    const { graph, findings, retriever } = this.#load(q.revision);
+  #answer(q: Question, lessons: readonly Claim[], loaded: Loaded): Answer {
+    const { graph, findings, retriever } = loaded;
     const variant = q.variant ?? DEFAULT_VARIANT;
     const budget = q.budget ?? 12_000;
     const { terms: asked, form } = terms(q.text);
@@ -283,7 +466,8 @@ export class Ask {
 
     // The first statement leads the answer. If it says that something is unknown, so does the answer.
     const lead = lessons[0]?.kind ?? chosen[0]?.kind;
-    const open = lead === "gap" || (lessons.length > 0 && lead === "conflict");
+    const open =
+      lead === "gap" || lead === "conflict" || statements.every((item) => item.kind === "quote");
     const status =
       statements.length === 0
         ? "abstained"
@@ -473,6 +657,20 @@ export class Ask {
   verify(answer: Answer, use?: { readonly purpose: string; readonly at: string }): boolean {
     const { store, project, memory } = this.#options;
     const { digest, ...body } = answer;
+    if (
+      answer.project !== project.namespace ||
+      store.report(project.namespace, answer.revision) === null
+    )
+      return false;
+    let paths: ReadonlySet<string> | undefined;
+    if (this.#options.sources !== undefined || use !== undefined) {
+      if (use === undefined) return false;
+      try {
+        paths = this.#scope({ ...use, revision: answer.revision }).paths;
+      } catch {
+        return false;
+      }
+    }
     if (structuredDigest("answer/1", JSON.parse(JSON.stringify(body))) !== digest) return false;
     const used = answer.statements.filter((s) => s.kind === "lesson" || s.lesson !== null);
     if (used.length > 0) {
@@ -486,6 +684,7 @@ export class Ask {
     const quoted = answer.statements.every((s) => {
       if (s.kind !== "quote") return true;
       const [c] = s.citations;
+      if (paths !== undefined && (c === undefined || !paths.has(c.path))) return false;
       const lines = store.file(project.namespace, answer.revision, c?.path ?? "")?.source;
       if (c === undefined || lines === undefined) return false;
       const text = lines
@@ -502,10 +701,25 @@ export class Ask {
     return answer.statements
       .flatMap((s) => s.citations)
       .every((c) => {
+        if (paths !== undefined && !paths.has(c.path)) return false;
         const file = store.file(project.namespace, answer.revision, c.path);
-        if (file === null || c.source.project !== project.namespace) return false;
+        const origin = c.source.origin;
+        if (
+          file === null ||
+          c.source.project !== project.namespace ||
+          origin.kind !== "git" ||
+          origin.subject.repositoryId !== project.repositoryId ||
+          origin.subject.repository !== project.repository ||
+          origin.subject.revision !== answer.revision ||
+          origin.locator.path !== c.path ||
+          origin.locator.blobSha !== file.blob ||
+          origin.locator.startLine !== c.start ||
+          origin.locator.endLine !== c.end
+        )
+          return false;
         const lines = file.source.split(/(?<=\n)/).slice(c.start - 1, c.end);
         try {
+          validateRecord(c.source);
           verifyContent(c.source, Buffer.from(lines.join("")));
           return true;
         } catch {

@@ -1,0 +1,33 @@
+{
+  "extractor": "repo-graph/4",
+  "languages": [
+    {
+      "language": "python",
+      "dialect": "python-3.11",
+      "extensions": [".py", ".pyi"],
+      "extracts": ["qualified definitions", "declared imports and aliases", "unique relative module references"],
+      "unresolved": ["dynamic imports", "ambiguous package paths", "conditional imports", "unsupported syntax"]
+    },
+    {
+      "language": "rust",
+      "dialect": "rust-source",
+      "extensions": [".rs"],
+      "extracts": ["functions", "modules", "types", "impl blocks", "unique explicit modules"],
+      "unresolved": ["macros", "conditional compilation", "crate resolution", "inferred call targets"]
+    },
+    {
+      "language": "glsl",
+      "dialect": "glsl",
+      "extensions": [".glsl", ".vert", ".frag"],
+      "extracts": ["declared functions", "uniforms", "bindings", "stage inputs and outputs", "static host templates"],
+      "unresolved": ["includes", "preprocessing", "dynamic host templates", "runtime stage compatibility"]
+    },
+    {
+      "language": "wgsl",
+      "dialect": "wgsl",
+      "extensions": [".wgsl"],
+      "extracts": ["entry point stages", "resource groups and bindings", "stage locations", "static host templates"],
+      "unresolved": ["dynamic host templates", "runtime limits", "pipeline binding validation"]
+    }
+  ]
+}

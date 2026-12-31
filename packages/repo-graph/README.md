@@ -45,3 +45,29 @@ The audited baseline is `363e142fb9f636478761e80d94e6dfe752e98159`. On 2026-12-2
 - Message types are looked up in the consumer and the files it imports directly.
 - Findings marked `inference` depend on browser, GitHub or Cloudflare behaviour. Their `unresolved` list says what was not checked.
 - Nothing here shows what is deployed.
+
+## Creative source extraction
+
+Issues #9 and #191 share this index. Extractor v4 admits Python 3.11 syntax, Rust source,
+GLSL stages and WGSL. The Python helper parses ASTs from stdin without importing target
+modules. Rust and shader extraction masks comments and literals and handles a bounded
+declaration subset. Definitions and shader interfaces carry dialect, exact line ranges and
+host bindings when an embedded template is static. Dynamic imports, interpolated shader
+templates, macros, conditional compilation and ambiguous module lookup stay unresolved.
+The Rust importer resolves a simple explicit local module only when one path is possible.
+
+Repository identities are bound to index namespaces. Rebuild an older unbound persistent
+index into a fresh database through `indexProject`. Old extractor versions refuse reads
+until rebuilt. Git object access is read-only. The GitHub archive adapter requires a
+caller-approved repository ID and exact commit, skips excluded paths before requesting
+bytes, and validates every returned blob. Keep source archives outside the checkout.
+
+```sh
+pnpm test packages/repo-graph apps/ask
+node packages/repo-graph/test/measure.ts
+```
+
+The Python module and embedded shader fixtures include malicious-looking text, malformed
+syntax, overlapping names, renames and different line endings. A cold and an incremental
+graph converge at the same revision. To roll back, regenerate the index with the earlier
+extractor and the same approved snapshots.

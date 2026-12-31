@@ -1,0 +1,80 @@
+{
+  "schema": "product-map-revision-receipt/1",
+  "scope": "selected-text-blobs",
+  "revisions": [
+    {
+      "name": "website-current",
+      "repository": "GeneratedArt/website",
+      "repositoryId": 729939093,
+      "revision": "fe66ead270bf9e67264460c08ba24a794ff25960",
+      "selectedFiles": 33,
+      "architectureDigest": "sha256:8100a369ae328f36589138a9b7729bf237f229efc39fac9000ab3b85da3c5158",
+      "production": "unknown",
+      "registryVerification": "unverified",
+      "facts": 151,
+      "buildEvidence": [
+        {
+          "kind": "astro_adapter",
+          "value": "cloudflare({ mode: \"directory\" }) output=server",
+          "path": "app/astro.config.mjs",
+          "start": 8,
+          "end": 8,
+          "digest": "sha256:1a88881cafb2181ab350969c9cbe091063ef31e8caa2c177d1b48d2069bd9f4c"
+        },
+        {
+          "kind": "output_path",
+          "value": "_site (tool default)",
+          "path": ".github/workflows/jekyll.yml",
+          "start": 48,
+          "end": 48,
+          "digest": "sha256:097854596d37dd97f5e4deaf09d2593b4079b9479318617cfd1606e078d1484b"
+        },
+        {
+          "kind": "output_path",
+          "value": "_site/ (action default)",
+          "path": ".github/workflows/jekyll.yml",
+          "start": 53,
+          "end": 53,
+          "digest": "sha256:bbaffbf41bad0e6931d5f531adcd9bf2522b699286012cf6f0bba1f980813343"
+        },
+        {
+          "kind": "output_path",
+          "value": "site/_site",
+          "path": "wrangler.jsonc",
+          "start": 14,
+          "end": 17,
+          "digest": "sha256:b282d25ea3a29a0f86d459bbac62ce4ca8eebbf24f995cb34bf649e51bb487bc"
+        }
+      ]
+    },
+    {
+      "name": "platform-current",
+      "repository": "GeneratedArt/platform",
+      "repositoryId": 1219002684,
+      "revision": "dd5ce97aabc52e5c5da1db72b35eb53126b90e4d",
+      "selectedFiles": 48,
+      "architectureDigest": "sha256:0e7abc9805c736f6f05e7858e9c217b0ca8dc918e8affe381c0c01b118ef25ad",
+      "production": "unknown",
+      "registryVerification": "unverified",
+      "facts": 418,
+      "buildEvidence": []
+    },
+    {
+      "name": "platform-audited",
+      "repository": "GeneratedArt/platform",
+      "repositoryId": 1219002684,
+      "revision": "819ea7d32d8c348918a0fd5e48d6732ace15d43f",
+      "selectedFiles": 47,
+      "architectureDigest": "sha256:46399c435226c1c3dc4ab4a2000a57ff55df30e2e960c871d17d7b92583765b1",
+      "production": "unknown",
+      "registryVerification": "unverified",
+      "facts": 417,
+      "buildEvidence": []
+    }
+  ],
+  "platformDrift": {
+    "before": "819ea7d32d8c348918a0fd5e48d6732ace15d43f",
+    "after": "dd5ce97aabc52e5c5da1db72b35eb53126b90e4d",
+    "changedDeclarations": 1
+  }
+}

@@ -42,6 +42,7 @@ export type EdgeKind =
   | "triggers"
   | "embeds"
   | "loads"
+  | "references"
   | "uses_layout"
   | "runs"
   | "requests";
@@ -130,8 +131,9 @@ export function link(namespace: string, input: readonly FileInput[]): Graph {
     end: number,
     data: Record<string, FactValue> = {},
     idPath = path,
+    idName = name,
   ): string => {
-    const key = id(kind, idPath, name);
+    const key = id(kind, idPath, idName);
     if (!nodes.has(key)) {
       nodes.set(key, {
         id: key,
@@ -197,12 +199,28 @@ export function link(namespace: string, input: readonly FileInput[]): Graph {
     const layout = /(^|\/)_layouts\/([\w-]+)\.html$/.exec(file.path);
     if (layout?.[2] !== undefined) layouts.set(layout[2], fileId(file.path));
     for (const fact of file.facts) {
-      const own = (kind: NodeKind, name = fact.name): string => {
-        const key = node(kind, file.path, name, fact.start, fact.end, { ...fact.data });
+      const own = (kind: NodeKind, name = fact.name, idName = name): string => {
+        const key = node(
+          kind,
+          file.path,
+          name,
+          fact.start,
+          fact.end,
+          { ...fact.data },
+          file.path,
+          idName,
+        );
         edge(fileId(file.path), key, "defines", file.path, fact);
         return key;
       };
-      if (fact.kind === "symbol") symbolAt.set(`${file.path}#${fact.name}`, own("symbol"));
+      if (fact.kind === "symbol" || fact.kind === "shader_interface") {
+        const native = ["python", "rust", "glsl", "wgsl"].includes(text(fact, "language"));
+        const name = native
+          ? `${text(fact, "language")}:${text(fact, "hostBinding")}:${fact.name}@${fact.start}`
+          : fact.name;
+        const key = own("symbol", fact.name, name);
+        if (!native) symbolAt.set(`${file.path}#${fact.name}`, key);
+      }
       if (fact.kind === "sql_table") tables.set(fact.name, own("table"));
       if (fact.kind === "sol_contract") {
         const key = own("contract");
@@ -348,7 +366,83 @@ export function link(namespace: string, input: readonly FileInput[]): Graph {
     for (const fact of file.facts) {
       const from = scopeId(fact);
       switch (fact.kind) {
+        case "native_unresolved": {
+          const rustModule =
+            text(fact, "language") === "rust" &&
+            text(fact, "kind") === "mod" &&
+            text(fact, "reason") === "rust-module-resolution" &&
+            fact.scope === null;
+          const relative = /(?:^|\/)(?:lib|main|mod)\.rs$/u.test(file.path)
+            ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
+            : file.path.replace(/\.rs$/u, "/");
+          const targets = rustModule
+            ? [`${relative}${fact.name}.rs`, `${relative}${fact.name}/mod.rs`].filter((candidate) =>
+                known.has(candidate),
+              )
+            : [];
+          const [only] = targets;
+          if (only !== undefined && targets.length === 1)
+            edge(from, fileId(only), "references", file.path, fact);
+          else
+            edge(
+              from,
+              missing(fact.name),
+              "references",
+              file.path,
+              fact,
+              "unresolved",
+              text(fact, "reason"),
+            );
+          break;
+        }
         case "import": {
+          if (text(fact, "language") === "python") {
+            const level = Number(fact.data["level"] ?? 0);
+            const module = text(fact, "module").replaceAll(".", "/");
+            const directory = file.path.split("/").slice(0, -1);
+            // Absolute Python modules depend on sys.path. Only explicit package-relative imports are linked.
+            const base = [...directory.slice(0, Math.max(0, directory.length + 1 - level)), module]
+              .filter(Boolean)
+              .join("/");
+            const paths = [
+              `${base}.py`,
+              `${base}.pyi`,
+              `${base}/__init__.py`,
+              `${base}/__init__.pyi`,
+            ];
+            if (module === "") {
+              for (const name of list(fact, "names")) {
+                paths.push(
+                  `${base}/${name}.py`,
+                  `${base}/${name}.pyi`,
+                  `${base}/${name}/__init__.py`,
+                );
+              }
+            }
+            const candidates =
+              level > 0 && level <= directory.length && fact.data["conditional"] !== true
+                ? [...new Set(paths.filter((path) => known.has(path)))]
+                : [];
+            const [only] = candidates;
+            if (only !== undefined && candidates.length === 1) {
+              edge(here, fileId(only), "imports", file.path, fact);
+            } else {
+              edge(
+                here,
+                missing(fact.name),
+                "imports",
+                file.path,
+                fact,
+                "unresolved",
+                fact.data["conditional"] === true
+                  ? "conditional Python import"
+                  : candidates.length > 1
+                    ? "ambiguous Python module"
+                    : "Python package lookup requires context",
+              );
+            }
+            break;
+          }
           const relative = fact.name.startsWith(".");
           const target = relative ? resolveRelative(file.path, fact.name, known) : null;
           if (target !== null) edge(here, fileId(target), "imports", file.path, fact);
@@ -670,7 +764,12 @@ export function link(namespace: string, input: readonly FileInput[]): Graph {
     const local = symbolAt.get(`${file.path}#${head}`);
     if (local !== undefined) return local;
     for (const fact of file.facts) {
-      if (fact.kind !== "import" || !fact.name.startsWith(".")) continue;
+      if (
+        fact.kind !== "import" ||
+        text(fact, "language") === "python" ||
+        !fact.name.startsWith(".")
+      )
+        continue;
       for (const entry of list(fact, "names")) {
         const [imported = "", alias = imported] = entry.split(" as ");
         if (alias !== head) continue;

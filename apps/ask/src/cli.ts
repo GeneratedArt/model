@@ -16,6 +16,7 @@ import { GraphStore, openSnapshot, resolveRevision } from "@generatedart/repo-gr
 import { Ask, plain, render } from "./ask.ts";
 import { evaluate, type Case } from "./evaluate.ts";
 import { identify, UsageError } from "./project.ts";
+import type { NativeMode } from "./native-retrieval.ts";
 import { DEFAULT_VARIANT, VARIANTS, type Variant } from "./retrieve.ts";
 
 const { positionals, values } = parseArgs({
@@ -29,6 +30,8 @@ const { positionals, values } = parseArgs({
     offline: { type: "boolean", default: true },
     json: { type: "boolean", default: false },
     evaluate: { type: "string" },
+    fact: { type: "string" },
+    "native-retrieve": { type: "string" },
     repository: { type: "string" },
     "repository-id": { type: "string" },
     private: { type: "boolean", default: false },
@@ -39,7 +42,10 @@ const variant = VARIANTS.find((v): v is Variant => v === values.variant);
 if (
   values.repo === undefined ||
   variant === undefined ||
-  (text === "") === (values.evaluate === undefined)
+  [text !== "", values.evaluate !== undefined, values.fact !== undefined].filter(Boolean).length !==
+    1 ||
+  (values["native-retrieve"] !== undefined &&
+    (text === "" || !["lexical", "symbol", "fusion"].includes(values["native-retrieve"])))
 ) {
   console.error('usage: ask --repo <dir> [--ref <sha>] [--variant <name>] [--json] "question"');
   process.exit(2);
@@ -70,7 +76,7 @@ if (newer) {
   );
 }
 const store = new GraphStore(values.db);
-store.index(project.namespace, openSnapshot(repo, revision));
+store.indexProject(project, openSnapshot(repo, revision));
 const ask = new Ask({
   store,
   project,
@@ -85,6 +91,20 @@ if (values.evaluate !== undefined) {
   const cases = JSON.parse(readFileSync(values.evaluate, "utf8")) as Case[];
   const report = evaluate(ask, cases, common, () => performance.now());
   console.log(JSON.stringify({ revision, ...report }, null, 2));
+} else if (values.fact !== undefined) {
+  const fact = ask.fact({ ...common, text: "structured fact" }, JSON.parse(values.fact) as unknown);
+  console.log(plain(JSON.stringify(fact, null, 2)));
+  if (fact.status === "abstained") process.exitCode = 3;
+} else if (values["native-retrieve"] !== undefined) {
+  console.log(
+    plain(
+      JSON.stringify(
+        ask.nativeSearch({ ...common, text }, values["native-retrieve"] as NativeMode),
+        null,
+        2,
+      ),
+    ),
+  );
 } else {
   const answer = ask.ask({ ...common, text, variant, budget: Number(values.budget) });
   console.log(values.json ? plain(JSON.stringify(answer, null, 2)) : render(answer));

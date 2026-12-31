@@ -16,3 +16,5 @@ export type {
 } from "./link.ts";
 export { GraphStore, graphDigest, impact, passages } from "./store.ts";
 export type { IndexReport, Passage, Project } from "./store.ts";
+export { importArchive, type ArchivePin } from "./archive.ts";
+export { readGitHubArchive, type GitHubReadPort } from "./github.ts";
