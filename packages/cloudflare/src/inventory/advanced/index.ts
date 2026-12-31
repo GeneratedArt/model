@@ -115,6 +115,7 @@ export const listWorkersAiModels = defineTool<
         target: accountRef(session.context, accountAlias),
         noun: "model",
         rows,
+        identity: (item: AiModel) => item.name,
         read: model.read,
       },
       asked,

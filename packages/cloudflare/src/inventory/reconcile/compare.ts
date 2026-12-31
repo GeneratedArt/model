@@ -199,10 +199,29 @@ export function compareSides(baseline: Side, current: Side): Difference[] {
   const nodes = [...keys].map((key) =>
     nodeVerdict(key, baseline.nodes.get(key), current.nodes.get(key), sides),
   );
-  const index = (edges: readonly Edge[]) => new Map(edges.map((e) => [identity(e), e]));
+  const index = (edges: readonly Edge[]) => {
+    const groups = new Map<string, Edge[]>();
+    for (const edge of edges) {
+      const key = identity(edge);
+      const known = groups.get(key);
+      if (known === undefined) groups.set(key, [edge]);
+      else known.push(edge);
+    }
+    return groups;
+  };
   const [before, after] = [index(baseline.edges), index(current.edges)];
-  const edges = [...new Set([...before.keys(), ...after.keys()])].map((id) =>
-    edgeVerdict(id, before.get(id), after.get(id), sides),
-  );
+  const edges = [...new Set([...before.keys(), ...after.keys()])].map((id): Difference => {
+    const left = before.get(id) ?? [];
+    const right = after.get(id) ?? [];
+    if (left.length > 1 || right.length > 1)
+      return {
+        subject: id,
+        verdict: "unknown",
+        reason: "conflicting_relationships",
+        fields: [],
+        evidence: [...left, ...right].flatMap((edge) => edge.evidence),
+      };
+    return edgeVerdict(id, left[0], right[0], sides);
+  });
   return [...nodes, ...edges].sort((a, b) => (a.subject < b.subject ? -1 : 1));
 }

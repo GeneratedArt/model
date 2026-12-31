@@ -428,3 +428,56 @@ describe("Workers, versions, builds and Pages", () => {
     assert.equal(o.data?.length, 1);
   });
 });
+
+it("distinguishes default Builds refusal from synthetic paging, stale grant, and foreign metadata", async () => {
+  const input = { workerAlias: "api", limit: 1 };
+  const ordinary = make(WORKER_OPERATIONS);
+  const refused = await run(listWorkerBuilds, ordinary, input);
+  assert.equal(refused.error?.code, "operation_disabled");
+  assert.equal(ordinary.client.sent.length, 0);
+  const scoped = make();
+  const path = `${A}/builds/workers/${TAG}/builds`;
+  const first = { build_uuid: "b1", status: "running", created_on: at(0), external_script_id: TAG };
+  scoped.client.answers.set(
+    path,
+    pages(
+      [
+        first,
+        first,
+        { ...first, build_uuid: "b2", external_script_id: "different-fixture-tag" },
+        { ...first, build_uuid: "b3", account_id: "foreign-fixture" },
+        { ...first, build_uuid: "b4", status: "stopped" },
+      ],
+      1,
+    ),
+  );
+  const start = await run(listWorkerBuilds, scoped, input);
+  assert.equal(start.status, "ok");
+  assert.ok(start.nextCursor);
+  const duplicate = await run(listWorkerBuilds, scoped, { ...input, cursor: start.nextCursor });
+  assert.equal(duplicate.status, "partial");
+  assert.deepEqual(duplicate.data.builds, []);
+  assert.ok(duplicate.nextCursor);
+  const foreign = await run(listWorkerBuilds, scoped, { ...input, cursor: duplicate.nextCursor });
+  assert.equal(foreign.status, "partial");
+  assert.deepEqual(foreign.data.builds, []);
+  assert.ok(foreign.nextCursor);
+  const otherAccount = await run(listWorkerBuilds, scoped, {
+    ...input,
+    cursor: foreign.nextCursor,
+  });
+  assert.equal(otherAccount.status, "partial");
+  assert.deepEqual(otherAccount.data.builds, []);
+  assert.ok(otherAccount.nextCursor);
+  const last = await run(listWorkerBuilds, scoped, { ...input, cursor: otherAccount.nextCursor });
+  assert.equal(last.status, "ok");
+  assert.equal(last.data.builds[0]?.status, "stopped");
+  const requests = scoped.client.sent.length;
+  const wrongPageSize = await run(listWorkerBuilds, scoped, {
+    workerAlias: "api",
+    limit: 2,
+    cursor: start.nextCursor,
+  });
+  assert.equal(wrongPageSize.error?.code, "cursor_invalid");
+  assert.equal(scoped.client.sent.length, requests);
+});

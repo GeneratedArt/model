@@ -61,3 +61,5 @@ node packages/cloudflare/test/inventory/reconcile/measure.ts
 `transport.test.ts` runs everything through the real transport and manifest, with synthetic HTTP. The synthetic project copies the shape of the website and has the path API → render queue → capture → R2, a pin queue without a consumer, and no release evidence. One refresh sends 47 requests. The 95th percentile of 200 runs was about 13 ms for a refresh and 10 ms for a comparison, on Node 22.24.0. That is time in our own code only.
 
 Nothing here has talked to Cloudflare. No result says anything about the real account.
+
+An authenticated refresh rechecks all current account grants before recording the snapshot. Conflicting relationship targets for the same binding remain `unknown` with `conflicting_relationships` and both sides' evidence. A diff never picks one association based on provider order.

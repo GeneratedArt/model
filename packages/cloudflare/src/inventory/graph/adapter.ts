@@ -144,6 +144,7 @@ export class Session {
   #observedAt: string | null = null;
   #synthetic = false;
   #revision: string | null = null;
+  #policyRevision: string | null = null;
 
   constructor(host: InventoryHost, context: Context, tool: string) {
     this.host = host;
@@ -177,9 +178,14 @@ export class Session {
       throw new ConnectorError("policy_denied", "the operation is not allowed");
     }
     this.#revision ??= decision.grantRevision;
-    if (decision.grantRevision !== this.#revision) {
-      throw new ConnectorError("policy_denied", "the grant changed");
+    this.#policyRevision ??= decision.policyRevision;
+    if (
+      decision.grantRevision !== this.#revision ||
+      decision.policyRevision !== this.#policyRevision
+    ) {
+      throw new ConnectorError("policy_denied", "the grant or policy changed");
     }
+    if (target !== null) this.require(target);
   }
 
   /** Allows a local operation, and has `finish` ask again. */
@@ -222,6 +228,12 @@ export class Session {
     }
     if (outcome.status === "partial") this.miss(operationId, "incomplete");
     this.require(target);
+    if (
+      provenance.operationId !== descriptor.id ||
+      provenance.operationVersion !== descriptor.version
+    )
+      throw new ConnectorError("malformed_response", "the answer names another operation");
+    if (descriptor.pagination.mode === "single") requireProviderScope(this, target, outcome.data);
     this.#synthetic ||= provenance.evidenceClass === "synthetic";
     if (!isTimestamp(provenance.observedAt)) throw new ConnectorError("malformed_response", "time");
     // The oldest part decides how fresh the whole is.
@@ -281,6 +293,7 @@ export class Session {
   async finish<T>({ data, items, next = null }: Answer<T>): Promise<Outcome<T>> {
     if (this.#succeeded === 0 && this.#firstError !== null) throw this.#firstError;
     for (const { descriptor, target } of this.#used.values()) await this.allow(descriptor, target);
+    for (const { target } of this.#used.values()) if (target !== null) this.require(target);
     const complete = this.#missing.length === 0;
     const provenance = this.provenance(items, complete);
     return complete
@@ -391,6 +404,7 @@ export async function listGranted<T>(
       if (found.length === limit) return answer(seal(page));
       left.delete(refKey(ref));
       try {
+        requireProviderScope(session, spec.target, item);
         found.push(spec.read(item, ref));
       } catch (error) {
         session.miss(`${ref.kind}/${ref.alias}`, asConnectorError(error).code);
@@ -437,6 +451,7 @@ export interface RowsSpec<T> {
   params?: Params;
   rows: (data: unknown) => unknown[];
   read: (item: unknown, position: number) => T;
+  identity?: (item: T) => string;
   /** What one item is called when it cannot be used. */
   noun: string;
 }
@@ -456,11 +471,14 @@ export async function listRows<T>(
     query: { target: refKey(spec.target), params: spec.params ?? null, limit },
     revision: session.revision,
   };
-  // The page, how many of its items were used, and how many items came before it.
-  let [page, used, before]: [string | null, number, number] = [null, 0, 0];
+  type Position = [string | null, number, number, string | null, string[]];
+  let [page, used, before, previousDigest, emitted]: Position = [null, 0, 0, null, []];
   if (asked.cursor !== undefined) {
     const state = host.cursors.open(binding, asked.cursor, host.clock.now());
-    [page, used, before] = JSON.parse(state) as [string, number, number];
+    const position: unknown = JSON.parse(state);
+    if (!Array.isArray(position) || position.length !== 5)
+      throw new ConnectorError("cursor_invalid", "cursor position is stale");
+    [page, used, before, previousDigest, emitted] = position as Position;
   }
   const reply = await session.read(spec.operationId, spec.target, {
     ...(spec.params === undefined ? {} : { params: spec.params }),
@@ -468,29 +486,52 @@ export async function listRows<T>(
     cursor: page,
   });
   const all = spec.rows(reply.data);
-  const data = all.slice(used, used + limit).flatMap((item, i) => {
+  const digest = structuredDigest("cloudflare/inventory-page/v1", all);
+  if (used > 0 && previousDigest !== digest)
+    throw new ConnectorError("cursor_invalid", "the provider page changed");
+  const seen = new Set(emitted);
+  let tooMany = false;
+  const data: T[] = [];
+  for (const [i, item] of all.slice(used, used + limit).entries()) {
     try {
-      return [spec.read(item, before + used + i)];
+      requireProviderScope(session, spec.target, item);
+      const read = spec.read(item, before + used + i);
+      if (spec.identity !== undefined) {
+        const key = opaque("inventory-row", spec.identity(read));
+        if (seen.has(key)) throw new ConnectorError("malformed_response", "duplicate identity");
+        if (seen.size >= 200) {
+          tooMany = true;
+          break;
+        }
+        seen.add(key);
+      }
+      data.push(read);
     } catch (error) {
       session.miss(spec.noun, asConnectorError(error).code);
-      return [];
     }
-  });
+  }
+  if (tooMany) session.miss(spec.noun, "identity tracking limit");
   const end = used + limit;
   if (reply.next !== null && reply.next === page) {
     throw new ConnectorError("malformed_response", "pages repeat");
   }
-  const state =
-    end < all.length
-      ? [page, end, before]
+  const state: Position | null = tooMany
+    ? null
+    : end < all.length
+      ? [page, end, before, digest, [...seen]]
       : reply.next === null
         ? null
-        : [reply.next, 0, before + all.length];
+        : [reply.next, 0, before + all.length, null, [...seen]];
+  const next =
+    state === null ? null : host.cursors.seal(binding, JSON.stringify(state), host.clock.now());
+  if (next !== null && next.length > 8192) {
+    session.miss(spec.noun, "cursor size limit");
+    return { data, items: data.length, next: null };
+  }
   return {
     data,
     items: data.length,
-    next:
-      state === null ? null : host.cursors.seal(binding, JSON.stringify(state), host.clock.now()),
+    next,
   };
 }
 
@@ -509,7 +550,9 @@ export async function allRows(
     if (!reply.complete) {
       throw new ConnectorError("provider_unavailable", "the list could not be read to its end");
     }
-    found.push(...read(reply.data));
+    const items = read(reply.data);
+    for (const item of items) requireProviderScope(session, target, item);
+    found.push(...items);
     if (reply.next === null) return found;
     if (visited.has(reply.next)) throw new ConnectorError("malformed_response", "pages repeat");
     visited.add(reply.next);
@@ -638,5 +681,17 @@ export function requireSame(session: Session, target: ResourceRef, id: unknown):
   const found = refOf(session, target.kind, scope, id);
   if (found === null || refKey(found) !== refKey(target)) {
     throw new ConnectorError("malformed_response", "the answer is about another resource");
+  }
+}
+
+/** An explicit owner from the provider must agree with the granted owner. */
+function requireProviderScope(session: Session, target: ResourceRef, item: unknown): void {
+  const ids = session.require(target);
+  for (const [slot, echoed] of [
+    ["account_id", dig(item, "account_id") ?? dig(item, "account.id")],
+    ["zone_id", dig(item, "zone_id")],
+  ] as const) {
+    if (ids[slot] !== undefined && echoed !== undefined && echoed !== null && echoed !== ids[slot])
+      throw new ConnectorError("malformed_response", "the answer is about another scope");
   }
 }

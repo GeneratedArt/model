@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { evaluateConnector, PUBLIC_SUITE, trades } from "./index.ts";
 import { readHoldout, withoutCases } from "./holdout.ts";
+import { failureDetails, unavailableOperations } from "./availability.ts";
+import { CONNECTOR } from "./subject.ts";
 
 /**
  * `node src/qualification/bench/cli.ts [--holdout /private/suite.json]`. Prints a scorecard for
@@ -26,6 +28,11 @@ const output =
     ? {
         ...{ card: evaluation.card, report: evaluation.report, observed: evaluation.observed },
         ...{ wrong: evaluation.scored.wrong, missing: evaluation.scored.missing },
+        failures: failureDetails(evaluation),
+        unavailableOperations: unavailableOperations(CONNECTOR),
+        toolsWithoutPublicCases: [...CONNECTOR.tools.keys()]
+          .filter((name) => !Object.hasOwn(evaluation.report.byTool, name))
+          .sort(),
         trades: await trades(),
       }
     : withoutCases(evaluation);

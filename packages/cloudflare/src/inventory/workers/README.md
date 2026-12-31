@@ -21,3 +21,9 @@ For [#78](https://github.com/GeneratedArt/model/issues/78). Shared rules, errors
 ```bash
 node --test "packages/cloudflare/test/inventory/workers/*.test.ts"
 ```
+
+### Workers Builds qualification
+
+The Builds list uses the per-Worker `worker_build` grant and its `external_script_id`. It never uses the script name in place of that ID. Returned rows with another explicit external script or account are withheld. Duplicate build identities across a continuation yield partial coverage. CI build status remains separate from deployment version and traffic.
+
+The public manifest still disables all `workers.builds.*` operations. Its pinned schema names Workers Metadata Read-Only, Workers CI Read and Workers CI Write for the read endpoint. Resolving the conflict needs the operation evidence and separately scoped read qualification from #73 and #105. Neither test success nor the presence of a candidate permission authorizes access. The independent mock test uses a separate manifest to exercise 26 history records and the public inputs at page sizes 1, 3, 7 and 100. The real manifest and all 408 public cases stay intact.
