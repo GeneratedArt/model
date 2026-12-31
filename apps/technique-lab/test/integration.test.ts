@@ -12,6 +12,7 @@ import type {
   TargetRequest,
 } from "../../../knowledge/creative-runtimes/src/profiles.ts";
 import { planTechnique } from "../src/integration.ts";
+import { historicalEvidence } from "../src/history.ts";
 
 const host: HostSnapshot = {
   id: "synthetic-catalogue-host",
@@ -75,6 +76,19 @@ test("a documented runtime cannot adopt an incompatible approved medium", () => 
   const result = planTechnique(approved, request, host, library);
   assert.equal(result.runtime, null);
   assert.equal(result.refusal, "runtime_or_medium_unavailable");
+});
+
+test("the historical bridge applies the caller's current source withdrawals", () => {
+  const query = { text: "Poplars on the Epte", locale: "en" };
+  assert.deepEqual(historicalEvidence({ ...query, withdrawnSources: ["tate-monet-2"] }), []);
+  assert.throws(
+    () => historicalEvidence({ ...query, withdrawnSources: ["unknown-source"] }),
+    /history_unavailable/,
+  );
+  assert.throws(
+    () => historicalEvidence({ ...query, withdrawnSources: ["--mode=research"] }),
+    /invalid_history_query/,
+  );
 });
 
 test("offline citation, revocation, numerical geometry, ranking and generation examples pass", (t) => {

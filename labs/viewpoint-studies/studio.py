@@ -244,11 +244,18 @@ def main():
     parser.add_argument(
         "--withdrawals", type=Path, help="Local JSON with withdrawn public source IDs"
     )
+    parser.add_argument(
+        "--withdraw-source",
+        action="append",
+        default=[],
+        help="Withdraw a public source ID for this request. Repeat to withdraw more.",
+    )
     args = parser.parse_args()
     try:
         revoked = read_json(args.withdrawals) if args.withdrawals else []
         if type(revoked) is not list or any(type(item) is not str for item in revoked):
             raise HistoryRefusal("withdrawal_record")
+        revoked.extend(args.withdraw_source)
         if args.research:
             result = Graph.load(withdrawals=revoked).query(
                 args.research, language=args.language, mode=args.mode, limit=8

@@ -30,6 +30,7 @@ Library’s Morgan translation of Vitruvius, and the W3C SVG repository. Several
 sites were inaccessible through this cloud’s network policy. Their locators remain explicitly marked
 as research leads. The Drive index and authorized source material were unavailable in this workspace.
 
-Pass a list of withdrawn source IDs from local review with `--withdrawals`. Commit an independent
+Pass a list of withdrawn source IDs from local review with `--withdrawals` or supply individual IDs
+with repeated `--withdraw-source` arguments. Commit an independent
 decision on an exact evidence digest only after verifying the cited section and contextual rights.
 Rollback restores the earlier approved catalogue and preserves the current withdrawal list.

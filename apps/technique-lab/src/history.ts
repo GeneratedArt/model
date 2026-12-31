@@ -7,15 +7,23 @@ const cwd = fileURLToPath(new URL("../../..", import.meta.url));
 export interface HistoryQuery {
   readonly text: string;
   readonly locale: string;
+  readonly withdrawnSources?: readonly string[];
 }
 
 export function historicalEvidence(query: HistoryQuery) {
+  const withdrawals = query.withdrawnSources ?? [];
   if (
     typeof query.text !== "string" ||
     query.text.trim().length === 0 ||
     query.text.length > 200 ||
     !query.text.isWellFormed() ||
-    !/^[a-z]{2,3}(?:-[A-Z]{2})?$/u.test(query.locale)
+    !/^[a-z]{2,3}(?:-[A-Z]{2})?$/u.test(query.locale) ||
+    !Array.isArray(withdrawals) ||
+    withdrawals.length > 256 ||
+    withdrawals.some(
+      (id: unknown) =>
+        typeof id !== "string" || id.length > 80 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id),
+    )
   ) {
     throw new Error("invalid_history_query");
   }
@@ -28,6 +36,7 @@ export function historicalEvidence(query: HistoryQuery) {
       `--language=${query.locale}`,
       "--mode",
       "facts",
+      ...[...new Set(withdrawals)].map((id) => `--withdraw-source=${id}`),
     ],
     { cwd, encoding: "utf8", timeout: 5000, maxBuffer: 128_000 },
   );

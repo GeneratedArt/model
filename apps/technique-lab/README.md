@@ -8,6 +8,8 @@ unavailable, the integration abstains.
 
 A contextual query goes through the local Python fact gate. The bridge keeps approved source
 citations and interpretation separate, and leaves the original brief locks attached on abstention.
+Pass the current withdrawn source IDs through `HistoryQuery.withdrawnSources` for contextual lookup.
+An unrecognized ID causes the historical lookup to fail closed.
 
 The separate Python test lane ranks original synthetic queries with lexical, controlled-facet and
 hybrid matching. It applies target, input, work budget, admitted ID and withdrawal checks before
