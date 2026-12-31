@@ -58,3 +58,15 @@ Someone with access must supply a complete listing, both sheet ranges, both CI l
 register location, then review the private output. No code change is needed.
 
 Rollback: revert the commit that added this package and delete the private staging directory.
+
+## Repeated page reconciliation
+
+A repeated page with identical file metadata contributes one observation. Conflicting readings
+of the same provider ID mark the listing incomplete and keep a previously observed record
+unreadable until it is reconciled. A file with only contested register mappings stays pending.
+Sheet row identity survives moves within a range. A revised sheet changes the evidence digest
+even when the cell text stays the same.
+
+Run `pnpm test research/inventory packages/ingest-drive` for pagination and revision checks.
+The current cloud session has no authorized Drive connector or mounted export. The canonical
+register and live counts retain their pending status.

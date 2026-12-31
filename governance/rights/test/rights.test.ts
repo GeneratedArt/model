@@ -8,7 +8,7 @@ import {
   decisionProblems,
   graphProblems,
   isCurrent,
-  PURPOSES,
+  RIGHTS_PURPOSES,
   retention,
   RightsGraphError,
   sweepIndex,
@@ -587,14 +587,14 @@ function randomGraph(rand: () => number): RightsGraph {
   }));
   const grants: Grant[] = nodes.flatMap((n) =>
     Array.from({ length: chance(0.08) ? 0 : 1 + Math.floor(rand() * 2) }, (_, i) => {
-      const permits = PURPOSES.filter(() => chance(0.75));
+      const permits = RIGHTS_PURPOSES.filter(() => chance(0.75));
       const from = chance(0.85) ? 0 : 1 + Math.floor(rand() * 2);
       return {
         id: `${n.id}-g${i}`,
         subject: n.id,
         recordedBy: pick(["recorder:a", "recorder:a", "recorder:c"]),
         permits,
-        prohibits: PURPOSES.filter((p) => !permits.includes(p) && chance(0.3)),
+        prohibits: RIGHTS_PURPOSES.filter((p) => !permits.includes(p) && chance(0.3)),
         basis: {
           type: pick([
             "agreement",
@@ -697,7 +697,7 @@ test("agrees with the separately written Python policy on 3000 random graphs", (
     assert.deepEqual(graphProblems(graph), []);
     return {
       graph,
-      requests: PURPOSES.map((purpose) => ({
+      requests: RIGHTS_PURPOSES.map((purpose) => ({
         subject: "n0",
         purpose,
         at: rand() < 0.7 ? MARCH : APRIL,

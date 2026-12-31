@@ -72,3 +72,12 @@ leaves or loses permission.
 
 Rollback: revert the commit that added this package. Save the withdrawals, then delete the private
 index file.
+
+## Journal-backed access
+
+The rights request includes the exact provider revision for a download, lookup or cached read.
+The #204 `driveRights` adapter checks current decisions and the authoritative journal. Use
+`bindChunk` and `readChunk` to bind a private cached handle to the scope, decision, source
+revision and content digest. An older handle cannot serve under a different grant, including
+after separately reauthorizing the same bytes. Retain the authoritative checkpoint outside
+any backup of the index database.

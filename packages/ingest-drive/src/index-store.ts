@@ -437,15 +437,16 @@ export class DriveIndex {
     const at = Date.parse(asked) > Date.parse(now) ? asked : now;
     return this.#all(
       // Text of an older revision waits until the new one was read, however long that takes.
-      `SELECT fileId, contentDigest FROM files WHERE presence = 'present'
+      `SELECT fileId, contentDigest, indexedRevision FROM files WHERE presence = 'present'
          AND content = 'indexed' AND indexedRevision = revision ORDER BY fileId`,
     )
       .filter((r) => {
         const id = String(r["fileId"]);
+        const revision = String(r["indexedRevision"]);
         return (
           !this.isRevoked(id, String(r["contentDigest"])) &&
-          permits(rights, id, "index", at) &&
-          permits(rights, id, purpose, at)
+          permits(rights, id, "index", at, revision) &&
+          permits(rights, id, purpose, at, revision)
         );
       })
       .map((r) => String(r["fileId"]));
@@ -504,7 +505,12 @@ export class DriveIndex {
   /** The text behind a handle, or null when it changed, moved out or lost permission. */
   read(
     handle: string,
-    options: { rights: RightsPort; purpose: string; at: string },
+    options: {
+      rights: RightsPort;
+      purpose: string;
+      at: string;
+      binding?: { fileId: string; revision: string };
+    },
   ): string | null {
     const allowed = this.#allowed(options.rights, options.purpose, options.at);
     const rows = this.#all(
@@ -513,7 +519,13 @@ export class DriveIndex {
        WHERE l.fileId IN (SELECT value FROM json_each(?))`,
       JSON.stringify(allowed),
     );
-    const row = rows.find((r) => handleOf(r) === handle);
+    const row = rows.find(
+      (r) =>
+        handleOf(r) === handle &&
+        (options.binding === undefined ||
+          (r["fileId"] === options.binding.fileId &&
+            r["indexedRevision"] === options.binding.revision)),
+    );
     return row === undefined ? null : String(row["text"]);
   }
 

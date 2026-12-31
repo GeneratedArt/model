@@ -7,7 +7,7 @@ import {
   reach,
   eventsInForce,
 } from "./graph.ts";
-import { PURPOSES } from "./types.ts";
+import { RIGHTS_PURPOSES } from "./types.ts";
 import type { EventsInForce } from "./graph.ts";
 import type {
   EligibilityDecision,
@@ -23,7 +23,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.7.0";
+export const POLICY_VERSION = "rights-policy/1.8.0";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -237,7 +237,7 @@ export function evaluateValidGraph(
   digest: string,
   req: EligibilityRequest,
 ): EligibilityDecision {
-  if (!PURPOSES.includes(req.purpose)) return hold(digest, req, "UNKNOWN_PURPOSE");
+  if (!RIGHTS_PURPOSES.includes(req.purpose)) return hold(digest, req, "UNKNOWN_PURPOSE");
   if (!isInstant(req.at)) return hold(digest, req, "INVALID_TIME");
   if (!g.nodes.some((n) => n.id === req.subject)) return hold(digest, req, "UNKNOWN_SUBJECT");
 
@@ -288,6 +288,14 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * graph or request is `pending_review`, so a crash cannot be mistaken for permission.
  */
 export function decide(graph: unknown, request: EligibilityRequest): EligibilityDecision {
+  return decideFrom(graph, request);
+}
+
+function decideFrom(
+  graph: unknown,
+  request: EligibilityRequest,
+  preparedDigest?: string,
+): EligibilityDecision {
   const raw = request as Partial<EligibilityRequest> | null | undefined;
   const context = stated(raw?.context);
   const named = {
@@ -297,10 +305,11 @@ export function decide(graph: unknown, request: EligibilityRequest): Eligibility
     context,
   };
   try {
-    if (graphProblems(graph).length > 0) return hold(null, named, "INVALID_GRAPH");
+    if (preparedDigest === undefined && graphProblems(graph).length > 0)
+      return hold(null, named, "INVALID_GRAPH");
     if (!readableContext(raw?.context)) return hold(null, named, "INVALID_CONTEXT");
     const valid = graph as RightsGraph;
-    return evaluateValidGraph(valid, graphDigest(valid), {
+    return evaluateValidGraph(valid, preparedDigest ?? graphDigest(valid), {
       ...named,
       purpose: named.purpose as Purpose,
       context: asked(context),
@@ -327,4 +336,15 @@ export function isCurrent(
   if (d.validUntil !== null && use.at >= d.validUntil) return false;
   // The graph is at hand, so an altered decision or another policy, graph or use shows.
   return canonicalize(d) === canonicalize(decide(graph, { ...use, at: d.evaluatedAt }));
+}
+
+/** Prepare an immutable, validated graph for a single bounded batch of decisions. */
+export function prepareRights(input: RightsGraph) {
+  const snapshot = structuredClone(input);
+  if (graphProblems(snapshot).length > 0) throw new Error("invalid_rights_graph");
+  const digest = graphDigest(snapshot);
+  return {
+    digest,
+    decide: (request: EligibilityRequest) => decideFrom(snapshot, request, digest),
+  };
 }

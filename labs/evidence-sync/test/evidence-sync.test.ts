@@ -39,6 +39,7 @@ import {
   remoteBackup,
   RemoteError,
   restore,
+  restoreTrusted,
   type RestoreOptions,
   type Revocations,
   SimulatedRemote,
@@ -1066,5 +1067,61 @@ describe("active claims", () => {
     assert.deepEqual(active([one, decide(one)]), [], "its source is missing");
     const received = claim("one", { status: "received" });
     assert.equal(ids(received, decide(received)), 0);
+  });
+});
+
+describe("trusted restore for serving", () => {
+  it("requires the independent head and current revocation evidence", () => {
+    const { remote } = setup();
+    const head = sync(source(), remote);
+    const backup = remoteBackup(remote);
+    assert.throws(
+      () =>
+        restoreTrusted(backup, fresh(), {
+          authenticator,
+          trusted: head,
+          revocations: null,
+          current: () => true,
+        }),
+      failsWith("stale_restore_authority"),
+    );
+    const target = fresh();
+    const result = restoreTrusted(backup, target, {
+      authenticator,
+      trusted: head,
+      revocations: {
+        decisions: [decide(later, "revoke", { createdAt: day(3) })],
+        withdrawn: new Set(),
+      },
+      current: () => true,
+    });
+    assert.deepEqual(result.unknown, []);
+    assert.deepEqual(active(parseJsonl(readFileSync(join(target, "records.jsonl")))), [kept.id]);
+  });
+
+  it("withholds the restored log when the authority changes during staging", () => {
+    const { remote } = setup();
+    const head = sync(source(), remote);
+    let polls = 0;
+    const target = fresh();
+    const backup = remoteBackup(remote);
+    const trusted = {
+      authenticator,
+      trusted: head,
+      revocations: { decisions: [], withdrawn: new Set<Sha256>() },
+    };
+    assert.throws(
+      () =>
+        restoreTrusted(backup, target, {
+          ...trusted,
+          current: () => ++polls === 1,
+        }),
+      failsWith("stale_restore_authority"),
+    );
+    assert.equal(existsSync(join(target, "records.jsonl")), false);
+    assert.deepEqual(
+      restoreTrusted(backup, target, { ...trusted, current: () => true }).unknown,
+      [],
+    );
   });
 });

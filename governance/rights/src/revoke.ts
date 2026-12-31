@@ -8,7 +8,7 @@ import {
   isInstant,
   resolvesOwnGrant,
 } from "./graph.ts";
-import { PURPOSES } from "./types.ts";
+import { RIGHTS_PURPOSES } from "./types.ts";
 import type { EventsInForce } from "./graph.ts";
 import type { Grant, Outcome, Purpose, RightsEvent, RightsGraph } from "./types.ts";
 
@@ -49,7 +49,7 @@ export function applyEvent(
   const graphAfter = graphDigest(next);
   const changes: RevocationReceipt["changes"] = [];
   for (const node of dependents(graph, target(event))) {
-    for (const purpose of PURPOSES) {
+    for (const purpose of RIGHTS_PURPOSES) {
       const req = { subject: node, purpose, at: event.at };
       const before = evaluateValidGraph(graph, graphBefore, req).outcome;
       const after = evaluateValidGraph(next, graphAfter, req).outcome;

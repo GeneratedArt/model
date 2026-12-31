@@ -362,3 +362,48 @@ describe("privacy", () => {
     }
   });
 });
+
+describe("page reconciliation and source versions", () => {
+  it("counts an identical retried page once and holds a conflicting observation", () => {
+    const input = load();
+    const sheet = input.listing.files.find((one) => one.fileId === "file-sheet")!;
+    const original = reconcile(null, input);
+    const duplicate = reconcile(null, {
+      ...input,
+      listing: { ...input.listing, files: [...input.listing.files, sheet] },
+    });
+    assert.deepEqual(duplicate, original);
+    const conflicted = reconcile(
+      original.inventory,
+      later(input, [...input.listing.files, { ...sheet, revision: "r-conflict" }]),
+    );
+    assert.equal(file(conflicted.inventory, sheet.fileId).access, "unreadable");
+    assert.equal(
+      conflicted.inventory.counts.find((count) => count.name === "spreadsheet")?.result,
+      "not_verified",
+    );
+    assert.ok(
+      conflicted.inventory.unresolved.some(({ code }) => code === "inconsistent_page_observations"),
+    );
+  });
+
+  it("keeps a row identity but changes the evidence version when its sheet revision changes", () => {
+    const input = load();
+    const original = reconcile(null, input).inventory;
+    const read = input.ranges[0]!.read;
+    assert.equal(read.state, "read");
+    const newer = reconcile(
+      original,
+      withCells(later(input), { ...read, revision: "next" }),
+    ).inventory;
+    assert.deepEqual(
+      rows(original).map((row) => row.id),
+      rows(newer).map((row) => row.id),
+    );
+    assert.ok(
+      rows(original).every(
+        (row) => newer.records.find((other) => other.id === row.id)?.version !== row.version,
+      ),
+    );
+  });
+});

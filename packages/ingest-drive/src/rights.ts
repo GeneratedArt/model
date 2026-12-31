@@ -12,15 +12,22 @@ export interface Decision {
 export interface RightsPort {
   decide(request: {
     readonly fileId: string;
+    readonly revision: string | null;
     readonly purpose: string;
     readonly at: string;
   }): Decision;
 }
 
 /** Only an explicit, current `eligible` permits use. Errors and lapsed answers do not. */
-export function permits(rights: RightsPort, fileId: string, purpose: string, at: string): boolean {
+export function permits(
+  rights: RightsPort,
+  fileId: string,
+  purpose: string,
+  at: string,
+  revision: string | null = null,
+): boolean {
   try {
-    const d = rights.decide({ fileId, purpose, at });
+    const d = rights.decide({ fileId, purpose, at, revision });
     return (
       d.outcome === "eligible" &&
       (d.validUntil === null || Date.parse(at) < Date.parse(d.validUntil))

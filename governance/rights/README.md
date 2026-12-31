@@ -149,3 +149,14 @@ unless another grant still states a later date.
 - Evidence digests are recorded, not fetched. The verifier must check the bytes.
 
 To roll back, revert the commit that added this package. `packages/artwork-manifest` imports it.
+
+## Extended uses in policy 1.8
+
+The graph also evaluates `cite`, `image-study`, `transform`, `audio-use`, `store`, `publish`
+and `commercial-publication`. Each needs its own verified grant. `RIGHTS_PURPOSES` includes all
+policy purposes. `PURPOSES` preserves the published ArtworkManifest v1 projection. Use
+`prepareRights` to validate and snapshot a graph once for a bounded batch. It applies the same
+request validation and decision policy as `decide`.
+
+An expired grant holds no additional uses. A withdrawal sweeps every affected purpose in the
+extended set, including transformations and cached publications.

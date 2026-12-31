@@ -23,6 +23,7 @@ export type SyncErrorCode =
   | "not_a_revocation"
   | "not_an_artifact"
   | "stale_backup"
+  | "stale_restore_authority"
   | "target_not_empty"
   | "unauthenticated"
   | "unsupported_checkpoint"
