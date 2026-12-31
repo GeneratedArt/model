@@ -1,0 +1,11 @@
+[package]
+name = "generatedart-print-qc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+crc32fast = "=1.5.0"
+flate2 = "=1.1.5"
+sha2 = "=0.10.9"
