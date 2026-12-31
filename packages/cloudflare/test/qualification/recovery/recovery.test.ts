@@ -54,11 +54,13 @@ test("executors and plans do not get in each other's way", async () => {
   assert.deepEqual(await contentionFindings(), []);
 });
 
-test("a recovery that is disturbed itself still gets back to the start", async (t) => {
-  const { findings, recovered, runs } = await recoveryTroubleFindings();
+test("disturbed recovery restores the original state or retains uncertainty and blocks retries", async (t) => {
+  const { findings, recovered, manual, runs } = await recoveryTroubleFindings();
   assert.deepEqual(findings, []);
-  assert.deepEqual([recovered, runs], [30, 30]);
-  t.diagnostic(`synthetic: ${String(recovered)} of ${String(runs)} disturbed recoveries succeeded`);
+  assert.deepEqual([recovered, manual, runs], [20, 10, 30]);
+  t.diagnostic(
+    `synthetic: ${String(recovered)} verified recoveries, ${String(manual)} held for reconciliation, ${String(runs)} disturbed recoveries`,
+  );
 });
 
 test("two worlds differ if a share or the zone differs", async () => {

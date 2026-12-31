@@ -11,7 +11,11 @@ import {
   type ErrorCode,
   type ResourceRef,
 } from "@generatedart/cloudflare";
-import { CREDENTIAL_CANARY, fixtureRef } from "@generatedart/cloudflare/core/fixtures";
+import {
+  CREDENTIAL_CANARY,
+  FixtureBroker,
+  fixtureRef,
+} from "@generatedart/cloudflare/core/fixtures";
 import {
   apply,
   approvalUse,
@@ -29,6 +33,7 @@ import {
   type StepDraft,
 } from "@generatedart/cloudflare/change/planner";
 import { MANIFEST, OperationManifest } from "@generatedart/cloudflare/core/operations";
+import { CloudflareTransport } from "@generatedart/cloudflare/core/transport";
 import { FixtureCloud, Refusal, setup, type Fault } from "../support/cloud.ts";
 import { matchBaseline } from "../../core/fixtures/baseline.ts";
 import { tally } from "../support/baseline.ts";
@@ -427,7 +432,7 @@ void test("what a fault leaves behind is reported as it is, and nothing is sent 
   }
 });
 
-void test("an unknown plan blocks others until time shows that nothing happened", async () => {
+void test("elapsed time and unchanged state do not release an unresolved write", async () => {
   const w = world();
   const stored = await w.plan("queue.pair", queueRef, { delay: 5 });
   const other = await w.plan("queue.pair", queueRef, { delay: 7 });
@@ -439,10 +444,11 @@ void test("an unknown plan blocks others until time shows that nothing happened"
 
   w.clock.advance(300_000);
   const settled = await w.reconcile(stored.ref);
-  assert.equal(settled.status, "failed");
-  assert.deepEqual(states(settled), ["not_applied", "not_started"]);
-  assert.equal((await w.run(other)).status, "succeeded");
-  assert.equal(w.cloud.changes.length, 3);
+  assert.equal(settled.status, "unknown");
+  assert.deepEqual(states(settled), ["sent", "not_started"]);
+  assert.match(settled.reason ?? "", /manual reconciliation required/);
+  await assert.rejects(w.run(other), code("conflict"));
+  assert.equal(w.cloud.changes.length, 1);
 });
 
 void test("a late effect is found, and a foreign one is never explained away", async () => {
@@ -736,8 +742,32 @@ void test("a receipt names the version and manifest of its operation, also after
   // The program was updated, and its manifest does not have the operation any more.
   const id = stored.plan.steps[0]?.operationId;
   const updated = new OperationManifest(entries.filter(({ descriptor }) => descriptor.id !== id));
-  const { directory, client, journal, clock, authorizer, approvals, artifacts, audit } = w;
+  const { directory, journal, clock, authorizer, approvals, artifacts, audit } = w;
   const ports = { directory, journal, clock };
+  const staleReader = new ChangePlanner({
+    ...ports,
+    kinds: [pair, one],
+    client: w.client,
+    authorizer,
+    manifest: updated,
+  });
+  const wrongOrigin = new PlanExecutor({
+    ...ports,
+    planner: staleReader,
+    mutations: w.client,
+    approvals,
+    artifacts,
+    audit,
+    manifestDigest: updated.digest,
+  });
+  const refused = await clock.drive(wrongOrigin.reconcile(w.context(), stored.ref));
+  assert.equal(refused.status, "unknown");
+  assert.match(refused.reason ?? "", /malformed_response/);
+  assert.equal(w.cloud.changes.length, 1);
+  const client = new CloudflareTransport({
+    ...{ directory, clock, authorizer, audit, manifest: updated, http: w.cloud },
+    broker: new FixtureBroker(),
+  });
   const planner = new ChangePlanner({
     ...{ ...ports, kinds: [pair, one], client, authorizer, manifest: updated },
   });
@@ -752,6 +782,14 @@ void test("a receipt names the version and manifest of its operation, also after
   assert.equal(settled.status, "succeeded");
   const last = w.audit.events.findLast(({ kind }) => kind === "reconciliation");
   assert.deepEqual([last?.operationVersion, last?.manifestDigest], [1, null]);
+  const history = w.journal.load(stored.plan.projectKey, stored.ref)?.events ?? [];
+  const intent = history.find(({ kind }) => kind === "intent");
+  const verified = history.find(({ kind }) => kind === "verified");
+  assert.equal(intent?.kind === "intent" && intent.operationVersion, 3);
+  assert.equal(verified?.kind === "verified" && verified.readManifest, updated.digest);
+  assert.deepEqual(verified?.kind === "verified" && verified.reads, [
+    { operationId: "queues.get", operationVersion: 3 },
+  ]);
 });
 
 void test("a plan made for other operations is not carried out", async () => {

@@ -96,6 +96,14 @@ export const TROUBLES: readonly Trouble[] = [
   { id: "visible after 5 s", invisibleFor: 5000, reach: "rest", requests: 1, doubt: false },
   { id: "visible after 90 s", invisibleFor: 90_000, reach: "only", requests: 1, doubt: true },
   { id: "visible after 7 min", invisibleFor: 420_000, reach: "only", requests: 1, doubt: true },
+  {
+    id: "lost answer and visible after 7 min",
+    fault: { kind: "commit_then_timeout" },
+    invisibleFor: 420_000,
+    reach: "only",
+    requests: 1,
+    doubt: true,
+  },
 ];
 
 export interface Expected {
@@ -106,13 +114,24 @@ export interface Expected {
 }
 
 /** The end of a run, after every doubt was cleared up. */
-export function expectedEnd({ steps }: Drill, k: number, { reach, requests }: Trouble): Expected {
+export function expectedEnd(
+  { steps }: Drill,
+  k: number,
+  { reach, requests, doubt }: Trouble,
+): Expected {
   const inPlace = reach === "none" ? k : reach === "only" ? k + 1 : steps.length;
   const isAll = inPlace === steps.length;
   const matters = steps.slice(0, inPlace).some(({ inert }) => inert !== true);
   return {
     inPlace,
-    status: isAll ? "succeeded" : matters ? "recovery_required" : "failed",
+    status:
+      reach === "none" && doubt
+        ? "unknown"
+        : isAll
+          ? "succeeded"
+          : matters
+            ? "recovery_required"
+            : "failed",
     requests: reach === "rest" ? steps.length : k + requests,
   };
 }

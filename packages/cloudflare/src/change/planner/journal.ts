@@ -35,7 +35,7 @@ export type JournalEvent = { readonly at: number } & (
         readonly operationVersion: number;
       }[];
     }
-  /** The executor settled the step as not applied. */
+  /** The activity log verified that the attempt could never have been sent. */
   | { readonly kind: "not_applied"; readonly step: string }
 );
 type WithoutTime<E> = E extends JournalEvent ? Omit<E, "at"> : never;

@@ -30,6 +30,8 @@ export class PlanReader implements Reader {
   readonly #context: Context;
   readonly #kind: Pick<ChangeKind, "observers">;
   readonly #manifest: OperationManifest;
+  readonly #reads = new Map<string, number>();
+  #unverifiedOrigin = false;
   /** Turns true with the first answer that did not come from a fixture. */
   observed = false;
 
@@ -51,8 +53,29 @@ export class PlanReader implements Reader {
     return this.#context.environment;
   }
 
+  /** The reviewed read descriptors used to obtain this observation. */
+  receiptOrigin() {
+    if (this.#unverifiedOrigin)
+      throw new ConnectorError(
+        "malformed_response",
+        "the observation names another operation or manifest",
+      );
+    if (this.#reads.size === 0)
+      throw new ConnectorError(
+        "malformed_response",
+        "verification requires a provider observation",
+      );
+    return {
+      readManifest: this.#manifest.digest,
+      reads: [...this.#reads]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([operationId, operationVersion]) => ({ operationId, operationVersion })),
+    };
+  }
+
   async read(operationId: string, target: ResourceRef, params: JsonObject = {}): Promise<unknown> {
-    const isList = this.#manifest.get(operationId).descriptor.pagination.mode !== "single";
+    const descriptor = this.#manifest.get(operationId).descriptor;
+    const isList = descriptor.pagination.mode !== "single";
     const items: unknown[] = [];
     let cursor: string | null = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -66,6 +89,14 @@ export class PlanReader implements Reader {
         const code = outcome.status === "partial" ? "provider_unavailable" : outcome.error.code;
         throw new ConnectorError(code, `could not read ${operationId}`, outcome.error.retryAfterMs);
       }
+      const { operationId: observedId, operationVersion, manifestDigest } = outcome.provenance;
+      if (
+        observedId !== operationId ||
+        operationVersion !== descriptor.version ||
+        manifestDigest !== this.#manifest.digest
+      )
+        this.#unverifiedOrigin = true;
+      else this.#reads.set(operationId, descriptor.version);
       if (!isList) return outcome.data;
       items.push(...(outcome.data as unknown[]));
       cursor = outcome.nextCursor;
