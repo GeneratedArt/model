@@ -50,6 +50,7 @@ export function reconcile(
     throw new Error("observation is older than the inventory");
   }
   const unresolved: Unresolved[] = [];
+  input = deduplicateListing(input, unresolved);
   const before = new Map((previous?.records ?? []).map((r) => [r.id, r]));
   const records = new Map<string, InventoryRecord>();
 
@@ -87,6 +88,42 @@ export function reconcile(
   return { inventory, changes: diff(before, inventory.records) };
 }
 
+/** Pagination retries may repeat an observation. Conflicting repeats do not establish completeness. */
+function deduplicateListing(input: InventoryInput, unresolved: Unresolved[]): InventoryInput {
+  const unique = new Map<string, ObservedFile>();
+  const conflicted = new Set<string>();
+  for (const file of input.listing.files) {
+    const old = unique.get(file.fileId);
+    if (old === undefined) unique.set(file.fileId, file);
+    else if (
+      structuredDigest("inventory-listing-file/1", old) !==
+      structuredDigest("inventory-listing-file/1", file)
+    ) {
+      conflicted.add(file.fileId);
+    }
+  }
+  for (const subject of conflicted) {
+    unresolved.push({
+      code: "inconsistent_page_observations",
+      subject,
+      detail: "file repeated with different metadata",
+    });
+    unique.delete(subject);
+  }
+  return {
+    ...input,
+    listing: {
+      ...input.listing,
+      complete: input.listing.complete && conflicted.size === 0,
+      files: [...unique.values()],
+      inaccessible: [
+        ...input.listing.inaccessible,
+        ...[...conflicted].map((fileId) => ({ fileId, reason: "interrupted" as const })),
+      ],
+    },
+  };
+}
+
 function fileRecords(
   input: InventoryInput,
   before: ReadonlyMap<string, InventoryRecord>,
@@ -98,6 +135,7 @@ function fileRecords(
 
   const names = new Map<string, string[]>();
   const superseded = new Map<string, string>();
+  const conflicted = new Set<string>();
   if (register.state === "read") {
     const owners = new Map<string, Set<string>>();
     for (const e of register.entries) {
@@ -116,6 +154,7 @@ function fileRecords(
     }
     for (const [id, held] of owners) {
       if (held.size > 1) {
+        conflicted.add(id);
         unresolved.push({
           code: "historical_id_conflict",
           subject: id,
@@ -126,13 +165,21 @@ function fileRecords(
   }
 
   // The oldest file with given bytes keeps its place. Later ones point at it.
+  const denied = new Map(listing.inaccessible.map((x) => [x.fileId, x.reason]));
   const canonical = new Map<string, string>();
   const titles = new Map<string, number>();
   const ordered = [...files.values()].sort((a, b) =>
     a.modifiedAt + a.fileId < b.modifiedAt + b.fileId ? -1 : 1,
   );
   for (const f of ordered) {
-    if (f.digest !== null && !canonical.has(f.digest)) canonical.set(f.digest, f.fileId);
+    if (
+      f.ancestry[0] === listing.rootId &&
+      !denied.has(f.fileId) &&
+      f.kind !== "other" &&
+      f.digest !== null &&
+      !canonical.has(f.digest)
+    )
+      canonical.set(f.digest, f.fileId);
     const t = normaliseTitle(f.title);
     titles.set(t, (titles.get(t) ?? 0) + 1);
   }
@@ -140,7 +187,6 @@ function fileRecords(
     if (n > 1) unresolved.push({ code: "shared_title", subject: title, detail: `${n} files` });
   }
 
-  const denied = new Map(listing.inaccessible.map((x) => [x.fileId, x.reason]));
   return ordered.map((f) => {
     const id = fileRecordId(f.fileId);
     const old = before.get(id);
@@ -158,6 +204,9 @@ function fileRecords(
       }
       if (register.state !== "read") return ["pending", "register_unavailable", null];
       if (historicalIds.length === 0) return ["pending", "not_in_register", null];
+      if (historicalIds.every((mapped) => conflicted.has(mapped))) {
+        return ["pending", "only_disputed_register_mappings", null];
+      }
       return ["accepted", "listed_in_register", null];
     })();
     return {
@@ -229,7 +278,12 @@ function rowRecords(
         modifiedAt: file?.modifiedAt ?? null,
         observedAt: input.listing.observedAt,
       },
-      version: structuredDigest("inventory-version/1", [read.fileId, range.tab, title]),
+      version: structuredDigest("inventory-version/1", [
+        read.fileId,
+        read.revision,
+        range.tab,
+        title,
+      ]),
       disposition: blank ? "excluded" : n > 1 ? "duplicate" : listed,
       reason: blank ? "blank_cell" : n > 1 ? "repeated_name" : why,
       related: !blank && n > 1 ? key(1) : null,

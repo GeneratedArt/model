@@ -53,11 +53,18 @@
     },
     "purpose": {
       "enum": [
+        "cite",
         "index",
+        "image-study",
+        "transform",
+        "audio-use",
+        "store",
         "evaluate",
         "display",
         "exhibit",
         "commercial",
+        "publish",
+        "commercial-publication",
         "physical-reproduction",
         "redistribute",
         "training"

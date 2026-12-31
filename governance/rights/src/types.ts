@@ -1,3 +1,4 @@
+/** Purposes present in the published ArtworkManifest v1 contract. */
 export const PURPOSES = [
   "index",
   "evaluate",
@@ -8,7 +9,19 @@ export const PURPOSES = [
   "redistribute",
   "training",
 ] as const;
-export type Purpose = (typeof PURPOSES)[number];
+
+/** The policy also evaluates distinct uses outside the ArtworkManifest v1 projection. */
+export const RIGHTS_PURPOSES = [
+  ...PURPOSES,
+  "cite",
+  "image-study",
+  "transform",
+  "audio-use",
+  "store",
+  "publish",
+  "commercial-publication",
+] as const;
+export type Purpose = (typeof RIGHTS_PURPOSES)[number];
 export type Outcome = "eligible" | "denied" | "pending_review";
 
 export type NodeKind =
