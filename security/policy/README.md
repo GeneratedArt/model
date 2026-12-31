@@ -168,3 +168,9 @@ Nobody has rehearsed them end to end, and no person has been named as recovery o
 - The external anchor for the receipt log is not provisioned.
 - The host that supplies the facts for `authorizeActions` and `authorizeModels` is not written. Until then nothing enforces these decisions.
 - The product's own GitHub App, pinning and relayer credentials are outside this boundary.
+
+The supervised engineering consumers use a lease signal and a host-owned
+policy decision. Runner and artwork probe receipts are audit data. The
+boundary packages verify their own local capability before launching.
+Patch review accepts observations only from an independently controlled
+evaluator and stage changes require recorded owner authorization.

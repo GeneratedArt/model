@@ -83,16 +83,19 @@ test("T07 an admitted bundle is still refused, because there is no VM boundary",
     );
     assert.deepEqual([r.outcome, r.reason], ["DENIED", "ISOLATION_BLOCKED"]);
   }
-  // With a VM level that no backend can report today, admission is still checked.
+  // A caller-supplied VM claim cannot change the measured boundary.
   const vm = { ...best, level: "vm" as "container" };
   const digest = admission.receipt.digest;
   const ask = (host: Parameters<typeof requestArtworkPreview>[4], extra = {}) =>
     requestArtworkPreview(admission.files ?? new Map(), digest, vm, { ...context, ...extra }, host)
       .reason;
-  assert.equal(ask({ register, rights }), "NO_VM_BOUNDARY");
-  assert.equal(ask({ register, rights: { ...rights, revoked: true } }), "NOT_ADMITTED");
-  const other = { register: new AdmissionRegister(), rights };
-  assert.equal(ask(other, { admissionDigest: digest }), "NOT_ADMITTED");
+  assert.equal(ask({ register, rights }), "ISOLATION_BLOCKED");
+  assert.ok(register.covers(digest, admission.files, rights, NOW));
+  assert.equal(register.covers(digest, admission.files, { ...rights, revoked: true }, NOW), false);
+  assert.equal(
+    ask({ register: new AdmissionRegister(), rights }, { admissionDigest: digest }),
+    "ISOLATION_BLOCKED",
+  );
   assert.equal(capability.artwork, "BLOCKED");
   assert.equal(capability.gpu, "BLOCKED");
 });
@@ -102,8 +105,15 @@ test("only built-in fixtures can reach the browser", async () => {
   await assert.rejects(runFixture("constructor" as FixtureName, capability), /unknown fixture/);
   const none = { ...capability, fixtures: "BLOCKED" as const, blockedBy: "browser" };
   const { receipt, run } = await runFixture("still", none);
-  assert.deepEqual([receipt.outcome, receipt.reason, run], ["BLOCKED", "browser", null]);
+  assert.deepEqual(
+    [receipt.outcome, receipt.reason, run],
+    ["BLOCKED", "UNVERIFIED_CAPABILITY", null],
+  );
   const usable = { ...capability, fixtures: "AVAILABLE" as const };
+  assert.deepEqual(
+    [(await runFixture("still", usable)).receipt.reason, Object.isFrozen(capability.checks)],
+    ["UNVERIFIED_CAPABILITY", true],
+  );
   for (const wallMs of [BROWSER_LIMITS.wallMs + 1, 0, NaN, 0.5]) {
     const raised = await runFixture("still", usable, { limits: { wallMs } });
     assert.equal(raised.receipt.reason, "LIMIT_RAISED");

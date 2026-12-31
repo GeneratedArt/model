@@ -142,7 +142,10 @@ async function runJob(
     controller.abort();
   };
   options.signal?.addEventListener("abort", abort, { once: true });
-  if (options.signal?.aborted === true) abort();
+  if (options.signal?.aborted === true) {
+    options.signal.removeEventListener("abort", abort);
+    return (await orchestrator.release(lease)).outcome;
+  }
   const stop = (options.every ?? every)(options.heartbeatMs, () => {
     try {
       orchestrator.renew(lease);

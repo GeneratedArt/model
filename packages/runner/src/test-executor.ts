@@ -23,6 +23,7 @@ export interface TestRunSpec {
   subject: string;
   coverage: boolean;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export interface TestExecutorOptions<Report> {
@@ -75,7 +76,7 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
   runner: Runner,
   options: TestExecutorOptions<Report>,
 ) {
-  type Status = "completed" | "timeout" | "no_tests" | "blocked";
+  type Status = "completed" | "timeout" | "no_tests" | "blocked" | "cancelled";
   type Result = Report & { status: Status; exitCode: number | null };
   const none = (status: Status) =>
     ({ status, exitCode: null, tests: [], coverage: [] }) as unknown as Result;
@@ -85,6 +86,7 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
     isolation: runner.capability.level,
     runtime: PROFILES.profiles["node-verify"]?.toolchain ?? "unknown",
     async run(spec: TestRunSpec): Promise<Result> {
+      if (spec.signal?.aborted) return none("cancelled");
       if (spec.files.length === 0) return none("no_tests");
       // `node --test` would expand a pattern, and could then run or skip another file.
       if (spec.files.some((f) => safeRelativePath(f) === null || /^-|[*?[\]{}()!+@]/.test(f)))
@@ -115,7 +117,7 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
           }),
         );
         const limit = PROFILES.profiles["node-verify"]?.limits.wallMs ?? 0;
-        const { receipt, evidence } = await runner.run(
+        const result = await runner.run(
           {
             schema: "generatedart.job/v1",
             jobId: `tests-${++runs}`,
@@ -126,11 +128,19 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
           },
           input,
           options.context(),
+          spec.signal,
         );
+        const { receipt, evidence } = result;
         options.onReceipt?.(receipt);
+        if (receipt.outcome === "CANCELLED" || spec.signal?.aborted) return none("cancelled");
         if (EXHAUSTED.includes(receipt.outcome)) return none("timeout");
         // Any other code means that a file gave no result or that `node --test` was stopped.
-        if (!evidence || (receipt.exitCode !== 0 && receipt.exitCode !== 1)) return none("blocked");
+        if (
+          !evidence ||
+          !runner.verifies(result) ||
+          (receipt.exitCode !== 0 && receipt.exitCode !== 1)
+        )
+          return none("blocked");
         const report = options.parse(
           new TextDecoder("utf-8", { fatal: true }).decode(evidence.stdout),
         );
