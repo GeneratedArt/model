@@ -158,7 +158,8 @@ export class GrantRegistry implements AliasDirectory {
     if (row === undefined) return { reason: "no_grant" };
     if (row["revokedAt"] !== null) return { reason: "grant_revoked" };
     const opened = this.#read(row, "project-grant", projectGrant);
-    if (opened === null) return { reason: "grant_not_trusted" };
+    if (opened === null || subjectOf(opened.payload) !== subjectOf(context))
+      return { reason: "grant_not_trusted" };
     const grant = opened.payload;
     const now = new Date(this.#clock.now()).toISOString();
     if (now < grant.issuedAt) return { reason: "grant_not_yet_valid" };
@@ -167,7 +168,8 @@ export class GrantRegistry implements AliasDirectory {
     const mapRow = this.#latest("resource-map", context.projectKey)[0];
     const map =
       mapRow?.["revokedAt"] === null ? this.#read(mapRow, "resource-map", resourceMap) : null;
-    if (map === null) return { reason: "no_resource_map" };
+    if (map === null || map.payload.projectKey !== context.projectKey)
+      return { reason: "no_resource_map" };
     const { accounts, zones, resources } = map.payload;
     const account = accounts.find((a) => a.alias === grant.accountAlias);
     if (account === undefined) return { reason: "unknown_account" };

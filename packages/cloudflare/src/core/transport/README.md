@@ -59,3 +59,11 @@ No request was sent to Cloudflare. The GraphQL error codes `authz` and `budget`,
 ```bash
 node --test "packages/cloudflare/test/core/transport/*.test.ts"
 ```
+
+The transport validates response status and normalizes header names before
+decoding, refusing duplicates. It records only recognized request-ID
+forms. GraphQL partial errors are preserved without copying provider
+messages. R2 lists validate echoed bucket and prefix metadata when present,
+require every key to match the requested prefix, and validate continuation metadata.
+When a cursor resumes within a page, the provider has to return the same
+page before the saved offset can be applied.

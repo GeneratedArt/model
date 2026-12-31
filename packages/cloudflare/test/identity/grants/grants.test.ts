@@ -510,3 +510,20 @@ describe("a shared account", () => {
     await assert.rejects(broker.acquire(forged, ops.settings), /not made by the host/);
   });
 });
+
+it("the host's original key purpose is retained after its configuration array changes", async () => {
+  const { KeyRing } = await import("../../../src/identity/grants/index.ts");
+  const source: ["project-grant", ..."resource-map"[]] = ["project-grant"];
+  const ring = new KeyRing([{ ...keys.issuer.trusted, purposes: source }]);
+  source.push("resource-map");
+  assert.throws(
+    () =>
+      ring.open(
+        "resource-map",
+        ["resource-map"],
+        (value) => value,
+        keys.issuer.seal("resource-map", { fixture: "map" }),
+      ),
+    /not trusted/,
+  );
+});

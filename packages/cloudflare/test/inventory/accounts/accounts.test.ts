@@ -262,3 +262,14 @@ describe("accounts and zones", () => {
     assert.equal(h.client.sent.length, 0);
   });
 });
+
+it("an account cursor cannot be reused when the requested page size changes", async () => {
+  const h = make();
+  h.directory.rows.push(row("account", "second", SIBLING));
+  const first = await run(listAccounts, h, { limit: 1 });
+  assert.ok(first.nextCursor);
+  h.client.sent.length = 0;
+  const got = await run(listAccounts, h, { limit: 2, cursor: first.nextCursor });
+  assert.equal(got.error?.code, "cursor_invalid");
+  assert.equal(h.client.sent.length, 0);
+});

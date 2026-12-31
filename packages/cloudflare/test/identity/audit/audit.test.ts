@@ -792,3 +792,16 @@ describe("listing receipts", () => {
     assert.equal(world.sent, 0);
   });
 });
+
+it("the append caller cannot supply chain-owned receipt metadata", async () => {
+  const world = await ready();
+  const { log } = world.identity;
+  for (const extra of [
+    { id: "evt_11111111-1111-1111-1111-111111111111" },
+    { at: at(60) },
+    { salt: "1".repeat(32) },
+    { schema: "activity-receipt/1" },
+  ])
+    await assert.rejects(add(world, extra as Partial<ActivityEvent>), /receipt metadata/);
+  assert.equal(log.verify("alpha").receipts, 0);
+});

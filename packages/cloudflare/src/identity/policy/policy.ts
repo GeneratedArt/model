@@ -72,8 +72,8 @@ export class Policy implements Authorizer, ApprovalGate {
   readonly revision: string;
 
   constructor(parts: PolicyParts) {
-    this.#p = parts;
-    this.revision = policyRevision(parts.policy);
+    this.#p = { ...parts, policy: structuredClone(parts.policy) };
+    this.revision = policyRevision(this.#p.policy);
   }
 
   #facts(given: Context): Facts {

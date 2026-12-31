@@ -111,7 +111,14 @@ function decodeRest(entry: ManifestEntry, bytes: Uint8Array): Page {
 function decodeGraphql(bytes: Uint8Array): Page {
   const envelope = parseJson(bytes);
   const errors = envelope["errors"] ?? [];
-  if (!Array.isArray(errors)) throw malformed("unusable errors");
+  if (
+    !Array.isArray(errors) ||
+    !errors.every(
+      (error: unknown) =>
+        isPlainObject(error) && typeof error["message"] === "string" && error["message"].length > 0,
+    )
+  )
+    throw malformed("unusable errors");
   const data = envelope["data"] ?? null;
   if (data === null) {
     if (errors.length === 0) throw malformed("neither data nor errors");
@@ -120,6 +127,7 @@ function decodeGraphql(bytes: Uint8Array): Page {
     const code = has("authz") ? "forbidden" : has("budget") ? "rate_limited" : "provider_rejected";
     throw new ConnectorError(code, "the query failed");
   }
+  if (!isPlainObject(data)) throw malformed("query data is not an object");
   const incomplete = errors.length === 0 ? null : "the provider answered only part of the query";
   return { data, next: null, total: null, totalPages: null, incomplete };
 }
@@ -140,8 +148,21 @@ const unescape = (text: string) =>
     const number = /^#(?:x([0-9a-f]{1,6})|(\d{1,7}))$/i.exec(name);
     const code =
       number === null ? NaN : parseInt(number[1] ?? number[2] ?? "", number[1] ? 16 : 10);
+    const valid =
+      code === 9 ||
+      code === 10 ||
+      code === 13 ||
+      (code >= 32 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff);
     const char =
-      number === null ? ENTITIES[name] : code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
+      number === null
+        ? Object.hasOwn(ENTITIES, name)
+          ? ENTITIES[name]
+          : undefined
+        : valid
+          ? String.fromCodePoint(code)
+          : undefined;
     if (!body.endsWith(";") || char === undefined) throw malformed("unknown XML entity");
     return char;
   });
@@ -181,21 +202,32 @@ export function parseXml(text: string): Element {
   return root;
 }
 
-function decodeS3List(bytes: Uint8Array): Page {
+function decodeS3List(bytes: Uint8Array, bucket: string, prefix: string): Page {
   let root: Element;
   try {
     root = parseXml(decodeUtf8(bytes));
   } catch {
     throw malformed("not a valid S3 list");
   }
-  const child = (element: Element, name: string) =>
-    element.children.find((one) => one.name === name)?.text ?? null;
+  const child = (element: Element, name: string) => {
+    const matches = element.children.filter((one) => one.name === name);
+    if (matches.length > 1 || (matches[0]?.children.length ?? 0) > 0)
+      throw malformed("ambiguous S3 list field");
+    return matches[0]?.text ?? null;
+  };
   const truncated = child(root, "IsTruncated");
-  if (root.name !== "ListBucketResult" || (truncated !== "true" && truncated !== "false")) {
+  const namedBucket = child(root, "Name");
+  const listedPrefix = child(root, "Prefix");
+  if (
+    root.name !== "ListBucketResult" ||
+    (namedBucket !== null && namedBucket !== bucket) ||
+    (listedPrefix !== null && listedPrefix !== prefix) ||
+    (truncated !== "true" && truncated !== "false")
+  ) {
     throw malformed("not a valid S3 list");
   }
   const next = child(root, "NextContinuationToken");
-  if ((truncated === "true") !== (next !== null && next !== "")) {
+  if ((truncated === "true") !== (next !== null && next !== "") || (next?.length ?? 0) > 6144) {
     throw malformed("the list ends without saying so");
   }
   const data = root.children
@@ -203,7 +235,8 @@ function decodeS3List(bytes: Uint8Array): Page {
     .map((element) => {
       const size = child(element, "Size") ?? "";
       const key = child(element, "Key");
-      if (key === null || !/^\d{1,15}$/.test(size)) throw malformed("not a valid S3 object");
+      if (key === null || !key.startsWith(prefix) || !/^\d{1,15}$/.test(size))
+        throw malformed("not a valid S3 object");
       const [etag, lastModified] = [child(element, "ETag"), child(element, "LastModified")];
       return { key, size: Number(size), etag, lastModified };
     });
@@ -227,9 +260,15 @@ export function decode(
   entry: ManifestEntry,
   headers: Readonly<Record<string, string>>,
   bytes: Uint8Array,
+  s3Scope?: { readonly bucket: string; readonly prefix: string },
 ): Page {
   const { transport, method } = entry.descriptor;
   if (transport === "graphql") return decodeGraphql(bytes);
   if (transport === "rest") return decodeRest(entry, bytes);
-  return method === "HEAD" ? decodeS3Head(headers) : decodeS3List(bytes);
+  if (method === "HEAD") {
+    if (bytes.length > 0) throw malformed("unexpected object body");
+    return decodeS3Head(headers);
+  }
+  if (s3Scope === undefined || s3Scope.prefix === "") throw malformed("missing list scope");
+  return decodeS3List(bytes, s3Scope.bucket, s3Scope.prefix);
 }

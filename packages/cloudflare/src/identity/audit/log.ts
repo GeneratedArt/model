@@ -288,7 +288,9 @@ export class ActivityLog implements AuditSink {
     return Promise.resolve().then(() => {
       let receipt: ActivityReceipt;
       try {
-        receipt = receiptShape({ schema: "activity-receipt/2", ...this.#stamp(), ...event });
+        if (["schema", "id", "salt", "at"].some((key) => Object.hasOwn(event, key)))
+          throw new ShapeError("event contains receipt metadata", "");
+        receipt = receiptShape({ ...event, ...this.#stamp(), schema: "activity-receipt/2" });
       } catch (error) {
         throw refuse(error instanceof ShapeError ? error.message : "event is not plain data");
       }

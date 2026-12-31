@@ -930,13 +930,18 @@ void test("GraphQL errors make an answer partial, denied or failed", async () =>
     [{ data: null, errors: errors("other") }, "provider_rejected"],
     [{ data: null }, "malformed_response"],
     [{ data: null, errors: "x" }, "malformed_response"],
+    [{ data: 1 }, "malformed_response"],
+    [{ data: { viewer: 1 }, errors: ["not an error object"] }, "malformed_response"],
   ] as const) {
     http.answers.push({ body });
     assert.equal(code(await read("metrics.queue", queueRef, { params })), expected);
   }
   // The query budget is a limit like any other: it is waited for, and then tried again.
   const before = http.requests.length;
-  http.answers.push({ body: { data: null, errors: errors("budget") } }, { body: { data: 1 } });
+  http.answers.push(
+    { body: { data: null, errors: errors("budget") } },
+    { body: { data: { viewer: 1 } } },
+  );
   assert.equal((await read("metrics.queue", queueRef, { params })).status, "ok");
   assert.equal(http.requests.length, before + 2);
   for (let i = 0; i < 3; i += 1) {
@@ -958,16 +963,16 @@ void test("an S3 list needs a prefix and follows its token", async () => {
   http.answers.push(
     {
       body: s3(
-        `${object("works/a&amp;b.png")}<NextContinuationToken>t/2=</NextContinuationToken>`,
+        `${object("works/a b&amp;c.png")}<NextContinuationToken>t/2=</NextContinuationToken>`,
         "true",
       ),
     },
-    { body: s3(object("works/&#x263A;")) },
+    { body: s3(object("works/a b/&#x263A;")) },
   );
   const outcome = await read("r2.objects.list", bucketRef, { params: { prefix: "works/a b" } });
   assert.deepEqual(outcome.data, [
-    { key: "works/a&b.png", size: 3, etag: '"e"', lastModified: null },
-    { key: "works/☺", size: 3, etag: '"e"', lastModified: null },
+    { key: "works/a b&c.png", size: 3, etag: '"e"', lastModified: null },
+    { key: "works/a b/☺", size: 3, etag: '"e"', lastModified: null },
   ]);
   const base = `https://${ACCOUNT_ID}.r2.cloudflarestorage.com/captures-dev?prefix=works%2Fa%20b&max-keys=25`;
   assert.deepEqual(
@@ -1057,4 +1062,64 @@ void test("requests of every kind of read match the pinned baseline", async (t) 
     denied: answered([], (w) => (w.authorizer.rule = () => false)),
     withoutCredential: answered([], (w) => (w.broker.available = false)),
   });
+});
+
+void test("resuming inside a provider page rejects changed contents instead of applying an old offset", async () => {
+  const { http, read } = setup();
+  http.answers.push(ok(numbers(1, 3), { total_count: 3 }), ok(numbers(2, 4), { total_count: 4 }));
+  const first = await read("queues.list", accountRef, { limit: 1 });
+  assert.deepEqual(first.data, numbers(1, 1));
+  assert.ok(first.nextCursor);
+  const resumed = await read("queues.list", accountRef, { limit: 1, cursor: first.nextCursor });
+  assert.equal(code(resumed), "cursor_invalid");
+  assert.equal(resumed.data, null);
+  assert.equal(http.requests.length, 2);
+});
+
+void test("response metadata is case insensitive, rejects duplicate names and never returns header values on error", async () => {
+  const { http, read } = setup();
+  http.answers.push(
+    { body: { success: true, errors: [], result: {} }, headers: { "CF-Ray": "fixture-ray-2" } },
+    {
+      body: { success: true, errors: [], result: {} },
+      headers: { "CF-Ray": "fixture-ray-2", "cf-ray": "fixture-private-sentinel" },
+    },
+  );
+  assert.equal((await read("queues.get", queueRef)).provenance.providerRequestId, "fixture-ray-2");
+  const denied = await read("queues.get", queueRef);
+  assert.equal(code(denied), "malformed_response");
+  assert.doesNotMatch(JSON.stringify(denied), /fixture-private-sentinel/);
+  http.answers.push({
+    body: { success: true, errors: [], result: {} },
+    headers: { "cf-ray": "fixture-private-sentinel" },
+  });
+  const clean = await read("queues.get", queueRef);
+  assert.equal(clean.provenance.providerRequestId, null);
+  assert.doesNotMatch(JSON.stringify(clean), /fixture-private-sentinel/);
+});
+
+void test("S3 list rejects a mismatched bucket or an object outside the requested prefix", async () => {
+  for (const body of [
+    s3(object("works/ok.png")).replace("captures-dev", "unrelated-fixture"),
+    s3("<Prefix>other/</Prefix>" + object("works/ok.png")),
+    s3(object("private/other.png")),
+    s3(object("works/invalid&#0;.png")),
+    s3(object("works/&constructor;.png")),
+    s3("<IsTruncated>false</IsTruncated>" + object("works/ok.png")),
+  ]) {
+    const { http, read } = setup();
+    http.answers.push({ body });
+    const got = await read("r2.objects.list", bucketRef, { params: { prefix: "works/" } });
+    assert.equal(code(got), "malformed_response");
+    assert.equal(got.data, null);
+    assert.doesNotMatch(JSON.stringify(got), /other.png|unrelated-fixture/);
+  }
+});
+
+void test("S3 metadata returned without echoed scope still uses the requested object prefix", async () => {
+  const { http, read } = setup();
+  http.answers.push({ body: s3(object("works/ok.png")).replace("<Name>captures-dev</Name>", "") });
+  const got = await read("r2.objects.list", bucketRef, { params: { prefix: "works/" } });
+  assert.equal(got.status, "ok");
+  assert.deepEqual(got.data, [{ key: "works/ok.png", size: 3, etag: '"e"', lastModified: null }]);
 });

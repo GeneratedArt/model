@@ -44,7 +44,7 @@ export class KeyRing {
       keys.map((k) => {
         const key = createPublicKey(k.publicKey);
         if (key.asymmetricKeyType !== "ed25519") throw new UntrustedError("key is not Ed25519");
-        return [k.keyId, { ...k, key }];
+        return [k.keyId, { ...k, purposes: [...k.purposes], key }];
       }),
     );
     if (this.#keys.size !== keys.length) throw new UntrustedError("key ID is used twice");

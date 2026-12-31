@@ -69,10 +69,26 @@ The provider answers a telemetry query for the whole account. Its target here is
 
 ## Limits
 
-GraphQL operations are not in the OpenAPI document. [#86](https://github.com/GeneratedArt/model/issues/86) passes them to `createManifest` as `extra`, each with its fixed query text. The S3 entries were reviewed against `cloudflare/cloudflare-docs`, and drift detection does not cover them. The D1 query was run on SQLite and not on D1. R2 buckets outside the default jurisdiction are not supported. No operation was called.
+GraphQL operations are not in the OpenAPI document. [#86](https://github.com/GeneratedArt/model/issues/86) passes them to `createManifest` as `extra`, each with its fixed query text. The S3 entries were reviewed against `cloudflare/cloudflare-docs`, and the REST OpenAPI drift check covers a separate surface from their transport pin. The D1 query was run on SQLite and not on D1. R2 buckets outside the default jurisdiction are not supported. No operation was called.
 
 ## Tests
 
 ```bash
 node --test "packages/cloudflare/test/core/operations/*.test.ts"
 ```
+
+## GraphQL and R2 metadata pins
+
+`REVIEWED_TRANSPORTS` records the exact extra-operation contracts from the
+reviewed repository baseline. Supply it as `createManifest`'s
+`transportPin` alongside the existing `extra` list. Hashes bind the
+document, variable or query schema, method, scope, permissions, entitlement,
+and paging. A missing pin or changed entry is reported and the corresponding
+registered capability is disabled. Pins do not supply previously missing
+permissions. The default S3 metadata registry uses the committed pin;
+GraphQL hosts can opt into it without changing their transport port.
+
+Build the pinned view from a trusted copy of the expected contracts. Keep
+the expected pin separate from any candidate document under review. Existing
+REST OpenAPI drift keeps its own report. The live permission and entitlement
+checks for disabled operations remain open.

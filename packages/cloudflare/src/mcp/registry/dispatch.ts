@@ -150,9 +150,27 @@ export async function dispatch(
       return "not_granted";
     return registry.availability(tool, grant, context.environment, clock.now()) ?? grant;
   };
-  const check = async (stage: ToolQuery["stage"], input: ToolQuery["input"]) => {
+  let admitted: { grant: string; policy: string } | null = null;
+  const check = async (
+    stage: ToolQuery["stage"],
+    input: ToolQuery["input"],
+    answer?: Outcome<unknown>,
+  ) => {
     const grant = usable();
     if (typeof grant === "string") return grant;
+    // The local findings adapter filters its stored rows again after its last engine await.
+    // Preserve that reviewed partial-result contract. Provider calls and other adapters
+    // have no such release contract and must keep the original grant revision.
+    const recheckedFindings =
+      stage === "release" &&
+      tool.descriptor.id === "inspect_security_findings" &&
+      tool.descriptor.localAlgorithm === "findings.list" &&
+      answer?.status === "partial" &&
+      answer.provenance.operationId === "findings.inspect" &&
+      answer.provenance.requests === 0 &&
+      answer.provenance.coverage.missing.includes("resources: not_granted");
+    if (admitted !== null && admitted.grant !== grant.revision && !recheckedFindings)
+      return "policy_denied";
     seen.grantRevision = grant.revision;
     const query = {
       stage,
@@ -168,7 +186,11 @@ export async function dispatch(
       seen.detail = decision.reason;
       seen.policyRevision = decision.policyRevision;
       if ((decision.allowed as unknown) !== true) return "policy_denied";
-      if (decision.grantRevision !== grant.revision) return "policy_denied";
+      if (
+        decision.grantRevision !== grant.revision ||
+        (admitted !== null && admitted.policy !== decision.policyRevision)
+      )
+        return "policy_denied";
     } catch {
       const ended = abortRule(signal);
       if (ended) return ended;
@@ -178,7 +200,9 @@ export async function dispatch(
     // Policy may have taken a while.
     const still = usable();
     if (typeof still === "string") return still;
-    return still.revision === grant.revision ? null : "policy_denied";
+    if (still.revision !== grant.revision) return "policy_denied";
+    if (stage === "call") admitted = { grant: grant.revision, policy: seen.policyRevision };
+    return null;
   };
 
   // Whether the tool may be used comes first, so a refusal says nothing about its arguments.
@@ -226,7 +250,7 @@ export async function dispatch(
   } catch {
     problem = "malformed_output";
   }
-  const withheld = await check("release", input);
+  const withheld = await check("release", input, answer);
   if (withheld) return stop(lost(withheld), answer);
   if (!answer) return stop(lost(problem ?? "malformed_output"));
 
@@ -271,6 +295,7 @@ function abortRule({
 
 /** Waits for `run`, but not past an abort, in case what runs ignores its signal. */
 async function untilAborted<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
   let stop = () => {};
   const aborted = new Promise<never>((_, reject) => {
     stop = () => {

@@ -15,7 +15,14 @@ export function asFetch(transport: Transport): typeof fetch {
     const url = new URL(request.url);
     const s3 = S3_HOST.exec(url.hostname)?.[1];
     const rest = url.hostname === API_HOST && url.pathname.startsWith(`${API_BASE}/`);
-    if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || !(rest || s3)) {
+    if (
+      url.protocol !== "https:" ||
+      url.port !== "" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.hash !== "" ||
+      !(rest || s3)
+    ) {
       throw new MockViolation("network_denied", "url");
     }
     const query: Record<string, string> = {};
@@ -52,13 +59,33 @@ const UPLOAD = /\/workers\/scripts\/[^/]+(?:\/versions|\/settings)?$/u;
 async function readBody(request: Request): Promise<Json | undefined> {
   if (request.body === null) return undefined;
   const type = request.headers.get("content-type") ?? "";
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  const reader = request.body.getReader();
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const bytes: unknown = chunk.value;
+      if (!(bytes instanceof Uint8Array)) throw new MockViolation("unexpected_argument", "body");
+      length += bytes.byteLength;
+      if (length > 8 * 1024 * 1024) {
+        await reader.cancel();
+        throw new MockViolation("unexpected_argument", "body_size");
+      }
+      chunks.push(bytes);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = Buffer.concat(chunks, length);
   const isUpload = UPLOAD.test(new URL(request.url).pathname);
   if (isUpload !== type.startsWith("multipart/form-data")) {
     throw new MockViolation("unexpected_argument", "content-type");
   }
   if (!type.startsWith("multipart/form-data")) {
     try {
-      return JSON.parse(await request.text()) as Json;
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as Json;
     } catch {
       throw new MockViolation("unexpected_argument", "body");
     }
@@ -66,10 +93,13 @@ async function readBody(request: Request): Promise<Json | undefined> {
   // A Worker upload: a `metadata` part in JSON, and one part for each module.
   // The input is the caller's own small upload, so the built-in parser is enough.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  const form = await request.formData();
+  const form = await new Response(bytes, { headers: { "content-type": type } }).formData();
   const body: Record<string, Json> = {};
   const modules: Record<string, Json> = {};
+  const seen = new Set<string>();
   for (const [name, part] of form) {
+    if (seen.has(name)) throw new MockViolation("repeated_argument", "body");
+    seen.add(name);
     const content = typeof part === "string" ? part : await part.text();
     if (name === "metadata" || name === "settings") body[name] = JSON.parse(content) as Json;
     else modules[name] = content;

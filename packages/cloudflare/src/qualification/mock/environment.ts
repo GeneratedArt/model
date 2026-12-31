@@ -255,6 +255,8 @@ export class MockCloudflare implements Transport {
           if (credential.account !== owner.alias) {
             return s3Error(403, "AccessDenied", "Access Denied");
           }
+          const limited = this.#countRequest(credential, record, "s3");
+          if (limited !== undefined) return limited;
           return serveS3(this.store, owner.alias, call, request.query, {
             age: tamper.age,
             repeatFirstPage: tamper.repeatPage,
@@ -420,7 +422,11 @@ export class MockCloudflare implements Transport {
     return zone;
   }
 
-  #countRequest(credential: Credential, record: RecordedRequest): TransportResponse | undefined {
+  #countRequest(
+    credential: Credential,
+    record: RecordedRequest,
+    origin: "rest" | "graphql" | "s3" = "rest",
+  ): TransportResponse | undefined {
     const now = this.clock.now();
     const key = `${credential.alias}/${String(credential.generation)}`;
     let window = this.#windows.get(key);
@@ -433,7 +439,7 @@ export class MockCloudflare implements Transport {
     window.last = record.sequence;
     if (window.used <= this.#limit) return undefined;
     const seconds = Math.ceil((window.start + WINDOW - now) / 1000);
-    return refuse({ kind: "rate_limited", retryAfter: seconds }, record, "rest");
+    return refuse({ kind: "rate_limited", retryAfter: seconds }, record, origin);
   }
 
   #newId(owner: Account, form: "hex" | "uuid"): string {
@@ -473,6 +479,8 @@ export class MockCloudflare implements Transport {
   ): TransportResponse {
     const credential = this.#authenticate(request.authorization, record, "rest");
     if (credential instanceof ApiError) return graphqlError(401, "Unauthorized", record);
+    const limited = this.#countRequest(credential, record, "graphql");
+    if (limited !== undefined) return limited;
     const owner = accountByAlias(credential.account);
     record.account = owner.alias;
     try {

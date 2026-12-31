@@ -21,10 +21,28 @@ export function readProblem(
   if (params.toString().replaceAll("+", "%20") !== query) return "query_differs";
   for (const [name, value] of params) {
     if (given.has(name)) return "query_differs";
-    const isNumber = properties[name]?.type === "integer" && String(Number(value)) === value;
-    given.set(name, isNumber ? Number(value) : value);
+    const type = properties[name]?.type;
+    const isNumber = (type === "integer" || type === "number") && String(Number(value)) === value;
+    const isBoolean = type === "boolean" && (value === "true" || value === "false");
+    given.set(name, isNumber ? Number(value) : isBoolean ? value === "true" : value);
   }
-  for (const name of paging) if (name !== undefined && name !== null) given.delete(name);
+  for (const name of paging) {
+    if (name === undefined || name === null || !given.has(name)) continue;
+    const value = given.get(name);
+    if (typeof value !== "string") return "query_differs";
+    if (name === entry.paging?.sizeParameter || name === "page") {
+      const n = Number(value);
+      const minimum = name === "page" ? 1 : (entry.paging?.minPageSize ?? 1);
+      const maximum =
+        name === "page"
+          ? 1000
+          : (entry.descriptor.pagination.maxPageSize ?? Math.max(100, minimum));
+      if (!/^[1-9][0-9]{0,8}$/.test(value) || n < minimum || n > maximum) return "query_differs";
+    } else if (value.length < 1 || value.length > 6144 || /\p{Cc}/u.test(value)) {
+      return "query_differs";
+    }
+    given.delete(name);
+  }
   try {
     manifest.checkQuery(entry.descriptor.id, Object.fromEntries(given));
   } catch {

@@ -63,3 +63,19 @@ node --test "packages/cloudflare/test/core/contracts/*.test.ts"
 `core/fixtures` has a virtual clock and in-memory ports, enough to start any lane. The scripted provider with its fault paths belongs to [#71](https://github.com/GeneratedArt/model/issues/71).
 
 Why TypeScript and direct REST: [docs/architecture.md](docs/architecture.md).
+
+## Interface handoff
+
+The existing contracts remain the integration surface for discovery, signals,
+and supervision. Build calls with the host-issued `Context` and scoped
+`ResourceRef`, pass them through `Registry` and the operation client, and
+keep raw responses, broker leases and activity receipts in trusted code.
+`compileSchema` returns the exact plain JSON snapshot it validated.
+
+Build the manifest from reviewed REST operations and, for the GraphQL or R2
+metadata extensions, supply `REVIEWED_TRANSPORTS` to `createManifest`.
+`transportDrift` exposes the comparison and disables a mismatch when applied
+to the manifest. The [synthetic provider](src/qualification/mock/README.md)
+and [independent contract suite](src/qualification/contracts/README.md)
+remain the test interfaces for all lanes. The R2 signer for a real account
+and live permission evidence remain outside this fixture implementation.

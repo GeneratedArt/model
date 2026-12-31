@@ -404,3 +404,28 @@ test("a cursor that shows an identifier is withheld with its answer, and counted
   assert.deepEqual([rule, hidden, outcome.data], ["output_blocked", 1, null]);
   assert.ok(!JSON.stringify(outcome).includes(id));
 });
+
+test("renewing a provider grant or policy while an adapter runs withholds the prior result", async () => {
+  for (const change of ["grant", "policy"]) {
+    let current = everything;
+    let policy = "policy-1";
+    const { run } = harness({
+      grant: () => current,
+      authorize: async () => ({
+        ...(await allows()),
+        grantRevision: current.revision,
+        policyRevision: policy,
+      }),
+      adapter: async () => {
+        if (change === "grant") current = { ...current, revision: "grant-2" };
+        else policy = "policy-2";
+        return answer(account);
+      },
+    });
+    const got = await run("get_account", MAIN);
+    assert.deepEqual(
+      [got.rule, got.outcome.data, got.reachedAdapter],
+      ["policy_denied", null, true],
+    );
+  }
+});

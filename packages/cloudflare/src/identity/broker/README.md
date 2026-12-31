@@ -51,3 +51,9 @@ What the caller says about its approval is never used. It checks all of this aga
 - A token is a JavaScript string for a moment. It cannot be wiped from memory.
 
 References: [verify an account token](https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/verify/), [verify a user token](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/), [permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
+
+A lease captures the grant and resource-map revision as well as the verified
+credential generation. A fresh grant needs a new lease even when it still
+permits the operation. The broker rechecks after vault reads and before
+redaction or signing. Revoked credentials cannot produce a current
+permission-audit match. S3 metadata tests use the synthetic signer only.
