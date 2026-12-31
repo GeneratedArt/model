@@ -1,0 +1,6 @@
+# Standalone offline replay crate.
+version = 4
+
+[[package]]
+name = "generatedart-art-streams"
+version = "1.0.0"
