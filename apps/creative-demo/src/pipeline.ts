@@ -52,6 +52,7 @@ interface Ports {
   readonly authorize: (request: Request, fixtureGrant: string) => boolean;
   readonly render: typeof rasterReference;
   readonly onStep?: (step: DemoStep) => void;
+  readonly signal?: AbortSignal;
 }
 
 function manifest(
@@ -190,6 +191,13 @@ export function runDemo(
     throw new Error("invalid_fixture_request");
   if ((ports.authorize({ ...request }, RIGHTS) as unknown) !== true)
     throw new Error("fixture_rights_denied");
+  ports.signal?.throwIfAborted();
+  const render: Ports["render"] = (program, frame) => {
+    ports.signal?.throwIfAborted();
+    const result = ports.render(program, frame);
+    ports.signal?.throwIfAborted();
+    return result;
+  };
   ports.onStep?.("admission");
   const intent = {
     version: 1 as const,
@@ -214,7 +222,7 @@ export function runDemo(
   if (compiled.status !== "compiled") throw new Error("fixture_compile_failed");
 
   ports.onStep?.("compilation");
-  const frames = draw(program, ports.render);
+  const frames = draw(program, render);
   const draft = manifest(
     request,
     compiled,
@@ -228,7 +236,7 @@ export function runDemo(
       recipeDigest: recipe,
       rendererDigest: REFERENCE,
       externalInputs: [],
-      frames: draw(program, ports.render),
+      frames: draw(program, render),
       traceDigest: null,
       states: [],
       invariants: [],
@@ -242,8 +250,8 @@ export function runDemo(
     base: compiled.graph,
     changes: [{ control: control.name, from: control.value, to: 14 }],
   });
-  const before = ports.render(program, 15);
-  const after = ports.render(modified.program, 15);
+  const before = render(program, 15);
+  const after = render(modified.program, 15);
   const overlay = changedBounds(before.rgba, after.rgba, before.width, before.height);
   const focalPixels = [
     [48, 48],
@@ -290,4 +298,23 @@ export function runDemo(
     browserExecution: "requires_approved_profile",
     artistReview: "pending",
   };
+}
+
+export function verifyDemo(packet: ReturnType<typeof runDemo>) {
+  try {
+    if (
+      !packet.replays.every(({ outcome }) => outcome === "pass") ||
+      packet.replays.length !== 2 ||
+      !packet.edit.lockedCentre ||
+      !packet.edit.undoRestored
+    )
+      return false;
+    const expected = runDemo({ fixture: packet.fixture, preset: packet.preset, seed: packet.seed });
+    return (
+      structuredDigest("creative-demo/v1/packet", packet) ===
+      structuredDigest("creative-demo/v1/packet", expected)
+    );
+  } catch {
+    return false;
+  }
 }

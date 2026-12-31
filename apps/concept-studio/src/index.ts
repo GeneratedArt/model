@@ -1,5 +1,8 @@
 import { ArtDialogue } from "../../art-dialogue/src/history.ts";
-import { makeScene } from "../../../labs/procedural-authoring/src/scene.ts";
+import { type VoiceInput } from "../../voice-input/src/voice.ts";
+import { decodePng, encodePng } from "../../../bench/browser/src/png.ts";
+import { decodeGlb, encodeGlb } from "../../../bench/procedural-3d/src/gltf.ts";
+import { surface, type Instance } from "../../../bench/procedural-3d/src/mesh.ts";
 import { renderStudy, verifyStudy } from "../../../labs/dimensional-studies/src/index.ts";
 import {
   approveBrief,
@@ -7,14 +10,24 @@ import {
   type CreativeBrief,
 } from "../../../native/contracts/src/artist-brief/brief.ts";
 import { parseBrief } from "../../../native/contracts/src/artist-brief/parser.ts";
-import { sha256, canonicalize } from "../../../packages/contracts/src/index.ts";
-import { compileProject, TARGETS } from "../../../packages/creative-compiler/src/compiler.ts";
+import { sha256, canonicalize, structuredDigest } from "../../../packages/contracts/src/index.ts";
+import { type PlanRequest } from "../../../packages/art-output-plans/src/plan.ts";
+import {
+  buildWorkflow,
+  outputFor,
+  type WorkflowRequest,
+} from "../../../packages/art-output-plans/src/workflow.ts";
+import {
+  compileProject,
+  reconcileSource,
+  TARGETS,
+} from "../../../packages/creative-compiler/src/compiler.ts";
 import {
   programDigest,
   type VisualProgram,
   type VisualNode,
 } from "../../../packages/visual-program/src/program.ts";
-import { rasterReference } from "../../../packages/visual-program/src/reference.ts";
+import { frameGeometry, rasterReference } from "../../../packages/visual-program/src/reference.ts";
 import {
   alternatives,
   selectDirection,
@@ -31,9 +44,43 @@ export const SYNTHETIC_SENSOR = Object.freeze([1, 3, 5, 3, 1, 2, 4, 2]);
 type Direction = Selection["direction"]["structure"]["id"];
 const programSeed = { minimum: 0, maximum: 0xffffffff };
 const CAMERA = { target: [0, 0, 0], position: [0, 2.4, 5.2], kind: "orthographic" } as const;
+export const FIXTURE_RIGHTS = structuredDigest("concept-studio/v1/fixture-grant", {
+  purpose: "offline-original-fixture",
+});
+const media = [
+  ["code", "editable_code"],
+  ["svg", "editable_vector"],
+  ["raster", "procedural_still"],
+  ["scene3d", "editable_scene"],
+  ["video", "procedural_video"],
+] as const;
+
+export function studioWorkflow(
+  seed: number,
+  audiovisual?: WorkflowRequest["audiovisual"],
+): WorkflowRequest {
+  const outputs: PlanRequest[] = media.map(([medium, method]) => ({
+    medium,
+    method,
+    width: 80,
+    height: 80,
+    camera: "front",
+    targetVersion: 1,
+    requestedBudgetMs: 10000,
+    rightsDigest: FIXTURE_RIGHTS,
+    framesPerSecond: 12,
+    frameAtMs: medium === "svg" || medium === "raster" ? 0 : null,
+  }));
+  return { version: 1, seed, outputs, ...(audiovisual === undefined ? {} : { audiovisual }) };
+}
 
 export function draft(text: string, language = "en") {
   return parseBrief(text, language);
+}
+
+export function draftFromVoice(voice: VoiceInput, transcriptRevision: number) {
+  const input = voice.accept(transcriptRevision);
+  return parseBrief(input.text, input.language, input.mode, input.corrected);
 }
 
 /** Reviewed speech is kept as a digest-bearing brief. It receives no ASR qualification here. */
@@ -57,7 +104,10 @@ export function compare(brief: CreativeBrief) {
 }
 
 export function plan(dialogue: ArtDialogue) {
-  const { selection, seed } = dialogue.snapshot;
+  return planSelection(dialogue.snapshot.selection, dialogue.snapshot.seed);
+}
+
+function planSelection(selection: Selection, seed: number) {
   const controls = semanticControls(selection.approved.brief);
   if (
     controls.subjectCount !== 3 ||
@@ -68,7 +118,17 @@ export function plan(dialogue: ArtDialogue) {
     controls.durationMs !== 6000 ||
     (controls.frameRate !== undefined && controls.frameRate !== 12) ||
     (controls.geometry !== undefined && controls.geometry !== "folded_surface") ||
-    (controls.motion !== undefined && controls.motion !== "unfold")
+    (controls.motion !== undefined && controls.motion !== "unfold") ||
+    (controls.composition !== undefined && controls.composition !== "orbit") ||
+    (controls.material !== undefined && controls.material !== "paper") ||
+    (controls.roughnessPercent !== undefined && controls.roughnessPercent !== 85) ||
+    (controls.opacityPercent !== undefined && controls.opacityPercent !== 100) ||
+    (controls.interaction !== undefined && controls.interaction !== "none") ||
+    (controls.target !== undefined && controls.target !== "canvas") ||
+    (controls.aspect !== undefined && controls.aspect !== "1:1") ||
+    controls.flashing === true ||
+    controls.startStill === false ||
+    controls.loop === false
   )
     return {
       status: "refused",
@@ -82,6 +142,17 @@ export function plan(dialogue: ArtDialogue) {
       reason: "loop-rate-unsupported",
       next: "Keep one or two cycles in six seconds.",
     } as const;
+  let workflow;
+  try {
+    workflow = buildWorkflow(selection, studioWorkflow(seed));
+  } catch {
+    return {
+      status: "refused",
+      reason: "unsupported-output-plans",
+      next: "Review the medium, dimensions and budget locks.",
+    } as const;
+  }
+  const video = outputFor(workflow, "video");
   return {
     status: "planned",
     seed,
@@ -91,12 +162,21 @@ export function plan(dialogue: ArtDialogue) {
     camera: CAMERA,
     speed,
     fps: 12,
-    frames: 72,
+    frames: video.frameCount ?? 72,
     durationMs: 6000,
     selection: selection.digest,
+    workflow,
     budget: { pixels: 80 * 80 * 72, maxVideoBytes: 1400000 },
     browser: "missing",
   } as const;
+}
+
+function placement(settings: StudioPlan, index: number) {
+  const subject = outputFor(settings.workflow, "code").anchors.subjects[index];
+  if (!subject) throw new Error("missing-subject");
+  const { xMilli, yMilli } = subject.transform;
+  const heading = Math.atan2(yMilli, xMilli) + ((settings.seed % 12) * Math.PI) / 180;
+  return { subject, heading, x: 25 * Math.cos(heading), y: 25 * Math.sin(heading) };
 }
 
 function folds(settings: Extract<ReturnType<typeof plan>, { status: "planned" }>): VisualProgram {
@@ -110,25 +190,32 @@ function folds(settings: Extract<ReturnType<typeof plan>, { status: "planned" }>
   const nodes: VisualNode[] = [];
   const layers: string[] = [];
   for (let i = 0; i < settings.count; i++) {
-    const angle = 120 * i + (settings.seed % 12);
-    const rad = (angle * Math.PI) / 180;
-    const source = `form-${i}`,
-      placement = `place-${i}`,
+    const { subject, heading, x, y } = placement(settings, i);
+    const source = subject.id,
+      placed = `place-${i}`,
       movement = `move-${i}`,
       layer = `blue-${i}`;
-    const sweep = settings.direction === "point-field" ? 0.1 : 0.58;
-    nodes.push(node(source, "stroke", [], [22, sweep, 4]));
+    if (settings.direction === "point-field") {
+      nodes.push({ ...node(source, "scatter", [], [22, 0.18, 3]), stream: `${subject.id}-points` });
+    } else if (settings.direction === "flow-lines") {
+      nodes.push({ ...node(source, "flow", [], [3, 6, 2]), stream: `${subject.id}-currents` });
+    } else {
+      nodes.push(node(source, "stroke", [], [22, 0.58, 4]));
+    }
     nodes.push(
       node(
-        placement,
+        placed,
         "transform",
         [source],
-        [25 * Math.cos(rad), 25 * Math.sin(rad), 0.38, angleDegrees(angle + 85)],
+        [
+          x,
+          y,
+          settings.direction === "flow-lines" ? 0.24 : 0.38,
+          angleDegrees((heading * 180) / Math.PI + 85 + 360),
+        ],
       ),
     );
-    nodes.push(
-      node(movement, "animate", [placement], [4, { control: "cycles" }, angleDegrees(i * 120)]),
-    );
+    nodes.push(node(movement, "animate", [placed], [4, { control: "cycles" }, 90]));
     nodes.push(node(layer, "material", [movement], [i, 1, 1]));
     layers.push(layer);
   }
@@ -175,26 +262,53 @@ function compileArtifacts(settings: StudioPlan, program: VisualProgram) {
   if (!flat) throw new Error("vector-missing");
   const lines = flat.trimEnd().split("\n");
   const circles = lines.slice(2, -1);
-  if (circles.length !== settings.count * 22) throw new Error("vector-layer-count");
-  const still = [
-    ...lines.slice(0, 2),
-    ...Array.from({ length: settings.count }, (_, i) =>
-      [`<g id="form-${i}">`, ...circles.slice(i * 22, (i + 1) * 22), "</g>"].join("\n"),
-    ),
-    "</svg>",
-  ].join("\n");
-  const stage = makeScene({
-    version: 1,
-    form: "ring",
-    count: 3,
-    spacing: 1,
-    scale: 0.6,
-    time: 0,
-    material: "paper",
+  const { layers } = frameGeometry(program, 0);
+  let mark = 0;
+  const subjects = outputFor(settings.workflow, "svg").anchors.subjects;
+  const groups = subjects.map(({ id }, index) => {
+    const count = layers.get(`blue-${index}`)?.length;
+    if (!count) throw new Error("vector-layer-count");
+    const group = [`<g id="${id}">`, ...circles.slice(mark, mark + count), "</g>"].join("\n");
+    mark += count;
+    return group;
   });
+  if (mark !== circles.length) throw new Error("vector-layer-count");
+  const still = [...lines.slice(0, 2), ...groups, "</svg>"].join("\n");
+  const sheet = { size: 0.36, lift: 0.12, subdivisions: 6, seed: settings.seed };
+  const mesh = surface(sheet.size, sheet.lift, sheet.subdivisions, sheet.seed);
+  const linear = (hex: string) => {
+    const srgb = Number.parseInt(hex, 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  const instances: Instance[] = outputFor(settings.workflow, "scene3d").anchors.subjects.map(
+    ({ id }, index) => {
+      const { x, y } = placement(settings, index);
+      const colour = settings.palette[index];
+      if (!colour) throw new Error("missing-subject-colour");
+      return {
+        id,
+        mesh,
+        offset: [x / 40, 0, y / 40],
+        material: {
+          rgba: [
+            linear(colour.slice(1, 3)),
+            linear(colour.slice(3, 5)),
+            linear(colour.slice(5, 7)),
+            1,
+          ],
+          roughness: 0.85,
+          metallic: 0,
+          colorSpace: "linear-srgb",
+        },
+      };
+    },
+  );
+  const glb = encodeGlb(instances, true);
   const scene = canonicalize({
     schema: "generatedart.turntable-scene-fixture/v1",
-    scene: stage,
+    mesh: glb.digest,
+    subjects: instances.map(({ id, offset }) => ({ id, offset })),
+    sheet,
     camera: settings.camera,
     palette: settings.palette,
     keyframes: Array.from({ length: 12 }, (_, frame) => ({
@@ -202,38 +316,49 @@ function compileArtifacts(settings: StudioPlan, program: VisualProgram) {
       timeMs: 500 * frame,
     })),
   });
-  return { source: compiled.files, still, scene };
+  return { source: compiled.files, still, scene, mesh: glb.bytes };
 }
 
 function studioReceipt(
   settings: StudioPlan,
   program: VisualProgram,
-  artifacts: ReturnType<typeof compileArtifacts> & { video: Buffer },
+  artifacts: ReturnType<typeof compileArtifacts> & { video: Buffer; raster: Uint8Array },
   frames: readonly Uint8Array[],
 ) {
   const payload = {
     schema: "generatedart.concept-studio/v1",
     evidenceClass: "synthetic",
     plan: evidenceDigest(settings),
+    workflow: settings.workflow.digest,
     graph: programDigest(program),
     source: evidenceDigest(artifacts.source),
     still: sha256(artifacts.still),
     scene: sha256(artifacts.scene),
+    mesh: sha256(artifacts.mesh),
+    raster: sha256(artifacts.raster),
     video: sha256(artifacts.video),
     referenceFrames: frames.map((rgba) => sha256(rgba)),
     browser: "missing",
     speech: "unqualified",
-    sceneExecution: "contract-only",
+    sceneExecution: "mesh-reopened",
   } as const;
   return { ...payload, digest: evidenceDigest(payload) };
 }
 
-export function render(dialogue: ArtDialogue) {
-  const settings = plan(dialogue);
+export function render(dialogue: ArtDialogue, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const { selection, seed } = dialogue.snapshot;
+  const settings = planSelection(selection, seed);
   if (settings.status === "refused") return settings;
   const program = folds(settings);
-  const { source, still, scene } = compileArtifacts(settings, program);
-  const draw = Array.from({ length: program.frames }, (_, i) => rasterReference(program, i));
+  const { source, still, scene, mesh } = compileArtifacts(settings, program);
+  const draw = Array.from({ length: program.frames }, (_, i) => {
+    signal?.throwIfAborted();
+    return rasterReference(program, i);
+  });
+  const firstFrame = draw[0];
+  if (firstFrame === undefined) throw new Error("missing-still-frame");
+  const raster = encodePng(firstFrame);
   const centreEmpty = draw.every(({ rgba }) => {
     const offset = (40 * 80 + 40) * 4;
     return rgba[offset] === 13 && rgba[offset + 1] === 33 && rgba[offset + 2] === 54;
@@ -247,27 +372,36 @@ export function render(dialogue: ArtDialogue) {
     settings,
     still,
     scene,
+    mesh,
+    raster,
     video,
     program,
+    approval: selection,
     receipt: studioReceipt(
       settings,
       program,
-      { source, still, scene, video },
+      { source, still, scene, mesh, video, raster },
       draw.map(({ rgba }) => rgba),
     ),
   } as const;
 }
 
-type Bundle = Extract<ReturnType<typeof render>, { status: "rendered" }>;
+export type Bundle = Extract<ReturnType<typeof render>, { status: "rendered" }>;
 export function verify(bundle: Bundle) {
-  const { receipt, still, scene, video, program, source, settings } = bundle;
-  const { digest, ...body } = receipt;
   try {
+    const { receipt, still, scene, mesh, raster, video, program, source, settings, approval } =
+      bundle;
+    const { digest, ...body } = receipt;
+    const reviewed = planSelection(approval, settings.seed);
     if (
+      reviewed.status !== "planned" ||
+      evidenceDigest(reviewed) !== evidenceDigest(settings) ||
       digest !== evidenceDigest(body) ||
       receipt.plan !== evidenceDigest(settings) ||
       receipt.still !== sha256(still) ||
       receipt.scene !== sha256(scene) ||
+      receipt.mesh !== sha256(mesh) ||
+      receipt.raster !== sha256(raster) ||
       receipt.video !== sha256(video) ||
       receipt.graph !== programDigest(program) ||
       receipt.source !== evidenceDigest(source) ||
@@ -277,9 +411,13 @@ export function verify(bundle: Bundle) {
     const loop = inspectLoop(video);
     if (!loop || loop.frames !== program.frames) return false;
     const replay = compileArtifacts(settings, program);
+    const decodedMesh = decodeGlb(mesh);
     if (
       replay.still !== still ||
       replay.scene !== scene ||
+      !replay.mesh.equals(mesh) ||
+      decodedMesh.instances.some(({ id }, index) => id !== settings.workflow.subjectIds[index]) ||
+      decodedMesh.instances.length !== settings.workflow.subjectIds.length ||
       evidenceDigest(replay.source) !== receipt.source
     )
       return false;
@@ -288,7 +426,21 @@ export function verify(bundle: Bundle) {
       (_, frame) => rasterReference(program, frame).rgba,
     );
     const replayVideo = encodeLoop(frames);
-    const regenerated = studioReceipt(settings, program, { ...replay, video: replayVideo }, frames);
+    const reopened = decodePng(raster);
+    const initialPixels = frames[0];
+    if (
+      initialPixels === undefined ||
+      reopened.width !== program.width ||
+      reopened.height !== program.height ||
+      !Buffer.from(reopened.rgba).equals(initialPixels)
+    )
+      return false;
+    const regenerated = studioReceipt(
+      settings,
+      program,
+      { ...replay, video: replayVideo, raster },
+      frames,
+    );
     return (
       frames.every((rgba) => {
         const centre = rgba.subarray((40 * 80 + 40) * 4, (40 * 80 + 40) * 4 + 3);
@@ -300,6 +452,31 @@ export function verify(bundle: Bundle) {
   } catch {
     return false;
   }
+}
+
+/** Reviewable source merge. The merged artist files are never executed by the fixture renderer. */
+export function reconcileStudioCode(
+  before: Bundle,
+  edited: Readonly<Record<string, string>>,
+  after: Bundle,
+) {
+  if (
+    !verify(before) ||
+    !verify(after) ||
+    before.program.seed !== after.program.seed ||
+    before.approval.approved.brief.source.digest !== after.approval.approved.brief.source.digest
+  )
+    throw new Error("invalid_studio_lineage");
+  if (
+    Object.entries(edited).some(
+      ([path, text]) => !Object.hasOwn(before.source, path) || text.length > 128_000,
+    )
+  )
+    throw new Error("invalid_manual_source");
+  const base = compileProject(before.program, { target: "canvas", revision: TARGETS.canvas });
+  const next = compileProject(after.program, { target: "canvas", revision: TARGETS.canvas });
+  if (base.status !== "compiled" || next.status !== "compiled") throw new Error("compilation");
+  return reconcileSource(base, { ...before.source, ...edited }, next);
 }
 
 export class RetainedSelection {

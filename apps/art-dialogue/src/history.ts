@@ -37,7 +37,7 @@ interface Branch {
   future: Commit[];
 }
 
-interface View {
+export interface View {
   readonly epoch: number;
   readonly branch: string;
   readonly revision: number;
@@ -145,6 +145,39 @@ export class ArtDialogue {
 
   get preview(): string | null {
     return this.#preview;
+  }
+
+  /** Content-free local revision history. Transcripts and source bytes never enter the branch graph. */
+  history() {
+    const revisions = new Map<number, Commit>();
+    const branchId = (name: string) => structuredDigest("art-dialogue/v1/branch", name);
+    for (const branch of this.#branches.values()) {
+      for (const cursor of [branch.head, ...branch.future]) {
+        for (const [id, commit] of ancestors(cursor)) revisions.set(id, commit);
+      }
+    }
+    return {
+      version: 1 as const,
+      active: { ...this.view(), branch: branchId(this.#name) },
+      branches: [...this.#branches].map(([name, { head, future }]) => ({
+        id: branchId(name),
+        head: head.id,
+        redo: future.map(({ id }) => id),
+      })),
+      revisions: [...revisions.values()]
+        .sort((a, b) => a.id - b.id)
+        .map(({ id, state, parents }) => ({
+          id,
+          parents: parents.map((parent) => parent.id),
+          selection: state.selection.digest,
+          seed: state.seed,
+          sourceRegions: state.regions.map(({ id, generated, current }) => ({
+            id,
+            generated,
+            current,
+          })),
+        })),
+    };
   }
 
   #check(view: View): void {
@@ -366,6 +399,7 @@ export class ArtDialogue {
     const old = this.#pending;
     const attempt = Object.freeze({ view: Object.freeze({ ...view }), id: ++this.#sequence });
     this.#pending = { attempt, cancel };
+    this.#preview = null;
     try {
       old?.cancel();
     } catch {
@@ -380,5 +414,21 @@ export class ArtDialogue {
     this.#pending = null;
     this.#preview = artifact;
     return true;
+  }
+
+  cancelPreview(attempt: PreviewAttempt): void {
+    if (this.#pending?.attempt !== attempt) return;
+    const { cancel } = this.#pending;
+    this.#pending = null;
+    try {
+      cancel();
+    } catch {
+      /* The cancelled attempt remains invalid. */
+    }
+  }
+
+  forget(): void {
+    this.#branches.clear();
+    this.#invalidate();
   }
 }

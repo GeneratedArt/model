@@ -4,6 +4,7 @@ import { approveBrief } from "../../../native/contracts/src/artist-brief/brief.t
 import { parseBrief } from "../../../native/contracts/src/artist-brief/parser.ts";
 import { selectDirection } from "../../../research/art-direction/src/direction.ts";
 import { buildPlan, dispatchPlan, type PlanRequest } from "../src/plan.ts";
+import { buildWorkflow, dispatchWorkflow, outputFor } from "../src/workflow.ts";
 
 const selected = selectDirection(
   approveBrief(
@@ -164,5 +165,53 @@ test("a portrait adaptation fits locked aspect without stretching subject geomet
   assert.deepEqual(
     portrait.anchors.subjects.map(({ geometry }) => geometry),
     ["line", "line", "line"],
+  );
+});
+
+test("workflow shares anchors and schedules separately authorized sample-exact audio", async () => {
+  const outputs = requests.map(([medium, method]) => ({
+    ...base,
+    medium,
+    method,
+    framesPerSecond: 12,
+  }));
+  const request = {
+    version: 1,
+    seed: 14,
+    outputs,
+    audiovisual: {
+      audioDigest: base.rightsDigest,
+      audioRightsDigest: `sha256:${"b".repeat(64)}`,
+      sampleRate: 48000,
+    },
+  } as const;
+  const workflow = buildWorkflow(selected, request);
+  assert.equal(workflow.plans.length, 5);
+  assert.equal(new Set(workflow.plans.map(({ anchors }) => anchors.seedDomain)).size, 1);
+  assert.equal(workflow.soundtrack?.expectedSamples, 288000);
+  const video = outputFor(workflow, "video");
+  assert.equal(video.frameCount, 72);
+  assert.deepEqual(
+    workflow.soundtrack.after,
+    video.jobs.slice(-1).map(({ id }) => id),
+  );
+  assert.throws(
+    () => buildWorkflow(selected, { ...request, outputs: [outputs[0]!] }),
+    /invalid_audiovisual_plan/u,
+  );
+  const signal = new AbortController();
+  await assert.rejects(
+    dispatchWorkflow(
+      selected,
+      request,
+      workflow.digest,
+      () => true,
+      async () => {
+        signal.abort(new Error("late-work"));
+        return "discard";
+      },
+      signal.signal,
+    ),
+    /late-work/u,
   );
 });
