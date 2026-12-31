@@ -1120,3 +1120,13 @@ test("scanning imports passes over each stretch of code once", () => {
     }
   }
 });
+
+test("an approved metadata root cannot silently disappear before token checks", () => {
+  const report = reportRelease(
+    release({
+      published: { bundleCid: bundle.root, metadataCid: null },
+      tokens: [],
+    }),
+  );
+  assert.deepEqual(report.integrity, { status: "mismatch", findings: ["metadata_cid_missing"] });
+});

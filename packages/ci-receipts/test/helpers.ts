@@ -106,6 +106,7 @@ export const want: Expectation = {
   runId: 1001,
   attempt: 2,
   job: "unit",
+  jobId: 90,
   artifactName: "receipts",
   headSha: "a".repeat(40),
   testedSha: "b".repeat(40),
@@ -127,6 +128,7 @@ export function artifact(
 ): Buffer {
   const identity: Partial<typeof want> = { ...want };
   delete identity.artifactName;
+  delete identity.jobId;
   const manifest: Manifest = {
     schema: "generatedart.ci-manifest/v1",
     ...(identity as Omit<typeof want, "artifactName">),
@@ -152,6 +154,7 @@ export function provider(
   over: {
     run?: Partial<ProviderRecord["run"]>;
     artifact?: Partial<ProviderRecord["artifact"]>;
+    binding?: ProviderRecord["binding"];
   } = {},
 ): ProviderRecord {
   return {
@@ -168,6 +171,23 @@ export function provider(
       attemptStartedAt: T0,
       attemptEndedAt: T0 + 60_000,
       ...over.run,
+    },
+    binding: over.binding ?? {
+      schema: "generatedart.ci-producer-binding/v1",
+      evidenceClass: "synthetic",
+      repositoryId: want.repositoryId,
+      runId: want.runId,
+      attempt: want.attempt,
+      jobId: want.jobId,
+      job: want.job,
+      artifactId: 55,
+      artifactDigest:
+        over.artifact?.digest && /^sha256:[0-9a-f]{64}$/iu.test(over.artifact.digest)
+          ? over.artifact.digest.toLowerCase()
+          : sha256(bytes),
+      testedSha: want.testedSha,
+      patchDigest: want.patchDigest,
+      oracleDigest: want.oracleDigest,
     },
     artifact: {
       id: 55,

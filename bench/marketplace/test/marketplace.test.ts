@@ -232,6 +232,12 @@ const TABLE: [name: string, over: Partial<EditionEvidence>, expected: string, co
     "rights_denied",
   ],
   [
+    "a verified label without a release CID cannot identify the edition",
+    { release: resealed({ bundleCid: null }) },
+    "dMrP",
+    "release_differs",
+  ],
+  [
     "release names other metadata",
     { release: resealed({ metadataCid: "bafyother" }) },
     "Dmrp",

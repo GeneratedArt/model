@@ -6,6 +6,7 @@ import {
 } from "@generatedart/contracts";
 import { assess } from "./collector.ts";
 import { checkProvider, type Expectation, type ProviderRecord } from "./identity.ts";
+import { Reject } from "./reject.ts";
 import { ReceiptStore, type Observation } from "./store.ts";
 
 export interface ReceiptFacts {
@@ -35,7 +36,16 @@ export function toReceipt(
   observations: readonly Observation[] | null,
   facts: ReceiptFacts,
 ): Receipt {
-  checkProvider(want, provider);
+  const binding = checkProvider(want, provider);
+  if (
+    facts.evidenceClass !== binding.evidenceClass ||
+    observations?.some(
+      (row) =>
+        row.artifactDigest !== binding.artifactDigest ||
+        row.evidenceClass !== binding.evidenceClass,
+    )
+  )
+    throw new Reject("PRODUCER_BINDING_MISMATCH");
   const { verdict } = assess(want, required, observations);
   const seen = new Map((observations ?? []).map((o) => [o.assertionId, o.outcome]));
   const wanted = new Set(required);

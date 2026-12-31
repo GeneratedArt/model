@@ -51,3 +51,5 @@ Royalties are a signal from `royaltyInfo`. They are kept apart from mint proceed
 ## Limits and rollback
 
 Fuzzing used 1000 runs and invariants 64 × 64 with a fixed seed. Gas, compiler correctness and any deployed bytecode were not checked. The deployment registries are empty, so no address was tested. Removing this directory and its `OWNERSHIP.md` row undoes the change.
+
+The Solidity source and test pins were compared with the current website checkout at `fe66ead270bf9e67264460c08ba24a794ff25960`. The Node suite exercises the independent ABI, royalty signalling, exact wei splits and proceeds conservation. A fresh pinned native run passed all 15 independent tests under an isolated network namespace using Forge 1.0.0, solc 0.8.24 and forge-std v1.9.6. It used the archived `363e142f` source. The retained mutant receipts refer to their original run.

@@ -63,14 +63,23 @@ test("a green conclusion without proof never becomes a pass", async () => {
   const disputed = toReceipt(want, red, ids, rows, facts);
   assert.deepEqual([disputed.outcome, disputed.reasonCode], ["incomplete", "conclusion_disagrees"]);
   const skipped = await run("TAP version 13\nok 1 - adds # SKIP\nok 2 - subtracts\n1..2\n");
-  assert.equal(outcome(ids, skipped.rows), "incomplete");
+  assert.equal(toReceipt(want, skipped.p, ids, skipped.rows, facts).outcome, "incomplete");
+  assert.throws(() => outcome(ids, skipped.rows), /PRODUCER_BINDING_MISMATCH/);
   const soft = { ...want, advisory: true };
   const advisory = await run("TAP version 13\nok 1 - adds\nok 2 - subtracts\n1..2\n", soft);
-  assert.equal(outcome(ids, advisory.rows, soft), "advisory");
+  assert.equal(toReceipt(soft, advisory.p, ids, advisory.rows, facts).outcome, "advisory");
 });
 
 test("a receipt cannot be made for another run or before the job ended", async () => {
   const { p, rows } = await run();
   assert.throws(() => toReceipt({ ...want, runId: 5 }, p, [], rows, facts), Reject);
   assert.throws(() => toReceipt(want, p, [], rows, { ...facts, now: T0 }), /createdAt/);
+});
+
+test("a synthetic binding and its observations cannot be exported as observed", async () => {
+  const { p, rows } = await run();
+  assert.throws(
+    () => toReceipt(want, p, [], rows, { ...facts, evidenceClass: "observed" }),
+    /PRODUCER_BINDING_MISMATCH/,
+  );
 });

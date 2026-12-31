@@ -50,3 +50,5 @@ node --test packages/ipfs-provenance/test/*.test.ts
 - All content is synthetic. No gateway, provider or token was contacted.
 
 Removing this directory and its `OWNERSHIP.md` row undoes the change.
+
+An approved metadata root that is absent from the publication is `metadata_cid_missing`, even before token paths are requested. Metadata that has yet to be approved remains optional for a pre-mint record. The current website source still posts a ZIP to its pin provider and initially reuses the bundle CID as the metadata CID. The independent directory reader cannot verify that as a published artwork and metadata pair. [Pinned website script](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/templates/art-template/.github/scripts/pin.mjs)

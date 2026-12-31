@@ -440,3 +440,26 @@ test("logs that only look right are ignored, and malformed ones stop the index",
   throwsCode(() => decodeLog(upper), "log_malformed");
   throwsCode(() => decodeLog({ ...created, data: created.data.slice(0, 130) }), "log_malformed");
 });
+
+test("a mint hash must come from the same transaction and minter", () => {
+  const full = range(base, START, 110);
+  const event = full.logs.find((log) => decodeLog(log)?.name === "Minted");
+  assert.ok(event);
+  const other = full.logs.find((log) => log.txHash !== event.txHash);
+  assert.ok(other);
+  const [signature = "", , token = ""] = event.topics;
+  const wrongMinter = `0x${"0".repeat(24)}${B.slice(2)}`;
+  for (const changed of [
+    { ...event, txHash: other.txHash },
+    { ...event, topics: [signature, wrongMinter, token] },
+  ]) {
+    throwsCode(
+      () =>
+        ingest(empty(), {
+          ...full,
+          logs: full.logs.map((log) => (log === event ? changed : log)),
+        }),
+      "history_inconsistent",
+    );
+  }
+});

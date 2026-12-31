@@ -99,7 +99,7 @@ function checkRelease({ release, terms }: EditionEvidence, out: Findings): void 
   const matches =
     same(release.repository, terms.repository) &&
     release.tag === terms.tag &&
-    (release.bundleCid === null || release.bundleCid === terms.bundleCid);
+    release.bundleCid === terms.bundleCid;
   if (!matches) out.add("diverged", "release_differs", blocks, "release", "terms");
 }
 
