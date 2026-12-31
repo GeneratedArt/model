@@ -85,6 +85,7 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | n
   let size: { width: number; height: number; bytes: number; row: number } | null = null;
   const packed: Buffer[] = [];
   let at = 8;
+  let leftImageData = false;
   while (at + 12 <= b.length) {
     const length = b.readUInt32BE(at);
     const end = at + 12 + length;
@@ -92,7 +93,7 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | n
       return null;
     const type = b.toString("latin1", at + 4, at + 8);
     const body = b.subarray(at + 8, end - 4);
-    if ((type === "IHDR") !== (at === 8)) return null;
+    if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/u.test(type) || (type === "IHDR") !== (at === 8)) return null;
     if (type === "IHDR") {
       if (length !== 13) return null;
       const width = body.readUInt32BE(0);
@@ -102,18 +103,28 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | n
       if (!channels || !plain || !(width > 0 && height > 0)) return null;
       if (width > MAX_SIDE || height > MAX_SIDE) return null;
       size = { width, height, bytes: height * (1 + width * channels), row: 1 + width * channels };
-    } else if (type === "IDAT") packed.push(body);
-    else if (type === "IEND") {
-      if (!size || end !== b.length) return null;
+    } else if (type === "IDAT") {
+      if (leftImageData) return null;
+      packed.push(body);
+    } else if (type === "IEND") {
+      if (!size || length !== 0 || end !== b.length || packed.length === 0) return null;
       try {
-        const pixels = inflateSync(Buffer.concat(packed), { maxOutputLength: size.bytes });
-        if (pixels.length !== size.bytes) return null;
+        const compressed = Buffer.concat(packed);
+        // Node returns the buffer and the zlib engine with info enabled.
+        const { buffer: pixels, engine } = inflateSync(compressed, {
+          maxOutputLength: size.bytes,
+          info: true,
+        }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+        if (pixels.length !== size.bytes || engine.bytesWritten !== compressed.length) return null;
         // Each row starts with its filter, and only 0 to 4 exist.
         for (let i = 0; i < pixels.length; i += size.row) if ((pixels[i] ?? 5) > 4) return null;
         return { width: size.width, height: size.height };
       } catch {
         return null;
       }
+    } else {
+      if (/^[A-Z]/u.test(type)) return null;
+      leftImageData ||= packed.length > 0;
     }
     at = end;
   }

@@ -42,8 +42,9 @@ export async function collect(
   const lower = typeof digest === "string" ? digest.toLowerCase() : "";
   const claimed = SHA256.test(lower) ? lower : "none";
   try {
+    let binding;
     try {
-      checkProvider(want, provider);
+      binding = checkProvider(want, provider);
       attributed = true;
     } catch (err) {
       // Expiry is checked after the attribution, so the artifact is from this run.
@@ -86,13 +87,15 @@ export async function collect(
         if (!report.complete && outcome === "pass") outcome = "incomplete";
         if (want.advisory) outcome = "advisory";
         rows.set(a.id, {
-          schema: "generatedart.ci-observation/v1",
+          schema: "generatedart.ci-observation/v2",
+          evidenceClass: binding.evidenceClass,
           repository: want.repository,
           testedSha: want.testedSha,
           workflowPath: want.workflowPath,
           runId: want.runId,
           attempt: want.attempt,
           job: want.job,
+          jobId: want.jobId,
           artifactName: want.artifactName,
           artifactDigest,
           patchDigest: want.patchDigest,
@@ -131,6 +134,7 @@ const IDENTITY = [
   "runId",
   "attempt",
   "job",
+  "jobId",
   "artifactName",
   "patchDigest",
   "oracleDigest",

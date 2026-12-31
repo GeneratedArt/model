@@ -552,7 +552,7 @@ test("C12 evidence is bound to the exact patch and to the fixture's meaning", as
     artifact(undefined, { oracleDigest: `sha256:${"0".repeat(64)}` }),
   );
   const bytes = artifact();
-  await quarantined("PATCH_MISMATCH", bytes, {
+  await quarantined("PRODUCER_BINDING_MISMATCH", bytes, {
     w: { ...want, patchDigest: `sha256:${"1".repeat(64)}` },
   });
   await quarantined(
@@ -901,5 +901,35 @@ test("a store from another version is refused when it opens", () => {
     new ReceiptStore(join(dir, "new.db")).close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an archive cannot vouch for the job, checkout, patch, or oracle", async () => {
+  const clean = artifact();
+  const got = provider(clean);
+  const binding = got.binding!;
+  const { binding: _, ...without } = got;
+  const noDownload = () => Promise.reject(new Error("download must not begin"));
+  await quarantined("PRODUCER_BINDING_MISSING", clean, {
+    p: without,
+    d: deps(clean, { transport: noDownload }),
+  });
+  const sha = "f".repeat(40);
+  const digest = `sha256:${"f".repeat(64)}`;
+  for (const [manifest, source] of [
+    [{ job: "other" }, { job: "other" }],
+    [{}, { jobId: binding.jobId + 1 }],
+    [{ testedSha: sha }, { testedSha: sha }],
+    [{ patchDigest: digest }, { patchDigest: digest }],
+    [{ oracleDigest: digest }, { oracleDigest: digest }],
+    [{ attempt: 1 }, { attempt: 1 }],
+    [{}, { artifactId: binding.artifactId + 1 }],
+  ] as const) {
+    const bytes = artifact(undefined, manifest);
+    const envelope = provider(bytes);
+    await quarantined("PRODUCER_BINDING_MISMATCH", bytes, {
+      p: { ...envelope, binding: { ...envelope.binding!, ...source } },
+      d: deps(bytes, { transport: noDownload }),
+    });
   }
 });

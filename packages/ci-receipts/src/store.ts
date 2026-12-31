@@ -7,13 +7,15 @@ import { Reject, type RejectReason } from "./reject.ts";
 import { parseStrictJson } from "./strict-json.ts";
 
 export interface Observation {
-  schema: "generatedart.ci-observation/v1";
+  schema: "generatedart.ci-observation/v2";
+  evidenceClass: "synthetic" | "observed";
   repository: string;
   testedSha: string;
   workflowPath: string;
   runId: number;
   attempt: number;
   job: string;
+  jobId: number;
   artifactName: string;
   artifactDigest: string;
   patchDigest: string;
@@ -24,13 +26,15 @@ export interface Observation {
 }
 
 const observationShape = closed({
-  schema: oneOf("generatedart.ci-observation/v1"),
+  schema: oneOf("generatedart.ci-observation/v2"),
+  evidenceClass: oneOf("synthetic", "observed"),
   repository: str(),
   testedSha: str(/^[0-9a-f]{40}$/),
   workflowPath: str(),
   runId: int(1),
   attempt: int(1),
   job: str(),
+  jobId: int(1),
   artifactName: str(),
   artifactDigest: str(SHA256),
   patchDigest: str(SHA256),
@@ -40,7 +44,7 @@ const observationShape = closed({
   outcome: oneOf("pass", "fail", "skip", "incomplete", "advisory"),
 });
 
-const STORE_VERSION = 2;
+const STORE_VERSION = 3;
 
 /** One transaction holds the observations and the checkpoint, or neither. */
 export class ReceiptStore {
@@ -72,7 +76,15 @@ export class ReceiptStore {
   }
 
   static runKey(e: Expectation): string {
-    return digestOf([e.repositoryId, e.workflowPath, e.runId, e.attempt, e.job, e.artifactName]);
+    return digestOf([
+      e.repositoryId,
+      e.workflowPath,
+      e.runId,
+      e.attempt,
+      e.job,
+      e.jobId,
+      e.artifactName,
+    ]);
   }
 
   /** Returns "duplicate" for an exact redelivery. Any difference is a conflict. */

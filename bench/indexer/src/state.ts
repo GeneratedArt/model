@@ -151,6 +151,7 @@ class Draft {
       undo.push({ map: "tokens", key, previous: this.tokens.get(key) ?? null });
       this.tokens.set(key, value);
     };
+    const mints = new Map<string, RawLog>();
     for (const log of logs) {
       const address = log.address.toLowerCase();
       const event = decodeLog(log);
@@ -163,6 +164,13 @@ class Draft {
         const { slug, artist } = event;
         setProject({ address: project, slug, artist, block: header.number });
       } else if (this.projects.has(address)) {
+        const key = tokenKey(address, event.tokenId);
+        if (event.name === "Transfer" && event.from === ZERO_ADDRESS) mints.set(key, log);
+        if (event.name === "Minted") {
+          const transfer = mints.get(key);
+          if (transfer?.txHash !== log.txHash || transfer.logIndex + 1 !== log.logIndex)
+            throw new IndexError("history_inconsistent", key);
+        }
         this.applyToken(address, event, header.number, setToken);
       }
     }
@@ -183,8 +191,11 @@ class Draft {
       throw new IndexError("history_inconsistent", key);
     };
     if (event.name === "Minted") {
-      if (token?.mintBlock !== block || token.tokenHash !== null) return inconsistent();
+      if (token?.mintBlock !== block || token.tokenHash !== null || event.minter !== token.owner)
+        return inconsistent();
       setToken(key, { ...token, tokenHash: event.tokenHash });
+    } else if (event.to === ZERO_ADDRESS) {
+      return inconsistent();
     } else if (event.from === ZERO_ADDRESS) {
       const previous = BigInt(tokenId) - 1n;
       const inOrder = previous < 0n || this.tokens.has(tokenKey(project, previous.toString()));

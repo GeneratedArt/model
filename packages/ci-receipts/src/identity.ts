@@ -19,6 +19,7 @@ export interface Expectation {
   runId: number;
   attempt: number;
   job: string;
+  jobId: number;
   artifactName: string;
   /** Commit the run is attached to. */
   headSha: string;
@@ -29,6 +30,22 @@ export interface Expectation {
   oracleDigest: string;
   /** True when the job is allowed to fail without failing the workflow. */
   advisory: boolean;
+}
+
+/** Trusted producer index joined outside the archive to the provider's attempt and job. */
+export interface ProducerBinding {
+  schema: "generatedart.ci-producer-binding/v1";
+  evidenceClass: "synthetic" | "observed";
+  repositoryId: number;
+  runId: number;
+  attempt: number;
+  jobId: number;
+  job: string;
+  artifactId: number;
+  artifactDigest: string;
+  testedSha: string;
+  patchDigest: string;
+  oracleDigest: string;
 }
 
 /** Subset of provider API responses, read over an authenticated channel. */
@@ -46,6 +63,8 @@ export interface ProviderRecord {
     attemptStartedAt: number;
     attemptEndedAt: number;
   };
+  /** Independently supplied by the host. A value from inside the archive is invalid here. */
+  binding?: ProducerBinding;
   artifact: {
     id: number;
     name: string;
@@ -81,6 +100,20 @@ export interface Manifest {
 }
 
 const NAME = /^[A-Za-z0-9._/ -]{1,200}$/;
+const bindingShape = closed({
+  schema: oneOf("generatedart.ci-producer-binding/v1"),
+  evidenceClass: oneOf("synthetic", "observed"),
+  repositoryId: int(1),
+  runId: int(1),
+  attempt: int(1),
+  jobId: int(1),
+  job: str(NAME),
+  artifactId: int(1),
+  artifactDigest: str(SHA256),
+  testedSha: str(GIT_SHA),
+  patchDigest: str(SHA256),
+  oracleDigest: str(SHA256),
+});
 const providerShape = closed({
   run: closed({
     id: int(1),
@@ -95,6 +128,7 @@ const providerShape = closed({
     attemptStartedAt: int(),
     attemptEndedAt: int(),
   }),
+  "binding?": bindingShape,
   artifact: closed({
     id: int(1),
     name: str(NAME),
@@ -139,7 +173,7 @@ export function parseManifest(bytes: Uint8Array): Manifest {
 }
 
 /** Checked before any download. */
-export function checkProvider(want: Expectation, got: ProviderRecord): void {
+export function checkProvider(want: Expectation, got: ProviderRecord): ProducerBinding {
   if (providerShape(got, "provider")) throw new Reject("SCHEMA", "provider record");
   const { run, artifact } = got;
   if (
@@ -160,8 +194,26 @@ export function checkProvider(want: Expectation, got: ProviderRecord): void {
   // only provider-side evidence of which attempt produced this one.
   if (artifact.createdAt < run.attemptStartedAt || artifact.createdAt > run.attemptEndedAt)
     throw new Reject("ATTEMPT_UNPROVEN");
+  if (artifact.digest === null || !SHA256.test(artifact.digest.toLowerCase()))
+    throw new Reject("TRUSTED_DIGEST_MISSING");
+  const { binding } = got;
+  if (binding === undefined) throw new Reject("PRODUCER_BINDING_MISSING");
+  if (
+    binding.repositoryId !== run.repositoryId ||
+    binding.runId !== run.id ||
+    binding.attempt !== run.attempt ||
+    binding.job !== want.job ||
+    binding.jobId !== want.jobId ||
+    binding.artifactId !== artifact.id ||
+    binding.artifactDigest !== artifact.digest.toLowerCase() ||
+    binding.testedSha !== want.testedSha ||
+    binding.patchDigest !== want.patchDigest ||
+    binding.oracleDigest !== want.oracleDigest
+  )
+    throw new Reject("PRODUCER_BINDING_MISMATCH");
   // Last, because an expired artifact of this attempt can still contradict stored evidence.
   if (artifact.expired) throw new Reject("ARTIFACT_EXPIRED");
+  return binding;
 }
 
 /** The manifest is self-reported. It can only contradict, never vouch. */

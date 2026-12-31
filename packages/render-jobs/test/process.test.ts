@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { crc32 } from "node:zlib";
 import {
   assessCapture,
   isComplete,
   jobId,
   objectMetadata,
   outputKey,
+  pngSize,
   processDelivery,
   type RenderEvidence,
 } from "../src/index.ts";
@@ -403,4 +405,34 @@ test("a store that never answers ends at the deadline", async () => {
     [r.delivery, r.capture, r.reasons],
     ["retry", "unverified", ["DEPENDENCY_ERROR"]],
   );
+});
+
+test("capture rejects PNG data that decodes but exceeds its valid chunk stream", () => {
+  const clean = Buffer.from(png());
+  function chunk(name: string, data: Buffer): Buffer {
+    const encoded = Buffer.alloc(data.length + 12);
+    encoded.writeUInt32BE(data.length);
+    encoded.write(name, 4, "ascii");
+    data.copy(encoded, 8);
+    encoded.writeUInt32BE(crc32(encoded.subarray(4, -4)), encoded.length - 4);
+    return encoded;
+  }
+  assert.ok(pngSize(clean));
+  const before = clean.subarray(0, 33);
+  const bytes = clean.readUInt32BE(33);
+  const data = clean.subarray(41, 41 + bytes);
+  const end = clean.subarray(45 + bytes);
+  for (const altered of [
+    Buffer.concat([before, chunk("IDAT", Buffer.concat([data, Buffer.of(0)])), end]),
+    Buffer.concat([before, chunk("IDAT", data), chunk("IEND", Buffer.of(0))]),
+    Buffer.concat([before, chunk("ABCD", Buffer.alloc(0)), clean.subarray(33)]),
+    Buffer.concat([
+      before,
+      chunk("IDAT", data.subarray(0, 1)),
+      chunk("tEXt", Buffer.of(0)),
+      chunk("IDAT", data.subarray(1)),
+      end,
+    ]),
+  ])
+    assert.equal(pngSize(altered), null);
 });

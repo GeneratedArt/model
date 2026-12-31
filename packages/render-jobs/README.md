@@ -50,3 +50,9 @@ Read from `GeneratedArt/website` at `363e142f`. Paths and blob digests are in `s
 - The readiness signal and the token hash come from the page, so artist code can state both. They show that the page cooperated, and the bundle digest and stored bytes are the parts that do not depend on it.
 - The CID check covers its form only. `bundleDigest` binds the content.
 - The page status in the browser test is fixed at 200 by the harness.
+
+## Current website regression
+
+Website revision `fe66ead270bf9e67264460c08ba24a794ff25960` includes the ad-hoc preview repair. From the pinned read-only checkout, `node --test tests/preview.test.mjs` passed 17 synthetic cases on Node 22.24.0. The producer selects the owner's project and stored bundle in one lookup and queues the resolved CID. The capture worker rejects unsuccessful navigation and a missing readiness signal for ad-hoc previews. [Preview producer](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/workers/api/src/lib/preview.ts) · [Capture consumer](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/workers/capture/src/index.ts)
+
+The 0xpreview iframe mismatch remains in the pinned mint page. Its URL still fails the renderer's hexadecimal hash rule. The mint queue still allows a timeout fallback. The ad-hoc worker accepts an alphanumeric preliminary CID shape, leaving resolution to later stages. The model's capture tests additionally reject extra compressed bytes, nonconsecutive image chunks and an invalid end chunk. Actual browser, gateway and object-storage behaviour remain unverified. [Mint page](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/app/src/pages/mint/%5Bslug%5D.astro) · [Renderer](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/workers/renderer/src/index.ts)

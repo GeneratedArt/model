@@ -33,3 +33,5 @@ One test runs 150 random histories with overlaps, repeats, shuffled logs and reo
 - Logs omitted from the end of a block are found only if a later event or a second read disagrees.
 
 Removing this directory and its `OWNERSHIP.md` row undoes the change.
+
+The pinned project emits the mint transfer followed by `Minted` in the same transaction. The indexer refuses a hash attached by a different transaction or minter. A missing event continues to leave the token hash unresolved for an independent read. The pinned project refuses zero-address transfers and exposes no burn transition. [Current contract](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/contracts/src/GenArtProject.sol)

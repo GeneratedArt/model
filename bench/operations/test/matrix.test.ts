@@ -32,7 +32,7 @@ const EXPECTED: Record<string, string> = {
   "POST /projects/:slug/approve": "401 403 403 403 200 200 401",
   "POST /projects/:slug/publish": "403 403 403 403 403 403 200",
   "POST /projects/:slug/archive": "401 403 403 403 200 200 401",
-  "POST /projects/:slug/preview": "401 200 200 200 200 200 401",
+  "POST /projects/:slug/preview": "401 403 403 403 200 200 401",
   "POST /editions/:id/request-physical": "401 403 403 403 403 403 401",
   "POST /galleries": "401 403 403 403 403 200 401",
   "POST /galleries/:slug/exhibitions": "401 403 403 403 200 200 401",
@@ -259,4 +259,18 @@ test("drift between the source and the table is named", () => {
 test("the README table comes from the matrix", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.ok(readme.includes(renderMatrix(matrix)));
+});
+
+test("preview requires the project owner or review role and an available release state", () => {
+  const preview = route("POST /projects/:slug/preview");
+  const owner = PERSONAS["artist"] as Actor;
+  const curator = PERSONAS["curator"] as Actor;
+  const owned = { ...resource, ownerId: owner.id, state: "live" };
+  assert.equal(decide(preview, owner, owned).allow, true);
+  assert.deepEqual(decide(preview, owner, { ...owned, state: "draft" }), {
+    allow: false,
+    status: 409,
+    at: "state",
+  });
+  assert.equal(decide(preview, curator, { ...resource, state: "approved" }).allow, true);
 });

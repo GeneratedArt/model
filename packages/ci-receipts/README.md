@@ -6,7 +6,7 @@ Issue [#10](https://github.com/GeneratedArt/model/issues/10). Turns downloaded C
 pnpm test packages/ci-receipts
 ```
 
-The package never talks to a network, never writes to GitHub and holds no credential. The caller injects a transport and an expectation that names the exact repository, commit, workflow, run and attempt.
+The package never talks to a network, never writes to GitHub and holds no credential. The caller injects a transport and an expectation that names the exact repository, commit, workflow, run, attempt and numeric job ID.
 
 ## The twelve controls
 
@@ -40,8 +40,9 @@ A `Receipt` has no place for `oracleDigest`. A check keeps its ID when the test 
 ## Limits
 
 - No product workflow emits the manifest this package requires. Until one does, real product artifacts are quarantined. Adding it is a change to `GeneratedArt/website`, which is out of scope here.
-- GitHub's records contain no job, tested commit, patch digest or oracle digest. For `C08` and `C12` those four are compared only with the manifest inside the artifact, which the workflow wrote. A dishonest workflow can state them falsely.
-- GitHub's artifact record does not state the run attempt. The caller must take it from the run record. The manifest's claim alone is not enough.
+- A host must join an independently recorded `generatedart.ci-producer-binding/v1` to the authenticated repository, run attempt and job record. It fixes the repository and job IDs, run, attempt, checked-out SHA, patch, oracle, and artifact ID and digest. An artifact manifest cannot supply this binding or override it. The synthetic fixture exercises independent contradictory bindings. Both product repositories still need reviewed producers.
+- GitHub's artifact record does not state the run attempt. The caller must take it from an attempt-specific job record. A matching timestamp alone cannot clear the independent binding.
+- The private receipt store uses version 3. Older stores lack the independently bound job ID and require recollection. Keep the old store for audit and collect into a separate path.
 - The Foundry and Playwright parsers were written against the documented report shapes and synthetic samples. They have not read a report from a real product run.
 - Redaction finds known credential shapes and planted markers. It cannot find an unknown secret format.
 - The outcomes are evidence about a run. They do not say that the tested code is correct.

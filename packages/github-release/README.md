@@ -59,3 +59,5 @@ node --test packages/github-release/test/*.test.ts
 - An administrator can bypass branch protection. The trace checks what happened, not what was allowed.
 
 Removing this directory and its `OWNERSHIP.md` row undoes the change.
+
+The source and template workflow review was refreshed at website revision `fe66ead270bf9e67264460c08ba24a794ff25960`. Onboarding, the template or bare fallback, branch protection, review, pin acknowledgement and internal publication remain distinct. The repository receipt reports both curator policies. It cannot certify the template's pin response because the current script submits the ZIP and assigns its CID to metadata. [Artist routes](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/workers/api/src/routes/artists.ts) · [GitHub App](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/workers/api/src/lib/github-app.ts) · [Pin script](https://github.com/GeneratedArt/website/blob/fe66ead270bf9e67264460c08ba24a794ff25960/templates/art-template/.github/scripts/pin.mjs)

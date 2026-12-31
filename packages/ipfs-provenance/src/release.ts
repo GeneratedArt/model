@@ -74,6 +74,7 @@ interface Coverage extends PublishedRelease {
 export type IntegrityCode =
   | "bundle_cid_differs"
   | "metadata_cid_differs"
+  | "metadata_cid_missing"
   | "metadata_not_approved"
   | "metadata_reuses_bundle"
   | "bytes_not_retrieved";
@@ -114,6 +115,8 @@ export function reportRelease(input: ReleaseInput): ReleaseReport {
 
   const differences: IntegrityCode[] = [];
   if (published.bundleCid !== approved.bundle.cid) differences.push("bundle_cid_differs");
+  if (published.metadataCid === null && approved.metadata !== null)
+    differences.push("metadata_cid_missing");
   if (published.metadataCid !== null) {
     if (published.metadataCid === published.bundleCid) differences.push("metadata_reuses_bundle");
     if (approved.metadata === null) differences.push("metadata_not_approved");
