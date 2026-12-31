@@ -134,6 +134,12 @@ class Channel:
     method: str
     mode: str
 
+    @property
+    def normalized_unit(self) -> str:
+        return next(
+            name for name, spec in UNITS.items() if spec == (self.dimension, 1.0, 0.0)
+        )
+
 
 @dataclass(frozen=True)
 class Source:

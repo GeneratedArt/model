@@ -108,6 +108,8 @@ class InputCases(unittest.TestCase):
         self.assertEqual(meters.payload[0].sample.status, "value")
         self.assertEqual(meters.payload[1].sample.status, "missing")
         self.assertEqual(meters.payload[3].sample.status, "estimated")
+        channel = make_picker(inches).inspect(0)["channels"][0]
+        self.assertEqual((channel["sourceUnit"], channel["unit"]), ("in", "m"))
         self.assertEqual(meters.payload[1].arrived_us - meters.payload[1].at_us, 50)
         wrong = series("wrong", "1", [0, 0], times=[1, 1])
         with self.assertRaisesRegex(InputError, "time_order"):

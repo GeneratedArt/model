@@ -195,7 +195,8 @@ class Picker:
             "channels": [
                 {
                     "label": f"channel-{i + 1}",
-                    "unit": c.unit,
+                    "sourceUnit": c.unit,
+                    "unit": c.normalized_unit,
                     "basis": c.dimension,
                     "calibration": "declared",
                     "mode": c.mode,
