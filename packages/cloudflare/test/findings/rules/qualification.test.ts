@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { structuredDigest } from "@generatedart/contracts";
-import { RULES } from "../../../src/findings/rules/index.ts";
-import { qualifyPrivateDetections } from "../../../src/findings/rules/qualification.ts";
+import { qualifyPrivateDetections, RULES } from "@generatedart/cloudflare/findings/rules";
 import type { Labelled } from "../../../src/qualification/bench/detection.ts";
 import { DEVELOPMENT_CASES } from "./cases.ts";
 

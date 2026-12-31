@@ -878,12 +878,13 @@ test("borrowed queue settings need independently verified restoration", async (t
       );
       assert.deepEqual(report.leftBehind, state === "restored" ? [] : [1]);
       const evidence = report.trials[0]?.restoration;
-      assert.equal(evidence?.before, restoreEvidence);
-      assert.equal(evidence?.state, state);
-      assert.deepEqual(evidence?.touched, [
+      assert.ok(evidence);
+      assert.equal(evidence.before, restoreEvidence);
+      assert.equal(evidence.state, state);
+      assert.deepEqual(evidence.touched, [
         { address: queue.address, fields: ["message_retention_period"] },
       ]);
-      assert.equal(evidence?.after === restoreEvidence, state === "restored");
+      assert.equal(evidence.after === restoreEvidence, state === "restored");
       if (effect === "withdrawn") assert.equal(report.stoppedBy, "approval_withdrawn");
     });
   }

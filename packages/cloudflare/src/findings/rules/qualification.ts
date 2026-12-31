@@ -15,7 +15,7 @@ import {
   type Labelled,
   scoreDetections,
 } from "../../qualification/bench/detection.ts";
-import { RULES } from "./index.ts";
+import { RULES } from "./catalog.ts";
 
 export interface LabelPin {
   readonly projectKey: string;
@@ -36,13 +36,11 @@ interface FrozenLabels {
 const MAX_BYTES = 1024 * 1024;
 const MAX_CASES = 2_000;
 const MIN_CASES = 100;
-const RULE_IDS = new Set(RULES.rules.map(({ id }) => id));
 const CASE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/u;
 const refused = () =>
   new ConnectorError("invalid_request", "private detection evidence is invalid");
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const rule = (value: unknown): value is string => typeof value === "string" && RULE_IDS.has(value);
 
 function fromPrivateFile(path: string): unknown {
   if (!isAbsolute(path)) throw refused();
@@ -87,6 +85,9 @@ function inspect(value: unknown, pin: LabelPin, development: ReadonlySet<string>
     throw refused();
   const cases: Labelled[] = [];
   const seen = new Set(development);
+  const knownRules = new Set(RULES.rules.map(({ id }) => id));
+  const isRule = (value: unknown): value is string =>
+    typeof value === "string" && knownRules.has(value);
   for (const entry of value["cases"] as readonly unknown[]) {
     if (!object(entry) || Object.keys(entry).length !== 2) throw refused();
     const { id, rules } = entry;
@@ -95,8 +96,8 @@ function inspect(value: unknown, pin: LabelPin, development: ReadonlySet<string>
       !CASE_ID.test(id) ||
       seen.has(id) ||
       !Array.isArray(rules) ||
-      rules.length > RULE_IDS.size ||
-      !rules.every(rule) ||
+      rules.length > knownRules.size ||
+      !rules.every(isRule) ||
       new Set(rules).size !== rules.length
     )
       throw refused();
