@@ -11,6 +11,8 @@ python3 -B apps/art-inputs/run.py --domain earth --fixture spectral-sky --channe
 Add `--output` with a new SVG path to save editable original marks, field cells, a gesture plate or
 a network study. Add `--sound-output` with a new WAV path for a non-musical parameter cue and
 `--time-scale NUM DEN` to disclose time compression. Derived cues use relative microseconds.
+The score identifies when fixture list order, stable edge IDs or a raster scan supply synthetic
+cue times. Clock uncertainty belongs to observations that declare an observation clock.
 The catalog labels file and offline replay capability. Device and provider adapters stay unavailable.
 
 To pick an authorized synthetic local file, give `--directory`, `--filename` and

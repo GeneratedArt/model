@@ -196,6 +196,11 @@ class InputCases(unittest.TestCase):
         shuffled["data"]["edges"].reverse()
         shuffled["data"]["nodes"].reverse()
         self.assertEqual(decode(graph), decode(shuffled))
+        profile = make_picker(decode(graph)).inspect(0)
+        self.assertEqual(profile["kind"], "graph")
+        self.assertEqual(profile["presentationOrder"], "stable-edge-id")
+        self.assertEqual(profile["presentationIntervalUs"], 100_000)
+        self.assertIsNone(profile["clockErrorUs"])
         self.assertEqual(
             abstract_study.transitions(["east", "up", "east"]),
             ((("east", "up"), 1), (("up", "east"), 1)),

@@ -171,11 +171,26 @@ class Picker:
     def inspect(self, now_us):
         self._verify("preview", now_us)
         ds = self._dataset
+        timed = ds.kind in {"series", "events"}
+        order, interval = {
+            "graph": ("stable-edge-id", 100_000),
+            "raster": ("row-major-scan", 80_000),
+            "matrix": ("row-major-cells", 100_000),
+            "volume": ("row-major-cells", 100_000),
+            "categories": ("unmapped-labels", None),
+        }.get(
+            ds.kind,
+            ("observed-order", None) if timed else ("fixture-list-order", 100_000),
+        )
         return {
             "evidenceClass": "synthetic",
             "kind": ds.kind,
-            "clockErrorUs": ds.source.estimated_error_us,
-            "timeBasis": "relative-microseconds",
+            "clockErrorUs": ds.source.estimated_error_us if timed else None,
+            "timeBasis": "observed-microseconds"
+            if timed
+            else "synthetic-presentation-microseconds",
+            "presentationOrder": order,
+            "presentationIntervalUs": interval,
             "retention": "memory-only",
             "channels": [
                 {
