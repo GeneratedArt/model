@@ -64,21 +64,28 @@ The class follows from the network port that requests really went through. A rea
 
 The report has digests in place of answers. A short answer can be guessed from its digest, so the report is private.
 
+## Borrowed queue restoration
+
+A synthetic trial that lends a queue pins the `queue-settings/v1` projection in `trials.restoreEvidence`. It includes the exact account-scoped queue path and the three settings `delivery_delay`, `delivery_paused` and `message_retention_period`. The separately injected reader reports the exact trial and phase, its author, the observation time and full settings. The preflight must match the pin before a trial writes. The guard accepts a compact JSON `settings` patch with the approved scalar fields and records which fields may have been touched before dispatch. Unsupported borrowed PATCH and PUT requests are refused before dispatch.
+
+After cleanup the independent reader must return fresh evidence from the same source. A changed projection fails the trial. A missing, stale or mismatched observation leaves it incomplete and records the trial in `leftBehind` for manual recovery. A cleanup acknowledgment alone cannot clear it. Keep the report private because it contains provider paths and digests. The restoration reader has a synthetic implementation in tests.
+
 ## Recovery
 
-| `stoppedBy`                                          | Do                                                                                   |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `cancelled`, `outside_window`, `request_cap`         | Write a new scope and ask again. The old results stay `incomplete`                   |
-| `cost_cap`, `cost_unknown`                           | Find out what costs money before anything else is sent                               |
-| `token_not_active`, `wrong_account`, `grant_changed` | Stop using the token and ask who manages the credentials                             |
-| `permission_missing`                                 | Check the operation's documentation. Do not take a wider token to get past it        |
-| `permission_too_wide`                                | Ask for a token with exactly the listed permissions                                  |
-| `revision_changed`                                   | Plan again at the new commit                                                         |
-| `approval_withdrawn`                                 | Ask the owner. Look at `leftBehind`                                                  |
-| `mixed_networks`                                     | A defect of the host: it used a synthetic and a real provider in one run             |
-| `unexpected_request`                                 | A defect of the connector or its host. Report it with the operation, without the URL |
-| `step_uncertain`, `cleanup_failed`                   | Read the environment by hand. Do not repeat the step                                 |
-| `output_failed`                                      | Repair the storage and run again                                                     |
+| `stoppedBy`                                          | Do                                                                                                        |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `cancelled`, `outside_window`, `request_cap`         | Write a new scope and ask again. The old results stay `incomplete`                                        |
+| `cost_cap`, `cost_unknown`                           | Find out what costs money before anything else is sent                                                    |
+| `token_not_active`, `wrong_account`, `grant_changed` | Stop using the token and ask who manages the credentials                                                  |
+| `permission_missing`                                 | Check the operation's documentation. Do not take a wider token to get past it                             |
+| `permission_too_wide`                                | Ask for a token with exactly the listed permissions                                                       |
+| `revision_changed`                                   | Plan again at the new commit                                                                              |
+| `approval_withdrawn`                                 | Ask the owner. Look at `leftBehind`                                                                       |
+| `mixed_networks`                                     | A defect of the host: it used a synthetic and a real provider in one run                                  |
+| `unexpected_request`                                 | A defect of the connector or its host. Report it with the operation, without the URL                      |
+| `step_uncertain`, `cleanup_failed`                   | Read the environment by hand. Do not repeat the step                                                      |
+| `restoration_changed`, `restoration_unverified`      | Check and record the full borrowed settings through the independent reader before approval of a new trial |
+| `output_failed`                                      | Repair the storage and run again                                                                          |
 
 ## Limits
 
@@ -86,7 +93,7 @@ The report has digests in place of answers. A short answer can be guessed from i
 - The guard covers the REST API. A scope with GraphQL or S3 operations is refused, because their requests share a path.
 - `zones.list` has no account in its path. It shows what the token can see, so the token itself has to be limited to the scope.
 - The provider does not always tell which permissions a token has. The host then has to answer from the record of how the token was made, and the reviewer has to know that.
-- The guard reads paths, not bodies. A change of something that the trial made can still name a foreign resource in its body, such as the Worker of a queue consumer. The environment has to be disposable as a whole.
+- The borrowed queue guard checks the request body against the approved scalar projection. Other synthetic trial writes still depend on isolation of the whole disposable environment.
 - A trial learns what it made from the answer to a `POST`. Resources that are made in another way cannot be cleaned up by it.
 - Evidence of the independent source counts for a week.
 - A sample that matches shows one answer at one moment. It says nothing about products that are not in the scope.

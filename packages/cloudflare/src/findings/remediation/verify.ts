@@ -119,6 +119,7 @@ export function verify(
   if (!isTimestamp(change.at) || change.at < proposal.baseline.observedAt) {
     throw stale("the change is older than the baseline");
   }
+  if (change.at < proposal.preparedAt) throw stale("the change is older than the proposal");
   if (Date.parse(change.at) > now) throw stale("the change is not finished");
   if ([before, finding].some((x) => x.evidenceClass !== after.evidenceClass))
     throw stale("the evidence is of another kind");

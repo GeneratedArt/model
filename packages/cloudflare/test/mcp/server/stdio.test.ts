@@ -259,7 +259,7 @@ test("a repeated request ID does not start a second call", async () => {
   await host.close();
 });
 
-test("a cancelled request stops its call and frees its ID", async () => {
+test("a cancelled request stops its call and retires its ID", async () => {
   let aborted = 0;
   const { open, call, say, lines, connector, host } = raw((call, signal) => {
     signal.addEventListener("abort", () => (aborted += 1));
@@ -272,7 +272,12 @@ test("a cancelled request stops its call and frees its ID", async () => {
   assert.deepEqual([aborted, connector.running], [1, 0]);
   assert.equal(lines.filter((l) => l.id === 1).length, 0, "a cancelled request is not answered");
   await call(1);
-  assert.equal(connector.running, 1);
+  assert.equal(connector.running, 0, "a cancelled ID is retired");
+  await say({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+  await call(2);
+  assert.equal(connector.running, 1, "an unknown cancel does not retire an unused ID");
+  await say({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } });
+  assert.equal(connector.running, 1, "a replay cannot interrupt a different call");
   await host.close();
 });
 

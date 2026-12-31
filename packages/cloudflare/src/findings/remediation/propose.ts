@@ -119,7 +119,11 @@ export function propose(
     ...{ ruleSetVersion: rules.version, profileDigest: profileDigest(profile) },
     baseline: {
       snapshotDigest: snapshotDigest(snapshot),
-      observedAt: observed.evidence.map((e) => e.observedAt).sort()[0] ?? report.evaluatedAt,
+      observedAt:
+        observed.evidence
+          .map((e) => e.observedAt)
+          .sort()
+          .at(-1) ?? report.evaluatedAt,
     },
     ...{ target: resource, actual: observed.actual, others: observed.others },
     expected: observed.expected,

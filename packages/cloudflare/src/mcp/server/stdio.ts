@@ -14,6 +14,7 @@ import type { Log } from "./log.ts";
 
 /** A longer message ends the connection. The largest input a tool takes is 64 KiB. */
 export const MAX_MESSAGE_BYTES = 1_048_576;
+const MAX_CANCELLED_IDS = 4_096;
 
 /** Who the process works for. The supervisor that starts it decides, and it never changes. */
 export type Session = Pick<Context, "projectKey" | "principalId" | "environment">;
@@ -41,10 +42,12 @@ export interface Host {
  */
 export function serve(options: HostOptions): Host {
   const { connector, session, clock, log, callMs = 30_000 } = options;
+  // Copy the launcher-supplied identity once, including when a launcher reuses its options.
+  const identity = { ...session };
   // Fails now, and not at the first call, if the session is not valid.
   const context = () =>
     createContext({
-      ...session,
+      ...identity,
       requestId: `req_${randomUUID()}`,
       deadline: new Date(clock.now() + callMs).toISOString(),
     });
@@ -109,6 +112,7 @@ class Wire implements Transport {
   onmessage?: (message: JSONRPCMessage) => void;
   readonly #inner: StdioServerTransport;
   readonly #open = new Set<string | number>();
+  readonly #cancelled = new Set<string | number>();
 
   constructor(inner: StdioServerTransport, log: Log, gone: () => void) {
     this.#inner = inner;
@@ -119,15 +123,19 @@ class Wire implements Transport {
     inner.onerror = (error) => this.onerror?.(error);
     inner.onmessage = (message) => {
       if ("method" in message && "id" in message) {
-        if (this.#open.has(message.id)) {
+        if (this.#open.has(message.id) || this.#cancelled.has(message.id)) {
           log("duplicate_request");
           return;
         }
         this.#open.add(message.id);
       } else if ("method" in message && message.method === "notifications/cancelled") {
-        // A cancelled request is not answered, so its ID is free again.
+        // In-flight work may still settle after abort. Retire its ID for the session so a
+        // late reply or another cancel cannot be associated with a different call.
         const id = message.params?.["requestId"];
-        if (typeof id === "string" || typeof id === "number") this.#open.delete(id);
+        if ((typeof id === "string" || typeof id === "number") && this.#open.delete(id)) {
+          this.#cancelled.add(id);
+          if (this.#cancelled.size >= MAX_CANCELLED_IDS) gone();
+        }
       }
       this.onmessage?.(message);
     };
@@ -138,7 +146,10 @@ class Wire implements Transport {
   }
 
   send(message: JSONRPCMessage): Promise<void> {
-    if (!("method" in message) && message.id !== undefined) this.#open.delete(message.id);
+    if (!("method" in message) && message.id !== undefined) {
+      if (this.#cancelled.has(message.id)) return Promise.resolve();
+      this.#open.delete(message.id);
+    }
     return this.#inner.send(message);
   }
 

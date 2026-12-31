@@ -12,6 +12,7 @@ import {
 import { pick } from "../bench/index.ts";
 import type { Json } from "../mock/index.ts";
 import { Guard } from "./guard.ts";
+import { borrowedQueue, checkedRestoration, type ReadRestoration } from "./restoration.ts";
 import { type CertificationPlan, planCertification, planProblems, type StopRule } from "./plan.ts";
 import {
   type Evidence,
@@ -53,11 +54,13 @@ export interface Connection {
 export interface RealPorts {
   loadScope(scopeRef: string): Promise<unknown>;
   decision(planDigest: Sha256, purpose: string): Promise<Decision | null>;
-  /** The provider's IDs of the scope's accounts and zones. Nothing else is reachable. */
+  /** The IDs of accounts in scope order, followed by the IDs of zones in scope order. */
   scopeIds(scope: Scope): Promise<readonly string[]>;
   /** Builds the connector on the guarded network. */
   connect(scope: Scope, guard: (http: HttpPort) => HttpPort): Promise<Connection>;
   evidence(digest: Sha256): Promise<Evidence | null>;
+  /** Private, independently read synthetic queue state. There is no live implementation. */
+  readonly readRestoration?: ReadRestoration;
   /** The price of all requests so far in millionths, or null when nobody knows. */
   costSoFar(sent: number): Promise<number | null>;
   /** The commit and the manifest that run now. */
@@ -93,6 +96,12 @@ export interface SampleResult {
 export type StepState = "done" | "failed" | "unknown" | "skipped";
 export interface TrialResult {
   readonly trial: number;
+  readonly restoration?: {
+    readonly state: "restored" | "changed" | "unverified";
+    readonly before: Sha256;
+    readonly after: Sha256 | null;
+    readonly touched: Guard["touched"];
+  };
   readonly steps: Readonly<Record<TrialStep, StepState>>;
 }
 
@@ -223,8 +232,16 @@ export async function runReal(
   }
 
   const scopeIds = await ports.scopeIds(scope).catch(() => null);
-  if (scopeIds?.length !== scope.accounts.length + scope.zones.length)
+  if (
+    scopeIds?.length !== scope.accounts.length + scope.zones.length ||
+    !scopeIds.every((id) => /^[A-Za-z0-9_-]{1,128}$/u.test(id))
+  )
     return no("scope_not_resolved", plan);
+  const borrowed = (scope.trials?.disposable ?? [])
+    .filter(borrowedQueue)
+    .map((path) => `/client/v4/accounts/${scopeIds[0] ?? ""}/${path}`);
+  if (borrowed.length > 0 && ports.readRestoration === undefined)
+    return no("restoration_unverified", plan);
 
   // --- From here on something may be sent ---
 
@@ -311,14 +328,61 @@ export async function runReal(
         const result: Record<TrialStep, StepState> = {
           ...{ create: "skipped", deploy: "skipped", rollback: "skipped", cleanup: "skipped" },
         };
-        trials.push({ trial, steps: result });
+        let restoration: TrialResult["restoration"];
+        const pin = scope.trials.restoreEvidence;
+        const read = async (phase: "before" | "after") => {
+          const purpose = phase === "before" ? "create" : "cleanup";
+          await goOn(purpose);
+          const since = clock.now();
+          const query = { phase, trial, addresses: borrowed } as const;
+          const observed = await ports.readRestoration?.(query, halt.signal).catch(() => null);
+          await goOn(purpose);
+          const digest = checkedRestoration(observed, {
+            ...query,
+            preparedBy: plan.preparedBy,
+            since,
+            now: clock.now(),
+          });
+          return { digest, by: digest === null ? null : (observed?.by ?? null) };
+        };
         leftBehind.add(trial);
         try {
+          let author: string | null = null;
+          if (borrowed.length > 0) {
+            if (guard.synthetic !== true) throw new Stop("restoration_unverified");
+            const before = await read("before");
+            if (before.digest !== pin) throw new Stop("restoration_unverified");
+            author = before.by;
+          }
+          guard.beginRestoration(borrowed);
           await runTrial(connection, trial, result, goOn, guard, halt.signal);
+          if (guard.touched.length > 0) {
+            const observed = await read("after");
+            const after = observed.by === author ? observed.digest : null;
+            const state = after === null ? "unverified" : after === pin ? "restored" : "changed";
+            restoration = { before: pin, after, state, touched: guard.touched };
+            if (state !== "restored")
+              throw new Stop(
+                state === "changed" ? "restoration_changed" : "restoration_unverified",
+              );
+          }
         } finally {
           guard.leave();
+          const touched = guard.touched;
+          if (touched.length > 0 && restoration === undefined)
+            restoration = { before: pin, after: null, state: "unverified", touched };
+          guard.beginRestoration([]);
           const mayExist = ["done", "unknown"].includes(result.create) || guard.hasLeftovers;
-          if (!mayExist || result.cleanup === "done") leftBehind.delete(trial);
+          if (
+            (!mayExist || result.cleanup === "done") &&
+            (restoration === undefined || restoration.state === "restored")
+          )
+            leftBehind.delete(trial);
+          trials.push({
+            trial,
+            steps: result,
+            ...(restoration === undefined ? {} : { restoration }),
+          });
         }
       }
     }
@@ -346,11 +410,16 @@ export async function runReal(
   }
   const isWrong =
     samples.some(({ verdict }) => verdict === "mismatch") ||
-    trials.some(({ steps }) => Object.values(steps).includes("failed"));
+    trials.some(
+      ({ steps, restoration }) =>
+        Object.values(steps).includes("failed") || restoration?.state === "changed",
+    );
   const isWhole =
     stopped() === null &&
     samples.every(({ verdict }) => verdict === "match") &&
-    trials.length === (scope.trials?.count ?? 0);
+    trials.length === (scope.trials?.count ?? 0) &&
+    trials.every(({ steps }) => Object.values(steps).every((state) => state === "done")) &&
+    leftBehind.size === 0;
   // Without a single request there is no evidence of any class.
   const real = guard.synthetic === false ? guard.sent : 0;
   const isReal = real > 0 && !hasSyntheticAnswer;

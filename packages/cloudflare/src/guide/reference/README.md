@@ -35,6 +35,14 @@ Try it with the Claude Code and Codex you have installed. This makes no inferenc
 node packages/cloudflare/test/mcp/clients/real.ts
 ```
 
+## Reproduce the monitoring checks
+
+```bash
+pnpm test packages/cloudflare/test/signals packages/cloudflare/test/findings packages/cloudflare/test/mcp packages/cloudflare/test/supervision/autonomy packages/cloudflare/test/qualification/certification
+```
+
+These suites use synthetic providers, including for worker and queue analytics, usage, security event coverage, incident drafts and certification recovery. The [runbooks](../runbooks/README.md) explain how to handle incomplete evidence. The [transport decision](../../mcp/remote/README.md) records the requirements for considering HTTP. Local clients use stdio.
+
 ## Add a project
 
 Each project has its own process, client configuration, grant, aliases, credentials and receipts. They share only this code. Nine projects are nine of each.

@@ -236,9 +236,9 @@ void test("nothing is read after the deadline", async () => {
   const p = workerPorts(everyMinute, { maxDuration: 60 });
   p.client.latencyMs = 25_000;
   const outcome = await queryWorkerAnalytics(p, context(), workerQuery());
-  // Settings, then two parts. The third would start 75 seconds in, and there are 60.
+  // The second data part starts before the deadline and arrives after it.
   assert.equal(p.client.calls.length, 3);
-  assert.deepEqual(reasons(signalsOf(outcome)), [null, null, "deadline_exceeded"]);
+  assert.deepEqual(reasons(signalsOf(outcome)), [null, "deadline_exceeded", "deadline_exceeded"]);
   p.client.calls.length = 0;
   const late = await queryWorkerAnalytics(p, context(), workerQuery());
   assert.deepEqual([late.error?.code, p.client.calls.length], ["deadline_exceeded", 0]);

@@ -390,10 +390,14 @@ export class ShadowController {
         await this.#release(proposalId);
         return "log_unavailable";
       }
-      if (this.#isStopped() || this.#revoked.has(rule.id)) {
-        // Stopped or revoked while that was stored. It never ran, and the log should say so.
-        await this.#settle(proposalId, "not_applied");
-        return this.#status() ?? this.#end("denied");
+      const dispatchDoubt =
+        this.#isStopped() || this.#revoked.has(rule.id)
+          ? "denied"
+          : await this.#lastDoubt(rule, proposal);
+      if (dispatchDoubt !== null || this.#isStopped() || this.#revoked.has(rule.id)) {
+        // A decision may change while the start receipt is stored. Nothing was dispatched.
+        if (!(await this.#settle(proposalId, "not_applied"))) return "log_unavailable";
+        return this.#status() ?? this.#end(dispatchDoubt ?? "denied");
       }
       const { rehearsal } = this.#ports;
       const halt = this.#halt.signal;
@@ -451,7 +455,8 @@ export class ShadowController {
     const approval = await this.#approval();
     const allowed = await this.#allowed(rule);
     const now = this.#ports.clock.now();
-    if (!approval || !(now < Date.parse(rule.expiresAt))) return "stale_approval";
+    if (!approval || !holds(approval, this.#digest, now) || !(now < Date.parse(rule.expiresAt)))
+      return "stale_approval";
     if (!allowed) return "denied";
     if (this.#drifted()) return "drift";
     if (!this.#isFresh(rule, proposal.observedAt, now)) return "stale_metric";
@@ -537,8 +542,14 @@ export class ShadowController {
 
   #own(context: Context): void {
     requireContext(context);
-    if (context.projectKey !== this.#ports.projectKey)
-      throw new ConnectorError("policy_denied", "the context belongs to another project");
+    if (
+      context.projectKey !== this.#ports.projectKey ||
+      context.environment !== this.#ports.context.environment
+    )
+      throw new ConnectorError(
+        "policy_denied",
+        "the context belongs to another project or environment",
+      );
   }
 
   #one<T>(run: () => Promise<T>): Promise<T> {

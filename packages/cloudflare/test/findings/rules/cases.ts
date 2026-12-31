@@ -652,3 +652,8 @@ export const CASES: Readonly<Record<string, readonly Case[]>> = {
   dependencies: DEPENDENCIES,
   unseen: UNSEEN,
 };
+
+/** Stable public case IDs for the development scorer and private-cohort overlap check. */
+export const DEVELOPMENT_CASES = Object.entries(CASES).flatMap(([family, cases]) =>
+  cases.map((entry, index) => ({ ...entry, id: `dev:${family}:${String(index + 1)}` })),
+);

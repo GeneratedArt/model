@@ -85,8 +85,8 @@ export interface StoredIncident {
 }
 
 /**
- * Readings and reports of this process, kept apart by project and environment. Readings are kept
- * by scope too, because an alias can name another resource there.
+ * Readings and reports of this process, kept apart by principal, project and environment.
+ * Readings are kept by scope too, because an alias can name another resource there.
  */
 export class IncidentStore {
   readonly #reports = new Map<string, StoredIncident>();
@@ -94,8 +94,8 @@ export class IncidentStore {
   /** An earlier start of the same incident was found, so its reference changed. */
   readonly #renamed = new Map<string, Sha256>();
 
-  #key({ projectKey, environment }: Context, ref: string): string {
-    return `${projectKey}/${environment}/${ref}`;
+  #key({ projectKey, environment, principalId }: Context, ref: string): string {
+    return `${projectKey}/${environment}/${encodeURIComponent(principalId)}/${ref}`;
   }
 
   history(context: Context, scopeAlias: string): History {
@@ -347,7 +347,7 @@ export const createIncidentReport = (
     },
   );
 
-/** One incident that this project reported before. */
+/** One incident recorded for the caller while their system scope remains granted. */
 export const inspectIncident = (
   ports: IncidentPorts,
   context: unknown,
@@ -360,7 +360,11 @@ export const inspectIncident = (
     args,
     (reader, { incidentRef }) => {
       const stored = ports.incidents.find(reader.context, incidentRef);
-      if (stored === null) throw new ConnectorError("not_found", "no such incident");
+      if (
+        stored === null ||
+        ports.system(reader.context, stored.detected.incident.scopeAlias) === null
+      )
+        throw new ConnectorError("not_found", "no such incident");
       const { packet, gaps, observedAt } = stored;
       const { evidenceClass } = packet.report.incident;
       // Nothing was read again, so the answer is as old and as incomplete as the report.

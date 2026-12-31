@@ -7,6 +7,7 @@ import {
 import { MANIFEST } from "../../core/operations/index.ts";
 import type { StopRule } from "./plan.ts";
 import type { Scope, TrialStep } from "./scope.ts";
+import { borrowedQueueFields } from "./restoration.ts";
 
 const escape = (part: string): string => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const SCOPED = new Set(["{account_id}", "{zone_id}"]);
@@ -16,11 +17,14 @@ const HIDDEN = /%(?:2f|5c|2e|25)/iu;
  * A path of the manifest as an expression. Each placeholder is one segment, and the accounts and
  * zones have to be the approved ones. The groups are the resources that the path names.
  */
-const patternOf = (path: string, scopeIds: readonly string[]): RegExp => {
-  const ours = scopeIds.length === 0 ? "(?!)" : `(?:${scopeIds.map(escape).join("|")})`;
-  const parts = path
-    .split(/(\{[^}]+\})/u)
-    .map((part) => (SCOPED.has(part) ? ours : part.startsWith("{") ? "([^/]+)" : escape(part)));
+const patternOf = (path: string, accounts: readonly string[], zones: readonly string[]): RegExp => {
+  const choices = (ids: readonly string[]) =>
+    ids.length === 0 ? "(?!)" : `(?:${ids.map(escape).join("|")})`;
+  const parts = path.split(/(\{[^}]+\})/u).map((part) => {
+    if (part === "{account_id}") return choices(accounts);
+    if (part === "{zone_id}") return choices(zones);
+    return part.startsWith("{") ? "([^/]+)" : escape(part);
+  });
   return new RegExp(`^/client/v4${parts.join("")}$`, "u");
 };
 
@@ -112,6 +116,8 @@ export class Guard {
   /** Parts of something lent that nobody can remove. They outlast the run. */
   #lasting: Made[] = [];
   #isClosed = false;
+  #verified = new Set<string>();
+  #touched = new Map<string, Set<string>>();
 
   constructor(
     scope: Scope,
@@ -127,10 +133,32 @@ export class Guard {
         const { method, path, risk } = MANIFEST.get(id).descriptor;
         return method === null || path === null
           ? []
-          : [{ id, risk, method, path: patternOf(path, scopeIds), template: path }];
+          : [
+              {
+                id,
+                risk,
+                method,
+                path: patternOf(
+                  path,
+                  scopeIds.slice(0, scope.accounts.length),
+                  scopeIds.slice(scope.accounts.length),
+                ),
+                template: path,
+              },
+            ];
       });
     this.#tokenChecks = resolve(["tokens.account.verify", "tokens.user.verify"]);
     this.#allowed = resolve(scope.operations.map(({ id }) => id));
+  }
+
+  /** Accept only baselines independently verified for this trial. */
+  beginRestoration(addresses: readonly string[]): void {
+    this.#verified = new Set(addresses);
+    this.#touched.clear();
+  }
+
+  get touched(): readonly { readonly address: string; readonly fields: readonly string[] }[] {
+    return [...this.#touched].map(([address, fields]) => ({ address, fields: [...fields].sort() }));
   }
 
   /** Says which step begins. A new trial starts with nothing of its own. */
@@ -167,16 +195,40 @@ export class Guard {
     synthetic: http.synthetic,
     send: async (request, signal) => {
       const found = this.#find(request.method, request.url);
+      const step = this.#step;
       const refused =
         found === null ? "unexpected_request" : ((await this.#mayGoOn()) ?? this.#mixes(http));
       // Others may have been sent, and the step or the run may have ended, while this one waited.
       const rule =
         refused ??
-        (this.#find(request.method, request.url) === null ? "unexpected_request" : null) ??
+        (this.#step !== step || this.#find(request.method, request.url) === null
+          ? "unexpected_request"
+          : null) ??
         (this.sent >= this.#scope.requestCap ? "request_cap" : null);
       if (rule !== null || found === null) {
         this.#stop(rule ?? "unexpected_request");
         throw new HttpFailure(false);
+      }
+      const address = found.resources.at(-1);
+      const isBorrowedChange =
+        address !== undefined &&
+        this.#isLent(address) &&
+        (found.method === "PATCH" || found.method === "PUT");
+      if (isBorrowedChange) {
+        const fields = found.id === "queues.update" ? borrowedQueueFields(request.body) : null;
+        const target = new URL(request.url);
+        if (
+          !http.synthetic ||
+          !this.#verified.has(address) ||
+          fields === null ||
+          target.search !== "" ||
+          target.hash !== ""
+        ) {
+          this.#stop("unexpected_request");
+          throw new HttpFailure(false);
+        }
+        // Record before dispatch. A dropped response cannot prove the setting stayed the same.
+        this.#touched.set(address, new Set([...(this.#touched.get(address) ?? []), ...fields]));
       }
       this.sent++;
       this.synthetic = http.synthetic;
@@ -223,7 +275,13 @@ export class Guard {
     } catch {
       return null;
     }
-    if (this.#isClosed || target.origin !== "https://api.cloudflare.com") return null;
+    if (
+      this.#isClosed ||
+      target.origin !== "https://api.cloudflare.com" ||
+      target.username !== "" ||
+      target.password !== ""
+    )
+      return null;
     if (HIDDEN.test(target.pathname)) return null;
     const { trials } = this.#scope;
     const step = this.#step;
@@ -269,7 +327,7 @@ export class Guard {
     if (resources.length === 0) return method === "POST";
     return resources.every(
       (address) =>
-        (risk !== "DESTRUCTIVE" && this.#isLent(address)) ||
+        (this.#isLent(address) && method !== "DELETE" && risk !== "DESTRUCTIVE") ||
         this.#made.some((one) => one.address === address),
     );
   }

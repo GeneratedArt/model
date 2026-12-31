@@ -74,7 +74,11 @@ An exception in the profile accepts one condition of one resource **with exactly
 
 **The person who wrote the rules also wrote these labels**, so this shows that the rules do what this file says, not that they are right.
 
-Session 06 wrote a second set of 145 cases from this file and the types alone, 36 of them harmless. The rules at 030589c found 86 of its 87 weaknesses and failed no case wrongly. The miss, a disabled ruleset beside a rule that skips it, is fixed since. The set is private, so that it can be used again. It measures agreement with this file and not with the provider.
+A historical Session 06 review at `030589c` reported 145 cases, 86 of 87 weaknesses found and zero cases with a false positive. The current scorecard lacks a pinned independent label manifest. Treat the historical result as unverified on this revision and retire the historical cohort from future qualification.
+
+For private qualification, the evidence host supplies `qualifyPrivateDetections` a separately reviewed pin containing the project key, label-author identity, full fixture revision and digest. The file is owner-only and outside Git. Its JSON has exactly six keys, `schemaVersion` (1), `projectKey`, `revision`, `author`, `ruleSet` (the current `RULES.version`) and `cases` (unique `{ id, rules }` entries, with an empty list for a clean case). Freeze the digest with `structuredDigest("cloudflare/security-labels/v1", manifest)` before running the detector. The trusted host supplies the public development IDs and verifies the independence of the author and the lineage of the fixtures. A private score publishes aggregate counts only.
+
+The existing [benchmark scorer](../../qualification/bench/README.md) requires at least 100 independently labelled cases, recall of at least 95% and false positives in at most 5% of cases. Missing results keep a gate unresolved. An all-clean cohort cannot establish recall. The package tests use generated files to exercise the reader and gates, along with the public development cases. Independent labels for the current scorecard remain pending.
 
 ## Limits
 

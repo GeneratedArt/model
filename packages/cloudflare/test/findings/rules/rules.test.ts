@@ -27,11 +27,36 @@ import {
   type Spoil,
   START,
 } from "../engine/world.ts";
-import { CASES, DEPEND } from "./cases.ts";
+import { scoreDetections } from "../../../src/qualification/bench/detection.ts";
+import { CASES, DEPEND, DEVELOPMENT_CASES } from "./cases.ts";
 
 const all = Object.values(CASES).flat();
 
 describe("labelled configurations", () => {
+  it("measures the public development cases separately", (t) => {
+    const confirmed = (lines: readonly string[]) => [
+      ...new Set(
+        lines.flatMap((line) => {
+          const [result, id] = line.split(" ");
+          return result === "fail" && id !== undefined ? [id] : [];
+        }),
+      ),
+    ];
+    const expected = DEVELOPMENT_CASES.map(({ id, expect }) => ({ id, rules: confirmed(expect) }));
+    const actual = DEVELOPMENT_CASES.map(({ id, spoil }) => ({
+      id,
+      rules: confirmed(lines(report(spoil))),
+    }));
+    const { recall, falsePositives } = scoreDetections(expected, actual);
+    assert.deepEqual(
+      [recall.missing, recall.numerator, falsePositives.numerator],
+      [0, recall.denominator, 0],
+    );
+    t.diagnostic(
+      `synthetic development only: ${String(all.length)} cases, ${String(recall.numerator)} confirmed weaknesses`,
+    );
+  });
+
   for (const [family, cases] of Object.entries(CASES)) {
     describe(family, () => {
       for (const { name, spoil, expect } of cases) {

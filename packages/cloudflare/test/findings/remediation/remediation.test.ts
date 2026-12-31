@@ -448,6 +448,7 @@ describe("a check after the fix", () => {
       [{ rules }, /the rules changed/],
       [{ change: { ...change, at: iso(START - HOUR) } }, /older than the baseline/],
       [{ change: { ...change, at: "today" } }, /older than the baseline/],
+      [{ change: { ...change, at: iso(START - 1) } }, /older than the proposal/],
       [{ change: { ...change, at: iso(LATER + 1) } }, /not finished/],
       [{ proposal: (p) => ({ ...p, preparedBy: "somebody" }) }, /about another finding/],
       [{ finding: () => other }, /about another finding/],

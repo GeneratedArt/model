@@ -24,6 +24,8 @@ export const STOP_RULES = [
   "mixed_networks",
   "step_uncertain",
   "cleanup_failed",
+  "restoration_unverified",
+  "restoration_changed",
   "output_failed",
 ] as const;
 export type StopRule = (typeof STOP_RULES)[number];

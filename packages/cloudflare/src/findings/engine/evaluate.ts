@@ -132,6 +132,10 @@ export function evaluate<Profile extends ProfileBase>(
     findings: [...findings.values()].sort((a, b) => (a.findingRef < b.findingRef ? -1 : 1)),
     coverage,
   };
+  return sealReport(content);
+}
+
+export function sealReport(content: Omit<Report, "digest">): Report {
   return { ...content, digest: structuredDigest("cloudflare-security-report/v1", content) };
 }
 

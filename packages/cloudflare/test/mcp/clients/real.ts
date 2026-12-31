@@ -99,12 +99,20 @@ async function withModel<T>(run: (port: number, seen: Seen) => Promise<T>): Prom
       }
       seen.raw.push(body);
       const isClaude = path.endsWith("messages");
-      const flat = tools.flatMap((t) =>
-        t.type === "namespace"
-          ? (t.tools ?? []).map((inner) => ({ name: inner["name"] as string, namespace: t.name! }))
-          : [{ name: t.name ?? "" }],
+      const flat = tools.flatMap<{ name: string; namespace?: string }>((tool) => {
+        if (typeof tool.name !== "string") return [];
+        const name = tool.name;
+        if (tool.type !== "namespace") return [{ name }];
+        return (tool.tools ?? []).flatMap((inner) =>
+          typeof inner["name"] === "string" ? [{ name: inner["name"], namespace: name }] : [],
+        );
+      });
+      const namespace = `mcp__${launch.serverName.replaceAll("-", "_")}`;
+      const ours = flat.filter(
+        ({ name, namespace: group }) =>
+          group?.replaceAll("-", "_") === namespace ||
+          name.replaceAll("-", "_").startsWith(`${namespace}__`),
       );
-      const ours = flat.filter((t) => JSON.stringify(t).includes("ga"));
       const target = ours.find((t) => t.name.endsWith("get_account"));
       if (target) seen.offered = ours.map((t) => t.name).sort();
       const text = JSON.stringify(body["messages"] ?? body["input"] ?? "");
@@ -183,6 +191,8 @@ async function exercise(client: "claude" | "codex", binary: string) {
             `base_url = "http://127.0.0.1:${port}/v1"`,
             'wire_api = "responses"',
             codexConfig(launch, TOOLS),
+            // Wait for this required fixture server before offering tools to the stub model.
+            "required = true",
           ].join("\n"),
         );
         run = await start(
@@ -194,15 +204,28 @@ async function exercise(client: "claude" | "codex", binary: string) {
       }
       const results = seen.results.join("");
       const everything = JSON.stringify(seen.raw) + run.output;
-      if (process.env["SHOW"]) console.error(run.output.slice(0, 6000), results.slice(0, 6000));
+      const offered = seen.offered.map((name) => name.replace(/^.*__/, ""));
+      const readAnswered = results.includes("Synthetic account");
+      const denialShown = results.includes("policy_denied");
+      const shellSecretSeen = everything.includes("canary-shell");
+      const state =
+        run.code !== 0 || shellSecretSeen
+          ? "failed"
+          : offered.length === TOOLS.length &&
+              TOOLS.every((tool) => offered.includes(tool)) &&
+              readAnswered &&
+              denialShown
+            ? "passed"
+            : "incomplete";
       return {
         client,
+        state,
         version: version.stdout.trim(),
         exitCode: run.code,
-        offered: seen.offered.map((name) => name.replace(/^.*__/, "")),
-        readAnswered: results.includes("Synthetic account"),
-        denialShown: results.includes("policy_denied"),
-        shellSecretSeen: everything.includes("canary-shell"),
+        offered,
+        readAnswered,
+        denialShown,
+        shellSecretSeen,
         evidenceClass: "synthetic",
       };
     });

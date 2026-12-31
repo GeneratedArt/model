@@ -27,7 +27,9 @@ Other versions are untested. To check the installed ones:
 node packages/cloudflare/test/mcp/clients/real.ts
 ```
 
-It starts the real programs with an empty home directory. A stand-in on a loopback port plays the model, so there is no inference and no account. A program that is missing is reported as `not_installed`, not as a pass.
+The exercise starts the installed clients with private temporary configs and uses a loopback fixture in place of a model. It reports `not_installed` when a binary is absent and `incomplete` when the expected listing, allowed read or policy denial is missing. The Codex exercise requires the synthetic MCP server at startup so the first turn waits for discovery.
+
+On 2026-12-31, Codex CLI 0.172.0-alpha.2 on Linux listed the three allowed tools and returned one allowed account read and one denied read through the loopback fixture. The shell canary stayed private. Claude Code was unavailable in that environment.
 
 ## Things to know
 
@@ -35,6 +37,7 @@ It starts the real programs with an empty home directory. A stand-in on a loopba
 - Claude Code asks for approval before it starts a server from `.mcp.json`, and Codex reads a project's configuration only when the project is trusted. Keep both.
 - Claude Code may load tools only when the model searches for them. The harness turns that off.
 - `enabled_tools` for Codex is a convenience. The grant decides, also for a client that ignores the list.
+- Give each new request a fresh JSON-RPC ID. A cancelled request ID is retired for the current stdio session. Use the original private receipt to reconcile an uncertain operation.
 - After a refusal with `retry: "later"`, wait. After `after_reading`, read the provider first. Never repeat a write by hand.
 
 ## Stages

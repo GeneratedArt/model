@@ -1,21 +1,12 @@
 import { canonicalize } from "@generatedart/contracts";
-import {
-  accept,
-  type Disposition,
-  type Finding,
-  profileDigest,
-  reopen,
-  ruleSet,
-} from "../engine/index.ts";
+import { accept, type Disposition, type Finding, profileDigest, reopen } from "../engine/index.ts";
 import { refKey } from "../../core/contracts/index.ts";
-import { ACCOUNT_RULES } from "./account.ts";
 import type { SecurityProfile } from "./profile.ts";
-import { ZONE_RULES } from "./zone.ts";
 
 export * from "./profile.ts";
+export { type LabelPin, qualifyPrivateDetections } from "./qualification.ts";
 
-/** Every rule of this version of the package. */
-export const RULES = ruleSet<SecurityProfile>([...ZONE_RULES, ...ACCOUNT_RULES]);
+export { RULES } from "./catalog.ts";
 
 type Terms = Pick<Disposition, "by" | "reason" | "evidenceRef" | "expiresAt">;
 const termsOf = (terms: Terms | null) =>
