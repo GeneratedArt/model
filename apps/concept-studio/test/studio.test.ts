@@ -70,6 +70,18 @@ test("offline fixture compiles sketch, reopens layered vector and scene, and dec
     verify({ ...original, source, receipt: { ...relabeled, digest: evidenceDigest(relabeled) } }),
     false,
   );
+  const claimed = {
+    ...record,
+    evidenceClass: "observed",
+    browser: "qualified",
+    speech: "qualified",
+    sceneExecution: "rendered",
+  };
+  const altered = {
+    ...claimed,
+    digest: evidenceDigest(claimed),
+  } as unknown as typeof original.receipt;
+  assert.equal(verify({ ...original, receipt: altered }), false);
   assert.equal(verify(substitute), false);
 });
 

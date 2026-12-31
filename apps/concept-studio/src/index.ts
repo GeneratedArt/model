@@ -205,6 +205,29 @@ function compileArtifacts(settings: StudioPlan, program: VisualProgram) {
   return { source: compiled.files, still, scene };
 }
 
+function studioReceipt(
+  settings: StudioPlan,
+  program: VisualProgram,
+  artifacts: ReturnType<typeof compileArtifacts> & { video: Buffer },
+  frames: readonly Uint8Array[],
+) {
+  const payload = {
+    schema: "generatedart.concept-studio/v1",
+    evidenceClass: "synthetic",
+    plan: evidenceDigest(settings),
+    graph: programDigest(program),
+    source: evidenceDigest(artifacts.source),
+    still: sha256(artifacts.still),
+    scene: sha256(artifacts.scene),
+    video: sha256(artifacts.video),
+    referenceFrames: frames.map((rgba) => sha256(rgba)),
+    browser: "missing",
+    speech: "unqualified",
+    sceneExecution: "contract-only",
+  } as const;
+  return { ...payload, digest: evidenceDigest(payload) };
+}
+
 export function render(dialogue: ArtDialogue) {
   const settings = plan(dialogue);
   if (settings.status === "refused") return settings;
@@ -218,20 +241,6 @@ export function render(dialogue: ArtDialogue) {
   if (!centreEmpty) throw new Error("centre-lock");
   const video = encodeLoop(draw.map(({ rgba }) => rgba));
   if (video.length > settings.budget.maxVideoBytes) throw new Error("video-budget");
-  const payload = {
-    schema: "generatedart.concept-studio/v1",
-    evidenceClass: "synthetic",
-    plan: evidenceDigest(settings),
-    graph: programDigest(program),
-    source: evidenceDigest(source),
-    still: sha256(still),
-    scene: sha256(scene),
-    video: sha256(video),
-    referenceFrames: draw.map(({ rgba }) => sha256(rgba)),
-    browser: "missing",
-    speech: "unqualified",
-    sceneExecution: "contract-only",
-  } as const;
   return {
     status: "rendered",
     source,
@@ -240,7 +249,12 @@ export function render(dialogue: ArtDialogue) {
     scene,
     video,
     program,
-    receipt: { ...payload, digest: evidenceDigest(payload) },
+    receipt: studioReceipt(
+      settings,
+      program,
+      { source, still, scene, video },
+      draw.map(({ rgba }) => rgba),
+    ),
   } as const;
 }
 
@@ -273,18 +287,15 @@ export function verify(bundle: Bundle) {
       { length: program.frames },
       (_, frame) => rasterReference(program, frame).rgba,
     );
+    const replayVideo = encodeLoop(frames);
+    const regenerated = studioReceipt(settings, program, { ...replay, video: replayVideo }, frames);
     return (
-      frames.every((rgba, frame) => {
+      frames.every((rgba) => {
         const centre = rgba.subarray((40 * 80 + 40) * 4, (40 * 80 + 40) * 4 + 3);
-        return (
-          sha256(rgba) === receipt.referenceFrames[frame] &&
-          centre[0] === 13 &&
-          centre[1] === 33 &&
-          centre[2] === 54
-        );
+        return centre[0] === 13 && centre[1] === 33 && centre[2] === 54;
       }) &&
-      receipt.referenceFrames.length === program.frames &&
-      encodeLoop(frames).equals(video)
+      replayVideo.equals(video) &&
+      regenerated.digest === receipt.digest
     );
   } catch {
     return false;

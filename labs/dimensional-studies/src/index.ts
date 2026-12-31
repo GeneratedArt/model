@@ -252,8 +252,20 @@ export function renderStudy(id: Study, seed: number, motion: 1 | 2 = 1) {
   return { study, svg, frames, pcm, receipt: { ...receipts, digest: evidenceDigest(receipts) } };
 }
 
-function frameShape(receipt: { frameRate: number; width: number; height: number }) {
-  return receipt.frameRate === RATE && receipt.width === SIZE && receipt.height === SIZE;
+function frameShape(receipt: {
+  frameRate: number;
+  width: number;
+  height: number;
+  evidenceClass: string;
+  schema: string;
+}) {
+  return (
+    receipt.frameRate === RATE &&
+    receipt.width === SIZE &&
+    receipt.height === SIZE &&
+    receipt.evidenceClass === "synthetic" &&
+    receipt.schema === "generatedart.dimensions-fixture/v1"
+  );
 }
 
 /** Recheck bytes and observe audio markers from PCM. Never use a receipt alone as render proof. */
