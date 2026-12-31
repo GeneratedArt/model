@@ -1,4 +1,5 @@
 """Version 1 local input envelope. Data and metadata are never executable."""
+
 from __future__ import annotations
 
 import csv
@@ -13,28 +14,69 @@ from typing import Literal
 MAX_BYTES = 1_048_576
 MAX_ROWS = 16_384
 MAX_TIME = 10**13
-STATES = frozenset({"value", "missing", "pause", "censored", "estimated", "invalid", "stale"})
+STATES = frozenset(
+    {"value", "missing", "pause", "censored", "estimated", "invalid", "stale"}
+)
 NUMERIC = frozenset({"value", "estimated", "stale"})
-KINDS = frozenset({"series", "events", "categories", "matrix", "raster", "volume",
-                   "path", "points", "graph", "text-features", "sequence"})
-SOURCE_CLASSES = frozenset({"abstract", "motion", "biological", "atmospheric", "environmental",
-                            "oceanographic", "geological", "astronomical", "spatial"})
+KINDS = frozenset(
+    {
+        "series",
+        "events",
+        "categories",
+        "matrix",
+        "raster",
+        "volume",
+        "path",
+        "points",
+        "graph",
+        "text-features",
+        "sequence",
+    }
+)
+SOURCE_CLASSES = frozenset(
+    {
+        "abstract",
+        "motion",
+        "biological",
+        "atmospheric",
+        "environmental",
+        "oceanographic",
+        "geological",
+        "astronomical",
+        "spatial",
+    }
+)
 FRAME_AXES = {"right-handed": 3, "left-handed": 3, "screen-y-down": 2}
 # factor and offset to the declared canonical unit
 UNITS = {
-    "1": ("unitless", 1., 0.), "percent": ("ratio", .01, 0.), "ratio": ("ratio", 1., 0.),
-    "mm": ("length", .001, 0.), "cm": ("length", .01, 0.), "m": ("length", 1., 0.),
-    "in": ("length", .0254, 0.), "km": ("length", 1000., 0.),
-    "m/s": ("speed", 1., 0.), "km/h": ("speed", 1/3.6, 0.),
-    "m/s2": ("acceleration", 1., 0.), "rad/s": ("angular-speed", 1., 0.),
-    "s": ("duration", 1., 0.), "ms": ("duration", .001, 0.),
-    "Hz": ("frequency", 1., 0.), "deg": ("direction", 1., 0.),
-    "K": ("temperature", 1., 0.), "C": ("temperature", 1., 273.15),
-    "Pa": ("pressure", 1., 0.), "hPa": ("pressure", 100., 0.),
-    "lx": ("illuminance", 1., 0.), "dB": ("level", 1., 0.),
-    "ppm": ("concentration", 1., 0.), "ug/m3": ("mass-concentration", 1., 0.),
-    "PSU": ("salinity", 1., 0.), "NTU": ("turbidity", 1., 0.),
-    "uS": ("conductance", 1., 0.), "uV2": ("band-power", 1., 0.),
+    "1": ("unitless", 1.0, 0.0),
+    "percent": ("ratio", 0.01, 0.0),
+    "ratio": ("ratio", 1.0, 0.0),
+    "mm": ("length", 0.001, 0.0),
+    "cm": ("length", 0.01, 0.0),
+    "m": ("length", 1.0, 0.0),
+    "in": ("length", 0.0254, 0.0),
+    "km": ("length", 1000.0, 0.0),
+    "m/s": ("speed", 1.0, 0.0),
+    "km/h": ("speed", 1 / 3.6, 0.0),
+    "m/s2": ("acceleration", 1.0, 0.0),
+    "rad/s": ("angular-speed", 1.0, 0.0),
+    "s": ("duration", 1.0, 0.0),
+    "ms": ("duration", 0.001, 0.0),
+    "Hz": ("frequency", 1.0, 0.0),
+    "deg": ("direction", 1.0, 0.0),
+    "K": ("temperature", 1.0, 0.0),
+    "C": ("temperature", 1.0, 273.15),
+    "Pa": ("pressure", 1.0, 0.0),
+    "hPa": ("pressure", 100.0, 0.0),
+    "lx": ("illuminance", 1.0, 0.0),
+    "dB": ("level", 1.0, 0.0),
+    "ppm": ("concentration", 1.0, 0.0),
+    "ug/m3": ("mass-concentration", 1.0, 0.0),
+    "PSU": ("salinity", 1.0, 0.0),
+    "NTU": ("turbidity", 1.0, 0.0),
+    "uS": ("conductance", 1.0, 0.0),
+    "uV2": ("band-power", 1.0, 0.0),
 }
 
 
@@ -63,7 +105,7 @@ def choice(value, options, code):
 def number(value, limit=1e12) -> float:
     if type(value) not in (int, float) or not -limit <= value <= limit:
         raise InputError("invalid_number")
-    return float(value) + 0.
+    return float(value) + 0.0
 
 
 def integer(value, low=0, high=MAX_TIME) -> int:
@@ -134,7 +176,9 @@ def _sample(status, value, uncertainty, channels):
         if value is not None or uncertainty is not None:
             raise InputError("nonvalue_has_measurement")
         return Sample(status, None, None)
-    if len(bounded(value, 16)) != len(channels) or len(bounded(uncertainty, 16)) != len(channels):
+    if len(bounded(value, 16)) != len(channels) or len(bounded(uncertainty, 16)) != len(
+        channels
+    ):
         raise InputError("measurement_arity")
     outputs, errors = [], []
     for v, u, channel in zip(value, uncertainty, channels):
@@ -159,7 +203,13 @@ def _observations(data, channels, rate, allow_ties):
             expected = (len(rows) * 1_000_000) / rate
             if abs(at - rows[0].at_us - expected) > 1:
                 raise InputError("declared_rate_mismatch")
-        rows.append(Observation(at, arrived, _sample(row["status"], row["value"], row["uncertainty"], channels)))
+        rows.append(
+            Observation(
+                at,
+                arrived,
+                _sample(row["status"], row["value"], row["uncertainty"], channels),
+            )
+        )
     return tuple(rows)
 
 
@@ -170,8 +220,13 @@ def _paths(data, channels, frame):
         row = closed(item, "id position status value uncertainty")
         if len(bounded(row["position"], 3)) != dimensions:
             raise InputError("axis_arity")
-        rows.append((token(row["id"]), tuple(number(x) for x in row["position"]),
-                     _sample(row["status"], row["value"], row["uncertainty"], channels)))
+        rows.append(
+            (
+                token(row["id"]),
+                tuple(number(x) for x in row["position"]),
+                _sample(row["status"], row["value"], row["uncertainty"], channels),
+            )
+        )
     unique([row[0] for row in rows])
     return tuple(rows)
 
@@ -181,7 +236,9 @@ def _field(kind, data, channels):
     shape = tuple(integer(n, 1, MAX_ROWS) for n in bounded(field["shape"], 3))
     if len(shape) != (3 if kind == "volume" else 2) or math.prod(shape) > MAX_ROWS:
         raise InputError("shape_bounds")
-    axes = tuple(choice(unit, UNITS, "unknown_unit") for unit in bounded(field["axisUnits"], 3))
+    axes = tuple(
+        choice(unit, UNITS, "unknown_unit") for unit in bounded(field["axisUnits"], 3)
+    )
     if len(axes) != len(shape):
         raise InputError("axis_arity")
     if len(bounded(field["cells"])) != math.prod(shape):
@@ -189,7 +246,9 @@ def _field(kind, data, channels):
     cells = []
     for value in field["cells"]:
         cell = closed(value, "status value uncertainty")
-        cells.append(_sample(cell["status"], cell["value"], cell["uncertainty"], channels))
+        cells.append(
+            _sample(cell["status"], cell["value"], cell["uncertainty"], channels)
+        )
     return shape, axes, tuple(cells)
 
 
@@ -213,19 +272,36 @@ def decode(value) -> Dataset:
     if type(value["version"]) is not int or value["version"] != 1:
         raise InputError("unsupported_version")
     kind = choice(value["kind"], KINDS, "unsupported_kind")
-    source = closed(value["source"], "id class rights measure adapter clockErrorUs sensitivity")
+    source = closed(
+        value["source"], "id class rights measure adapter clockErrorUs sensitivity"
+    )
     if source["sensitivity"] != "synthetic":
         raise InputError("source_not_synthetic")
-    origin = Source(token(source["id"]), choice(source["class"], SOURCE_CLASSES, "source_class"),
-                    choice(source["rights"], {"preview-only", "fixture-export"}, "source_rights"),
-                    token(source["measure"]), token(source["adapter"]),
-                    integer(source["clockErrorUs"], 0, 60_000_000))
+    origin = Source(
+        token(source["id"]),
+        choice(source["class"], SOURCE_CLASSES, "source_class"),
+        choice(source["rights"], {"preview-only", "fixture-export"}, "source_rights"),
+        token(source["measure"]),
+        token(source["adapter"]),
+        integer(source["clockErrorUs"], 0, 60_000_000),
+    )
     channels = []
     for item in bounded(value["channels"], 16):
         row = closed(item, "unit calibration method mode")
         unit = choice(row["unit"], UNITS, "unknown_unit")
-        channels.append(Channel(unit, UNITS[unit][0], token(row["calibration"]), token(row["method"]),
-                                choice(row["mode"], {"instant", "interval", "average", "accumulated"}, "channel_mode")))
+        channels.append(
+            Channel(
+                unit,
+                UNITS[unit][0],
+                token(row["calibration"]),
+                token(row["method"]),
+                choice(
+                    row["mode"],
+                    {"instant", "interval", "average", "accumulated"},
+                    "channel_mode",
+                ),
+            )
+        )
     channels = tuple(channels)
     rate = value["rateHz"]
     if rate is not None:
@@ -252,7 +328,10 @@ def decode(value) -> Dataset:
         payload = tuple(token(item) for item in bounded(data))
     else:
         entries = [closed(item, "status value uncertainty") for item in bounded(data)]
-        payload = tuple(_sample(x["status"], x["value"], x["uncertainty"], channels) for x in entries)
+        payload = tuple(
+            _sample(x["status"], x["value"], x["uncertainty"], channels)
+            for x in entries
+        )
     return Dataset(kind, origin, channels, rate, frame, payload)
 
 
@@ -295,7 +374,10 @@ def read_csv(raw: bytes, metadata: dict) -> Dataset:
     text = _text(raw, MAX_BYTES)
     if type(metadata) is not dict or "data" in metadata:
         raise InputError("invalid_header")
-    if metadata.get("kind") not in {"series", "events"} or len(bounded(metadata.get("channels"), 16)) != 1:
+    if (
+        metadata.get("kind") not in {"series", "events"}
+        or len(bounded(metadata.get("channels"), 16)) != 1
+    ):
         raise InputError("unsupported_csv_shape")
     expected = ["atUs", "arrivedUs", "status", "value", "uncertainty", "unit"]
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
@@ -311,9 +393,15 @@ def read_csv(raw: bytes, metadata: dict) -> Dataset:
                 raise InputError("mixed_units")
             if not all(re.fullmatch(r"[0-9]{1,14}", s) for s in (at, arrived)):
                 raise InputError("invalid_timestamp")
-            records.append({"atUs": int(at), "arrivedUs": int(arrived), "status": status,
-                            "value": [float(value)] if value else None,
-                            "uncertainty": [float(uncertainty)] if uncertainty else None})
+            records.append(
+                {
+                    "atUs": int(at),
+                    "arrivedUs": int(arrived),
+                    "status": status,
+                    "value": [float(value)] if value else None,
+                    "uncertainty": [float(uncertainty)] if uncertainty else None,
+                }
+            )
     except InputError:
         raise
     except (csv.Error, ValueError):
@@ -327,10 +415,30 @@ def read_binary(raw: bytes, metadata: dict) -> Dataset:
     if type(raw) is not bytes or not header.size <= len(raw) <= MAX_BYTES:
         raise InputError("input_byte_limit")
     magic, count = header.unpack_from(raw)
-    if magic != b"ASV1" or not 1 <= count <= MAX_ROWS or len(raw) != header.size + count * row.size:
+    if (
+        magic != b"ASV1"
+        or not 1 <= count <= MAX_ROWS
+        or len(raw) != header.size + count * row.size
+    ):
         raise InputError("binary_layout")
-    if type(metadata) is not dict or "data" in metadata or metadata.get("kind") != "series":
+    if (
+        type(metadata) is not dict
+        or "data" in metadata
+        or metadata.get("kind") != "series"
+    ):
         raise InputError("unsupported_binary_shape")
-    return decode({**metadata, "data": [
-        {"atUs": at, "arrivedUs": at, "status": "value", "value": [v], "uncertainty": [u]}
-        for at, v, u in row.iter_unpack(memoryview(raw)[header.size:])]})
+    return decode(
+        {
+            **metadata,
+            "data": [
+                {
+                    "atUs": at,
+                    "arrivedUs": at,
+                    "status": "value",
+                    "value": [v],
+                    "uncertainty": [u],
+                }
+                for at, v, u in row.iter_unpack(memoryview(raw)[header.size :])
+            ],
+        }
+    )
