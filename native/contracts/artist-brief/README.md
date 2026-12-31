@@ -11,3 +11,9 @@ node scripts/test.mjs native/contracts
 ```
 
 The tests cover 36 paired language examples, the programme's folded-paper prompt, draft refusal and the generated schema. V1 is the initial version and rejects future versions until a reviewed migration exists. Roll back by continuing to use the existing typed fixture entry point in downstream consumers.
+
+## ArtisticIntent v1
+
+The [projection](../src/artist-brief/intent.ts) groups a validated CreativeBrief into subject, composition, appearance, affect, movement, output and interaction controls. A draft can be previewed, while an approved projection carries the exact brief approval and semantic digests. Downstream readers can use `requireArtisticIntent` to validate the wire view against the approved brief. Each represented field retains its origin, review status and exact UTF-16 span. The projection omits original text and audio.
+
+The parser accepts additional subject, emotion, medium, material and pixel dimension clauses in the existing constrained grammar. Time and speed remain separate when an artist requests both. Unsupported phrasing remains visible for revision. Exact pixel dimensions that contradict an explicit aspect, and 2D with an explicit 3D deliverable, require a decision before approval. The optional CreativeBrief fields are additive for current readers. Consumers pinned to the earlier v1 vocabulary need to update the schema before using newly recognized fields.

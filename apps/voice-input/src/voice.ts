@@ -37,12 +37,16 @@ export interface Segment {
   readonly endMs: number;
   readonly language: string;
   readonly text: string;
-  readonly ambiguity: "number" | "exclusion" | "term" | "clipped" | "overlap" | null;
+  readonly ambiguity: "number" | "exclusion" | "term" | "clipped" | "overlap" | "low_signal" | null;
   readonly alternatives: readonly string[];
+  readonly uncertainty?:
+    | { readonly kind: "unavailable" }
+    | { readonly kind: "decoder_log_probability"; readonly value: number };
 }
 
 export interface SpeechResult {
-  readonly evidenceClass: "synthetic";
+  readonly schemaVersion?: 1;
+  readonly evidenceClass: "synthetic" | "observed";
   readonly segments: readonly Segment[];
   readonly nonSpeech: readonly (readonly [number, number])[];
   readonly modelVersion: string;
@@ -58,6 +62,8 @@ export interface VoicePorts {
   readonly after: (ms: number, fn: () => void) => () => void;
   readonly capture: (signal: AbortSignal) => Promise<Capture>;
   readonly transcribe: (handle: string, signal: AbortSignal) => Promise<SpeechResult>;
+  /** Trust belongs to the host, never to the decoder's declared evidence class. */
+  readonly verifyLocal?: (handle: string, result: SpeechResult) => boolean;
 }
 
 const LABELS: Record<VoiceState, string> = {
@@ -73,6 +79,14 @@ const LABELS: Record<VoiceState, string> = {
 };
 
 const validText = (text: string) => text.length > 0 && text.length <= 2048 && text.isWellFormed();
+const disposeClip = (clip: Clip): boolean => {
+  try {
+    clip.dispose();
+    return true;
+  } catch {
+    return false;
+  }
+};
 const validClip = (clip: Clip) =>
   clip.handle.length <= 96 &&
   /^[A-Za-z0-9_-]+$/u.test(clip.handle) &&
@@ -105,7 +119,9 @@ function readSegments(input: readonly Segment[], durationMs: number): Segment[] 
       !validText(segment.text) ||
       !segment.text.trim() ||
       length > 4096 ||
-      ![null, "number", "exclusion", "term", "clipped", "overlap"].includes(segment.ambiguity) ||
+      ![null, "number", "exclusion", "term", "clipped", "overlap", "low_signal"].includes(
+        segment.ambiguity,
+      ) ||
       segment.alternatives.length > 4 ||
       !segment.alternatives.every(validText)
     ) {
@@ -114,15 +130,34 @@ function readSegments(input: readonly Segment[], durationMs: number): Segment[] 
     end = segment.endMs;
     seen.add(segment.id);
   }
-  return segments.map(({ id, startMs, endMs, language, text, ambiguity, alternatives }) => ({
-    id,
-    startMs,
-    endMs,
-    language,
-    text,
-    ambiguity,
-    alternatives,
-  }));
+  return segments.map(
+    ({ id, startMs, endMs, language, text, ambiguity, alternatives, uncertainty }) => ({
+      id,
+      startMs,
+      endMs,
+      language,
+      text,
+      ambiguity,
+      alternatives,
+      ...(uncertainty?.kind === "decoder_log_probability" &&
+      Number.isFinite(uncertainty.value) &&
+      uncertainty.value >= -100 &&
+      uncertainty.value <= 0
+        ? { uncertainty: { kind: "decoder_log_probability" as const, value: uncertainty.value } }
+        : { uncertainty: { kind: "unavailable" as const } }),
+    }),
+  );
+}
+
+function silenceFor(segments: readonly Segment[], durationMs: number) {
+  const spans: (readonly [number, number])[] = [];
+  let end = 0;
+  for (const segment of segments) {
+    if (end < segment.startMs) spans.push([end, segment.startMs]);
+    end = segment.endMs;
+  }
+  if (end < durationMs) spans.push([end, durationMs]);
+  return spans;
 }
 
 /** Encapsulates a single consent-gated ephemeral capture, with any real device supplied by a host. */
@@ -178,11 +213,22 @@ export class VoiceInput {
     this.#undo = [];
     this.#corrected.clear();
     session?.abort();
-    stopTimer();
+    try {
+      stopTimer();
+    } catch {
+      this.#state = "denied";
+    } finally {
+      this.#releaseCapture(capture, clip);
+    }
+  }
+
+  #releaseCapture(capture: Capture | null, clip: Clip | null): void {
     try {
       capture?.stop();
+    } catch {
+      this.#state = "denied";
     } finally {
-      clip?.dispose();
+      if (clip !== null && !disposeClip(clip)) this.#state = "denied";
     }
   }
 
@@ -227,13 +273,17 @@ export class VoiceInput {
 
   togglePause(): void {
     const capture = this.#capture;
-    if (capture === null) return;
-    if (this.#state === "recording") {
-      capture.pause();
-      this.#state = "paused";
-    } else if (this.#state === "paused") {
-      capture.resume();
-      this.#state = "recording";
+    if (capture === null || this.#session === null || !this.#active(this.#session)) return;
+    try {
+      if (this.#state === "recording") {
+        capture.pause();
+        this.#state = "paused";
+      } else if (this.#state === "paused") {
+        capture.resume();
+        this.#state = "recording";
+      }
+    } catch {
+      this.#clear("denied");
     }
   }
 
@@ -252,7 +302,13 @@ export class VoiceInput {
   async stop(): Promise<void> {
     const capture = this.#capture;
     const session = this.#session;
-    if (!capture || !session || (this.#state !== "recording" && this.#state !== "paused")) return;
+    if (
+      !capture ||
+      !session ||
+      !this.#active(session) ||
+      (this.#state !== "recording" && this.#state !== "paused")
+    )
+      return;
     this.#state = "processing";
     try {
       const clip = await capture.finish();
@@ -261,7 +317,7 @@ export class VoiceInput {
         try {
           capture.stop();
         } catch {
-          clip.dispose();
+          disposeClip(clip);
           throw new Error("capture_stop_failed");
         }
       }
@@ -274,7 +330,7 @@ export class VoiceInput {
   async useLocalClip(clip: Clip, consent: Consent): Promise<void> {
     const session = this.#request(consent);
     if (!session) {
-      clip.dispose();
+      disposeClip(clip);
       return;
     }
     await this.#process(clip, session);
@@ -282,7 +338,7 @@ export class VoiceInput {
 
   async #process(clip: Clip, session: AbortController): Promise<void> {
     if (!this.#active(session)) {
-      clip.dispose();
+      disposeClip(clip);
       return;
     }
     this.#clip = clip;
@@ -292,7 +348,11 @@ export class VoiceInput {
       const result = await this.#ports.transcribe(clip.handle, session.signal);
       if (!this.#active(session)) return;
       if (
-        (result.evidenceClass as unknown) !== "synthetic" ||
+        (result.schemaVersion !== undefined && (result.schemaVersion as unknown) !== 1) ||
+        (result.evidenceClass !== "synthetic" &&
+          ((result.evidenceClass as unknown) !== "observed" ||
+            result.schemaVersion === undefined ||
+            (this.#ports.verifyLocal?.(clip.handle, result) as unknown) !== true)) ||
         !/^[A-Za-z0-9_.-]{1,64}$/u.test(result.modelVersion) ||
         !/^[A-Za-z0-9_.-]{1,64}$/u.test(result.runtimeVersion) ||
         result.nonSpeech.length > 65 ||
@@ -307,11 +367,23 @@ export class VoiceInput {
       ) {
         throw new Error("invalid_transcript_metadata");
       }
+      const segments = readSegments(result.segments, clip.durationMs);
+      const gaps = silenceFor(segments, clip.durationMs);
+      if (
+        gaps.length !== result.nonSpeech.length ||
+        gaps.some(
+          ([start, end], i) => start !== result.nonSpeech[i]?.[0] || end !== result.nonSpeech[i][1],
+        )
+      ) {
+        throw new Error("invalid_non_speech");
+      }
+      this.#clip = null;
+      if (!disposeClip(clip)) throw new Error("audio_discard_failed");
       this.#review = {
         revision: ++this.#revision,
-        evidenceClass: "synthetic",
-        segments: readSegments(result.segments, clip.durationMs),
-        nonSpeech: structuredClone(result.nonSpeech),
+        evidenceClass: result.evidenceClass,
+        segments,
+        nonSpeech: gaps,
         modelVersion: result.modelVersion,
         runtimeVersion: result.runtimeVersion,
       };
@@ -321,7 +393,7 @@ export class VoiceInput {
     } finally {
       if (this.#clip === clip) {
         this.#clip = null;
-        clip.dispose();
+        if (!disposeClip(clip)) this.#clear("denied");
       }
     }
   }
@@ -332,6 +404,7 @@ export class VoiceInput {
   }
 
   correct(revision: number, id: string, replacement: string): void {
+    if (this.#session === null || !this.#active(this.#session)) throw new Error("stale_transcript");
     const review = this.#review;
     if (!review || review.revision !== revision) throw new Error("stale_transcript");
     if (
@@ -343,7 +416,13 @@ export class VoiceInput {
     }
     const segments = review.segments.map((segment) =>
       segment.id === id
-        ? { ...segment, text: replacement, ambiguity: null, alternatives: [] }
+        ? {
+            ...segment,
+            text: replacement,
+            ambiguity: null,
+            alternatives: [],
+            uncertainty: { kind: "unavailable" as const },
+          }
         : segment,
     );
     if (segments.map(({ text }) => text).join(", ").length > 4096)
@@ -355,6 +434,7 @@ export class VoiceInput {
   }
 
   undoCorrection(revision: number): boolean {
+    if (this.#session === null || !this.#active(this.#session)) throw new Error("stale_transcript");
     if (this.#review?.revision !== revision) throw new Error("stale_transcript");
     const previous = this.#undo.pop();
     if (!previous) return false;
@@ -381,6 +461,7 @@ export class VoiceInput {
     const accepted = {
       mode: "reviewed_voice" as const,
       language,
+      sourceLanguages: [...new Set(review.segments.map((segment) => segment.language))],
       corrected,
       text: review.segments.map(({ text }) => text).join(", "),
     };

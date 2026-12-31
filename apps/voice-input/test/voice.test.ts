@@ -213,3 +213,85 @@ test("late device permission is closed immediately after discard", async () => {
   assert.equal(stopped, 1);
   assert.equal(voice.status().state, "discarded");
 });
+
+test("the voice concept boundary keeps review, approval and selection separate", async () => {
+  const { voice, clip, counts } = fixture();
+  const { VoiceConcept } = await import("../src/concept.ts");
+  const session = new VoiceConcept(voice);
+  await voice.useLocalClip(clip, consent);
+  const draft = voice.draft()!;
+  const preview = session.previewVoice(draft.revision);
+  assert.equal(preview.intent.status, "draft");
+  assert.equal(preview.intent.inputMode, "voice_draft");
+  assert.deepEqual(preview.uncertainSegments, ["exclude"]);
+  assert.throws(() => session.acceptTranscript(draft.revision), /transcript_needs_review/u);
+  voice.correct(draft.revision, "exclude", "use no red");
+  const reviewed = session.acceptTranscript(voice.draft()!.revision);
+  assert.equal(counts.dispose, 1);
+  assert.equal(reviewed.intent.approvalDigest, null);
+  const rev = reviewed.intent.revision;
+  assert.throws(() => session.select(rev, "flow-lines"), /brief_needs_approval/u);
+  const choices = session.approve(rev);
+  assert.equal(choices.directions.length, 3);
+  const output = session.select(rev, "folded-forms");
+  assert.deepEqual(output.intent.controls.appearance.excludedColours, ["red"]);
+  assert.equal(output.intent.controls.movement.outerSpeed, 50);
+  assert.equal(output.intent.controls.composition.centreFixed, true);
+  assert.equal(
+    output.intent.provenance.find((entry) => entry.field === "excludedColours")?.origin,
+    "corrected",
+  );
+  assert.equal(session.approvedOutput(rev, output.selectionDigest).intent.status, "approved");
+  session.rejectDirections(rev);
+  assert.throws(() => session.approvedOutput(rev, output.selectionDigest), /stale_selection/u);
+  const revision = session.revise(rev, "no flashing, tres pájaros, calm", "es");
+  assert.equal(revision.intent.controls.subject.subject, "bird");
+  assert.throws(() => session.approve(rev), /stale_brief/u);
+});
+
+test("observed decoder claims need the verified local host port", async () => {
+  const info = fixture();
+  let disposed = 0;
+  const clip = {
+    ...info.clip,
+    dispose: () => {
+      disposed++;
+    },
+  };
+  const makeVoice = (verify: boolean) =>
+    new VoiceInput({
+      now: () => 0,
+      after: () => () => undefined,
+      capture: async () => assert.fail(),
+      ...(verify ? { verifyLocal: (handle: string) => handle === clip.handle } : {}),
+      transcribe: async () => ({
+        schemaVersion: 1,
+        evidenceClass: "observed",
+        modelVersion: "fixture-local",
+        runtimeVersion: "fixture-host",
+        segments: [
+          ...segments.slice(0, 2),
+          {
+            ...segments[2]!,
+            uncertainty: { kind: "decoder_log_probability", value: -0.5 },
+          },
+        ],
+        nonSpeech: [
+          [50, 60],
+          [140, 160],
+          [220, 250],
+        ],
+      }),
+    });
+  const refused = makeVoice(false);
+  await refused.useLocalClip(clip, consent);
+  assert.equal(refused.status().state, "denied");
+  const allowed = makeVoice(true);
+  await allowed.useLocalClip(clip, consent);
+  assert.equal(allowed.status().state, "review");
+  assert.deepEqual(allowed.draft()?.segments[2]?.uncertainty, {
+    kind: "decoder_log_probability",
+    value: -0.5,
+  });
+  assert.equal(disposed, 2);
+});

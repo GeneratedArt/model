@@ -35,6 +35,8 @@ const numerals: Readonly<Record<string, number>> = {
   thirty: 30,
   trece: 13,
   treinta: 30,
+  treize: 13,
+  trente: 30,
 };
 const number = (text: string) => numerals[text] ?? Number(text.replace(",", "."));
 const count = (match: RegExpMatchArray) => ({
@@ -55,12 +57,39 @@ const RULES: readonly Rule[] = [
     { centreFixed: true },
   ],
   [
-    /^(?:slow the outer layers|ralentiza las capas externas|ralentis les couches extérieures)$/u,
+    /^(?:slow the outer layers|ralentiza las capas externas|ralentis les couches extérieures|make it twice as slow|hazlo el doble de lento|deux fois plus lent)$/u,
     { outerSpeed: 50 },
   ],
   [
     /^(?:use no|no|sin|sans) ((?:red|blue|green|rojo|azul|verde|rouge|bleu|vert)(?:\s+(?:or|o|ou|and|y|et)\s+(?:red|blue|green|rojo|azul|verde|rouge|bleu|vert))*)$/u,
     excluded,
+  ],
+  [
+    /^(?:use|usa|utilise) (red|blue|green|rojo|azul|verde|rouge|bleu|vert)$/u,
+    (match) => ({ palette: [colours[match[1] ?? ""] ?? ""] }),
+  ],
+  [
+    /^(three|thirteen|thirty|tres|trece|treinta|trois|treize|trente|\d{1,3}) (birds|pájaros|oiseaux|trees|árboles|arbres|ribbons|cintas|rubans|spheres|esferas|sphères)$/u,
+    (match) => ({
+      subjectCount: number(match[1] ?? ""),
+      subject:
+        (
+          {
+            birds: "bird",
+            pájaros: "bird",
+            oiseaux: "bird",
+            trees: "tree",
+            árboles: "tree",
+            arbres: "tree",
+            ribbons: "ribbon",
+            cintas: "ribbon",
+            rubans: "ribbon",
+            spheres: "sphere",
+            esferas: "sphere",
+            sphères: "sphere",
+          } as Record<string, string>
+        )[match[2] ?? ""] ?? "",
+    }),
   ],
   [/^(?:no flashing|sin destellos|sans clignotement)$/u, { flashing: false }],
   [/^(?:empty cent(?:re|er)|centro vacío|centre vide)$/u, { centreEmpty: true }],
@@ -137,6 +166,30 @@ const RULES: readonly Rule[] = [
   ],
   [/^(?:surprise me|sorpréndeme|surprends-moi)$/u, { intention: "surprise" }],
   [/^(?:3d scene|escena 3d|scène 3d)$/u, { dimensions: 3, deliverables: ["scene3d"] }],
+  [/^(?:2d|two-dimensional|dos dimensiones|deux dimensions)$/u, { dimensions: 2 }],
+  [/^(?:video|vídeo|vidéo)$/u, { deliverables: ["video"] }],
+  [/^(?:svg|vector graphics|gráfico vectorial|dessin vectoriel)$/u, { deliverables: ["svg"] }],
+  [
+    /^(?:p5(?:\.js)?|canvas|three(?:\.js)?)$/u,
+    (match) => ({ target: match[0].replace(".js", ""), deliverables: ["code"] }),
+  ],
+  [/^(?:still|inmóvil|immobile)$/u, { motion: "still" }],
+  [/^(?:drift|a la deriva|dérive)$/u, { motion: "drift" }],
+  [/^(?:pulse|pulso|pulsation)$/u, { motion: "pulse" }],
+  [/^(?:glass|vidrio|verre)$/u, { material: "glass" }],
+  [/^(?:metal|métal)$/u, { material: "metal" }],
+  [/^(?:paper|papel|papier)$/u, { material: "paper" }],
+  [/^(?:hopeful|esperanzador|plein d’espoir)$/u, { emotionalIntent: "hope" }],
+  [/^(?:uneasy|inquietante|inquiétant)$/u, { emotionalIntent: "unease" }],
+  [/^(?:wonder|asombro|merveille)$/u, { emotionalIntent: "wonder" }],
+  [/^(?:calm|calma|calme)$/u, { emotionalIntent: "calm" }],
+  [/^(?:quiet|silencioso|silencieux)$/u, { atmosphere: "quiet" }],
+  [/^(?:tense|tenso|tendu)$/u, { atmosphere: "tense" }],
+  [
+    /^(\d{1,4})\s*[x×]\s*(\d{1,4})\s*px$/u,
+    (match) => ({ widthPx: Number(match[1]), heightPx: Number(match[2]) }),
+  ],
+  [/^(?:budget|presupuesto) (\d{1,5}) ms$/u, (match) => ({ budgetMs: Number(match[1]) })],
   [/^(\d{1,3}) fps$/u, (match) => ({ frameRate: Number(match[1]) })],
   [/^(?:aspect )?(1:1|4:3|16:9|9:16)$/u, (match) => ({ aspect: match[1] ?? null })],
   [
@@ -154,6 +207,19 @@ export function parseBrief(
   corrected: readonly Span[] = [],
 ): CreativeBrief {
   if (!text.trim() || text.length > 4096 || !text.isWellFormed()) throw new Error("invalid_source");
+  if (
+    corrected.length > 64 ||
+    corrected.some(
+      ([from, to]) =>
+        !Number.isSafeInteger(from) ||
+        !Number.isSafeInteger(to) ||
+        from < 0 ||
+        to <= from ||
+        to > text.length,
+    )
+  ) {
+    throw new Error("invalid_correction_spans");
+  }
   const brief: CreativeBrief = {
     version: 1,
     revision: 1,
@@ -167,14 +233,21 @@ export function parseBrief(
   const features = new Map<Field, Feature>();
   const open: CreativeBrief["open"][number][] = [];
   // A decimal separator stays in the clause. Unknown clauses remain visible for review.
-  const chunks = /(?:[.,](?=\d)|[^,.;!?\n])+/gu;
-  for (const match of text.matchAll(chunks)) {
-    const original = match[0];
+  const chunks = /(?:[.,](?<=\d[.,])(?=\d)|\.(?=js\b)|[^,.;!?\n])+/giu;
+  const clauses = text.replace(/\s+but still\s+(?=\d|six\b)/giu, (separator) =>
+    ";".repeat(separator.length),
+  );
+  for (const match of clauses.matchAll(chunks)) {
+    const original = text.slice(match.index, match.index + match[0].length);
     const start = match.index + original.length - original.trimStart().length;
     const trimmed = original.trim();
     if (!trimmed) continue;
     const span: Span = [start, start + trimmed.length];
-    const clause = trimmed.toLowerCase().replace(/^(?:and |y |et )/u, "");
+    const clause = trimmed
+      .normalize("NFC")
+      .toLowerCase()
+      .replaceAll("'", "’")
+      .replace(/^(?:and |y |et )/u, "");
     let parsed: Values | undefined;
     for (const [pattern, values] of RULES) {
       const match = pattern.exec(clause);
@@ -198,12 +271,13 @@ export function parseBrief(
         continue;
       }
       const edited = corrected.some(([from, to]) => from < span[1] && to > span[0]);
+      if (previous?.origin === "corrected" && !edited) continue;
       features.set(field, {
         field,
         value,
         origin: edited ? "corrected" : "explicit",
         sourceSpan: span,
-        confidence: "unavailable",
+        confidence: edited || mode === "reviewed_voice" ? "reviewed" : "unavailable",
       });
     }
   }

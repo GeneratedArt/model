@@ -31,12 +31,14 @@ const fields = {
   intention: enumeration("quiet_storm", "after_storm", "surprise", "study"),
   composition: enumeration("orbit", "left_of_centre", "grid", "sparse", "layered"),
   geometry: enumeration("folded_surface", "line", "point", "circle", "cube"),
+  subject: enumeration("bird", "tree", "ribbon", "sphere"),
   subjectCount: range(1, 200),
   centreFixed: enumeration(true, false),
   centreEmpty: enumeration(true, false),
   palette: list(COLOURS, 8),
   excludedColours: list(COLOURS, 8),
   atmosphere: enumeration("quiet", "tense", "playful", "solemn"),
+  emotionalIntent: enumeration("hope", "unease", "wonder", "calm"),
   dimensions: enumeration(2, 3),
   motion: enumeration("unfold", "drift", "pulse", "still"),
   outerSpeed: range(1, 4000), // percent of reference motion speed
@@ -207,6 +209,13 @@ export function semanticControls(brief: CreativeBrief): Partial<Record<Field, Va
 
 export function conflicting(brief: CreativeBrief): boolean {
   const values = semanticControls(brief);
+  const { widthPx, heightPx, aspect, dimensions, deliverables } = values;
+  if (typeof widthPx === "number" && typeof heightPx === "number" && typeof aspect === "string") {
+    const [w = 0, h = 0] = aspect.split(":").map(Number);
+    if (widthPx * h !== heightPx * w) return true;
+  }
+  if (dimensions === 2 && Array.isArray(deliverables) && deliverables.includes("scene3d"))
+    return true;
   return (
     Array.isArray(values.palette) &&
     Array.isArray(values.excludedColours) &&

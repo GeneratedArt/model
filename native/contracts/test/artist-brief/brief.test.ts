@@ -125,3 +125,34 @@ test("the published schema matches the versioned reader", () => {
   const ref = new URL("../../artist-brief/creative-brief.v1.schema.json", import.meta.url);
   assert.deepEqual(JSON.parse(readFileSync(ref, "utf8")), creativeBriefSchema());
 });
+
+test("multilingual meaning, motion revision and timing keep separate exact phrases", async () => {
+  const { artisticIntent, requireArtisticIntent } =
+    await import("../../src/artist-brief/intent.ts");
+  const text =
+    "trece pa\u0301jaros; sans rouge; make it twice as slow but still six seconds; p5.js; 1920 × 1080 px; aspect 16:9; esperanza";
+  const unresolved = parseBrief(text, "es");
+  assert.throws(() => approveBrief(unresolved, 1), /brief_needs_review/u);
+  const clarified = text.replace("esperanza", "esperanzador");
+  const approval = approveBrief(parseBrief(clarified, "es"), 1);
+  const intent = artisticIntent(approval);
+  assert.equal(intent.controls.subject.subjectCount, 13);
+  assert.equal(intent.controls.subject.subject, "bird");
+  assert.deepEqual(intent.controls.appearance.excludedColours, ["red"]);
+  assert.equal(intent.controls.movement.outerSpeed, 50);
+  assert.equal(intent.controls.movement.durationMs, 6000);
+  assert.equal(intent.controls.output.target, "p5");
+  assert.equal(intent.controls.output.widthPx, 1920);
+  assert.equal(intent.controls.affect.emotionalIntent, "hope");
+  const span = intent.provenance.find((feature) => feature.field === "durationMs")?.sourceSpan;
+  assert.ok(span);
+  assert.equal(clarified.slice(...span), "six seconds");
+  assert.deepEqual(requireArtisticIntent(intent, approval), intent);
+  assert.throws(
+    () => requireArtisticIntent({ ...intent, approvalDigest: null }, approval),
+    /stale_or_invalid_artistic_intent/u,
+  );
+  for (const conflict of ["1920x1080 px; aspect 1:1", "2d; scène 3d"]) {
+    assert.throws(() => approveBrief(parseBrief(conflict, "fr"), 1), /brief_needs_review/u);
+  }
+});
