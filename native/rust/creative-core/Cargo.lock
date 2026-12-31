@@ -1,0 +1,6 @@
+# Standalone fixture lockfile. The crate has no external dependencies.
+version = 4
+
+[[package]]
+name = "generatedart-creative-core"
+version = "1.0.0"

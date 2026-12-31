@@ -56,3 +56,8 @@ p5 is LGPL-2.1. It is an exact-pinned development dependency, installed from the
 - p5's noise is checked against the formula in one dimension with default detail.
 - Without Playwright and Chromium the browser tests are skipped with the reason `blocked`. A skip is not a pass.
 - To roll back, remove `bench/p5` and its lockfile entries. Nothing depends on it.
+
+The original pixel-tile suite compares Canvas, p5 pixels and SVG screenshots at DPR 1 and 2, while
+recording the independent random and noise seed observations. A generated alpha image, synthetic
+touch cancellation and WebGL orientation have their own measured checks. The retained browser suite
+can run from `GART_RUN_RENDER_MATRIX=1 pnpm test bench/gpu-pipelines`.

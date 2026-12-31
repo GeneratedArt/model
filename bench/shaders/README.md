@@ -38,7 +38,7 @@ WebGL silently ignores a misspelled uniform and reads an unset one as zero, and 
 
 **Tolerance.** It is 2 × 10⁻⁶, except for noise, where rounding the position costs more as the scale grows: 10⁻⁶ + 4 × 10⁻⁷ · scale, and twice the second term for `fbm`. At scale 50 the fixed limit would reject correct WebGL output. The bound assumes correctly rounded division, so a GPU that divides less exactly could exceed it.
 
-**The sine hash.** The double-precision reference is not a fair comparison for it, because rounding the argument alone changes most values. So it was also compared with a single-precision version. An error of one unit in the last place of `sin` moves a value by less than 0.01. An error of 2⁻¹¹, which WGSL allows between −π and π, moves every value by more. On this renderer `sin` is off by up to 0.001, for arguments up to about 13,000, and 97% of values differ from the single-precision version by more than 0.01.
+**The sine hash.** The double-precision reference is not a fair comparison for it, because rounding the argument alone changes most values. So it was also compared with a single-precision version. An error of one unit in the last place of `sin` moves a value by less than 0.01. A hypothetical error of 2⁻¹¹ can move values by much more. It is an illustration of sensitivity. On this renderer `sin` is off by up to 0.001, for arguments up to about 13,000, and 97% of values differ from the single-precision version by more than 0.01.
 
 **For artists:** the sine hash gives a different picture wherever `sin` is much less exact. Use an integer hash for work that must look the same everywhere. If the difference is welcome, declare the work variable.
 
@@ -71,7 +71,7 @@ This engine reports 10 bits for `mediump` and then computes at full precision. A
 ## Limits
 
 - Session 2 reviewed the tolerance and the sine-hash claim at `a29be5c`. Both were corrected and the corrections are not yet reviewed. Session 1 reviewed the browser code at `fdf3eef`, and those fixes are not yet reviewed.
-- The WGSL limit for `sin` is quoted from memory of the specification, which could not be opened here. GLSL ES states none that was checked.
+- The normative sine error bound remains unknown in this lab. The [WGSL accuracy section](https://www.w3.org/TR/WGSL/#accuracy-of-built-in-functions) is the source to pin for a verified claim.
 - No hardware GPU, phone, Firefox or WebKit result exists. Performance on real devices is unknown.
 - WebGL2 and WebGPU here share one software rasterizer, so their exact agreement is weak evidence. The CPU comparison is the independent one.
 - Fragment shaders only. No compute shaders, vertex displacement, blending or multisampling.
