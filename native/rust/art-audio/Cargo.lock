@@ -1,0 +1,6 @@
+# Standalone offline synthesis crate.
+version = 4
+
+[[package]]
+name = "generatedart-art-audio"
+version = "1.0.0"
