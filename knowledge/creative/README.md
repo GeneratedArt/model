@@ -58,3 +58,11 @@ To review a card, read it against its sources, run its tests, and add an entry t
 - Reading the primary sources behind the cards marked `listing`.
 - Linking the technique catalogue in the private research folder, which this session could not open.
 - Rendering fixtures for p5, Canvas and SVG (#24), Three.js (#25), and WebGL and WebGPU (#26).
+
+## Historical evidence boundary
+
+The technique lab consumes `eligibleMethods` for current reviewed and tested methods with checked
+non-historical documentation. The population remains empty until independent review is recorded.
+`reviewInventory` reports per-family totals and review state, separating tested implementation
+from historical influence. The history graph in `knowledge/art-history/` owns factual edges,
+not the tested method cards. No card review was added by this branch.
