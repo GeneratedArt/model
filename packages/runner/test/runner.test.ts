@@ -663,3 +663,31 @@ test("a host without a boundary blocks the verifier's tests", async () => {
   const r = await e.run(spec(input({ "a.test.mjs": `${head} test("x", () => {});` })));
   assert.deepEqual(r, { status: "blocked", exitCode: null, tests: [], coverage: [] });
 });
+
+test("frozen probe and copied receipt cannot substitute for measured execution", async () => {
+  assert.ok(Object.isFrozen(runner.capability));
+  assert.ok(Object.isFrozen(runner.capability.checks));
+  const result = await runner.run(job({ profile: "unregistered-compiler" }), inputs, ctx);
+  assert.equal(result.receipt.outcome, "REJECTED");
+  assert.equal(
+    runner.verifies({ ...result, receipt: { ...result.receipt, outcome: "COMPLETED" } }),
+    false,
+  );
+  assert.equal(
+    (await executor().run(spec("unused", { signal: AbortSignal.abort() }))).status,
+    "cancelled",
+  );
+});
+
+test(
+  "qualified result binds captured bytes through the trusted runner instance",
+  needsBoundary,
+  async () => {
+    const result = await script('console.log("synthetic");');
+    assert.equal(runner.verifies(result), true);
+    assert.equal(runner.verifies({ ...result }), false);
+    assert.ok(result.evidence);
+    result.evidence.stdout.fill(0);
+    assert.equal(runner.verifies(result), false);
+  },
+);

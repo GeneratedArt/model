@@ -111,6 +111,9 @@ export function judge(mode: Mode, run: BrowserRun): Record<string, boolean> {
   );
 }
 
+// Probe receipts are descriptive. A serialized result or claimed VM cannot grant launch.
+const measured = new WeakSet<SandboxCapability>();
+
 export async function probeSandbox(): Promise<SandboxCapability> {
   const checks: Record<string, boolean> = {};
   let blockedBy = missingRequirement();
@@ -139,7 +142,13 @@ export async function probeSandbox(): Promise<SandboxCapability> {
     checks,
     browserVersion,
   };
-  return { ...body, digest: digestOf(body) };
+  const capability = Object.freeze({
+    ...body,
+    checks: Object.freeze(checks),
+    digest: digestOf(body),
+  });
+  measured.add(capability);
+  return capability;
 }
 
 const empty = (capability: SandboxCapability): PreviewReceipt => ({
@@ -175,8 +184,6 @@ export async function runFixture(
 ): Promise<{ receipt: PreviewReceipt; run: BrowserRun | null }> {
   const files = fixtureFiles(name);
   const receipt = { ...empty(capability), bundleDigest: bundleDigest(files) };
-  if (capability.fixtures !== "AVAILABLE")
-    return { receipt: { ...receipt, reason: capability.blockedBy }, run: null };
   if (opts.tokenHash !== undefined && !/^0x[0-9a-f]{64}$/.test(opts.tokenHash))
     return { receipt: { ...receipt, outcome: "DENIED", reason: "TOKEN_HASH" }, run: null };
   const limits = { ...BROWSER_LIMITS };
@@ -187,6 +194,10 @@ export async function runFixture(
       return { receipt: { ...receipt, outcome: "DENIED", reason: "LIMIT_RAISED" }, run: null };
     limits[key] = wanted;
   }
+  if (!measured.has(capability))
+    return { receipt: { ...receipt, reason: "UNVERIFIED_CAPABILITY" }, run: null };
+  if (capability.fixtures !== "AVAILABLE")
+    return { receipt: { ...receipt, reason: capability.blockedBy }, run: null };
   const mode = opts.mode ?? "embed";
   const run = await runBrowser(
     files,
@@ -233,7 +244,7 @@ export function requestArtworkPreview(
   const policy = opts.policy ?? loadPolicy();
   const trusted: TrustedContext = {
     ...ctx,
-    isolation: { level: capability.level, gpu: false },
+    isolation: { level: measured.has(capability) ? capability.level : "none", gpu: false },
     // Always set, so that a value in `ctx` can never stand in for the register.
     admissionDigest: host.register.covers(admissionDigest, files, host.rights, ctx.now)
       ? admissionDigest

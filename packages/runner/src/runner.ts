@@ -25,9 +25,19 @@ interface ProfileFile {
   toolchains: Record<string, { sha256: string; source: string }>;
   profiles: Record<string, Profile>;
 }
-export const PROFILES = JSON.parse(
+const profileFile = JSON.parse(
   readFileSync(new URL("../profiles.json", import.meta.url), "utf8"),
 ) as ProfileFile;
+for (const profile of Object.values(profileFile.profiles)) {
+  Object.freeze(profile.arguments);
+  Object.freeze(profile.limits);
+  Object.freeze(profile);
+}
+for (const toolchain of Object.values(profileFile.toolchains)) Object.freeze(toolchain);
+export const PROFILES = Object.freeze({
+  profiles: Object.freeze(profileFile.profiles),
+  toolchains: Object.freeze(profileFile.toolchains),
+});
 
 const jobShape = closed({
   schema: oneOf("generatedart.job/v1"),
@@ -62,7 +72,12 @@ export class Runner {
   readonly #toolchain: Toolchain | null;
   readonly #policy: LoadedPolicy;
   readonly #log: ReceiptLog | undefined;
-  readonly capability: Capability;
+  readonly #capability: Capability;
+  readonly #completed = new WeakMap<RunResult, string>();
+
+  get capability(): Capability {
+    return this.#capability;
+  }
 
   private constructor(
     engine: Engine | null,
@@ -72,7 +87,10 @@ export class Runner {
   ) {
     this.#engine = engine;
     this.#toolchain = toolchain;
-    this.capability = capability;
+    this.#capability = Object.freeze({
+      ...capability,
+      checks: Object.freeze({ ...capability.checks }),
+    });
     this.#policy = opts.policy ?? loadPolicy();
     this.#log = opts.log;
   }
@@ -101,6 +119,32 @@ export class Runner {
     return new Runner(engine, toolchain, await probe(engine, toolchain), opts);
   }
 
+  /**
+   * Verifies an in-process observation from this runner and the exact returned
+   * bytes. A JSON receipt is useful for audit but cannot be replayed as authority.
+   */
+  verifies(result: RunResult): boolean {
+    const recorded = this.#completed.get(result);
+    if (!recorded || !result.evidence) return false;
+    const { receipt, evidence } = result;
+    const matches = (bytes: Buffer, item: { bytes: number; sha256: string } | null) =>
+      item !== null && bytes.length === item.bytes && sha256(bytes) === item.sha256;
+    try {
+      return (
+        digestOf(receipt) === recorded &&
+        matches(evidence.stdout, receipt.stdout) &&
+        matches(evidence.stderr, receipt.stderr) &&
+        evidence.artifacts.size === receipt.artifacts.length &&
+        receipt.artifacts.every(({ path, bytes, sha256 }) => {
+          const content = evidence.artifacts.get(path);
+          return content !== undefined && matches(content, { bytes, sha256 });
+        })
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async run(
     rawJob: unknown,
     inputDir: string,
@@ -113,8 +157,8 @@ export class Runner {
       reason: null,
       exitCode: null,
       profile: null,
-      isolation: this.capability.level,
-      capabilityDigest: this.capability.digest,
+      isolation: this.#capability.level,
+      capabilityDigest: this.#capability.digest,
       policyDecision: "NOT_EVALUATED",
       policyDigest: this.#policy.digest,
       jobDigest: null,
@@ -136,7 +180,14 @@ export class Runner {
 
     // Shape and allowlist first, so a bad request fails before anything starts.
     if (jobShape(rawJob, "job")) return end("REJECTED", "JOB_SCHEMA");
-    const job = rawJob as Job;
+    // Prevent later caller edits from changing artifact requests while the engine is running.
+    let job: Job;
+    try {
+      job = structuredClone(rawJob) as Job;
+      if (jobShape(job, "job")) return end("REJECTED", "JOB_SCHEMA");
+    } catch {
+      return end("REJECTED", "JOB_SCHEMA");
+    }
     const profile = Object.hasOwn(PROFILES.profiles, job.profile)
       ? PROFILES.profiles[job.profile]
       : undefined;
@@ -172,14 +223,15 @@ export class Runner {
     };
     const trusted: TrustedContext = {
       ...ctx,
-      isolation: { level: this.capability.level, gpu: false },
+      isolation: { level: this.#capability.level, gpu: false },
     };
     const decision = evaluate(this.#policy, request, trusted);
     this.#log?.append(request, trusted, decision);
     receipt.policyDecision = decision.reason;
-    if (this.capability.status !== "AVAILABLE" || !this.#engine || !this.#toolchain)
-      return end("BLOCKED", this.capability.blockedBy);
+    if (this.#capability.status !== "AVAILABLE" || !this.#engine || !this.#toolchain)
+      return end("BLOCKED", this.#capability.blockedBy);
     if (decision.effect !== "allow") return end("DENIED", decision.reason);
+    if (cancel?.aborted) return end("CANCELLED");
     receipt.toolchainDigest = this.#toolchain.filesDigest;
 
     const engine = this.#engine;
@@ -236,6 +288,8 @@ export class Runner {
       // Evidence from a job that could not be cleaned up is not released.
       return end("CLEANUP_FAILED", "WORKSPACE_REMAINS");
     }
+    if (result.receipt.outcome === "COMPLETED")
+      this.#completed.set(result, digestOf(result.receipt));
     return result;
   }
 }

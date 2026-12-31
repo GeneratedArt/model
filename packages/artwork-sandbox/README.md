@@ -54,3 +54,8 @@ The script scan is a heuristic. It finds honest mistakes, and determined code ca
 - Frame count is not limited. CPU share and wall time bound the work instead.
 - The harness needs Linux, root to build the namespaces, cgroup v1 controllers and Chromium. Cgroup v2 reports as blocked.
 - The Chromium build comes from the host. Its version is recorded and not pinned.
+
+The built-in fixture executor accepts only the live immutable capability from
+this process's `probeSandbox`. Deserialized receipts and caller-supplied VM
+claims cannot establish isolation. With no VM, the request path for artwork
+still ends in refusal.

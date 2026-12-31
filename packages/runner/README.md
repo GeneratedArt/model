@@ -46,3 +46,10 @@ Every job goes through the [#4](../../security/policy) policy. The runner fills 
 - Test files with a pattern character in the name, such as `[slug].test.js` or `@x/a.test.js`, are refused, because `node --test` would expand them.
 - Disk throughput is not limited.
 - It needs Linux on x64, root on the host to build the container, and `runc`.
+
+`Runner.verifies` binds a completed receipt to this instance's recorded
+digest and captured bytes. A copied, forged, or modified result cannot be
+used by the test adapter. This verifies origin and transport integrity.
+The independent oracle still needs a trust boundary outside the program
+under test. Forward the lease's abort signal in `TestRunSpec` to cancel
+through the runner.
