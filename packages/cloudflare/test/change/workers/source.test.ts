@@ -107,3 +107,43 @@ void test("a deployment stops when its endpoint says that the Worker is not well
   status = 200;
   assert.equal((await w.run(await w.recover(stored.ref))).status, "succeeded");
 });
+
+void test("release content is pinned before the build and duplicate module names are refused", async () => {
+  const { buildRelease } = await import("@generatedart/cloudflare/change/workers");
+  const w = world();
+  const configText = JSON.stringify(CONFIG);
+  const input = {
+    configText,
+    lock: LOCK,
+    wranglerEnv: "dev",
+    scopeAlias: worker.scopeAlias,
+    commit: "a".repeat(40),
+  };
+  const js = { name: "index.js", bytes: Buffer.from("export default {}") };
+  const store = { put: sha256, get: () => Uint8Array.of() };
+  const result = await buildRelease(w.context(), input, {
+    store,
+    directory: w.directory,
+    runner: {
+      run: () => {
+        input.configText = "changed during build";
+        return Promise.resolve({ exitCode: 0, files: [js] });
+      },
+    },
+  });
+  assert.equal(result.release.source.configDigest, sha256(configText));
+  await assert.rejects(
+    buildRelease(
+      w.context(),
+      { ...input, configText },
+      {
+        store,
+        directory: w.directory,
+        runner: {
+          run: () => Promise.resolve({ exitCode: 0, files: [js, js] }),
+        },
+      },
+    ),
+    code("invalid_request", /repeats a module/),
+  );
+});

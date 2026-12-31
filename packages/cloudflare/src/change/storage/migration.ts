@@ -338,7 +338,11 @@ export async function dryRunMigration(
     const before = describe(copy);
     for (const [i, statement] of statements.entries()) {
       const kind = kinds[i];
-      if (kind === "refused") problems.push(`statement ${i + 1} is of a kind that is not allowed`);
+      if (kind === "refused") {
+        problems.push(`statement ${i + 1} is of a kind that is not allowed`);
+        if (i + 1 < statements.length) notes.push("the dry run did not reach later statements");
+        break;
+      }
       if (kind !== "schema" && kind !== "destructive_schema") continue;
       if (/\bUNIQUE INDEX\b/i.test(statement)) {
         notes.push(`statement ${i + 1} fails if present rows are not unique`);
@@ -347,6 +351,8 @@ export async function dryRunMigration(
         copy.exec(statement);
       } catch {
         problems.push(`statement ${i + 1} fails on a copy of the schema`);
+        if (i + 1 < statements.length) notes.push("the dry run did not reach later statements");
+        break;
       }
     }
     const after = describe(copy);

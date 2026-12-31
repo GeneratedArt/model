@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { sha256, structuredDigest } from "@generatedart/contracts";
 import { ConnectorError, type Context } from "@generatedart/cloudflare";
 import { fixtureRef } from "@generatedart/cloudflare/core/fixtures";
+import { MANIFEST } from "@generatedart/cloudflare/core/operations";
 import {
   simulateMigration,
   type ApprovedChange,
@@ -18,7 +19,7 @@ const file = { name: "0002_next.sql", digest: sha256("ALTER TABLE works ADD year
 const dryRun = (fields: Partial<MigrationReport> = {}): MigrationReport => {
   const report: Omit<MigrationReport, "digest"> = {
     ...{ schema: "D1MigrationDryRun", version: 2, projectKey: "atlas", database, pending: [file] },
-    ...{ operations: ["d1.schema.inspect", "d1.bookmark.get"], manifestDigest: sha256("m") },
+    ...{ operations: ["d1.schema.inspect", "d1.bookmark.get"], manifestDigest: MANIFEST.digest },
     ...{ policyRevision: "policy-1", grantRevision: "grant-1", evidenceClass: "synthetic" },
     ...{ schemaDigest: sha256("schema"), differences: [], dataStatements: 0, notes: [] },
     ...{ isDestructive: false, restore: "proven", problems: [], alternative: "", isEligible: true },
@@ -77,7 +78,7 @@ void test("a reviewed and rehearsed migration may be put to the owner, and is no
   assert.equal(result.evidenceClass, "synthetic");
   assert.deepEqual(
     [result.projectKey, result.policyRevision, result.grantRevision, result.manifestDigest],
-    ["atlas", "policy-1", "grant-1", sha256("m")],
+    ["atlas", "policy-1", "grant-1", MANIFEST.digest],
   );
   const observed = await simulate({ report: dryRun({ evidenceClass: "observed" }) });
   assert.equal(observed.evidenceClass, "observed");
@@ -88,6 +89,11 @@ void test("a reviewed and rehearsed migration may be put to the owner, and is no
 
 void test("anything missing, old, failed or changed makes it ineligible", async () => {
   const cases: readonly [string, Parameters<typeof simulate>[0], RegExp][] = [
+    [
+      "an older manifest",
+      { report: dryRun({ manifestDigest: sha256("older") }) },
+      /manifest changed/,
+    ],
     ["a failed dry run", { report: dryRun({ problems: ["statement 1 fails"] }) }, /statement 1/],
     ["another policy", { report: dryRun({ policyRevision: "policy-0" }) }, /policy changed/],
     ["another grant", { report: dryRun({ grantRevision: "grant-0" }) }, /grant or policy/],

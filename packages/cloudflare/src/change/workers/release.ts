@@ -137,6 +137,8 @@ export function loadRelease(store: Pick<ArtifactStore, "get">, ref: Sha256): Wor
     return bytes;
   };
   const release = checkRelease(JSON.parse(decodeUtf8(read(ref))));
+  if (new Set(release.modules.map(({ name }) => name)).size !== release.modules.length)
+    throw refuse("the release repeats a module name");
   for (const module of release.modules) {
     if (read(module.digest).byteLength !== module.bytes) {
       throw new ConnectorError("plan_mismatch", "a module has another size");
@@ -231,9 +233,9 @@ export async function buildRelease(
   },
 ): Promise<{ readonly releaseRef: Sha256; readonly release: WorkerRelease }> {
   requireContext(context);
-  const { scopeAlias, commit, wranglerEnv } = input;
-  const config = requireConfig(parseJsonc(input.configText), wranglerEnv);
-  const wrangler = lockedWrangler(input.lock);
+  const { scopeAlias, commit, wranglerEnv, configText, lock } = input;
+  const config = requireConfig(parseJsonc(configText), wranglerEnv);
+  const wrangler = lockedWrangler(lock);
   const command = buildCommand(commit, wranglerEnv);
   const granted = (kind: ResourceKind, provider: string): ResourceRef => {
     const ref = ports.directory.aliasOf(context, kind, scopeAlias, provider);
@@ -247,6 +249,8 @@ export async function buildRelease(
   const { exitCode, files } = await ports.runner.run(command);
   if (exitCode !== 0) throw refuse("the build failed");
   const kept = files.filter(({ name }) => !name.endsWith(".map") && name !== "README.md");
+  if (new Set(kept.map(({ name }) => name)).size !== kept.length)
+    throw refuse("the build repeats a module name");
   if (kept.length > 100 || kept.reduce((sum, { bytes }) => sum + bytes.byteLength, 0) > MAX_BYTES) {
     throw refuse("the build is too large");
   }
@@ -269,8 +273,8 @@ export async function buildRelease(
     source: {
       ...{
         commit,
-        configDigest: sha256(input.configText),
-        lockDigest: sha256(input.lock),
+        configDigest: sha256(configText),
+        lockDigest: sha256(lock),
         wrangler,
       },
       buildDigest: structuredDigest("worker-build/v1", command),
