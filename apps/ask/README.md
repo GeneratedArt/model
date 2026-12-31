@@ -76,3 +76,28 @@ node apps/ask/src/cli.ts --repo ../website --evaluate apps/ask/fixtures/blind-qu
 - The target of 45 of 50. No panel read the held-out answers, because no reading could reach 45.
 - No local language model writes or checks the answers. That needs the gateway (#11) and approved weights. Stating a value that no single line contains probably needs one.
 - The blind set is now published here, so a future tuning round needs a new one.
+
+## Scoped retrieval and exact facts
+
+Supply a `SourcePolicy` to check the repository ID, revision, purpose, and current epoch
+before loading any excerpt. The scoped mode builds its context from authorized paths
+and rechecks authority before returning. It uses no retained answer or embedding cache.
+The CLI reads a locally authorized mirror and binds it to its explicit repository identity.
+
+```sh
+node apps/ask/src/cli.ts --repo . --repository GeneratedArt/model --repository-id 1510083655 --ref <full-sha> --fact '{"kind":"symbol","name":"readGitHubArchive","path":"packages/repo-graph/src/github.ts"}'
+node apps/ask/src/cli.ts --repo . --repository GeneratedArt/model --repository-id 1510083655 --ref <full-sha> --native-retrieve fusion "shader binding"
+```
+
+Structured queries cover symbols, bindings, declared routes and route-local middleware,
+migration columns, workflow needs, exact constants, and bounded arithmetic over named
+constants. A route result describes its declaration. Contradictory matches, unsupported
+operands and missing facts abstain. Each returned result verifies the selected values
+against the immutable cited source. `verifyFact` recomputes the receipt with current rights.
+`changes` accepts repository-scoped history and validates referenced blobs before returning an
+indexed timeline. Quote-only legacy answers are marked partial.
+
+The native retrieval experiment is opt-in. The existing lexical and rerank defaults remain
+available. No approved embedding model or independent 45-of-50 cohort was available for
+this revision. Use the same permissions when replaying earlier results or rebuilding a
+snapshot.

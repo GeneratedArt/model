@@ -111,6 +111,10 @@ export class Retriever {
     this.#neighbours = this.#connect(graph);
   }
 
+  close(): void {
+    this.#db.close();
+  }
+
   /** Rare words say more. A word absent from the project weighs the most. */
   weight(word: string): number {
     return Math.log(1 + (this.passages.length + 1) / ((this.#frequency.get(word) ?? 0) + 0.5));
