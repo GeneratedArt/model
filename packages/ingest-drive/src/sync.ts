@@ -175,7 +175,7 @@ class Sync {
         if (f.content !== "indexed") continue;
         if (index.isRevoked(f.fileId, f.contentDigest)) {
           index.setContent(f.fileId, "revoked", "revoked", f.revision);
-        } else if (!permits(options.rights, f.fileId, "index", options.now())) {
+        } else if (!permits(options.rights, f.fileId, "index", options.now(), f.revision)) {
           index.setContent(f.fileId, "withheld", "not_eligible_for_index", f.revision);
         }
       }
@@ -394,7 +394,8 @@ class Sync {
 
   async content(f: FileRow): Promise<void> {
     const { index, options } = this;
-    const eligible = (): boolean => permits(options.rights, f.fileId, "index", options.now());
+    const eligible = (): boolean =>
+      permits(options.rights, f.fileId, "index", options.now(), f.revision);
     if (index.isRevoked(f.fileId, f.contentDigest)) {
       this.drop(f, "revoked", "revoked");
       return;

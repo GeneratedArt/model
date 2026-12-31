@@ -110,3 +110,10 @@ again. A rebased patch has another digest and needs another rerun.
 
 Rollback: revert the commit that added this package. Save `revocations()` before you delete the
 private memory file, because nothing else holds that list.
+
+## Journal-backed use
+
+`GrantPort` requests include the exact sealed source or terminal evidence digest. The #204
+`memoryGrants` adapter can map an engineering purpose to its explicit rights purpose and check
+the independent withdrawal journal. Use the effective revocation list during restore, then
+reconfirm sources and recheck scoped access before reading claims or derived values.

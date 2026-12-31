@@ -35,6 +35,8 @@ export interface RestoreOptions {
   readonly trusted: Head | null;
   /** Null when no list could be obtained. The result then says so. */
   readonly revocations: Revocations | null;
+  /** Optional publication guard, checked before staging and again before committing the log. */
+  readonly current?: () => boolean;
 }
 
 export interface Restored {
@@ -86,7 +88,28 @@ const LEFTOVER = /^(objects|records\.jsonl\.[0-9a-f-]{36}\.tmp)$/;
  * and the log is written last and whole, so a directory without `records.jsonl` is not a
  * restored store. Running it again after an interruption continues.
  */
+function requireCurrent(options: RestoreOptions): void {
+  if (options.current !== undefined && (options.current() as unknown) !== true) {
+    throw new SyncError("stale_restore_authority", "restore authority is unavailable or changed");
+  }
+}
+
+export function restoreTrusted(
+  backup: Backup,
+  target: string,
+  options: RestoreOptions & { readonly current: () => boolean },
+): Restored {
+  if (options.trusted === null || options.revocations === null) {
+    throw new SyncError(
+      "stale_restore_authority",
+      "restore needs the trusted checkpoint and current withdrawals",
+    );
+  }
+  return restore(backup, target, options);
+}
+
 export function restore(backup: Backup, target: string, options: RestoreOptions): Restored {
+  requireCurrent(options);
   const log = join(target, "records.jsonl");
   if (existsSync(target) && !readdirSync(target).every((name) => LEFTOVER.test(name))) {
     throw new SyncError("target_not_empty", "target already has other files");
@@ -139,6 +162,7 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
   const merged = merge(records, added);
   // A log that a later publish refuses would leave this machine without a backup.
   requireLogOrder(merged);
+  requireCurrent(options);
   writeAtomic(log, serializeJsonl(merged));
   return {
     head,

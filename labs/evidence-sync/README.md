@@ -66,3 +66,11 @@ Two things prevent it, and both must be kept outside the backup: the head return
 ## Rollback
 
 Nothing else imports this package. Delete the directory and its ownership row.
+
+## Restore for serving
+
+`restoreTrusted` requires a separately trusted backup head, current revocation evidence and
+a live guard. It checks the guard before staging and before publishing the local record log.
+If authority changes, the record log stays unpublished. Retry with current evidence or use a
+fresh directory if leftover objects are no longer covered. The existing offline restore path
+remains available to reproduce the counterexample above.

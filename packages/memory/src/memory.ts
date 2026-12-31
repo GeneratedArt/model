@@ -29,6 +29,7 @@ export type State = Claim["status"];
 export interface GrantPort {
   permits(request: {
     readonly sourceId: string;
+    readonly sourceDigest: string;
     readonly purpose: string;
     readonly at: string;
   }): boolean;
@@ -755,16 +756,16 @@ export class Memory {
    * IDs of everything a claim ends in, through the claims it was derived from. Usually these are
    * sources. A claim that rests on nothing ends in itself, so it needs a grant of its own.
    */
-  #beneath(digest: string): string[] {
+  #beneath(digest: string): { id: string; digest: string }[] {
     return this.#all(
       `WITH RECURSIVE t(d) AS (
          SELECT ? UNION SELECT l."to" FROM links l JOIN t ON l."from" = t.d
          WHERE l.kind IN ('evidence', 'derived_from')
-       ) SELECT r.id FROM t JOIN records r ON r.digest = t.d
+       ) SELECT r.id, r.digest FROM t JOIN records r ON r.digest = t.d
        WHERE NOT EXISTS (SELECT 1 FROM links l
          WHERE l."from" = t.d AND l.kind IN ('evidence', 'derived_from'))`,
       digest,
-    ).map((r) => String(r["id"]));
+    ).map((r) => ({ id: String(r["id"]), digest: String(r["digest"]) }));
   }
 
   /**
@@ -1129,17 +1130,17 @@ export class Memory {
       const digest = String(r["digest"]);
       if (!this.#stands(digest, use.at)) continue;
       const ends = this.#beneath(digest);
-      if (ends.length === 0 || !ends.every((s) => this.#granted(s, use))) continue;
+      if (ends.length === 0 || !ends.every((s) => this.#granted(s.id, s.digest, use))) continue;
       const claim = JSON.parse(String(r["body"])) as Claim;
       out.set(digest, claim);
     }
     return out;
   }
 
-  #granted(sourceId: string, use: Use): boolean {
+  #granted(sourceId: string, sourceDigest: string, use: Use): boolean {
     try {
       // Compared with `true` because a port could return a promise by mistake.
-      return (this.#options.grants.permits({ sourceId, ...use }) as unknown) === true;
+      return (this.#options.grants.permits({ sourceId, sourceDigest, ...use }) as unknown) === true;
     } catch {
       return false;
     }
@@ -1225,7 +1226,7 @@ export class Memory {
        WHERE r.digest = ? AND r.schema = 'SourceRef'`,
       digest,
     )?.["id"];
-    if (typeof source === "string") return this.#granted(source, use);
+    if (typeof source === "string") return this.#granted(source, digest, use);
     if (this.#get("SELECT 1 FROM derived WHERE digest = ?", digest) === undefined) return false;
     const uses = this.#all(`SELECT "to" FROM links WHERE "from" = ? AND kind = 'uses'`, digest);
     return (
