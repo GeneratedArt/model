@@ -39,7 +39,7 @@ An observer can also report a `problem`, such as a failed health check. The plan
 
 `PLAN_SCHEMA`, `RECEIPT_SCHEMA` and `INTENT_SCHEMA` are closed JSON Schemas. `parsePlan` also checks the digest, and that each step has the recovery that its class asks for. The journal checks every plan with it before storing it. `parseReceipt` checks the shape of a receipt, but nobody signs one, so it proves nothing. What is in `desiredSpec`, `params`, `body` and a state is up to the change kind and the manifest. [`examples.v1.json`](../../../test/change/planner/examples.v1.json) has one of each, and the tests say what is refused.
 
-A receipt names the project, the environment, the policy and grant revisions and `manifestDigest`. The manifest behind that digest has the permissions of each operation and the revision of the provider's API description it was reviewed against.
+A receipt names the project, the environment, the policy and grant revisions and `manifestDigest`. The manifest behind that digest has the permissions of each operation and the revision of the provider's API description it was reviewed against. The journal records the original operation version at intent and the separate manifest and read operation versions at verification. A reversible recovery verifies the complete original observed state before atomically closing both plans.
 
 ## States
 
@@ -60,7 +60,7 @@ A receipt names the project, the environment, the policy and grant revisions and
 - **A plan that has not begun can be closed.** `close` makes sure that nobody starts it any more. `validated` alone does not say that nobody is about to: an executor may be in its first reads, and then `close` throws `conflict`. It needs the same permission as making the plan (`PLAN_OPERATION`), for every target of the plan. It is also the way out for an expired plan whose executor ended in its first reads.
 - **One plan at a time per resource.** A stopped plan keeps its resources until it is cleared up. An executor that was replaced can store nothing more and frees nothing.
 - **A request that never left is known as such.** An executor can stop between its record and the request. If the activity log offers `closeUnsent` and proves that nothing was signed, the step counts as never made, even if the target already looks as wanted. The plan ends and frees its resources.
-- **Doubt stays doubt.** If an unanswered request shows no effect for five minutes, the step counts as never made. An accepted one that shows no effect, or any other state, stays `unknown` until a person decides.
+- **Doubt stays doubt.** An unanswered or accepted request can remain `unknown` until an independent read verifies the expected effect or the activity log proves it was never sent. The journal retains the attempt, receipt links and its locks for manual reconciliation.
 
 `execute` throws a `ConnectorError` if nothing was tried. Otherwise the receipt tells how it ended, step by step.
 
@@ -75,7 +75,7 @@ A receipt names the project, the environment, the policy and grant revisions and
 
 ## Limits
 
-- Five minutes is an assumption, not a promise by the provider. A lease ends 30 seconds after the deadline of the request.
+- A lease ends 30 seconds after the deadline of the request. The [durable plan status](../../host-state/README.md) documents admission limits, retention and restart recovery.
 - The provider has no conditional writes for most operations. Somebody else can still change a target between the last check and the request.
 - The journal is SQLite on one machine, in a private directory outside every Git work tree. It holds no provider IDs.
 - There is no way yet to close by hand an `unknown` plan, or a stopped one with a step that cannot be undone.

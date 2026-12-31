@@ -78,7 +78,7 @@ for (const who of ["agent:fixture", "agent:other"]) {
 }
 
 for (const [point, status, count] of [
-  ["after_intent", "failed", 0],
+  ["after_intent", "unknown", 0],
   ["after_commit", "succeeded", 1],
 ] as const) {
   test(`crash ${point}: the truth is found and nothing is sent twice`, async () => {
@@ -89,7 +89,7 @@ for (const [point, status, count] of [
     await bench.mock.clock.sleep(400_000);
     assert.equal((await bench.reconcile(stored.ref)).status, status);
     assert.equal(bench.sent.length, count);
-    assert.deepEqual(bench.world.identity.log.open("atlas"), []);
+    assert.equal(bench.world.identity.log.open("atlas").length, status === "unknown" ? 1 : 0);
   });
 }
 
@@ -107,9 +107,9 @@ test("while a change is in doubt, nobody else can change the same thing", async 
   assert.equal(bench.sent.length, sent, "the second one sent nothing");
 
   await bench.mock.clock.sleep(400_000);
-  assert.equal((await bench.reconcile(first.ref)).status, "failed");
-  assert.equal((await bench.run(await bench.plan(one))).status, "succeeded", "it is free");
-  assert.equal(bench.sent.length, sent + 1);
+  assert.equal((await bench.reconcile(first.ref)).status, "unknown");
+  await assert.rejects(bench.run(await bench.plan(one)), { code: "conflict" });
+  assert.equal(bench.sent.length, sent);
 });
 
 // Nothing was ever signed, and the log can prove it. Meanwhile somebody else may have acted.

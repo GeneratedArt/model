@@ -52,14 +52,11 @@ export interface ExecutorLimits {
   /** How long to look for the effect of a step. */
   readonly verifyMs: number;
   readonly pollMs: number;
-  /** After this long, a change that is still not visible counts as never made. */
-  readonly settleMs: number;
 }
 
 export const DEFAULT_EXECUTOR_LIMITS: ExecutorLimits = {
   verifyMs: 20_000,
   pollMs: 1000,
-  settleMs: 300_000,
 };
 
 /** The lease outlives the deadline a little, so that the last result can still be stored. */
@@ -190,7 +187,7 @@ export class PlanExecutor {
 
   /** The receipt of a plan, without asking the provider. */
   receipt(context: Context, ref: string): AttemptReceipt {
-    return receiptOf(this.#load(context, ref));
+    return receiptOf(this.#owner(context, ref));
   }
 
   /**
@@ -205,9 +202,9 @@ export class PlanExecutor {
     signal?: AbortSignal,
   ): Promise<AttemptReceipt> {
     const { mutations, approvals, clock, journal } = this.#ports;
-    const stored = this.#load(context, ref);
+    const stored = this.#owner(context, ref);
     const { plan, status, events } = stored;
-    if (mutations.live) {
+    if (mutations.live || plan.evidenceClass !== "synthetic") {
       throw new ConnectorError("operation_disabled", "plans run only against a fixture");
     }
     if (!["validated", "approved", "executing", "verifying"].includes(status)) {
@@ -247,7 +244,7 @@ export class PlanExecutor {
    */
   async close(context: Context, ref: string): Promise<AttemptReceipt> {
     const { journal, clock, planner } = this.#ports;
-    const stored = this.#load(context, ref);
+    const stored = this.#owner(context, ref);
     for (const { target } of stored.plan.steps) await planner.authorize(context, target);
     if (stored.status === "failed") return receiptOf(stored);
     if (!["validated", "approved"].includes(stored.status)) {
@@ -268,7 +265,7 @@ export class PlanExecutor {
    * for recovery ends if somebody already brought everything back.
    */
   async reconcile(context: Context, ref: string): Promise<AttemptReceipt> {
-    const stored = this.#load(context, ref);
+    const stored = this.#owner(context, ref);
     if (stored.status === "recovery_required") return this.#clear(context, stored);
     if (!["executing", "verifying", "unknown", "approved"].includes(stored.status)) {
       return receiptOf(stored);
@@ -332,6 +329,12 @@ export class PlanExecutor {
     if (stored === null || stored.plan.environment !== context.environment) {
       throw denied("no such plan");
     }
+    return stored;
+  }
+
+  #owner(context: Context, ref: string): StoredPlan {
+    const stored = this.#load(context, ref);
+    if (stored.plan.requestedBy !== context.principalId) throw denied("no such plan");
     return stored;
   }
 
@@ -436,9 +439,13 @@ export class PlanExecutor {
     this.#ports.journal.append(lease, this.#ports.clock.now(), event);
   }
 
-  #look(context: Context, step: PlanStep): Promise<Observation> {
+  async #look(context: Context, step: PlanStep) {
     const { planner } = this.#ports;
-    return planner.reader(context, planner.kind(step.changeKind)).look(step.observer, step.target);
+    const reader = planner.reader(context, planner.kind(step.changeKind));
+    const observation: Observation = await reader.look(step.observer, step.target);
+    if (reader.observed)
+      throw new ConnectorError("operation_disabled", "verification requires fixture evidence");
+    return { ...observation, ...reader.receiptOrigin() };
   }
 
   async #step(
@@ -477,10 +484,12 @@ export class PlanExecutor {
     const call = await this.#fill(context, step);
     const confirmed = await this.#ask(() => this.#ports.approvals.confirm(context, use));
     this.#requireAllowed(plan, confirmed);
+    this.#requireCurrent(plan);
     requireNotStopped(signal);
 
     this.#append(lease, { kind: "status", status: "executing", reason: null });
-    this.#append(lease, { kind: "intent", step: step.id, before });
+    const { operationVersion } = this.#ports.planner.originOf(step.operationId);
+    this.#append(lease, { kind: "intent", step: step.id, before, operationVersion });
     const change = { ...call, approval: use, beforeDigest: before };
     const outcome = await this.#ports.mutations.mutate(context, change, signal);
     const code = outcome.error?.code ?? null;
@@ -508,10 +517,11 @@ export class PlanExecutor {
   /** Reads until the effect of a step that was sent is visible, or certainly not coming. */
   async #settle(context: Context, lease: Lease, plan: Plan, step: PlanStep): Promise<void> {
     const { clock } = this.#ports;
-    const { events } = this.#load(context, lease.ref);
+    const { events, status } = this.#load(context, lease.ref);
     const began = events.findLast((e) => e.kind === "intent" && e.step === step.id);
     if (began?.kind !== "intent") throw new Error("the step was not started");
-    this.#append(lease, { kind: "status", status: "verifying", reason: null });
+    if (status !== "unknown")
+      this.#append(lease, { kind: "status", status: "verifying", reason: null });
     if (await this.#isUnsent(context, plan, step, events, began.before)) {
       // Whatever the target looks like now, it was not this plan.
       this.#append(lease, { kind: "not_applied", step: step.id });
@@ -519,35 +529,49 @@ export class PlanExecutor {
       throw this.#stop(plan, all, "cancelled", `step ${step.id} was never sent`);
     }
     const started = clock.now();
-    let isBefore: boolean;
+    const original = plan.recovers === null ? null : this.#load(context, plan.recovers);
+    const originalStep = original?.plan.steps.find(({ id }) => step.id === `undo_${id}`);
+    const restore =
+      originalStep?.recoverability === "reversible"
+        ? original?.events.findLast(
+            (event) => event.kind === "intent" && event.step === originalStep.id,
+          )
+        : undefined;
+    if (originalStep?.recoverability === "reversible" && restore?.kind !== "intent")
+      throw new Stop("unknown", "plan_mismatch", "the original rollback baseline is unavailable");
     for (;;) {
       const observed = await this.#look(context, step).catch((error: unknown) => {
         const code = error instanceof ConnectorError ? error.code : "internal_error";
         throw new Stop("unknown", code, `step ${step.id}: its effect could not be read`);
       });
-      const { state, problem = null } = observed;
-      if (covers(state, step.expected)) {
-        const after = stateDigest(state);
-        await this.#reconciled(context, plan, step, began.before, after, null);
-        this.#append(lease, { kind: "verified", step: step.id, after, problem });
+      const { state, problem = null, readManifest, reads } = observed;
+      const after = stateDigest(state);
+      if (
+        covers(state, step.expected) &&
+        (restore?.kind !== "intent" || after === restore.before)
+      ) {
+        await this.#reconciled(context, plan, step, began.before, after);
+        this.#append(lease, {
+          kind: "verified",
+          step: step.id,
+          after,
+          problem,
+          readManifest,
+          reads,
+        });
         this.#requireHealthy(plan, step, this.#load(context, lease.ref).events);
         return;
       }
-      isBefore = stateDigest(state) === began.before;
       const { verifyMs, pollMs } = this.#limits;
       const end = Math.min(started + verifyMs, Date.parse(context.deadline) - 1);
       if (clock.now() + pollMs > end) break;
       await new Promise<void>((resolve) => clock.after(pollMs, resolve));
     }
-    const result = events.findLast((e) => e.kind === "result" && e.step === step.id);
-    const wasAccepted = result?.kind === "result" && result.result === "accepted";
-    if (isBefore && !wasAccepted && clock.now() - began.at >= this.#limits.settleMs) {
-      await this.#reconciled(context, plan, step, began.before, began.before, "network_failure");
-      this.#append(lease, { kind: "not_applied", step: step.id });
-      const { events: all } = this.#load(context, lease.ref);
-      throw this.#stop(plan, all, "network_failure", `step ${step.id} never took effect`);
-    }
-    throw new Stop("unknown", "mutation_uncertain", `step ${step.id}: its effect is not visible`);
+    throw new Stop(
+      "unknown",
+      "mutation_uncertain",
+      `step ${step.id}: manual reconciliation required`,
+    );
   }
 
   /**
@@ -592,7 +616,6 @@ export class PlanExecutor {
     step: PlanStep,
     beforeDigest: Sha256 | null,
     afterDigest: Sha256 | null,
-    errorCode: ErrorCode | null,
   ): Promise<void> {
     const at = new Date(this.#ports.clock.now()).toISOString();
     const { events } = this.#load(context, planRef(plan.digest));
@@ -611,7 +634,7 @@ export class PlanExecutor {
         ...{ policyRevision: plan.policyRevision, grantRevision: plan.grantRevision },
         planDigest: plan.digest,
         approvalRef: approval?.kind === "approval" ? approval.approvalRef : null,
-        ...{ attempt: 1, status: errorCode === null ? "ok" : "failed", errorCode },
+        ...{ attempt: 1, status: "ok", errorCode: null },
         ...{ providerRequestId: null, beforeDigest, afterDigest, startedAt: at, finishedAt: at },
         evidenceClass: plan.evidenceClass,
       });

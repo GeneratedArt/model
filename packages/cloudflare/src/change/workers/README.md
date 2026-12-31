@@ -56,4 +56,4 @@ A version is recognised by its tag. Somebody who can upload to the Worker could 
 node --test "packages/cloudflare/test/change/workers/*.test.ts"
 ```
 
-The release captures the config and lockfile text before awaiting the fixture build. It checks the artifact bytes by digest and rejects duplicate output modules.
+The release captures the config and lockfile text before awaiting the fixture build. It checks the artifact bytes by digest and rejects duplicate output modules. Reversible rollback is verified against the complete original traffic state in the planner journal.

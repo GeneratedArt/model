@@ -461,9 +461,11 @@ test("what is in doubt stays open until somebody knows", async () => {
   t.cloud.faults.push({ on: PATCH, kind: "lost_before" });
   await t.run(id);
   await rejects(t.flow.planRecovery(as("executor"), id), "conflict", /settle/);
+  const sent = t.cloud.changes.length;
   t.clock.advance(300_000);
   const end = await t.drive(t.flow.settle(as("executor"), id));
-  assert.deepEqual(brief(end), ["needs_person", "nothing_in_place"]);
+  assert.deepEqual(brief(end), ["in_doubt", "step_result_unknown"]);
+  assert.equal(t.cloud.changes.length, sent);
 });
 
 test("only the one who asked carries a cloud plan out, and never reviews it", async () => {

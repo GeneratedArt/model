@@ -379,10 +379,12 @@ export async function contentionFindings(build?: BuildExecutor): Promise<readonl
 export async function recoveryTroubleFindings(build?: BuildExecutor): Promise<{
   readonly findings: readonly Finding[];
   readonly recovered: number;
+  readonly manual: number;
   readonly runs: number;
 }> {
   const findings = new Findings();
   let recovered = 0;
+  let manual = 0;
   let runs = 0;
   const undoes: Readonly<Record<string, string>> = {
     "drill.release": "workers.deployments.create",
@@ -404,12 +406,29 @@ export async function recoveryTroubleFindings(build?: BuildExecutor): Promise<{
       const bench = new RecoveryBench({}, build);
       const receipt = await bench.run(await bench.plan(one));
       const plan = await bench.recovery(receipt.planRef);
+      const prior = truthOf(bench.mock);
       bench.mock.fault({ fault, operation: undoes[one.kind.kind] ?? "" });
       const before = bench.sent.length;
       let undone = await bench.run(plan);
       if (undone.status === "unknown") {
         await bench.mock.clock.sleep(360_000);
         undone = await bench.reconcile(plan.ref);
+      }
+      const ambiguous = fault.kind === "connection_reset" || fault.kind === "stalled";
+      if (ambiguous) {
+        findings.expect(
+          undone.status === "unknown",
+          "uncertain_recovery_settled_without_evidence",
+          at,
+        );
+        const next = await bench.recovery(receipt.planRef);
+        const refused = await codeOf(bench.run(next));
+        findings.expect(refused === "conflict", "uncertain_recovery_retried", at);
+        findings.expect(bench.sent.length === before + 1, "sent_twice", at);
+        findings.expect(truthOf(bench.mock) === prior, "ambiguous_recovery_changed_state", at);
+        runs += 1;
+        if (undone.status === "unknown" && refused === "conflict") manual += 1;
+        continue;
       }
       if (undone.status !== "succeeded") {
         // The first attempt changed nothing. A new plan, with its own approval, finishes it.
@@ -425,5 +444,5 @@ export async function recoveryTroubleFindings(build?: BuildExecutor): Promise<{
       if (isBack) recovered += 1;
     }
   }
-  return { findings: findings.found, recovered, runs };
+  return { findings: findings.found, recovered, manual, runs };
 }
