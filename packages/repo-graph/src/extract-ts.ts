@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { extractShader } from "./extract-shader.ts";
 import { FactSink, lineCounter, type FactValue, type Member } from "./facts.ts";
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "all", "options"]);
@@ -242,7 +243,20 @@ function topLevel(node: ts.Statement, ctx: Context): void {
         init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) ? "function" : "const",
         init !== undefined && ts.isIdentifier(decl.name) && isPlainValue(init, ctx.sf),
       );
-      if (init) walk(init, name, ctx);
+      if (
+        init &&
+        ts.isIdentifier(decl.name) &&
+        (node.declarationList.flags & ts.NodeFlags.Const) !== 0
+      ) {
+        const [from, to] = span(decl, ctx);
+        const value = literalValue(init);
+        if (value !== undefined)
+          sink.add("constant_value", name, from, to, null, { value, language: "typescript" });
+      }
+      if (init) {
+        embeddedShader(init, name, ctx);
+        walk(init, name, ctx);
+      }
     }
     return;
   }
@@ -410,6 +424,58 @@ function walk(node: ts.Node, scope: string | null, ctx: Context): void {
   ts.forEachChild(node, (child) => {
     walk(child, scope, ctx);
   });
+}
+
+function literalValue(node: ts.Expression): string | number | boolean | undefined {
+  if (ts.isNumericLiteral(node)) {
+    const n = Number(node.text);
+    return Number.isSafeInteger(n) ? n : undefined;
+  }
+  if (ts.isStringLiteral(node))
+    return node.text.length <= 160 && !/\p{C}/u.test(node.text) ? node.text : undefined;
+  if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
+    return node.kind === ts.SyntaxKind.TrueKeyword;
+  }
+  return undefined;
+}
+
+function embeddedShader(init: ts.Expression, binding: string, ctx: Context): void {
+  const tagged =
+    ts.isTaggedTemplateExpression(init) && ts.isIdentifier(init.tag) ? init.tag.text : null;
+  const stage = /vertexShader$/iu.test(binding)
+    ? "vertex"
+    : /fragmentShader$/iu.test(binding)
+      ? "fragment"
+      : /computeShader$/iu.test(binding)
+        ? "compute"
+        : null;
+  const dialect = tagged === "wgsl" || tagged === "glsl" ? tagged : stage === null ? null : "glsl";
+  if (dialect === null) return;
+  const candidate = ts.isTaggedTemplateExpression(init) ? init.template : init;
+  if (!ts.isNoSubstitutionTemplateLiteral(candidate) && !ts.isTemplateExpression(candidate)) return;
+  const [start, end] = span(candidate, ctx);
+  const scope = { language: dialect, hostBinding: binding };
+  const raw = candidate.getText(ctx.sf).slice(1, -1);
+  if (!ts.isNoSubstitutionTemplateLiteral(candidate) || raw.includes(String.fromCharCode(92))) {
+    ctx.sink.add("native_unresolved", binding, start, end, binding, {
+      ...scope,
+      reason: "dynamic-shader",
+    });
+    return;
+  }
+  try {
+    extractShader(raw, dialect, ctx.sink, {
+      lineOffset: start - 1,
+      hostBinding: binding,
+      ...(stage === null ? {} : { stage }),
+    });
+  } catch {
+    ctx.sink.add("parse_error", binding, start, start, binding, {
+      ...scope,
+      message: "embedded_shader_syntax",
+      count: 1,
+    });
+  }
 }
 
 function stringFacts(

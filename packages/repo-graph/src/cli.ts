@@ -16,6 +16,8 @@ const { positionals, values } = parseArgs({
   options: {
     repo: { type: "string" },
     namespace: { type: "string" },
+    repository: { type: "string" },
+    "repository-id": { type: "string" },
     ref: { type: "string", default: "HEAD" },
     base: { type: "string" },
     db: { type: "string", default: ":memory:" },
@@ -37,7 +39,25 @@ const repo = required("repo");
 const namespace = required("namespace");
 const store = new GraphStore(values.db);
 const revision = resolveRevision(repo, values.ref);
-const report = store.index(namespace, openSnapshot(repo, revision));
+const name = values.repository;
+const id = values["repository-id"];
+if ((name === undefined) !== (id === undefined))
+  throw new Error("give both repository identity options");
+function index(at: string) {
+  const snapshot = openSnapshot(repo, at);
+  return name === undefined
+    ? store.index(namespace, snapshot)
+    : store.indexProject(
+        {
+          namespace,
+          repository: name,
+          repositoryId: Number(id),
+          classification: "private",
+        },
+        snapshot,
+      );
+}
+const report = index(revision);
 
 switch (positionals[0]) {
   case "index": {
@@ -82,7 +102,7 @@ switch (positionals[0]) {
   }
   case "impact": {
     const base = resolveRevision(repo, required("base"));
-    store.index(namespace, openSnapshot(repo, base));
+    index(base);
     const result = impact(store.graph(namespace, base), store.graph(namespace, revision));
     console.log(
       JSON.stringify(

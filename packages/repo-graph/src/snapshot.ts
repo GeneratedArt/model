@@ -11,6 +11,7 @@ export interface TreeEntry {
 }
 
 export interface Snapshot {
+  readonly identity?: { readonly repositoryId: number; readonly repository: string };
   readonly revision: string;
   readonly committedAt: string;
   readonly entries: readonly TreeEntry[];
@@ -63,7 +64,17 @@ export function openSnapshot(repo: string, revision: string): Snapshot {
     if (record.startsWith("120000")) continue;
     entries.push({ blob: match[1], size: Number(match[2]), path: match[3] });
   }
-  return { revision, committedAt, entries, read: (blobs) => readBlobs(repo, blobs) };
+  const allowed = new Set(entries.map(({ blob }) => blob));
+  return {
+    revision,
+    committedAt,
+    entries,
+    read(blobs) {
+      if (!blobs.every((blob) => allowed.has(blob)))
+        throw new Error("blob is outside this revision");
+      return readBlobs(repo, blobs);
+    },
+  };
 }
 
 function readBlobs(repo: string, blobs: readonly string[]): Map<string, Buffer> {
@@ -106,6 +117,7 @@ export function changedPaths(repo: string, from: string, to: string): string[] {
 }
 
 export function isAncestor(repo: string, older: string, newer: string): boolean {
+  if (!SHA.test(older) || !SHA.test(newer)) throw new Error("ancestry needs two full commit SHAs");
   const result = spawnSync("git", ["-C", repo, "merge-base", "--is-ancestor", older, newer], {
     env: GIT_ENV,
   });

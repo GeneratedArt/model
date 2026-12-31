@@ -67,6 +67,9 @@ export type FactKind =
   | "package_script"
   | "deployment"
   | "upstream_document"
+  | "native_unresolved"
+  | "shader_interface"
+  | "constant_value"
   | "parse_error";
 
 export interface Fact {

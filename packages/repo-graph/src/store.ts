@@ -9,6 +9,7 @@ import {
 } from "@generatedart/contracts";
 import { admit, extract, EXTRACTOR_VERSION, looksSecret } from "./extract.ts";
 import type { Fact } from "./facts.ts";
+import { pythonFacts } from "./extract-native.ts";
 import { link, type FileInput, type Graph, type GraphEdge, type GraphNode } from "./link.ts";
 import type { Snapshot } from "./snapshot.ts";
 
@@ -44,6 +45,10 @@ export interface IndexReport {
 }
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects (
+  namespace TEXT PRIMARY KEY, repository_id INTEGER NOT NULL, repository TEXT NOT NULL,
+  classification TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS fact_cache (
   extractor TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, facts TEXT NOT NULL,
   PRIMARY KEY (extractor, path, blob)
@@ -90,7 +95,66 @@ export class GraphStore {
     this.#db.close();
   }
 
+  assertProject(project: Project): void {
+    const row = this.#db
+      .prepare("SELECT * FROM projects WHERE namespace = ?")
+      .get(project.namespace);
+    if (
+      row !== undefined &&
+      (row["repository_id"] !== project.repositoryId ||
+        row["repository"] !== project.repository ||
+        row["classification"] !== project.classification)
+    ) {
+      throw new Error("repository identity does not match this index namespace");
+    }
+  }
+
+  indexProject(project: Project, snapshot: Snapshot): IndexReport {
+    if (
+      !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(project.namespace) ||
+      !Number.isSafeInteger(project.repositoryId) ||
+      project.repositoryId <= 0 ||
+      !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u.test(project.repository)
+    ) {
+      throw new Error("invalid repository identity");
+    }
+    this.assertProject(project);
+    if (
+      snapshot.identity !== undefined &&
+      (snapshot.identity.repositoryId !== project.repositoryId ||
+        snapshot.identity.repository !== project.repository)
+    )
+      throw new Error("mis-scoped repository snapshot");
+    const previous = this.revisions(project.namespace);
+    const binding = this.#db
+      .prepare("SELECT 1 FROM projects WHERE namespace = ?")
+      .get(project.namespace);
+    if (binding === undefined && previous.length !== 0) {
+      throw new Error("rebuild the legacy namespace with an explicit repository identity");
+    }
+    this.#db
+      .prepare("INSERT OR IGNORE INTO projects VALUES (?, ?, ?, ?)")
+      .run(project.namespace, project.repositoryId, project.repository, project.classification);
+    return this.#index(project.namespace, snapshot);
+  }
+
   index(namespace: string, snapshot: Snapshot): IndexReport {
+    if (
+      snapshot.identity !== undefined ||
+      this.#db.prepare("SELECT 1 FROM projects WHERE namespace = ?").get(namespace) !== undefined
+    ) {
+      throw new Error("index this snapshot with an explicit repository identity");
+    }
+    return this.#index(namespace, snapshot);
+  }
+
+  #index(namespace: string, snapshot: Snapshot): IndexReport {
+    if (
+      !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(namespace) ||
+      !/^[a-f0-9]{40}$/u.test(snapshot.revision)
+    ) {
+      throw new Error("invalid index namespace or immutable revision");
+    }
     const known = this.report(namespace, snapshot.revision);
     if (known !== null) return known;
 
@@ -100,6 +164,12 @@ export class GraphStore {
       if (!decision.admitted) exclusions.push({ path: entry.path, reason: decision.reason });
       return decision.admitted;
     });
+    if (
+      admitted.length > 30_000 ||
+      admitted.reduce((n, entry) => n + entry.size, 0) > 64 * 1024 * 1024
+    ) {
+      throw new Error("repository snapshot exceeds the indexing budget");
+    }
     const blobs = snapshot.read(admitted.map((e) => e.blob));
     const cached = this.#db.prepare(
       "SELECT facts FROM fact_cache WHERE extractor = ? AND path = ? AND blob = ?",
@@ -111,12 +181,20 @@ export class GraphStore {
 
     this.#db.exec("BEGIN IMMEDIATE");
     try {
+      const pending: { path: string; source: string; blob: string; cached: Row | undefined }[] = [];
       for (const entry of admitted) {
+        const bytes = blobs.get(entry.blob);
+        if (bytes === undefined || bytes.length !== entry.size)
+          throw new Error("snapshot blob unavailable");
         let source: string;
         try {
-          source = decoder.decode(blobs.get(entry.blob));
+          source = decoder.decode(bytes);
         } catch {
           exclusions.push({ path: entry.path, reason: "not valid UTF-8" });
+          continue;
+        }
+        if (source.includes("\0")) {
+          exclusions.push({ path: entry.path, reason: "contains binary bytes" });
           continue;
         }
         if (looksSecret(source)) {
@@ -124,13 +202,26 @@ export class GraphStore {
           continue;
         }
         const row = cached.get(EXTRACTOR_VERSION, entry.path, entry.blob) as Row | undefined;
+        pending.push({ path: entry.path, source, blob: entry.blob, cached: row });
+      }
+      const normalized = (source: string) =>
+        source.replaceAll("\r\n", "\n").replace(/^\uFEFF/u, "");
+      const python = pythonFacts(
+        pending
+          .filter((f) => f.cached === undefined && /\.pyi?$/u.test(f.path))
+          .map((f) => ({ path: f.path, source: normalized(f.source) })),
+      );
+      let next = 0;
+      for (const { path, blob, source, cached } of pending) {
         let facts: Fact[];
-        if (row === undefined) {
-          facts = extract(entry.path, source.replaceAll("\r\n", "\n"));
-          remember.run(EXTRACTOR_VERSION, entry.path, entry.blob, JSON.stringify(facts));
+        if (cached === undefined) {
+          facts = /\.pyi?$/u.test(path)
+            ? (python[next++] ?? [])
+            : extract(path, normalized(source));
+          remember.run(EXTRACTOR_VERSION, path, blob, JSON.stringify(facts));
           extracted += 1;
-        } else facts = JSON.parse(String(row["facts"])) as Fact[];
-        files.push({ path: entry.path, blob: entry.blob, source, facts });
+        } else facts = JSON.parse(String(cached["facts"])) as Fact[];
+        files.push({ path, blob, source, facts });
       }
       const graph = link(namespace, files);
       const excluded: Record<string, number> = {};
@@ -147,6 +238,7 @@ export class GraphStore {
         excluded,
         graphDigest: graphDigest(graph),
       };
+      this.#delete(namespace, snapshot.revision);
       this.#write(namespace, snapshot, files, exclusions, graph, report);
       this.#db.exec("COMMIT");
       return report;
@@ -198,14 +290,22 @@ export class GraphStore {
       .prepare("SELECT report, extractor FROM revisions WHERE namespace = ? AND revision = ?")
       .get(namespace, revision) as Row | undefined;
     if (row === undefined) return null;
-    if (row["extractor"] !== EXTRACTOR_VERSION) {
-      this.drop(namespace, revision);
-      return null;
-    }
+    if (row["extractor"] !== EXTRACTOR_VERSION) return null;
     return JSON.parse(String(row["report"])) as IndexReport;
   }
 
   drop(namespace: string, revision: string): void {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#delete(namespace, revision);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  #delete(namespace: string, revision: string): void {
     for (const table of ["files", "exclusions", "nodes", "edges", "revisions"]) {
       this.#db
         .prepare(`DELETE FROM ${table} WHERE namespace = ? AND revision = ?`)
@@ -222,7 +322,23 @@ export class GraphStore {
       .map((r) => ({ revision: String(r["revision"]), committedAt: String(r["committed_at"]) }));
   }
 
+  identities(namespace: string, revision: string): { path: string; blob: string }[] {
+    if (!this.#current(namespace, revision)) return [];
+    return this.#db
+      .prepare("SELECT path, blob FROM files WHERE namespace = ? AND revision = ? ORDER BY path")
+      .all(namespace, revision)
+      .map((row) => ({ path: String(row["path"]), blob: String(row["blob"]) }));
+  }
+
+  #current(namespace: string, revision: string): boolean {
+    const row = this.#db
+      .prepare("SELECT extractor FROM revisions WHERE namespace = ? AND revision = ?")
+      .get(namespace, revision);
+    return row?.["extractor"] === EXTRACTOR_VERSION;
+  }
+
   file(namespace: string, revision: string, path: string): { source: string; blob: string } | null {
+    if (!this.#current(namespace, revision)) return null;
     const row = this.#db
       .prepare("SELECT source, blob FROM files WHERE namespace = ? AND revision = ? AND path = ?")
       .get(namespace, revision, path);
@@ -232,14 +348,23 @@ export class GraphStore {
   files(
     namespace: string,
     revision: string,
+    allowed?: ReadonlySet<string>,
   ): { path: string; source: string; blob: string; facts: Fact[] }[] {
+    if (!this.#current(namespace, revision)) return [];
     return this.#db
       .prepare(
         `SELECT f.path, f.source, f.blob, c.facts FROM files f
          JOIN fact_cache c ON c.path = f.path AND c.blob = f.blob AND c.extractor = ?
-         WHERE f.namespace = ? AND f.revision = ? ORDER BY f.path`,
+         WHERE f.namespace = ? AND f.revision = ?
+           AND (? IS NULL OR f.path IN (SELECT value FROM json_each(?))) ORDER BY f.path`,
       )
-      .all(EXTRACTOR_VERSION, namespace, revision)
+      .all(
+        EXTRACTOR_VERSION,
+        namespace,
+        revision,
+        allowed === undefined ? null : 1,
+        allowed === undefined ? "[]" : JSON.stringify([...allowed]),
+      )
       .map((r) => ({
         path: String(r["path"]),
         source: String(r["source"]),
@@ -260,6 +385,7 @@ export class GraphStore {
       evidenceClass: "synthetic" | "observed";
     },
   ): SourceRef {
+    this.assertProject(project);
     const file = this.file(project.namespace, revision, at.path);
     if (file === null) {
       throw new ContractError("unresolved_reference", "file is not in the indexed revision");
@@ -290,6 +416,7 @@ export class GraphStore {
   }
 
   exclusions(namespace: string, revision: string): { path: string; reason: string }[] {
+    if (!this.#current(namespace, revision)) return [];
     return this.#db
       .prepare(
         "SELECT path, reason FROM exclusions WHERE namespace = ? AND revision = ? ORDER BY path",
@@ -299,6 +426,7 @@ export class GraphStore {
   }
 
   graph(namespace: string, revision: string): Graph {
+    if (!this.#current(namespace, revision)) return { namespace, nodes: new Map(), edges: [] };
     const nodes = this.#db
       .prepare("SELECT * FROM nodes WHERE namespace = ? AND revision = ? ORDER BY id")
       .all(namespace, revision)
@@ -387,13 +515,19 @@ const MAX_LINES = 60;
 /** Splits a file on symbol, route, table and heading boundaries, then fills the gaps. */
 export function passages(path: string, source: string, facts: readonly Fact[]): Passage[] {
   const all = source.replaceAll("\r\n", "\n").split("\n");
+  if (source.endsWith("\n")) all.pop();
   const spans = facts
     .filter((f) =>
-      /^(symbol|route|sql_table|sol_function|sol_event|heading|workflow_job|queue_consumer)$/.test(
+      /^(symbol|shader_interface|constant_value|route|sql_table|sol_function|sol_event|heading|workflow_job|queue_consumer)$/.test(
         f.kind,
       ),
     )
-    .filter((f) => f.end - f.start >= 2 || f.kind === "queue_consumer" || f.kind === "sol_event")
+    .filter(
+      (f) =>
+        f.end - f.start >= 2 ||
+        ["queue_consumer", "sol_event", "shader_interface", "constant_value"].includes(f.kind) ||
+        (f.kind === "symbol" && typeof f.data["language"] === "string"),
+    )
     .map((f) => ({
       start: f.start,
       end: Math.min(f.end, all.length),
