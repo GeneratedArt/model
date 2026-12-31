@@ -135,3 +135,5 @@ export function score(manifest: unknown, submission: unknown) {
     promotionAuthorized: false,
   } as const;
 }
+
+export { scoreVerified } from "./evidence.ts";
