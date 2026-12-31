@@ -16,7 +16,7 @@ import {
   type ResourceRef,
   succeed,
 } from "../../core/contracts/index.ts";
-import { evaluate } from "./evaluate.ts";
+import { evaluate, sealReport } from "./evaluate.ts";
 import { expire, type Finding } from "./ledger.ts";
 import { isAtLeast, type ProfileBase, type Report, type RuleSet, type Severity } from "./model.ts";
 import { parseSnapshot, snapshotDigest } from "./snapshot.ts";
@@ -87,7 +87,7 @@ export class FindingsService<Profile extends ProfileBase> {
       if (snapshotDigest(snapshot) !== input.snapshotRef) {
         throw new ConnectorError("conflict", "the snapshot was changed");
       }
-      const report = evaluate(snapshot, profile, rules, clock.now());
+      const { digest: _, ...report } = evaluate(snapshot, profile, rules, clock.now());
       const own = (one: { readonly resource: ResourceRef; readonly scopeAlias: string }) =>
         this.#sees(context, one.resource, one.scopeAlias);
       const findings = report.findings.filter(own);
@@ -100,7 +100,10 @@ export class FindingsService<Profile extends ProfileBase> {
       const isHidden = coverage.length !== report.coverage.length;
       if (isHidden || findings.length !== report.findings.length) gaps.push(HIDDEN);
       return {
-        ...{ data: { ...report, findings, coverage }, evidenceClass: report.evidenceClass },
+        ...{
+          data: sealReport({ ...report, findings, coverage }),
+          evidenceClass: report.evidenceClass,
+        },
         ...{ items: findings.length, missing: [...new Set(gaps)].slice(0, 100), cursor: null },
       };
     });

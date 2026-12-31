@@ -165,7 +165,7 @@ void test("the report quotes no log text, provider ID or address", async () => {
   assert.ok(!/fixture-render-worker|a{32}|e{32}/.test(text));
 });
 
-void test("an incident is found again by its own project only", async () => {
+void test("an incident is found only by the same principal in a still-granted scope", async () => {
   const { p, packets } = await investigate(SCENARIOS.previewTimeout);
   const [packet] = packets;
   assert.ok(packet);
@@ -175,12 +175,18 @@ void test("an incident is found again by its own project only", async () => {
   assert.deepEqual(found.data, packet);
   const unknown = { incidentRef: `sha256:${"0".repeat(64)}` };
   const nothing = await inspectIncident(p, context(), unknown);
-  for (const other of [{ projectKey: "borealis" }, { environment: "production" as const }]) {
+  for (const other of [
+    { projectKey: "borealis" },
+    { environment: "production" as const },
+    { principalId: "agent:another-caller" },
+  ]) {
     const outcome = await inspectIncident(p, context(other), args);
     // The same answer as for an incident that never was.
     assert.deepEqual([outcome.data, outcome.error], [null, nothing.error]);
   }
   assert.equal(nothing.error?.code, "not_found");
+  const revoked = await inspectIncident({ ...p, system: () => null }, context(), args);
+  assert.deepEqual([revoked.data, revoked.error], [null, nothing.error]);
 });
 
 void test("receipts of another project are refused and not described", async () => {

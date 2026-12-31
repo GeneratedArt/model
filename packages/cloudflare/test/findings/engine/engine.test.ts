@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { structuredDigest } from "@generatedart/contracts";
 import { refKey } from "../../../src/core/contracts/index.ts";
 import { FixtureAuthorizer, FixtureDirectory } from "../../../src/core/fixtures/index.ts";
 import { type Context, CursorSealer } from "../../../src/core/contracts/index.ts";
@@ -624,6 +625,8 @@ describe("the service", () => {
     assert.deepEqual(got.data.findings.map((f) => f.resource.alias).sort(), ["shop-api", "ssl"]);
     assert.deepEqual(got.provenance.coverage.missing, ["resources outside the grant"]);
     assert.ok(!JSON.stringify(got).includes("backups"));
+    const { digest, ...visible } = got.data;
+    assert.equal(digest, structuredDigest("cloudflare-security-report/v1", visible));
     assert.ok(got.data.coverage.every((c) => c.scopeAlias === "shop"));
     assert.equal(got.provenance.requests, 0);
   });

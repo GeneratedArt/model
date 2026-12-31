@@ -57,6 +57,12 @@ The names and how to reach them are private and belong into the project's privat
 
 Say in the first message: what is affected (alias), since when, what you have stopped, what is unknown, and which decision you need. No tokens, IDs, customer data or raw logs.
 
+## Incident draft and recovery
+
+The packet includes a private GitHub issue draft. Review the evidence class, missing signals, competing explanations and redaction before using the supervised workflow. A fingerprint is a reference. Inspecting the report requires the original principal and the current grant for the system. Keep private receipts out of the issue body.
+
+If an approved recovery request timed out, retain the attempt and use its private receipt to look up independent evidence. A subsequent quiet read leaves it unresolved unless it establishes the outcome of that exact attempt. See [change recovery](changes.md#nobody-knows-whether-it-worked).
+
 ## Afterwards
 
 Within a few days: what happened, when it was noticed and by what, what was not known, what helped, and one change that would have made it smaller. No blame. If a page was wrong, correct it and its date.

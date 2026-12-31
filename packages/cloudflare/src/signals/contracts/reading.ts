@@ -131,7 +131,14 @@ export class Reader {
       );
     }
     const { provenance, error } = outcome;
-    this.#requests += provenance.requests;
+    if (Number.isSafeInteger(provenance.requests) && provenance.requests >= 0)
+      this.#requests += provenance.requests;
+    else return this.#rejectReading();
+    if (provenance.operationId !== call.operationId) return this.#rejectReading();
+    if (this.now >= toMs(this.context.deadline)) {
+      this.#synthetic = true;
+      return this.#gap(new ConnectorError("deadline_exceeded", "the answer arrived too late"));
+    }
     this.#synthetic ||= provenance.evidenceClass === "synthetic";
     this.#providerRequestId = provenance.providerRequestId;
     const source = this.#source(provenance);
@@ -183,6 +190,13 @@ export class Reader {
       observedAt: provenance?.observedAt ?? toIso(this.now),
       evidenceClass: provenance?.evidenceClass ?? "synthetic",
     };
+  }
+
+  #rejectReading(): Reading<never> {
+    this.#synthetic = true;
+    return this.#gap(
+      new ConnectorError("malformed_response", "invalid provenance for the requested operation"),
+    );
   }
 
   #gap(error: ConnectorError, source: Source = this.#source()): Reading<never> {

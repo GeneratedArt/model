@@ -13,7 +13,7 @@ The host lists the Workers, queues and CI receipts of a scope in a `SystemMap`. 
 
 `detect` replays the samples from the start. It keeps no state, so the same input gives the same incidents, and repeated alerts are one incident.
 
-`IncidentStore` keeps the readings of each scope, and every report replays all of them. So the result depends on what was read, and not on the order or size of the windows. A report covers the incidents that touch its window and uses every reading around them. A later reading of the same minute replaces an earlier one, unless it saw less. Minutes between two readings are reported as `history: not_read`.
+`IncidentStore` partitions readings by principal, project, environment and scope, and every report replays all of them. So the result depends on what was read, and not on the order or size of the windows. A report covers the incidents that touch its window and uses every reading around them. A later reading of the same minute replaces an earlier one, unless it saw less. Minutes between two readings are reported as `history: not_read`.
 
 - A rule opens at one level and closes at a lower one, each after several windows in a row.
 - A rate needs a minimum number of events.
@@ -64,7 +64,7 @@ A report has a timeline, changes near the onset, other incidents at the same tim
 - An answer has at most 20 packets and 200 KiB of them. The newest are kept. The answer is then partial, `older incidents: left out`. `leftOut` has the references of those that only did not fit, and `inspectIncident` returns them.
 - A report lists at most 60 entries of its timeline and 50 each of related changes, concurrent incidents and gaps. `missing` counts the rest. The hypotheses weigh everything.
 - An incident names at most 1,000 signals, the first 100 and the last 900. The report says how many it does not name.
-- `IncidentStore` keeps the time and the gaps of a report, and `inspectIncident` repeats them.
+- `IncidentStore` keeps the time and gaps of a report. `inspectIncident` repeats them for the same principal while the host still grants access to the report’s system.
 - Storage trouble is seen through log categories. Bucket state itself is not read yet.
 - Cost spikes are found in [usage](../usage/README.md) and do not open incidents.
 - CI and deployment receipts are the shared `Receipt`. The host says what each one is about. No producer of CI receipts is merged yet.

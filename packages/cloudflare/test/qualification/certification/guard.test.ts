@@ -62,10 +62,15 @@ function rig(scope = scopeOf()) {
     synthetic: true,
     send: () => Promise.resolve(queue.shift() ?? answer(null)),
   });
-  const send = async (method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, reads = true) => {
-    const request = { method, url: `${API}${path}`, headers: {}, body: null };
-    const { body } = await http.send(request, new AbortController().signal);
-    if (reads) for await (const part of body) assert.ok(part);
+  const send = async (
+    method: "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    reads = true,
+    body: string | null = null,
+  ) => {
+    const request = { method, url: `${API}${path}`, headers: {}, body };
+    const { body: response } = await http.send(request, new AbortController().signal);
+    if (reads) for await (const part of response) assert.ok(part);
   };
   const make = async (path: string, result: unknown, status = 200, reads = true) => {
     queue.push(answer(result, status));
@@ -200,7 +205,20 @@ test("a change that names nothing in its path is refused", async () => {
 test("what was lent is lent as one kind", async () => {
   const { guard, send, refuses } = rig(scopeOf(["queues/api"]));
   guard.enter("create");
-  await send("PATCH", "/queues/api");
+  await refuses("PATCH", "/queues/api", "missing an independently verified projection");
+  guard.beginRestoration([`/client/v4/accounts/${ACCOUNT}/queues/api`]);
+  const settings = '{"settings":{"delivery_paused":true}}';
+  await send("PATCH", "/queues/api", true, settings);
+  await assert.rejects(
+    send(
+      "PATCH",
+      "/queues/api",
+      true,
+      '{"settings":{"target":{"queue_id":"theirs"}},"settings":{"delivery_paused":true}}',
+    ),
+  );
+  await assert.rejects(send("PATCH", "/queues/api?target=theirs", true, settings));
+  assert.equal(guard.sent, 1);
   await refuses("DELETE", "/queues/api", "lent, not given");
   await refuses("DELETE", "/workers/scripts/api", "another kind");
 });

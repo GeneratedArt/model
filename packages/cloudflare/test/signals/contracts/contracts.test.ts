@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { ConnectorError } from "@generatedart/cloudflare";
 import {
   freshness,
+  Reader,
   fromReceipt,
   incidentFingerprint,
   parseChange,
@@ -20,7 +21,7 @@ import {
   type Change,
   type Incident,
 } from "@generatedart/cloudflare/signals/contracts";
-import { MIN, NOW, receipt, run, sample } from "./provider.ts";
+import { context, MIN, NOW, ports, receipt, run, sample } from "./provider.ts";
 
 const refuses = (run: () => unknown, reason: RegExp, code = "invalid_request") => {
   assert.throws(run, (error: unknown) => {
@@ -356,4 +357,41 @@ void test("low confidence needs no support and medium may leave questions", () =
     },
   ];
   assert.equal(parseIncident({ ...incident, hypotheses: list }).hypotheses.length, 2);
+});
+
+void test("a signal read rejects a different operation and an answer past its deadline", async () => {
+  const operationId = "queues.metrics.get";
+  const target = {
+    kind: "queue",
+    alias: "previews",
+    scopeAlias: "main",
+    environment: "development",
+  } as const;
+  const call = { operationId, target };
+  const decode = () => {
+    throw new Error("untrusted measurement reached the decoder");
+  };
+  const config = { operationId: "signals.query_queue_metrics", maxCalls: 1 };
+  const wrong = ports({ "health_checks.list": () => [42] });
+  const reader = new Reader(
+    {
+      ...wrong,
+      client: {
+        read: (ctx) => wrong.client.read(ctx, { ...call, operationId: "health_checks.list" }),
+      },
+    },
+    context(),
+    config,
+  );
+  const mismatched = await reader.read(call, decode);
+  assert.equal(mismatched.gap, "malformed");
+  assert.equal(reader.failFirst().provenance.providerRequestId, null);
+  assert.equal(reader.failFirst().provenance.requests, 1);
+
+  const late = ports({ [operationId]: () => [42] });
+  late.client.latencyMs = 61_000;
+  const delayed = new Reader(late, context(), config);
+  const expired = await delayed.read(call, decode);
+  assert.equal(expired.gap, "deadline_exceeded");
+  assert.equal(delayed.failFirst().error?.code, "deadline_exceeded");
 });

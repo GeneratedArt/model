@@ -35,6 +35,7 @@ It starts the real programs with an empty home directory. A stand-in on a loopba
 - Claude Code asks for approval before it starts a server from `.mcp.json`, and Codex reads a project's configuration only when the project is trusted. Keep both.
 - Claude Code may load tools only when the model searches for them. The harness turns that off.
 - `enabled_tools` for Codex is a convenience. The grant decides, also for a client that ignores the list.
+- Give each new request a fresh JSON-RPC ID. A cancelled request ID is retired for the current stdio session. Use the original private receipt to reconcile an uncertain operation.
 - After a refusal with `retry: "later"`, wait. After `after_reading`, read the provider first. Never repeat a write by hand.
 
 ## Stages

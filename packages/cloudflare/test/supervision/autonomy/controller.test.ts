@@ -383,6 +383,35 @@ test("a rule that is revoked while the start is stored does not run", async () =
   assert.deepEqual(controller.status(owner).uncertain, []);
 });
 
+test("withdrawal during the start receipt prevents dispatch and releases the lease", async () => {
+  const world = new SyntheticWorld(new VirtualClock());
+  const ports = world.ports();
+  const controller = new ShadowController(
+    {
+      ...ports,
+      log: {
+        append: async (event) => {
+          await ports.log.append(event);
+          if (event.happened.kind === "rehearsal_started") world.approval = null;
+        },
+      },
+    },
+    syntheticAllowlist(),
+  );
+  await controller.restore(owner, controller.status(owner).stopRef!);
+  const [proposal] = (await controller.look()).proposals;
+  assert.ok(proposal);
+  assert.equal(await controller.rehearse(proposal.id), "stale_approval");
+  assert.deepEqual(
+    [world.ran.length, world.leases.size, controller.status(owner).uncertain],
+    [0, 0, []],
+  );
+  assert.throws(
+    () => controller.status({ ...owner, environment: "production" }),
+    refusal("policy_denied"),
+  );
+});
+
 test("a port that never answers holds nothing up for ever", async () => {
   const never = () => new Promise<never>(() => undefined);
   const { clock, controller, world, restart } = await start();

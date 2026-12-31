@@ -12,6 +12,10 @@ import {
   parseScope,
   planCertification,
   planProblems,
+  type BorrowedQueue,
+  type RealPorts,
+  type ReadRestoration,
+  restorationDigest,
   runReal,
   type Scope,
   TRIAL_STEPS,
@@ -597,8 +601,8 @@ test("a report that could not be kept is not complete", async () => {
 });
 
 /** The parts of a run that a host could misuse. */
-function opened(world: World) {
-  const ports = world.ports();
+function opened(world: World, changes: Partial<RealPorts> = {}) {
+  const ports = { ...world.ports(), ...changes };
   const connect = ports.connect.bind(ports);
   const held: { wrap?: (http: HttpPort) => HttpPort; http?: HttpPort } = {};
   let trial: (step: TrialStep, trial: number) => Promise<unknown> = () => Promise.resolve();
@@ -789,26 +793,100 @@ test("trials: a step sends only its own operations, and only to what the trial m
   }
 });
 
-test("trials: what is lent can be changed and not deleted", async () => {
-  const seeded = new World().mock.store.listLatest("queue", "alpha", "")[0]?.key ?? "";
-  const lend = (at: TrialStep, method: "PATCH" | "DELETE") => {
-    const world = new World("dev_write");
-    const { trials } = world.scope;
-    assert.ok(trials);
-    world.edit({ trials: { ...trials, disposable: [`queues/${seeded}`] } });
-    const { before, run, send } = opened(world);
-    before(async (step, trial) => {
-      if (step === at && trial === 1)
-        await send(
-          method,
-          `${QUEUES}/${seeded}`,
-          method === "PATCH" ? { settings: { message_retention_period: 7200 } } : undefined,
-        );
+test("borrowed queue settings need independently verified restoration", async (t) => {
+  for (const effect of [
+    "restored",
+    "changed",
+    "missing",
+    "stale",
+    "foreign",
+    "withdrawn",
+    "unsupported",
+    "delete",
+    "wrong preflight",
+  ] as const) {
+    await t.test(effect, async () => {
+      const world = new World("dev_write");
+      const { trials } = world.scope;
+      const seeded = world.mock.store.listLatest("queue", "alpha", "")[0];
+      assert.ok(seeded && trials);
+      const path = `${QUEUES}/${seeded.key}`;
+      const by = "human:restoration-witness";
+      const queue: BorrowedQueue = {
+        projection: "queue-settings/v1",
+        address: `/client/v4${path}`,
+        settings: { delivery_delay: 0, delivery_paused: false, message_retention_period: 345_600 },
+      };
+      const restoreEvidence = restorationDigest(by, [queue]);
+      world.edit({
+        trials: { ...trials, count: 1, restoreEvidence, disposable: [`queues/${seeded.key}`] },
+      });
+      const readRestoration: ReadRestoration = (query) => {
+        if (query.phase === "after" && effect === "missing") return Promise.resolve(null);
+        const current = world.mock.store
+          .listLatest("queue", "alpha", "")
+          .find(({ key }) => key === seeded.key);
+        const live = current?.document["settings"] as BorrowedQueue["settings"] | undefined;
+        assert.ok(live);
+        const wrong = query.phase === "before" && effect === "wrong preflight";
+        const foreign = query.phase === "after" && effect === "foreign";
+        const stale = query.phase === "after" && effect === "stale";
+        const address = foreign
+          ? `/client/v4/accounts/${accountByAlias("beta").id}/queues/${seeded.key}`
+          : queue.address;
+        const settings = wrong ? { ...live, delivery_delay: 1 } : live;
+        return Promise.resolve({
+          ...query,
+          by,
+          observedAt: new Date(world.clock.now() - (stale ? 1 : 0)).toISOString(),
+          queues: [{ ...queue, address, settings }],
+        });
+      };
+      const { before, run, send } = opened(world, { readRestoration });
+      before(async (step) => {
+        if (step === "deploy") {
+          if (effect === "delete") return send("DELETE", path);
+          if (effect === "unsupported")
+            return send("PATCH", path, {
+              settings: { message_retention_period: 7200, destination: { account_id: "other" } },
+            });
+          await send("PATCH", path, { settings: { message_retention_period: 7200 } });
+          if (effect === "withdrawn") world.owner = null;
+        }
+        if (step === "rollback" && effect !== "changed")
+          await send("PATCH", path, { settings: { message_retention_period: 345_600 } });
+        return undefined;
+      });
+      const report = await run();
+      assert.equal(report.requests.real, 0);
+      if (effect === "wrong preflight") {
+        assert.equal(report.stoppedBy, "restoration_unverified");
+        assert.equal(world.mock.recorder.commits.length, 0);
+        return;
+      }
+      if (effect === "delete" || effect === "unsupported") {
+        // The authorized trial's new queue is the only commit.
+        assert.equal(report.stoppedBy, "unexpected_request");
+        assert.equal(world.mock.recorder.commits.length, 1);
+        return;
+      }
+      const state =
+        effect === "restored" ? "restored" : effect === "changed" ? "changed" : "unverified";
+      assert.equal(
+        report.state,
+        state === "restored" ? "complete" : state === "changed" ? "failed" : "incomplete",
+      );
+      assert.deepEqual(report.leftBehind, state === "restored" ? [] : [1]);
+      const evidence = report.trials[0]?.restoration;
+      assert.equal(evidence?.before, restoreEvidence);
+      assert.equal(evidence?.state, state);
+      assert.deepEqual(evidence?.touched, [
+        { address: queue.address, fields: ["message_retention_period"] },
+      ]);
+      assert.equal(evidence?.after === restoreEvidence, state === "restored");
+      if (effect === "withdrawn") assert.equal(report.stoppedBy, "approval_withdrawn");
     });
-    return run();
-  };
-  assert.equal((await lend("deploy", "PATCH")).state, "complete");
-  assert.equal((await lend("cleanup", "DELETE")).stoppedBy, "unexpected_request");
+  }
 });
 
 test("trials: what stays in a lent Worker for good is counted in the report", async () => {

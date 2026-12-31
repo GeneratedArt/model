@@ -8,7 +8,7 @@ Owned by [#98](https://github.com/GeneratedArt/model/issues/98). Status: propose
 
 - Nobody needs it yet. Claude Code, Codex and the local loop all start the server as a child process ([clients](../clients/README.md)). No issue names a client that would need HTTP.
 - With stdio, the host fixes the project and the principal before the first message. Over HTTP each request would have to prove both. That needs an authorization server, and this programme may not host one.
-- The identity and approval parts that it would rest on (#67, #72, #74, #75) are not merged.
+- A remote deployment would still need independently reviewed identity, approval and grant enforcement (#67, #72, #74, #75).
 - It would add a listener that can be reached by a web page through DNS rebinding, in exchange for no new ability.
 
 ## What the SDK does and does not do
@@ -43,6 +43,8 @@ Long work gets a job reference. Reading or cancelling a job needs the same princ
 
 Tests before it may be merged: a foreign origin and host, a replayed request, a token for another audience, a token passed on, a job of another session, an expired job, a cancellation, a reconnect, a request that is too large, and a grant that ends during a job. All need to show that no provider was asked.
 
-## Not verified
+## Pinned protocol review
 
-The MCP specification site cannot be reached from this environment. The requirements for `Origin`, audience and token passthrough come from search results of 2026-12-24 and from the documentation in the SDK. Read the specification itself before building this.
+The 2025-11-25 Streamable HTTP specification requires Origin validation, recommends localhost binding for a local listener and requires a separate upstream credential. The MCP authorization token must be issued for the MCP server as its audience. Validate both the project grant and the authenticated principal on every request, including stream reconnection and any request that carries a session identifier. The exact Host allowlist is an additional service requirement. [Transport specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/38c84e9f93ad191d9eb26d92b945d17bd0efcaf3/docs/specification/2025-11-25/basic/transports.mdx) · [Authorization specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/38c84e9f93ad191d9eb26d92b945d17bd0efcaf3/docs/specification/2025-11-25/basic/authorization.mdx)
+
+Tasks are experimental in that revision. If both sides negotiate them in a future qualified client, bind creation, status, result, list and cancellation to the same authenticated project and principal. A resumed client must present a current grant. Store cancellation and expiry before releasing a task, and retain an uncertain receipt if dispatch could have occurred. Until a client and its host are approved, use the existing bounded stdio call and the private workflow receipt. [Tasks specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/38c84e9f93ad191d9eb26d92b945d17bd0efcaf3/docs/specification/2025-11-25/basic/utilities/tasks.mdx)
