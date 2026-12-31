@@ -36,6 +36,8 @@ export interface ReadinessInput {
 }
 interface CheckEvidence {
   schema: "generatedart.readiness-check/v1";
+  issue: number;
+  session: string;
   revision: Revision;
   criteria: string;
   toolchain: string;
@@ -45,6 +47,8 @@ interface CheckEvidence {
 }
 interface IndependentReview {
   schema: "generatedart.readiness-review/v1";
+  issue: number;
+  session: string;
   revision: Revision;
   reviewer: string;
   author: string;
@@ -102,6 +106,8 @@ export function reconcile(input: ReadinessInput, host: ReadinessContext) {
     const row = receipt === null ? null : (readExact(host.store, receipt) as CheckEvidence | null);
     const valid =
       row?.schema === "generatedart.readiness-check/v1" &&
+      row.issue === issue &&
+      row.session === session &&
       exactRevision(row.revision, target) &&
       row.criteria === id &&
       row.toolchain === pull?.toolchain &&
@@ -117,13 +123,15 @@ export function reconcile(input: ReadinessInput, host: ReadinessContext) {
       state: valid ? row.state : ("missing" as const),
     };
   });
-  const criteriaDigest = evidenceDigest(results);
+  const criteriaDigest = evidenceDigest({ issue, session, results });
   const review =
     input.review === null
       ? null
       : (readExact(host.store, input.review) as IndependentReview | null);
   const reviewed =
     review?.schema === "generatedart.readiness-review/v1" &&
+    review.issue === issue &&
+    review.session === session &&
     exactRevision(review.revision, target) &&
     review.disposition === "accepted" &&
     review.author === pull?.author &&

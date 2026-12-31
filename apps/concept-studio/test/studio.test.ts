@@ -14,6 +14,7 @@ import {
   start,
   verify,
 } from "../src/index.ts";
+import { evidenceDigest } from "../../../evaluation/protocol/src/evidence.ts";
 import { inspectLoop } from "../src/video.ts";
 
 test("offline fixture compiles sketch, reopens layered vector and scene, and decodes 72 moving frames", () => {
@@ -47,6 +48,28 @@ test("offline fixture compiles sketch, reopens layered vector and scene, and dec
   selected.forget();
   assert.equal(selected.selection, null);
   const substitute = { ...original, video: Buffer.from(original.still) };
+  const { digest: originalDigest, ...record } = original.receipt;
+  assert.equal(originalDigest, evidenceDigest(record));
+  for (const [part, changed] of [
+    ["still", original.still.replace("<circle ", "<ellipse ")],
+    ["scene", "{}"],
+  ] as const) {
+    const relabeled = { ...record, [part]: sha256(changed) };
+    assert.equal(
+      verify({
+        ...original,
+        [part]: changed,
+        receipt: { ...relabeled, digest: evidenceDigest(relabeled) },
+      }),
+      false,
+    );
+  }
+  const source = { ...original.source, "program.mjs": "export default {};" };
+  const relabeled = { ...record, source: evidenceDigest(source) };
+  assert.equal(
+    verify({ ...original, source, receipt: { ...relabeled, digest: evidenceDigest(relabeled) } }),
+    false,
+  );
   assert.equal(verify(substitute), false);
 });
 

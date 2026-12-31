@@ -53,6 +53,25 @@ test("specialist thresholds distinguish L3, L4 and three fresh L5 cohorts", () =
     store.revoked.add(request.records[0]!);
     assert.equal(inspectSpecialist(request, store).status, "blocked");
   }
+  const unauthorized = {
+    ...base,
+    level: 6 as unknown as 5,
+    approvedLevel: 5 as const,
+    records: [store.add(summary(6 as unknown as 5, 1, 100, 100))],
+  };
+  assert.equal(inspectSpecialist(unauthorized, store).status, "blocked");
+  const observed = {
+    ...base,
+    level: 3 as const,
+    approvedLevel: 2 as const,
+    records: [store.add({ ...summary(3, 1, 70, 100), evidenceClass: "observed" })],
+  };
+  assert.deepEqual(inspectSpecialist(observed, store), {
+    status: "blocked",
+    reason: "observed-cohort-integration-required",
+    currentLevel: 2,
+    promotionAuthorized: false,
+  });
   const records = [1, 2, 3].map((series) => store.add(summary(5, series, 10, 10)));
   const advanced = { ...base, level: 5 as const, approvedLevel: 4 as const, records };
   assert.equal(inspectSpecialist(advanced, store).status, "fixture-pass");

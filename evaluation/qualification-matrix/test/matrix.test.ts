@@ -79,10 +79,10 @@ test("lack of nested direct capture, skips, flakes and false receipts stay visib
   assert.equal(assessProfile({ ...request, attempts: [same] }, store).status, "blocked");
 });
 
-test("normalized existing TAP must include the independently expected nested assertion", async () => {
-  const { fromCapturedTap } = await import("../src/collector.ts");
+test("captured TAP binds bytes and preserves missing children beside unrelated failures", async () => {
+  const { fromCapturedTap, tapCaptureRecord } = await import("../src/collector.ts");
   const { assertionId } = await import("../../../packages/ci-receipts/src/parsers.ts");
-  const digest = sha256("captured-bytes");
+  const store = memory();
   const expected = [
     {
       id: "browser.capture.direct",
@@ -91,6 +91,16 @@ test("normalized existing TAP must include the independently expected nested ass
   ];
   const emitted = "TAP version 13\n    ok 1 - direct\n    1..1\nok 1 - suite\n1..1\n";
   const absent = emitted.replace("- direct", "- embedded");
-  assert.equal(fromCapturedTap(emitted, "run", expected, digest)[0]?.state, "pass");
-  assert.equal(fromCapturedTap(absent, "run", expected, digest)[0]?.state, "missing");
+  const errored = absent.replace(/1\.\.1\n$/, "not ok 2 - unrelated\n1..2\n");
+  const captured = store.add(tapCaptureRecord(emitted));
+  assert.equal(fromCapturedTap(emitted, "run", expected, captured)[0]?.state, "pass");
+  assert.throws(
+    () => fromCapturedTap(absent, "run", expected, captured),
+    /capture-digest-mismatch/,
+  );
+  const mapped = fromCapturedTap(errored, "run", expected, store.add(tapCaptureRecord(errored)));
+  assert.deepEqual(
+    mapped.map(({ state }) => state),
+    ["missing", "fail"],
+  );
 });

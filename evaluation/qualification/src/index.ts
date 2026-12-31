@@ -53,6 +53,8 @@ export function inspectSpecialist(request: Request, store: RecordStore) {
     }) as const;
   if (
     !LABEL.test(request.specialist) ||
+    ![3, 4, 5].includes(request.level) ||
+    ![2, 3, 4].includes(request.approvedLevel) ||
     request.level !== request.approvedLevel + 1 ||
     request.records.length !== (request.level === 5 ? 3 : 1)
   )
@@ -127,8 +129,12 @@ export function inspectSpecialist(request: Request, store: RecordStore) {
     )
       return block("l5-evidence");
   }
+  // The aggregate fixtures exercise thresholds. Observed adjudication additionally
+  // needs independently verified per-case reports, chronological comparisons,
+  // authorized scope and a revocation drill. This prototype does not resolve them.
+  if (evidenceClass === "observed") return block("observed-cohort-integration-required");
   return {
-    status: evidenceClass === "observed" ? "review-required" : "fixture-pass",
+    status: "fixture-pass",
     currentLevel: request.approvedLevel,
     candidateLevel: request.level,
     evidenceClass,

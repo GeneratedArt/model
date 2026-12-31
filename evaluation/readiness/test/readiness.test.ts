@@ -41,6 +41,8 @@ test("merged implementation, blocked evaluations and unsupported hardware remain
   const artifact = store.add({ output: "fixture" });
   const check = {
     schema: "generatedart.readiness-check/v1",
+    issue: base.issue,
+    session: base.session,
     revision: identity,
     criteria: "evaluation",
     toolchain: identity.toolchain,
@@ -78,6 +80,8 @@ test("checks and reviewers bind the exact current criteria, tree and author", ()
   const artifact = store.add({ type: "fixture for observed branch" });
   const receipt = store.add({
     schema: "generatedart.readiness-check/v1",
+    issue: base.issue,
+    session: base.session,
     revision: identity,
     toolchain: identity.toolchain,
     criteria: "evaluation",
@@ -88,6 +92,8 @@ test("checks and reviewers bind the exact current criteria, tree and author", ()
   const current = { ...base, criteria: [{ id: "evaluation", receipt }] };
   const row = {
     schema: "generatedart.readiness-review/v1",
+    issue: base.issue,
+    session: base.session,
     reviewer,
     author,
     revision: identity,
@@ -97,6 +103,12 @@ test("checks and reviewers bind the exact current criteria, tree and author", ()
   };
   const reviewed = reconcile({ ...current, review: store.add(row) }, host);
   assert.equal(reviewed.status, "qualified");
+  const wrongIssue = reconcile({ ...current, issue: 178, review: store.add(row) }, host);
+  assert.equal(wrongIssue.status, "implemented");
+  assert.equal(wrongIssue.results[0]?.state, "missing");
+  const wrongSession = reconcile({ ...current, session: "s1", review: store.add(row) }, host);
+  assert.equal(wrongSession.status, "implemented");
+  assert.equal(wrongSession.review, null);
   assert.equal(reviewed.promotionAuthorized, false);
   for (const different of [
     { ...row, reviewer: author },

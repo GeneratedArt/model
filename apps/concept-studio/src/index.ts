@@ -164,20 +164,13 @@ export function revise(dialogue: ArtDialogue, operation: string) {
   return proposal.changed.map(({ field }) => field);
 }
 
-export function render(dialogue: ArtDialogue) {
-  const settings = plan(dialogue);
-  if (settings.status === "refused") return settings;
-  const program = folds(settings);
+type StudioPlan = Extract<ReturnType<typeof plan>, { status: "planned" }>;
+
+function compileArtifacts(settings: StudioPlan, program: VisualProgram) {
   const compiled = compileProject(program, { target: "canvas", revision: TARGETS.canvas });
   const vector = compileProject(program, { target: "svg", revision: TARGETS.svg, frame: 0 });
   if (compiled.status !== "compiled" || vector.status !== "compiled")
     throw new Error("compilation");
-  const draw = Array.from({ length: program.frames }, (_, i) => rasterReference(program, i));
-  const centreEmpty = draw.every(({ rgba }) => {
-    const offset = (40 * 80 + 40) * 4;
-    return rgba[offset] === 13 && rgba[offset + 1] === 33 && rgba[offset + 2] === 54;
-  });
-  if (!centreEmpty) throw new Error("centre-lock");
   const flat = vector.files[vector.entrypoint];
   if (!flat) throw new Error("vector-missing");
   const lines = flat.trimEnd().split("\n");
@@ -209,6 +202,20 @@ export function render(dialogue: ArtDialogue) {
       timeMs: 500 * frame,
     })),
   });
+  return { source: compiled.files, still, scene };
+}
+
+export function render(dialogue: ArtDialogue) {
+  const settings = plan(dialogue);
+  if (settings.status === "refused") return settings;
+  const program = folds(settings);
+  const { source, still, scene } = compileArtifacts(settings, program);
+  const draw = Array.from({ length: program.frames }, (_, i) => rasterReference(program, i));
+  const centreEmpty = draw.every(({ rgba }) => {
+    const offset = (40 * 80 + 40) * 4;
+    return rgba[offset] === 13 && rgba[offset + 1] === 33 && rgba[offset + 2] === 54;
+  });
+  if (!centreEmpty) throw new Error("centre-lock");
   const video = encodeLoop(draw.map(({ rgba }) => rgba));
   if (video.length > settings.budget.maxVideoBytes) throw new Error("video-budget");
   const payload = {
@@ -216,7 +223,7 @@ export function render(dialogue: ArtDialogue) {
     evidenceClass: "synthetic",
     plan: evidenceDigest(settings),
     graph: programDigest(program),
-    source: evidenceDigest(compiled.files),
+    source: evidenceDigest(source),
     still: sha256(still),
     scene: sha256(scene),
     video: sha256(video),
@@ -227,7 +234,8 @@ export function render(dialogue: ArtDialogue) {
   } as const;
   return {
     status: "rendered",
-    source: compiled.files,
+    source,
+    settings,
     still,
     scene,
     video,
@@ -238,32 +246,49 @@ export function render(dialogue: ArtDialogue) {
 
 type Bundle = Extract<ReturnType<typeof render>, { status: "rendered" }>;
 export function verify(bundle: Bundle) {
-  const { receipt, still, scene, video, program, source } = bundle;
+  const { receipt, still, scene, video, program, source, settings } = bundle;
   const { digest, ...body } = receipt;
-  if (
-    digest !== evidenceDigest(body) ||
-    receipt.still !== sha256(still) ||
-    receipt.scene !== sha256(scene) ||
-    receipt.video !== sha256(video) ||
-    receipt.graph !== programDigest(program) ||
-    receipt.source !== evidenceDigest(source) ||
-    !still.startsWith("<svg ") ||
-    !still.includes("<circle ")
-  )
+  try {
+    if (
+      digest !== evidenceDigest(body) ||
+      receipt.plan !== evidenceDigest(settings) ||
+      receipt.still !== sha256(still) ||
+      receipt.scene !== sha256(scene) ||
+      receipt.video !== sha256(video) ||
+      receipt.graph !== programDigest(program) ||
+      receipt.source !== evidenceDigest(source) ||
+      programDigest(folds(settings)) !== receipt.graph
+    )
+      return false;
+    const loop = inspectLoop(video);
+    if (!loop || loop.frames !== program.frames) return false;
+    const replay = compileArtifacts(settings, program);
+    if (
+      replay.still !== still ||
+      replay.scene !== scene ||
+      evidenceDigest(replay.source) !== receipt.source
+    )
+      return false;
+    const frames = Array.from(
+      { length: program.frames },
+      (_, frame) => rasterReference(program, frame).rgba,
+    );
+    return (
+      frames.every((rgba, frame) => {
+        const centre = rgba.subarray((40 * 80 + 40) * 4, (40 * 80 + 40) * 4 + 3);
+        return (
+          sha256(rgba) === receipt.referenceFrames[frame] &&
+          centre[0] === 13 &&
+          centre[1] === 33 &&
+          centre[2] === 54
+        );
+      }) &&
+      receipt.referenceFrames.length === program.frames &&
+      encodeLoop(frames).equals(video)
+    );
+  } catch {
     return false;
-  const loop = inspectLoop(video);
-  if (!loop || loop.frames !== program.frames) return false;
-  const reread: unknown = JSON.parse(scene);
-  if (canonicalize(reread) !== scene) return false;
-  const frames = Array.from(
-    { length: program.frames },
-    (_, frame) => rasterReference(program, frame).rgba,
-  );
-  return (
-    frames.every((rgba, frame) => sha256(rgba) === receipt.referenceFrames[frame]) &&
-    receipt.referenceFrames.length === program.frames &&
-    encodeLoop(frames).equals(video)
-  );
+  }
 }
 
 export class RetainedSelection {
