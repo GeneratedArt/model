@@ -46,3 +46,25 @@ Wilson intervals are descriptive under an independent-case assumption. They do n
 The package checks consistency of submitted JSON. It cannot authenticate reviewers, independently verify budget or isolation, find overlap with undisclosed cohorts, or establish that a declared runtime actually ran. Those checks belong to the evaluator and evidence consumers in #177 and #181. A caller controlling both inputs can fabricate consistent data. The CLI uses Node JSON parsing, so only accept unambiguous records from a trusted serializer with unique keys.
 
 No persistent state or model access is required. To roll back, disconnect callers and revert this package change. Keep earlier reports with their original scoring version.
+
+## Evidence-controlled scoring
+
+`scoreVerified` accepts the same manifest and results plus a trusted host port.
+The host supplies an independently stored freeze digest, the current exact
+repository/base/head/tree and model/runtime/toolchain identity, expected
+reviewer, current clock, revocation state, and seven separately issued control
+receipt digests. The freeze binds the original cohort, rubric, writer and
+reviewer. An evaluator-owned split record binds holdout cases and checks source,
+artist, seed, project and derivative lineages against the development set.
+The control receipts bind the result bytes and their own evidence artifact.
+A claimant cannot submit its own store, expected digest, or affirmative checks.
+
+`score` and the v1 CLI retain PR #197's numerical results for existing callers.
+Use `scoreVerified` for evidence-linked adjudication. Keeping an external copy
+of the original freeze is required to detect a substituted but internally
+consistent manifest. The trust port must read from private evaluator-owned
+storage. This repository provides no signing, independent approval or
+promotion action. See the regression for 45/50 with fixture evidence and the
+same result blocked after substitution or revocation.
+
+Run `pnpm test evaluation/protocol`. Remove the verified consumer to roll back.
