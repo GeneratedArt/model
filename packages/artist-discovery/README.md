@@ -2,7 +2,7 @@
 
 Issue [#50](https://github.com/GeneratedArt/model/issues/50). `discover` ranks consented
 release metadata by keyword and tags after checking artist scope, versioned artwork, software,
-optional model and journal grants. A preview has a separate display check. The latest release
+optional model and journal grants. Retrieval requires indexing as well as the requested use. An optional descriptor requires transformation permission for that release. A preview has a separate display check. The latest release
 determines availability, including when a release is withdrawn. The response includes release
 version, issuer, attribution and matching terms for permitted results.
 

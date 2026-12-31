@@ -163,7 +163,7 @@ class CorpusTests(unittest.TestCase):
             )
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "original"
-            materialize(writer, folder)
+            materialize(selected, split, current, folder)
             self.assertTrue(
                 all(
                     (folder / row.id / "preview.svg").read_text().endswith("</svg>\n")
@@ -182,6 +182,31 @@ class CorpusTests(unittest.TestCase):
             )["records"],
             [],
         )
+
+    def test_retrieval_cannot_materialize_and_revocation_during_render_unpublishes(
+        self,
+    ):
+        selected = self.records[:1]
+        split = manifest(selected)
+
+        def access(purposes, epoch=1):
+            return Access(
+                epoch, split["digest"], lambda _record, grant: grant.purpose in purposes
+            )
+
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "original"
+            with self.assertRaisesRegex(Refusal, "materialization_scope"):
+                materialize(selected, split, lambda: access({"index"}), folder)
+            self.assertFalse(folder.exists())
+            purposes = {"index", "display", "transform", "store"}
+            epochs = iter([1, 1, 1, 2])
+            with self.assertRaisesRegex(Refusal, "authority_changed"):
+                materialize(
+                    selected, split, lambda: access(purposes, next(epochs)), folder
+                )
+            self.assertFalse(folder.exists())
+            self.assertEqual(list(Path(work).iterdir()), [])
 
     def test_late_writeback_does_not_publish_a_stale_epoch(self):
         selected = self.records[:3]

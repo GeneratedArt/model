@@ -95,3 +95,20 @@ test("unapproved ranking models cannot compare authorized or private metadata", 
     /rights_unavailable/,
   );
 });
+
+test("display and evaluation scopes alone cannot admit a release to discovery", () => {
+  const f = fixture(12);
+  const target = f.candidates[1]!;
+  setPurpose(f.policy, target.artwork.subject, ["display", "evaluate"]);
+  for (const purpose of ["display", "evaluate"] as const) {
+    const result = discover([target], { ...f.usage, text: "recursion", purpose }, f.authority);
+    assert.equal(result.outcome, "no_eligible_releases");
+    assert.deepEqual(result.results, []);
+  }
+  setPurpose(f.policy, target.artwork.subject, ["index", "display"]);
+  assert.equal(
+    discover([target], { ...f.usage, text: "recursion", purpose: "display" }, f.authority)
+      .results[0]?.release,
+    target.id,
+  );
+});

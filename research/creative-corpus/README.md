@@ -21,7 +21,7 @@ case and cohort identities using the existing evaluation protocol.
 Writer exports omit held-out records, evaluator labels and repairs. Evaluator export needs an
 independently verified review for the exact label-bearing record digest. An external authority
 supplies the frozen split digest, permitted purpose and current epoch. The export rechecks
-admissions before returning. The public fixture corpus is synthetic development material. A
+admissions before returning. Local render materialization checks distinct retrieval, transformation, display and storage grants before publishing the rendered files. The public fixture corpus is synthetic development material. A
 private qualification corpus, independent reviewers and future training authorization remain pending.
 
 ```sh

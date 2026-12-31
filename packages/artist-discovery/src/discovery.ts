@@ -149,6 +149,13 @@ export function discover(
     return allowed;
   }
 
+  function mayDiscover(asset: Asset, kinds: readonly string[]): boolean {
+    return (
+      permits(asset, "index", kinds) &&
+      (query.purpose === "index" || permits(asset, query.purpose, kinds))
+    );
+  }
+
   if (ranker !== undefined && !permits(ranker.qualification.model, "evaluate", ["model-weights"])) {
     throw new Error("artist_ranker_rights_unavailable");
   }
@@ -159,9 +166,9 @@ export function discover(
     if (
       release.consent === "withdrawn" ||
       (release.consent === "artist-only" && release.artist !== query.actor) ||
-      !permits(release.artwork, query.purpose, ["artist-source", "output", "derivative"]) ||
-      !permits(release.software, query.purpose, ["platform-software", "dependency"]) ||
-      (release.model !== null && !permits(release.model, query.purpose, ["model-weights"]))
+      !mayDiscover(release.artwork, ["artist-source", "output", "derivative"]) ||
+      !mayDiscover(release.software, ["platform-software", "dependency"]) ||
+      (release.model !== null && !mayDiscover(release.model, ["model-weights"]))
     )
       continue;
     eligible += 1;
@@ -170,7 +177,11 @@ export function discover(
     const titleTerms = terms(release.title);
     const matched = [...wanted].filter((word) => categoryTerms.has(word) || titleTerms.has(word));
     const lexical = matched.reduce((sum, word) => sum + (categoryTerms.has(word) ? 2 : 1), 0);
-    const score = ranker?.score(query.text, { title: release.title, facets }) ?? 0;
+    const score =
+      ranker !== undefined &&
+      permits(release.artwork, "transform", ["artist-source", "output", "derivative"])
+        ? (ranker.score(query.text, { title: release.title, facets }) ?? 0)
+        : 0;
     if (!Number.isFinite(score) || score < -1 || score > 1)
       throw new Error("invalid_artist_ranker_score");
     if (lexical === 0 && score <= 0) continue;

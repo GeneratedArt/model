@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryDirectory
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -24,6 +25,7 @@ PURPOSES = frozenset(
         "evaluate",
         "transform",
         "display",
+        "store",
         "training",
         "publish",
         "commercial-publication",
@@ -119,7 +121,7 @@ def records() -> tuple[Record, ...]:
                     purpose,
                     source_revision,
                     f"fixture-{purpose}",
-                    purpose in {"index", "evaluate", "transform", "display"},
+                    purpose in {"index", "evaluate", "transform", "display", "store"},
                 )
                 for purpose in sorted(PURPOSES)
             )
@@ -442,24 +444,63 @@ def export(records, split, use, role, get_access, reviews=()):
     }
 
 
-def materialize(exported, output: Path):
-    """Write only data already admitted by the writer or evaluator export."""
-    output.mkdir(mode=0o700, parents=False, exist_ok=False)
-    for row in exported["records"]:
-        key = row["id"]
-        if not ID.fullmatch(key):
-            raise Refusal("record_identity")
-        shapes = row["geometry"]
-        pixel_rows = raster(shapes)
-        path = output / key
-        path.mkdir(mode=0o700)
-        (path / "preview.svg").write_text(svg(shapes))
-        (path / "reference.pgm").write_bytes(
-            b"P5\n48 48\n255\n" + bytes(value for line in pixel_rows for value in line)
-        )
-        (
-            path / ("study.py" if row["language"] == "python3" else "study.mjs")
-        ).write_text(row["program"])
-        (path / "record.json").write_text(
-            json.dumps(row, indent=2, ensure_ascii=False) + "\n"
-        )
+def materialize(fixtures, split, get_access, output: Path):
+    """Render a fresh writer projection with separate transform, display and storage permission."""
+    fixtures = tuple(fixtures)
+    access = get_access()
+    exported = export(fixtures, split, "index", "writer", get_access)
+    lookup = {fixture.id: fixture for fixture in fixtures}
+    rows = exported["records"]
+    required = {"index", "transform", "display", "store"}
+
+    def may_render(current):
+        if (
+            current.epoch is None
+            or current.epoch != access.epoch
+            or (
+                current.split_digest != access.split_digest
+                or current.split_digest != split["digest"]
+            )
+        ):
+            return False
+        for row in rows:
+            fixture = lookup[row["id"]]
+            allowed = {
+                grant.purpose
+                for grant in fixture.permissions
+                if grant.purpose in required
+                and grant.allowed
+                and current.authorized(fixture, grant) is True
+            }
+            if allowed != required:
+                return False
+        return True
+
+    if not may_render(access):
+        raise Refusal("materialization_scope")
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("materialization target already exists")
+    with TemporaryDirectory(prefix="creative-corpus-", dir=output.parent) as temp:
+        staging = Path(temp) / "complete"
+        staging.mkdir(mode=0o700)
+        for row in rows:
+            path = staging / row["id"]
+            shapes = row["geometry"]
+            pixel_rows = raster(shapes)
+            path.mkdir(mode=0o700)
+            (path / "preview.svg").write_text(svg(shapes))
+            (path / "reference.pgm").write_bytes(
+                b"P5\n48 48\n255\n"
+                + bytes(value for line in pixel_rows for value in line)
+            )
+            (
+                path / ("study.py" if row["language"] == "python3" else "study.mjs")
+            ).write_text(row["program"])
+            (path / "record.json").write_text(
+                json.dumps(row, indent=2, ensure_ascii=False) + "\n"
+            )
+        if not may_render(get_access()):
+            raise Refusal("authority_changed")
+        if output.exists() or output.is_symlink():
+            raise FileExistsError("materialization target already exists")
+        staging.rename(output)

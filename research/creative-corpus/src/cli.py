@@ -3,7 +3,7 @@
 import argparse
 import json
 from pathlib import Path
-from corpus import Access, export, manifest, materialize, records
+from corpus import Access, manifest, materialize, records
 
 
 def main():
@@ -13,14 +13,12 @@ def main():
     fixtures = records()
     split = manifest(fixtures)
     if args.output is not None:
-        data = export(
+        materialize(
             fixtures,
             split,
-            "index",
-            "writer",
             lambda: Access(0, split["digest"], lambda _record, grant: grant.allowed),
+            args.output,
         )
-        materialize(data, args.output)
     print(
         json.dumps(
             {
