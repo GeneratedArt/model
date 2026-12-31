@@ -56,3 +56,5 @@ A route or domain is tied to a deployed Worker, not to one version of it.
 ```bash
 node --test "packages/cloudflare/test/change/network/*.test.ts"
 ```
+
+If a zone response includes its identity, the hostname resolver checks it against the original granted zone before using its name in a DNS, route, or domain plan. A mismatched response supplies no target for a change.

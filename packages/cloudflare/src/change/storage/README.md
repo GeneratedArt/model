@@ -54,3 +54,5 @@ No KV key or value, object, message or row can be read, written, copied or purge
 ```bash
 node --test "packages/cloudflare/test/change/storage/*.test.ts"
 ```
+
+A schema rehearsal stops at the first unrecognized or failing schema statement. Any reported differences describe only the prefix reached on the local copy. An incomplete dry run remains ineligible and can never authorize a migration.

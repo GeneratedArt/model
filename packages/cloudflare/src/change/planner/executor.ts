@@ -419,9 +419,6 @@ export class PlanExecutor {
     const original = plan.recovers === null ? null : this.#open(context, plan.recovers);
     const returnTo = status === "succeeded" || status === "unknown" ? null : original;
     journal.finish(lease, clock.now(), status, reason, returnTo);
-    if (status === "succeeded" && plan.recovers !== null) {
-      journal.settle(plan.recovers, lease.ref, clock.now());
-    }
     return receiptOf(this.#load(context, lease.ref));
   }
 

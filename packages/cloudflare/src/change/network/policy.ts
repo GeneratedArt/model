@@ -253,7 +253,12 @@ export function byAlias<T extends { readonly alias: string }>(
 
 /** The full name of a label in a granted zone. */
 export async function hostname(reader: Reader, zone: ResourceRef, label: string): Promise<string> {
-  const { name } = (await reader.read("zones.get", zone)) as { name?: unknown };
+  const { name, id } = (await reader.read("zones.get", zone)) as { name?: unknown; id?: unknown };
+  if (
+    id !== undefined &&
+    (typeof id !== "string" || reader.aliasOf("zone", zone.scopeAlias, id) !== zone.alias)
+  )
+    throw new ConnectorError("malformed_response", "the provider returned another zone");
   if (typeof name !== "string" || !HOST.test(name)) {
     throw new ConnectorError("malformed_response", "the zone has no usable name");
   }

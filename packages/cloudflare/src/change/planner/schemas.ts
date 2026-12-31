@@ -1,9 +1,11 @@
+import { isTimestamp } from "@generatedart/contracts";
 import {
   compileSchema,
   ConnectorError,
   ENVIRONMENTS,
   ERROR_CODES,
   parseResourceRef,
+  refKey,
   RESOURCE_REF_SCHEMA,
   RISKS,
   type Schema,
@@ -59,7 +61,7 @@ export const PLAN_SCHEMA: Schema = closed({
   ...{ environment: ENVIRONMENT, intent: orNull(INTENT_SCHEMA), recovers: orNull(PLAN_REF) },
   risk: RISK,
   steps: {
-    ...{ type: "array", minItems: 1 },
+    ...{ type: "array", minItems: 1, maxItems: 20 },
     items: closed({
       ...{ ...CALL, id: NAME, changeKind: KIND, risk: RISK, recoverability: RECOVERABILITY },
       recovery: orNull(RECOVERY),
@@ -113,12 +115,33 @@ export function parsePlan(value: unknown): Plan {
   if ((plan.intent === null) === (plan.recovers === null)) {
     throw wrong("a plan has either an intent or a plan to undo");
   }
+  if (
+    !isTimestamp(plan.createdAt) ||
+    !isTimestamp(plan.expiresAt) ||
+    plan.createdAt >= plan.expiresAt
+  )
+    throw wrong("the plan has an invalid time window");
+  if (plan.intent !== null && plan.intent.target.environment !== plan.environment)
+    throw wrong("the intent is in another environment");
   const isIrreversible = ["inert", "forward_only", "irreversible"];
-  for (const { target, recoverability, recovery } of plan.steps) {
+  const known = new Map<string, string>();
+  for (const { id, before, observer, target, recoverability, recovery, risk } of plan.steps) {
     parseResourceRef(target);
+    if (known.has(id)) throw wrong("a step identity is used twice");
+    if (target.environment !== plan.environment || RISKS.indexOf(risk) > RISKS.indexOf(plan.risk))
+      throw wrong("a step exceeds the plan environment or risk");
+    const observed = `${observer} ${refKey(target)}`;
+    if ("after" in before && known.get(before.after) !== observed)
+      throw wrong("a step depends on an unrelated or later observation");
+    known.set(id, observed);
     if (isIrreversible.includes(recoverability) !== (recovery === null)) {
       throw wrong("a step and its recovery do not fit together");
     }
+    if (
+      recovery !== null &&
+      (recovery.observer !== observer || refKey(recovery.target) !== refKey(target))
+    )
+      throw wrong("recovery is for another observation");
   }
   return plan;
 }

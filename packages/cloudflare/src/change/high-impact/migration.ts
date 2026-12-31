@@ -96,7 +96,7 @@ export async function simulateMigration(
   context: Context,
   input: { readonly migrationRef: string; readonly report: MigrationReport },
   ports: {
-    readonly planner: Pick<ChangePlanner, "authorize">;
+    readonly planner: Pick<ChangePlanner, "authorize" | "manifestDigest">;
     readonly evidence: MigrationEvidence;
     readonly clock: Pick<Clock, "now">;
   },
@@ -119,6 +119,9 @@ export async function simulateMigration(
     return age >= 0 && age <= FRESH_DAYS;
   };
   const problems = [...report.problems];
+  if (!report.isEligible && problems.length === 0) problems.push("the dry run is incomplete");
+  if (report.manifestDigest !== planner.manifestDigest)
+    problems.push("the operation manifest changed since the dry run");
   if (!isFresh(report.inspectedAt)) problems.push("the dry run is too old");
   if (report.policyRevision !== policyRevision || report.grantRevision !== grantRevision) {
     problems.push("the grant or policy changed since the dry run");
@@ -153,6 +156,9 @@ export async function simulateMigration(
     const failed = rehearsal.checks.filter(({ hasPassed }) => !hasPassed).length;
     if (failed > 0) problems.push(`${failed} checks of the rows failed`);
   }
+  const current = await planner.authorize(context, report.database);
+  if (current.policyRevision !== policyRevision || current.grantRevision !== grantRevision)
+    problems.push("authorization changed while reading the migration evidence");
   const all = [...new Set(problems)];
   const simulation: Omit<MigrationSimulation, "digest"> = {
     ...{ schema: "D1MigrationSimulation", version: 2, projectKey: context.projectKey },

@@ -320,3 +320,14 @@ void test("SQL is split where statements end", () => {
     ...["a ';' b", '"x;y"   `;` [;]', "c"],
   ]);
 });
+
+void test("an incomplete migration reports only the schema prefix it reached", async () => {
+  const report = await run(
+    "CREATE TABLE reached (id INTEGER); ALTER TABLE missing ADD COLUMN bad TEXT; CREATE TABLE unreached (id INTEGER)",
+  );
+  assert.equal(report.isEligible, false);
+  assert.match(report.problems.join(), /statement 2 fails/);
+  assert.ok(report.differences.some((line) => line.includes("table reached")));
+  assert.ok(!report.differences.some((line) => line.includes("unreached")));
+  assert.ok(report.notes.includes("the dry run did not reach later statements"));
+});

@@ -55,3 +55,5 @@ A version is recognised by its tag. Somebody who can upload to the Worker could 
 ```bash
 node --test "packages/cloudflare/test/change/workers/*.test.ts"
 ```
+
+The release captures the config and lockfile text before awaiting the fixture build. It checks the artifact bytes by digest and rejects duplicate output modules.

@@ -6,7 +6,7 @@ Safeguards for changes that lose something or handle a secret, for [#94](https:/
 // The owner's desk has a planner and an executor of its own. The ordinary ones do not know these kinds.
 const planner = new ChangePlanner({ kinds: deletionKinds({ store, now, zones }), ... });
 const rotator = new SecretRotator({ secrets, vault, channel, health, authorizer, approvals, audit, clock });
-const simulation = await simulateMigration({ migrationRef, report }, { evidence, now });
+const simulation = await simulateMigration(context, { migrationRef, report }, { planner, evidence, clock });
 ```
 
 ## Deleting
@@ -85,3 +85,5 @@ A model may see the plan. The vault references are the operator's input and neve
 ```bash
 node --test "packages/cloudflare/test/change/high-impact/*.test.ts"
 ```
+
+Migration evidence is eligible only against the same reviewed manifest and current policy and grant revisions as the dry run. The review rechecks that scope after gathering repository and rehearsal evidence. Eligibility is a proposal for a separate decision and never reports that a migration was applied.

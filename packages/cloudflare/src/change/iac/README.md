@@ -83,3 +83,5 @@ Without it, `providerSchemaDigest` is `null` in the review, and settings are lis
 - No provider schema comes with this package. The types of single values, and numbers and choices in them, are not compared.
 - `compare` depends on an inventory that the host registers. If it is incomplete, what is absent is `unknown`.
 - Neither Wrangler, Terraform nor Pulumi was run. The fixtures follow their public documentation and source.
+
+The review snapshots the stored plan or configuration record before further asynchronous authorization. Its approval, source digest, and target all come from that same snapshot.

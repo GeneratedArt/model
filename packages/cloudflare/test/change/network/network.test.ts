@@ -264,6 +264,8 @@ void test("an entry that was edited after the approval is not sent", async () =>
       if (kind === "waf.rule") {
         // The plan holds the rule itself, so the state tells before the approval is used.
         await assert.rejects(other.run(stored), code("stale_state"));
+      } else if (change.domains?.[0]?.zone === "second") {
+        await assert.rejects(other.run(stored), code("malformed_response", /another zone/));
       } else {
         const receipt = await other.run(stored);
         assert.equal(receipt.status, "failed", kind);

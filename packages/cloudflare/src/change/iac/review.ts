@@ -262,7 +262,7 @@ export class ReviewDesk {
     const found = await look(ref).catch(() => null);
     // The same answer for unknown and for somebody else's.
     if (found === null) throw denied("not granted");
-    return check(found);
+    return check(structuredClone(found));
   }
 
   text(wanted: Sha256): string {
