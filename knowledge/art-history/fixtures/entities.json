@@ -1,0 +1,1472 @@
+[
+  {
+    "id": "undetermined",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Location unspecified in this export"
+      ],
+      "es": [
+        "Lugar no indicado"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "roman-world",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Roman world"
+      ],
+      "es": [
+        "Mundo romano"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "italy",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Italy"
+      ],
+      "es": [
+        "Italia"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "ghana",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Ghana"
+      ],
+      "es": [
+        "Ghana"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "india",
+    "kind": "place",
+    "names": {
+      "en": [
+        "India"
+      ],
+      "es": [
+        "India"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "java",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Java, Indonesia"
+      ],
+      "es": [
+        "Java, Indonesia"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "china",
+    "kind": "place",
+    "names": {
+      "en": [
+        "China"
+      ],
+      "es": [
+        "China"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "japan",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Japan"
+      ],
+      "es": [
+        "Japón"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "netherlands",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Netherlands"
+      ],
+      "es": [
+        "Países Bajos"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "england",
+    "kind": "place",
+    "names": {
+      "en": [
+        "England"
+      ],
+      "es": [
+        "Inglaterra"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "germany",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Germany"
+      ],
+      "es": [
+        "Alemania"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "jerusalem",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Jerusalem"
+      ],
+      "es": [
+        "Jerusalén"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "switzerland",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Switzerland"
+      ],
+      "es": [
+        "Suiza"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "global-digital",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Digital graphics standards"
+      ],
+      "es": [
+        "Estándares de gráficos digitales"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "us",
+    "kind": "place",
+    "names": {
+      "en": [
+        "United States"
+      ],
+      "es": [
+        "Estados Unidos"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "france",
+    "kind": "place",
+    "names": {
+      "en": [
+        "France"
+      ],
+      "es": [
+        "Francia"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "western-europe",
+    "kind": "place",
+    "names": {
+      "en": [
+        "Western Europe"
+      ],
+      "es": [
+        "Europa occidental"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "paper",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Paper"
+      ],
+      "es": [
+        "Papel"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "paint",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Paint"
+      ],
+      "es": [
+        "Pintura"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "metal",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Metal"
+      ],
+      "es": [
+        "Metal"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "mixed",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Mixed materials"
+      ],
+      "es": [
+        "Técnica mixta"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "textile",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Textile"
+      ],
+      "es": [
+        "Textil"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "stone",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Stone"
+      ],
+      "es": [
+        "Piedra"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "digital",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Digital medium"
+      ],
+      "es": [
+        "Medio digital"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "porcelain",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Porcelain"
+      ],
+      "es": [
+        "Porcelana"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "wood",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Wood"
+      ],
+      "es": [
+        "Madera"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "glass",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Glass"
+      ],
+      "es": [
+        "Vidrio"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "leather",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Leather"
+      ],
+      "es": [
+        "Cuero"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "classical",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Classical architecture"
+      ],
+      "es": [
+        "Arquitectura clásica"
+      ],
+      "fr": [
+        "Architecture classique"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "medieval",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Medieval manuscript traditions"
+      ],
+      "es": [
+        "Tradiciones manuscritas medievales"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "renaissance",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Italian Renaissance"
+      ],
+      "es": [
+        "Renacimiento italiano"
+      ],
+      "fr": [
+        "Renaissance italienne"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "mannerism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Mannerism"
+      ],
+      "es": [
+        "Manierismo"
+      ],
+      "fr": [
+        "Maniérisme"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "baroque",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Baroque"
+      ],
+      "es": [
+        "Barroco"
+      ],
+      "fr": [
+        "Baroque"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "rococo",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Rococo"
+      ],
+      "es": [
+        "Rococó"
+      ],
+      "fr": [
+        "Rococo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "neoclassicism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Neoclassicism"
+      ],
+      "es": [
+        "Neoclasicismo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "romanticism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Romanticism"
+      ],
+      "es": [
+        "Romanticismo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "impressionism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Impressionism"
+      ],
+      "es": [
+        "Impresionismo"
+      ],
+      "fr": [
+        "Impressionnisme"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "neo-impressionism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Neo-Impressionism"
+      ],
+      "es": [
+        "Neoimpresionismo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "cubism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Cubism"
+      ],
+      "es": [
+        "Cubismo"
+      ],
+      "fr": [
+        "Cubisme"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "futurism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Futurism"
+      ],
+      "es": [
+        "Futurismo"
+      ],
+      "fr": [
+        "Futurisme"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "surrealism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Surrealism"
+      ],
+      "es": [
+        "Surrealismo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "art-nouveau",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Art Nouveau"
+      ],
+      "es": [
+        "Modernismo"
+      ],
+      "fr": [
+        "Art nouveau"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "art-deco",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Art Deco"
+      ],
+      "es": [
+        "Art déco"
+      ],
+      "fr": [
+        "Art déco"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "arts-and-crafts",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Arts and Crafts"
+      ],
+      "es": [
+        "Artes y Oficios"
+      ],
+      "fr": [
+        "Arts and Crafts"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "bauhaus",
+    "kind": "school",
+    "names": {
+      "en": [
+        "Bauhaus"
+      ],
+      "es": [
+        "Bauhaus"
+      ],
+      "fr": [
+        "Bauhaus"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "de-stijl",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "De Stijl"
+      ],
+      "es": [
+        "De Stijl"
+      ],
+      "fr": [
+        "De Stijl"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "neo-plasticism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Neo-Plasticism"
+      ],
+      "es": [
+        "Neoplasticismo"
+      ],
+      "fr": [
+        "Néoplasticisme"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "swiss-typography",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Swiss typographic design"
+      ],
+      "es": [
+        "Diseño tipográfico suizo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "modernism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Modernism"
+      ],
+      "es": [
+        "Modernismo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "abstraction",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Abstraction"
+      ],
+      "es": [
+        "Abstracción"
+      ],
+      "fr": [
+        "Abstraction"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "abstract-expressionism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Abstract Expressionism"
+      ],
+      "es": [
+        "Expresionismo abstracto"
+      ],
+      "fr": [
+        "Expressionnisme abstrait"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "minimalism",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Minimalism"
+      ],
+      "es": [
+        "Minimalismo"
+      ],
+      "fr": [
+        "Minimalisme"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "optical-art",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Optical Art"
+      ],
+      "es": [
+        "Arte óptico"
+      ],
+      "fr": [
+        "Art optique"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "kinetic-art",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Kinetic art"
+      ],
+      "es": [
+        "Arte cinético"
+      ],
+      "fr": [
+        "Art cinétique"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "conceptual-art",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Conceptual Art"
+      ],
+      "es": [
+        "Arte conceptual"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "generative-plotting",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Early algorithmic plotter art"
+      ],
+      "es": [
+        "Dibujo algorítmico temprano"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "blaue-reiter-der",
+    "kind": "movement",
+    "names": {
+      "en": [
+        "Der Blaue Reiter"
+      ],
+      "es": [
+        "El Jinete Azul"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "temple-design",
+    "kind": "building",
+    "names": {
+      "en": [
+        "Temple design in De architectura"
+      ],
+      "es": [
+        "Templos en De architectura"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "part-whole",
+    "kind": "principle",
+    "names": {
+      "en": [
+        "Part-to-whole proportion"
+      ],
+      "es": [
+        "Proporción entre parte y conjunto"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "handscroll-window",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Chinese handscroll viewing"
+      ],
+      "es": [
+        "Lectura de rollos de mano chinos"
+      ],
+      "zh": [
+        "手卷"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "islamic-geometry",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Geometric ornament in the cited Islamic-art survey"
+      ],
+      "es": [
+        "Ornamento geométrico islámico"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "asante-strip-weaving",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Asante strip weaving"
+      ],
+      "es": [
+        "Tejido asante en tiras"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "batik",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Batik cloth technique"
+      ],
+      "es": [
+        "Técnica textil batik"
+      ],
+      "id": [
+        "Batik"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "jacquard",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Jacquard pattern planning"
+      ],
+      "es": [
+        "Diseño Jacquard"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "svg-coordinate-space",
+    "kind": "principle",
+    "names": {
+      "en": [
+        "SVG coordinate space"
+      ],
+      "es": [
+        "Espacio de coordenadas SVG"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "one-point",
+    "kind": "principle",
+    "names": {
+      "en": [
+        "One-point projection",
+        "Single viewpoint"
+      ],
+      "es": [
+        "Perspectiva de un punto"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "parallel-traditions",
+    "kind": "period",
+    "names": {
+      "en": [
+        "Parallel regional traditions"
+      ],
+      "es": [
+        "Tradiciones regionales paralelas"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "asante",
+    "kind": "community",
+    "names": {
+      "en": [
+        "Asante"
+      ],
+      "es": [
+        "Asante"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "depicted-depth",
+    "kind": "principle",
+    "names": {
+      "en": [
+        "Depicted depth"
+      ],
+      "es": [
+        "Profundidad representada"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "poplars-epte",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Poplars on the Epte"
+      ],
+      "es": [
+        "Álamos del Epte"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "claude-monet",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Claude Monet"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "picasso-papers",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Bottle, Glass, Guitar and Newspaper"
+      ],
+      "es": [
+        "Botella, vaso, guitarra y periódico"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "pablo-picasso",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Pablo Picasso"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "riley-blaze",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Blaze"
+      ],
+      "es": [
+        "Destello"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "bridget-riley",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Bridget Riley"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "boccioni-forms",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Unique Forms of Continuity in Space"
+      ],
+      "es": [
+        "Formas únicas de continuidad en el espacio"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "umberto-boccioni",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Umberto Boccioni"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "kandinsky-cossacks",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Cossacks"
+      ],
+      "es": [
+        "Cosacos"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "wassily-kandinsky",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Wassily Kandinsky"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "judd-untitled-1980",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Untitled (1980)"
+      ],
+      "es": [
+        "Sin título (1980)"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "donald-judd",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Donald Judd"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "lewitt-wall-1970",
+    "kind": "work",
+    "names": {
+      "en": [
+        "A Wall Divided Vertically (1970)"
+      ],
+      "es": [
+        "Un muro dividido verticalmente (1970)"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "sol-lewitt",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Sol LeWitt"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "rothko-black-1959",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Black on Maroon (1959)"
+      ],
+      "es": [
+        "Negro sobre granate (1959)"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "mark-rothko",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Mark Rothko"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "gabo-linear-1",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Linear Construction No. 1"
+      ],
+      "es": [
+        "Construcción lineal n.º 1"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "naum-gabo",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Naum Gabo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "blake-newton",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Newton"
+      ],
+      "es": [
+        "Newton"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "william-blake",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "William Blake"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "turner-rain-storm",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Rain Storm"
+      ],
+      "es": [
+        "Tormenta de lluvia"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "joseph-mallord-william-turner",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Joseph Mallord William Turner"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "mondrian-composition",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Composition with Yellow, Blue and Red"
+      ],
+      "es": [
+        "Composición con amarillo, azul y rojo"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "piet-mondrian",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Piet Mondrian"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "hepworth-sea-form",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Sea Form (Porthmeor)"
+      ],
+      "es": [
+        "Forma marina (Porthmeor)"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "dame-barbara-hepworth",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Dame Barbara Hepworth"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "ghana-prestige-cloth",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Prestige cloth from Ghana",
+        "Kente prestige cloth"
+      ],
+      "es": [
+        "Tela de prestigio de Ghana"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "indonesia-sarong",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Indonesian sarong"
+      ],
+      "es": [
+        "Sarong indonesio"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "early-islamic-square",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Early Islamic embroidered square"
+      ],
+      "es": [
+        "Cuadrado bordado islámico"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "indian-embroidered-fragment",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Embroidered fragment from India"
+      ],
+      "es": [
+        "Fragmento bordado de India"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "china-vase-1916",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Vase and stand catalogued to China"
+      ],
+      "es": [
+        "Jarrón y soporte de China"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "nagoya-poster",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Poster for the Nagoya Design Center"
+      ],
+      "es": [
+        "Cartel para el centro de diseño de Nagoya"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "england-printed-textile",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Printed textile catalogued to England"
+      ],
+      "es": [
+        "Textil estampado de Inglaterra"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "art-nouveau-revival-paper",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Bookpaper labelled Art Nouveau pattern"
+      ],
+      "es": [
+        "Papel con diseño Art Nouveau"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "deco-shop-interior",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Design for a shop interior"
+      ],
+      "es": [
+        "Diseño para un interior comercial"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "jacquard-pattern-drawing",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Jacquard pattern design drawing"
+      ],
+      "es": [
+        "Dibujo de diseño Jacquard"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "de-stijl-exhibition-poster",
+    "kind": "work",
+    "names": {
+      "en": [
+        "De Stijl exhibition poster in Jerusalem"
+      ],
+      "es": [
+        "Cartel de exposición De Stijl en Jerusalén"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "willisau-jazz-poster",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Der Rote Bereich concert poster"
+      ],
+      "es": [
+        "Cartel de concierto Der Rote Bereich"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "treillage-border",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Treillage printed border",
+        "Trellis border"
+      ],
+      "es": [
+        "Borde estampado Treillage"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "dutch-stamped-leather",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Stamped leather catalogued to Holland"
+      ],
+      "es": [
+        "Cuero estampado de Holanda"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "france-silk-fragment",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Silk fragment catalogued to France"
+      ],
+      "es": [
+        "Fragmento de seda de Francia"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "roman-tombs-stage-study",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Stage design depicting Roman tombs"
+      ],
+      "es": [
+        "Escenografía que representa tumbas romanas"
+      ]
+    },
+    "dates": null
+  }
+]

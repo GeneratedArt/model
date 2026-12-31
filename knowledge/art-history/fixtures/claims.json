@@ -1,0 +1,2534 @@
+[
+  {
+    "id": "poplars-epte-credit",
+    "subject": "poplars-epte",
+    "relation": "work-credit",
+    "object": "claude-monet",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1891,
+      "end": 1891,
+      "approximate": false
+    },
+    "note": "Tate credits Claude Monet as the artist.",
+    "spans": [
+      {
+        "source": "tate-monet-2",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "poplars-epte-material",
+    "subject": "poplars-epte",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1891,
+      "end": 1891,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Oil paint on canvas.",
+    "spans": [
+      {
+        "source": "tate-monet-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "poplars-epte-date",
+    "subject": "poplars-epte",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1891,
+      "end": 1891,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1891.",
+    "spans": [
+      {
+        "source": "tate-monet-2",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "poplars-epte-class-0",
+    "subject": "poplars-epte",
+    "relation": "catalogue-classification",
+    "object": "impressionism",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1891,
+      "end": 1891,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Impressionism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-monet-2",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "picasso-papers-credit",
+    "subject": "picasso-papers",
+    "relation": "work-credit",
+    "object": "pablo-picasso",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1913,
+      "end": 1913,
+      "approximate": false
+    },
+    "note": "Tate credits Pablo Picasso as the artist.",
+    "spans": [
+      {
+        "source": "tate-picasso-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "picasso-papers-material",
+    "subject": "picasso-papers",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1913,
+      "end": 1913,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Printed papers and ink on paper.",
+    "spans": [
+      {
+        "source": "tate-picasso-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "picasso-papers-date",
+    "subject": "picasso-papers",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1913,
+      "end": 1913,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1913.",
+    "spans": [
+      {
+        "source": "tate-picasso-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "picasso-papers-class-0",
+    "subject": "picasso-papers",
+    "relation": "catalogue-classification",
+    "object": "cubism",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1913,
+      "end": 1913,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Cubism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-picasso-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "riley-blaze-credit",
+    "subject": "riley-blaze",
+    "relation": "work-credit",
+    "object": "bridget-riley",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1964,
+      "end": 1964,
+      "approximate": false
+    },
+    "note": "Tate credits Bridget Riley as the artist.",
+    "spans": [
+      {
+        "source": "tate-riley-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "riley-blaze-material",
+    "subject": "riley-blaze",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1964,
+      "end": 1964,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Screenprint on paper.",
+    "spans": [
+      {
+        "source": "tate-riley-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "riley-blaze-date",
+    "subject": "riley-blaze",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1964,
+      "end": 1964,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1964.",
+    "spans": [
+      {
+        "source": "tate-riley-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "riley-blaze-class-0",
+    "subject": "riley-blaze",
+    "relation": "catalogue-classification",
+    "object": "optical-art",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1964,
+      "end": 1964,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Optical Art classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-riley-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "boccioni-forms-credit",
+    "subject": "boccioni-forms",
+    "relation": "work-credit",
+    "object": "umberto-boccioni",
+    "place": "undetermined",
+    "medium": "metal",
+    "date": null,
+    "note": "Tate credits Umberto Boccioni as the artist.",
+    "spans": [
+      {
+        "source": "tate-boccioni-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "boccioni-forms-material",
+    "subject": "boccioni-forms",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "metal",
+    "date": null,
+    "note": "Tate lists this medium: Bronze.",
+    "spans": [
+      {
+        "source": "tate-boccioni-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "boccioni-forms-date",
+    "subject": "boccioni-forms",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "metal",
+    "date": null,
+    "note": "Tate gives 1913 for the work and 1972 for this cast. The catalogue start year alone does not date the cast.",
+    "spans": [
+      {
+        "source": "tate-boccioni-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "boccioni-forms-class-0",
+    "subject": "boccioni-forms",
+    "relation": "catalogue-classification",
+    "object": "futurism",
+    "place": "undetermined",
+    "medium": "metal",
+    "date": null,
+    "note": "Tate includes this object in its Futurism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-boccioni-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "kandinsky-cossacks-credit",
+    "subject": "kandinsky-cossacks",
+    "relation": "work-credit",
+    "object": "wassily-kandinsky",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1910,
+      "end": 1911,
+      "approximate": false
+    },
+    "note": "Tate credits Wassily Kandinsky as the artist.",
+    "spans": [
+      {
+        "source": "tate-kandinsky-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "kandinsky-cossacks-material",
+    "subject": "kandinsky-cossacks",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1910,
+      "end": 1911,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Oil paint on canvas.",
+    "spans": [
+      {
+        "source": "tate-kandinsky-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "kandinsky-cossacks-date",
+    "subject": "kandinsky-cossacks",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1910,
+      "end": 1911,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1910–1.",
+    "spans": [
+      {
+        "source": "tate-kandinsky-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "kandinsky-cossacks-class-0",
+    "subject": "kandinsky-cossacks",
+    "relation": "catalogue-classification",
+    "object": "blaue-reiter-der",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1910,
+      "end": 1911,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Blaue Reiter, Der classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-kandinsky-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "judd-untitled-1980-credit",
+    "subject": "judd-untitled-1980",
+    "relation": "work-credit",
+    "object": "donald-judd",
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1980,
+      "end": 1980,
+      "approximate": false
+    },
+    "note": "Tate credits Donald Judd as the artist.",
+    "spans": [
+      {
+        "source": "tate-judd-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "judd-untitled-1980-material",
+    "subject": "judd-untitled-1980",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1980,
+      "end": 1980,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Steel, aluminium and perspex.",
+    "spans": [
+      {
+        "source": "tate-judd-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "judd-untitled-1980-date",
+    "subject": "judd-untitled-1980",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1980,
+      "end": 1980,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1980.",
+    "spans": [
+      {
+        "source": "tate-judd-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "judd-untitled-1980-class-0",
+    "subject": "judd-untitled-1980",
+    "relation": "catalogue-classification",
+    "object": "minimalism",
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1980,
+      "end": 1980,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Minimalism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-judd-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "lewitt-wall-1970-credit",
+    "subject": "lewitt-wall-1970",
+    "relation": "work-credit",
+    "object": "sol-lewitt",
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1970,
+      "end": 1970,
+      "approximate": false
+    },
+    "note": "Tate credits Sol LeWitt as the artist.",
+    "spans": [
+      {
+        "source": "tate-lewitt-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "lewitt-wall-1970-material",
+    "subject": "lewitt-wall-1970",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1970,
+      "end": 1970,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Graphite on wall.",
+    "spans": [
+      {
+        "source": "tate-lewitt-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "lewitt-wall-1970-date",
+    "subject": "lewitt-wall-1970",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1970,
+      "end": 1970,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1970.",
+    "spans": [
+      {
+        "source": "tate-lewitt-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "lewitt-wall-1970-class-0",
+    "subject": "lewitt-wall-1970",
+    "relation": "catalogue-classification",
+    "object": "conceptual-art",
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1970,
+      "end": 1970,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Conceptual Art classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-lewitt-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "lewitt-wall-1970-class-1",
+    "subject": "lewitt-wall-1970",
+    "relation": "catalogue-classification",
+    "object": "minimalism",
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1970,
+      "end": 1970,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Minimalism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-lewitt-1",
+        "locator": "$.movements[1].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "rothko-black-1959-credit",
+    "subject": "rothko-black-1959",
+    "relation": "work-credit",
+    "object": "mark-rothko",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1959,
+      "end": 1959,
+      "approximate": false
+    },
+    "note": "Tate credits Mark Rothko as the artist.",
+    "spans": [
+      {
+        "source": "tate-rothko-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "rothko-black-1959-material",
+    "subject": "rothko-black-1959",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1959,
+      "end": 1959,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Oil paint, acrylic paint and glue tempera on canvas.",
+    "spans": [
+      {
+        "source": "tate-rothko-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "rothko-black-1959-date",
+    "subject": "rothko-black-1959",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1959,
+      "end": 1959,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1959.",
+    "spans": [
+      {
+        "source": "tate-rothko-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "rothko-black-1959-class-0",
+    "subject": "rothko-black-1959",
+    "relation": "catalogue-classification",
+    "object": "abstract-expressionism",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1959,
+      "end": 1959,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Abstract Expressionism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-rothko-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-linear-1-credit",
+    "subject": "gabo-linear-1",
+    "relation": "work-credit",
+    "object": "naum-gabo",
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1942,
+      "end": 1943,
+      "approximate": false
+    },
+    "note": "Tate credits Naum Gabo as the artist.",
+    "spans": [
+      {
+        "source": "tate-gabo-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-linear-1-material",
+    "subject": "gabo-linear-1",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1942,
+      "end": 1943,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Perspex and nylon.",
+    "spans": [
+      {
+        "source": "tate-gabo-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-linear-1-date",
+    "subject": "gabo-linear-1",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": {
+      "start": 1942,
+      "end": 1943,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1942–3.",
+    "spans": [
+      {
+        "source": "tate-gabo-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "blake-newton-credit",
+    "subject": "blake-newton",
+    "relation": "work-credit",
+    "object": "william-blake",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1795,
+      "end": 1805,
+      "approximate": true
+    },
+    "note": "Tate credits William Blake as the artist.",
+    "spans": [
+      {
+        "source": "tate-blake-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "blake-newton-material",
+    "subject": "blake-newton",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1795,
+      "end": 1805,
+      "approximate": true
+    },
+    "note": "Tate lists this medium: Colour print, ink and watercolour on paper.",
+    "spans": [
+      {
+        "source": "tate-blake-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "blake-newton-date",
+    "subject": "blake-newton",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1795,
+      "end": 1805,
+      "approximate": true
+    },
+    "note": "Tate records the date display as 1795–c. 1805.",
+    "spans": [
+      {
+        "source": "tate-blake-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "turner-rain-storm-credit",
+    "subject": "turner-rain-storm",
+    "relation": "work-credit",
+    "object": "joseph-mallord-william-turner",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": null,
+    "note": "Tate credits Joseph Mallord William Turner as the artist.",
+    "spans": [
+      {
+        "source": "tate-turner-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "turner-rain-storm-material",
+    "subject": "turner-rain-storm",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": null,
+    "note": "Tate lists this medium: Watercolour on paper.",
+    "spans": [
+      {
+        "source": "tate-turner-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "turner-rain-storm-date",
+    "subject": "turner-rain-storm",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": null,
+    "note": "Tate uses an open-ended date after about 1830. The evidence gives no closed interval.",
+    "spans": [
+      {
+        "source": "tate-turner-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "mondrian-composition-credit",
+    "subject": "mondrian-composition",
+    "relation": "work-credit",
+    "object": "piet-mondrian",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1937,
+      "end": 1942,
+      "approximate": false
+    },
+    "note": "Tate credits Piet Mondrian as the artist.",
+    "spans": [
+      {
+        "source": "tate-composition-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "mondrian-composition-material",
+    "subject": "mondrian-composition",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1937,
+      "end": 1942,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Oil paint on canvas.",
+    "spans": [
+      {
+        "source": "tate-composition-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "mondrian-composition-date",
+    "subject": "mondrian-composition",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1937,
+      "end": 1942,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1937–42.",
+    "spans": [
+      {
+        "source": "tate-composition-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "mondrian-composition-class-0",
+    "subject": "mondrian-composition",
+    "relation": "catalogue-classification",
+    "object": "neo-plasticism",
+    "place": "undetermined",
+    "medium": "paint",
+    "date": {
+      "start": 1937,
+      "end": 1942,
+      "approximate": false
+    },
+    "note": "Tate includes this object in its Neo-Plasticism classification. This is a catalogue association.",
+    "spans": [
+      {
+        "source": "tate-composition-1",
+        "locator": "$.movements[0].name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "hepworth-sea-form-credit",
+    "subject": "hepworth-sea-form",
+    "relation": "work-credit",
+    "object": "dame-barbara-hepworth",
+    "place": "undetermined",
+    "medium": "metal",
+    "date": {
+      "start": 1958,
+      "end": 1958,
+      "approximate": false
+    },
+    "note": "Tate credits Dame Barbara Hepworth as the artist.",
+    "spans": [
+      {
+        "source": "tate-hepworth-1",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "hepworth-sea-form-material",
+    "subject": "hepworth-sea-form",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "metal",
+    "date": {
+      "start": 1958,
+      "end": 1958,
+      "approximate": false
+    },
+    "note": "Tate lists this medium: Bronze on wooden base.",
+    "spans": [
+      {
+        "source": "tate-hepworth-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "hepworth-sea-form-date",
+    "subject": "hepworth-sea-form",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "metal",
+    "date": {
+      "start": 1958,
+      "end": 1958,
+      "approximate": false
+    },
+    "note": "Tate records the date display as 1958.",
+    "spans": [
+      {
+        "source": "tate-hepworth-1",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "ghana-prestige-cloth-date",
+    "subject": "ghana-prestige-cloth",
+    "relation": "object-date",
+    "object": null,
+    "place": "ghana",
+    "medium": "textile",
+    "date": {
+      "start": 1901,
+      "end": 1960,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as early to mid-20th century.",
+    "spans": [
+      {
+        "source": "cooper-asante-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "ghana-prestige-cloth-material",
+    "subject": "ghana-prestige-cloth",
+    "relation": "object-medium",
+    "object": null,
+    "place": "ghana",
+    "medium": "textile",
+    "date": {
+      "start": 1901,
+      "end": 1960,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists viscose rayon.",
+    "spans": [
+      {
+        "source": "cooper-asante-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "ghana-prestige-cloth-technique",
+    "subject": "ghana-prestige-cloth",
+    "relation": "object-technique",
+    "object": null,
+    "place": "ghana",
+    "medium": "textile",
+    "date": {
+      "start": 1901,
+      "end": 1960,
+      "approximate": true
+    },
+    "note": "The catalogue describes a men's prestige cloth assembled by sewing twenty-three narrow woven bands edge to edge.",
+    "spans": [
+      {
+        "source": "cooper-asante-1",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "indonesia-sarong-date",
+    "subject": "indonesia-sarong",
+    "relation": "object-date",
+    "object": null,
+    "place": "java",
+    "medium": "textile",
+    "date": {
+      "start": 1801,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as 19th century.",
+    "spans": [
+      {
+        "source": "cooper-javanese-2",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "indonesia-sarong-material",
+    "subject": "indonesia-sarong",
+    "relation": "object-medium",
+    "object": null,
+    "place": "java",
+    "medium": "textile",
+    "date": {
+      "start": 1801,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists cotton.",
+    "spans": [
+      {
+        "source": "cooper-javanese-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "indonesia-sarong-technique",
+    "subject": "indonesia-sarong",
+    "relation": "object-technique",
+    "object": null,
+    "place": "java",
+    "medium": "textile",
+    "date": {
+      "start": 1801,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "The catalogue identifies this cotton sarong as batik and associates its border treatment with north-coast Java.",
+    "spans": [
+      {
+        "source": "cooper-javanese-2",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "early-islamic-square-date",
+    "subject": "early-islamic-square",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "textile",
+    "date": {
+      "start": 700,
+      "end": 900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as 700–900.",
+    "spans": [
+      {
+        "source": "cooper-islamic-2",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "early-islamic-square-material",
+    "subject": "early-islamic-square",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "textile",
+    "date": {
+      "start": 700,
+      "end": 900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists wool, linen.",
+    "spans": [
+      {
+        "source": "cooper-islamic-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "early-islamic-square-technique",
+    "subject": "early-islamic-square",
+    "relation": "object-technique",
+    "object": null,
+    "place": "undetermined",
+    "medium": "textile",
+    "date": {
+      "start": 700,
+      "end": 900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt describes a linen square with a bird surrounded by rectangles and a square frame. The record notes losses.",
+    "spans": [
+      {
+        "source": "cooper-islamic-2",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "indian-embroidered-fragment-date",
+    "subject": "indian-embroidered-fragment",
+    "relation": "object-date",
+    "object": null,
+    "place": "india",
+    "medium": "textile",
+    "date": {
+      "start": 1701,
+      "end": 1800,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as 18th century.",
+    "spans": [
+      {
+        "source": "cooper-mughal-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "indian-embroidered-fragment-material",
+    "subject": "indian-embroidered-fragment",
+    "relation": "object-medium",
+    "object": null,
+    "place": "india",
+    "medium": "textile",
+    "date": {
+      "start": 1701,
+      "end": 1800,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists silk on cotton.",
+    "spans": [
+      {
+        "source": "cooper-mughal-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "indian-embroidered-fragment-technique",
+    "subject": "indian-embroidered-fragment",
+    "relation": "object-technique",
+    "object": null,
+    "place": "india",
+    "medium": "textile",
+    "date": {
+      "start": 1701,
+      "end": 1800,
+      "approximate": true
+    },
+    "note": "The museum attributes the incomplete quilted fragment to a Mughal-type embroidery technique.",
+    "spans": [
+      {
+        "source": "cooper-mughal-1",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "china-vase-1916-date",
+    "subject": "china-vase-1916",
+    "relation": "object-date",
+    "object": null,
+    "place": "china",
+    "medium": "porcelain",
+    "date": {
+      "start": 1916,
+      "end": 1916,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt records the date as 1916.",
+    "spans": [
+      {
+        "source": "cooper-chinese-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "china-vase-1916-material",
+    "subject": "china-vase-1916",
+    "relation": "object-medium",
+    "object": null,
+    "place": "china",
+    "medium": "porcelain",
+    "date": {
+      "start": 1916,
+      "end": 1916,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists eggshell porcelain.",
+    "spans": [
+      {
+        "source": "cooper-chinese-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "nagoya-poster-date",
+    "subject": "nagoya-poster",
+    "relation": "object-date",
+    "object": null,
+    "place": "japan",
+    "medium": "paper",
+    "date": {
+      "start": 1965,
+      "end": 2000,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as late 20th century.",
+    "spans": [
+      {
+        "source": "cooper-japanese-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "nagoya-poster-material",
+    "subject": "nagoya-poster",
+    "relation": "object-medium",
+    "object": null,
+    "place": "japan",
+    "medium": "paper",
+    "date": {
+      "start": 1965,
+      "end": 2000,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists offset lithograph on white paper.",
+    "spans": [
+      {
+        "source": "cooper-japanese-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "england-printed-textile-date",
+    "subject": "england-printed-textile",
+    "relation": "object-date",
+    "object": null,
+    "place": "england",
+    "medium": "textile",
+    "date": {
+      "start": 1890,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as 1890–1900.",
+    "spans": [
+      {
+        "source": "cooper-art-nouveau-2",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "england-printed-textile-material",
+    "subject": "england-printed-textile",
+    "relation": "object-medium",
+    "object": null,
+    "place": "england",
+    "medium": "textile",
+    "date": {
+      "start": 1890,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists cotton.",
+    "spans": [
+      {
+        "source": "cooper-art-nouveau-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "england-printed-textile-technique",
+    "subject": "england-printed-textile",
+    "relation": "object-technique",
+    "object": null,
+    "place": "england",
+    "medium": "textile",
+    "date": {
+      "start": 1890,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "The catalogue describes a symmetrical printed floral composition with patterned branching stems and uses the Art Nouveau label.",
+    "spans": [
+      {
+        "source": "cooper-art-nouveau-2",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "art-nouveau-revival-paper-date",
+    "subject": "art-nouveau-revival-paper",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1966,
+      "end": 1966,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt records the date as 1966.",
+    "spans": [
+      {
+        "source": "cooper-art-nouveau-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "deco-shop-interior-date",
+    "subject": "deco-shop-interior",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1920,
+      "end": 1930,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as ca. 1925.",
+    "spans": [
+      {
+        "source": "cooper-art-deco-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "deco-shop-interior-material",
+    "subject": "deco-shop-interior",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1920,
+      "end": 1930,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists brush and brown watercolor, gray wash, white gouache, graphite on light gray paperboard.",
+    "spans": [
+      {
+        "source": "cooper-art-deco-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "deco-shop-interior-technique",
+    "subject": "deco-shop-interior",
+    "relation": "object-technique",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1920,
+      "end": 1930,
+      "approximate": true
+    },
+    "note": "The catalogue describes a perspective interior with a central entrance, paired display windows and pyramidal lamps.",
+    "spans": [
+      {
+        "source": "cooper-art-deco-1",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "jacquard-pattern-drawing-date",
+    "subject": "jacquard-pattern-drawing",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1922,
+      "end": 1932,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as ca. 1927.",
+    "spans": [
+      {
+        "source": "cooper-bauhaus-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "jacquard-pattern-drawing-material",
+    "subject": "jacquard-pattern-drawing",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1922,
+      "end": 1932,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists brush and watercolor, white gouache, pen and black ink on off-white wove paper.",
+    "spans": [
+      {
+        "source": "cooper-bauhaus-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "jacquard-pattern-drawing-technique",
+    "subject": "jacquard-pattern-drawing",
+    "relation": "object-technique",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1922,
+      "end": 1932,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt describes a textile design on paper with geometric marks. This catalogue record is for a drawing, not a woven textile.",
+    "spans": [
+      {
+        "source": "cooper-bauhaus-1",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "de-stijl-exhibition-poster-date",
+    "subject": "de-stijl-exhibition-poster",
+    "relation": "object-date",
+    "object": null,
+    "place": "jerusalem",
+    "medium": "paper",
+    "date": {
+      "start": 1977,
+      "end": 1977,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt records the date as 1977.",
+    "spans": [
+      {
+        "source": "cooper-de-stijl-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "de-stijl-exhibition-poster-material",
+    "subject": "de-stijl-exhibition-poster",
+    "relation": "object-medium",
+    "object": null,
+    "place": "jerusalem",
+    "medium": "paper",
+    "date": {
+      "start": 1977,
+      "end": 1977,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists offset lithograph on paper.",
+    "spans": [
+      {
+        "source": "cooper-de-stijl-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "willisau-jazz-poster-date",
+    "subject": "willisau-jazz-poster",
+    "relation": "object-date",
+    "object": null,
+    "place": "switzerland",
+    "medium": "paper",
+    "date": {
+      "start": 2008,
+      "end": 2008,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt records the date as 2008.",
+    "spans": [
+      {
+        "source": "cooper-swiss-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "willisau-jazz-poster-material",
+    "subject": "willisau-jazz-poster",
+    "relation": "object-medium",
+    "object": null,
+    "place": "switzerland",
+    "medium": "paper",
+    "date": {
+      "start": 2008,
+      "end": 2008,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists offset lithograph.",
+    "spans": [
+      {
+        "source": "cooper-swiss-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "willisau-jazz-poster-technique",
+    "subject": "willisau-jazz-poster",
+    "relation": "object-technique",
+    "object": null,
+    "place": "switzerland",
+    "medium": "paper",
+    "date": {
+      "start": 2008,
+      "end": 2008,
+      "approximate": false
+    },
+    "note": "The catalogue describes unevenly spaced vertical marks forming lettering on a poster for an event in Willisau.",
+    "spans": [
+      {
+        "source": "cooper-swiss-1",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "treillage-border-date",
+    "subject": "treillage-border",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1931,
+      "end": 1932,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as 1931–32.",
+    "spans": [
+      {
+        "source": "cooper-trellis-2",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "treillage-border-material",
+    "subject": "treillage-border",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1931,
+      "end": 1932,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists block-printed.",
+    "spans": [
+      {
+        "source": "cooper-trellis-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "treillage-border-technique",
+    "subject": "treillage-border",
+    "relation": "object-technique",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1931,
+      "end": 1932,
+      "approximate": true
+    },
+    "note": "The museum describes a printed border with overlapping circle and diamond lattice structures.",
+    "spans": [
+      {
+        "source": "cooper-trellis-2",
+        "locator": "$.description"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "dutch-stamped-leather-date",
+    "subject": "dutch-stamped-leather",
+    "relation": "object-date",
+    "object": null,
+    "place": "netherlands",
+    "medium": "leather",
+    "date": {
+      "start": 1740,
+      "end": 1760,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as ca. 1750.",
+    "spans": [
+      {
+        "source": "cooper-rococo-1",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "dutch-stamped-leather-material",
+    "subject": "dutch-stamped-leather",
+    "relation": "object-medium",
+    "object": null,
+    "place": "netherlands",
+    "medium": "leather",
+    "date": {
+      "start": 1740,
+      "end": 1760,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists leather, stamped, silvered, painted.",
+    "spans": [
+      {
+        "source": "cooper-rococo-1",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "france-silk-fragment-date",
+    "subject": "france-silk-fragment",
+    "relation": "object-date",
+    "object": null,
+    "place": "france",
+    "medium": "textile",
+    "date": {
+      "start": 1801,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as 19th century.",
+    "spans": [
+      {
+        "source": "cooper-ikat-2",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "france-silk-fragment-material",
+    "subject": "france-silk-fragment",
+    "relation": "object-medium",
+    "object": null,
+    "place": "france",
+    "medium": "textile",
+    "date": {
+      "start": 1801,
+      "end": 1900,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists silk.",
+    "spans": [
+      {
+        "source": "cooper-ikat-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "roman-tombs-stage-study-date",
+    "subject": "roman-tombs-stage-study",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1801,
+      "end": 1835,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt records the date as early 19th century.",
+    "spans": [
+      {
+        "source": "cooper-roman-2",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "roman-tombs-stage-study-material",
+    "subject": "roman-tombs-stage-study",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1801,
+      "end": 1835,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists pen and sepia ink, brush and wash on paper.",
+    "spans": [
+      {
+        "source": "cooper-roman-2",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "vitruvius-temple-proportion",
+    "subject": "temple-design",
+    "relation": "historical-context",
+    "object": "part-whole",
+    "place": "roman-world",
+    "medium": "stone",
+    "date": null,
+    "note": "Vitruvius connects temple design with proportion between the individual members and the whole. This is a prescription in one Roman architectural text.",
+    "spans": [
+      {
+        "source": "vitruvius",
+        "locator": "Book III, chapter 1, sections 1–3"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "svg-coordinates-contemporary",
+    "subject": "svg-coordinate-space",
+    "relation": "creative-interpretation",
+    "object": null,
+    "place": "global-digital",
+    "medium": "digital",
+    "date": null,
+    "note": "Use explicit coordinate bounds to preserve a contemporary layout while changing display size.",
+    "spans": [
+      {
+        "source": "svg-coordinates",
+        "locator": "Chapter Coordinate Systems, Transformations and Units, viewBox"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-renaissance-lead",
+    "subject": "renaissance",
+    "relation": "historical-context",
+    "object": null,
+    "place": "italy",
+    "medium": "stone",
+    "date": null,
+    "note": "Research lead for Italian Renaissance. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-renaissance",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-mannerism-lead",
+    "subject": "mannerism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "italy",
+    "medium": "paint",
+    "date": null,
+    "note": "Research lead for Mannerism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-mannerism",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "smith-medieval-lead",
+    "subject": "medieval",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Medieval manuscript traditions. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "smith-medieval",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "smarthistory-baroque-lead",
+    "subject": "baroque",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "paint",
+    "date": null,
+    "note": "Research lead for Baroque. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "smarthistory-baroque",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-rococo-lead",
+    "subject": "rococo",
+    "relation": "historical-context",
+    "object": null,
+    "place": "us",
+    "medium": "wood",
+    "date": null,
+    "note": "Research lead for Rococo. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-rococo",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-neoclassic-lead",
+    "subject": "neoclassicism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "paint",
+    "date": null,
+    "note": "Research lead for Neoclassicism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-neoclassic",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-romantic-lead",
+    "subject": "romanticism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Romanticism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-romantic",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "moma-neo-lead",
+    "subject": "neo-impressionism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "france",
+    "medium": "paint",
+    "date": null,
+    "note": "Research lead for Neo-Impressionism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "moma-neo",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "moma-perspective-lead",
+    "subject": "cubism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "paint",
+    "date": null,
+    "note": "Research lead for Cubism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "moma-perspective",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-surrealism-lead",
+    "subject": "surrealism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Surrealism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-surrealism",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-scroll-lead",
+    "subject": "handscroll-window",
+    "relation": "historical-context",
+    "object": null,
+    "place": "china",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Chinese handscroll viewing. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-scroll",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-geometry-lead",
+    "subject": "islamic-geometry",
+    "relation": "historical-context",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": null,
+    "note": "Research lead for Geometric ornament in the cited Islamic-art survey. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-geometry",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-asante-lead",
+    "subject": "asante-strip-weaving",
+    "relation": "historical-context",
+    "object": null,
+    "place": "ghana",
+    "medium": "textile",
+    "date": null,
+    "note": "Research lead for Asante strip weaving. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-asante",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "met-india-modern-lead",
+    "subject": "modernism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "india",
+    "medium": "mixed",
+    "date": null,
+    "note": "Research lead for Modernism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "met-india-modern",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "vam-art-nouveau-lead",
+    "subject": "art-nouveau",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "textile",
+    "date": null,
+    "note": "Research lead for Art Nouveau. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "vam-art-nouveau",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "cooper-morris-lead",
+    "subject": "arts-and-crafts",
+    "relation": "historical-context",
+    "object": null,
+    "place": "england",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Arts and Crafts. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "cooper-morris",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "vam-deco-lead",
+    "subject": "art-deco",
+    "relation": "historical-context",
+    "object": null,
+    "place": "western-europe",
+    "medium": "mixed",
+    "date": null,
+    "note": "Research lead for Art Deco. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "vam-deco",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "archive-bauhaus-lead",
+    "subject": "bauhaus",
+    "relation": "historical-context",
+    "object": null,
+    "place": "germany",
+    "medium": "mixed",
+    "date": null,
+    "note": "Research lead for Bauhaus. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "archive-bauhaus",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "moma-de-stijl-lead",
+    "subject": "de-stijl",
+    "relation": "historical-context",
+    "object": null,
+    "place": "netherlands",
+    "medium": "paint",
+    "date": null,
+    "note": "Research lead for De Stijl. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "moma-de-stijl",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "smith-swiss-lead",
+    "subject": "swiss-typography",
+    "relation": "historical-context",
+    "object": null,
+    "place": "switzerland",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Swiss typographic design. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "smith-swiss",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "moma-kinetic-lead",
+    "subject": "kinetic-art",
+    "relation": "historical-context",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": null,
+    "note": "Research lead for Kinetic art. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "moma-kinetic",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "vam-plotter-lead",
+    "subject": "generative-plotting",
+    "relation": "historical-context",
+    "object": null,
+    "place": "global-digital",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Early algorithmic plotter art. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "vam-plotter",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "moma-minimalism-lead",
+    "subject": "minimalism",
+    "relation": "historical-context",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed",
+    "date": null,
+    "note": "Research lead for Minimalism. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "moma-minimalism",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "moma-op-lead",
+    "subject": "optical-art",
+    "relation": "historical-context",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": null,
+    "note": "Research lead for Optical Art. The statement and historical scope need examination at the cited institution.",
+    "spans": [
+      {
+        "source": "moma-op",
+        "locator": "Editorial verification pending"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "modern-courtyard-view-comparison",
+    "subject": "one-point",
+    "relation": "comparison",
+    "object": "handscroll-window",
+    "place": "western-europe",
+    "medium": "digital",
+    "date": null,
+    "note": "Compare a fixed viewpoint and a progressively revealed view of the same original courtyard.",
+    "spans": [
+      {
+        "source": "met-renaissance",
+        "locator": "Editorial comparison, with the historical source awaiting access"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  }
+]
