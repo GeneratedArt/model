@@ -5,3 +5,5 @@ export * from "./report.ts";
 export * from "./run.ts";
 export * from "./workload.ts";
 export * from "./synthetic.ts";
+export * from "./precision.ts";
+export * from "./specialist.ts";

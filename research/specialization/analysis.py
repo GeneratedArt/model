@@ -9,6 +9,7 @@ from statistics import fmean
 from typing import Literal
 
 ARMS = ("template", "base", "retrieval", "tools", "retrieval_tools")
+OPTIONAL_ARMS = ("prompt_specialized", "approved_adapter")
 PARTITIONS = ("train", "validation", "test")
 
 
@@ -31,6 +32,12 @@ class RunIdentity:
     seed: int
     context_limit: int
     latency_budget_ms: int
+    partition_digest: str | None = None
+    evaluator_digest: str | None = None
+    runtime_digest: str | None = None
+    tokenizer_digest: str | None = None
+    arm_plan_digest: str | None = None
+    adapter_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,7 @@ class Study:
     min_gain: float
     min_groups: int
     evidence_class: Literal["synthetic", "observed"]
+    optional_arms: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,8 +77,8 @@ class ExperimentProposal:
     rollback_base_digest: str
 
 
-def _digest(value: str) -> bool:
-    return len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+def _digest(value: str | None) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
 def validate_splits(samples: tuple[Sample, ...]) -> None:
@@ -131,6 +139,7 @@ def _summary(rows: list[Outcome]) -> dict[str, int | float | None]:
         "accepted": accepted,
         "abstentions": sum(row.abstained for row in rows),
         "critical_failures": sum(row.critical_failure for row in rows),
+        "latency_p50_ms": latencies[math.ceil(0.5 * len(latencies)) - 1],
         "latency_p95_ms": latencies[math.ceil(0.95 * len(latencies)) - 1],
         "peak_bytes": max(peaks) if len(peaks) == len(rows) else None,
         "cost_per_accepted_micros": sum(costs) / accepted if accepted and len(costs) == len(rows) else None,
@@ -144,9 +153,17 @@ def analyze(
     independently_verified: Callable[[Study, tuple[Sample, ...], tuple[Outcome, ...]], bool] | None = None,
 ) -> dict:
     validate_splits(samples)
+    additions = tuple(study.optional_arms)
+    identity = study.identity
+    arms = ARMS + additions
     if (
-        study.incumbent not in ARMS
-        or study.candidate not in ARMS
+        not set(additions).issubset(OPTIONAL_ARMS)
+        or len(set(additions)) != len(additions)
+        or ("approved_adapter" in additions and (
+            not _digest(identity.adapter_digest) or identity.adapter_digest == identity.base_digest
+        ))
+        or study.incumbent not in arms
+        or study.candidate not in arms
         or study.incumbent == study.candidate
         or not 0 < study.min_gain <= 1
         or study.min_groups < 2
@@ -161,12 +178,14 @@ def analyze(
     paired: dict[tuple[str, str], Outcome] = {}
     for row in rows:
         key = row.sample_id, row.arm
-        if key in paired or row.sample_id not in test or row.arm not in ARMS:
+        if key in paired or row.sample_id not in test or row.arm not in arms:
             raise ValueError("invalid_pair")
         if row.run != study.identity:
             raise ValueError("unmatched_run")
         if (
-            not 0 <= row.score <= 1
+            type(row.score) not in (int, float)
+            or not 0 <= row.score <= 1
+            or any(type(flag) is not bool for flag in (row.accepted, row.abstained, row.critical_failure))
             or type(row.latency_ms) is not int
             or row.latency_ms < 0
             or (row.cost_micros is not None and (type(row.cost_micros) is not int or row.cost_micros < 0))
@@ -175,11 +194,11 @@ def analyze(
         ):
             raise ValueError("invalid_outcome")
         paired[key] = row
-    if len(paired) != len(test) * len(ARMS):
+    if len(paired) != len(test) * len(arms):
         raise ValueError("incomplete_pairs")
 
     deltas: dict[str, list[float]] = defaultdict(list)
-    by_arm = {arm: [paired[id_, arm] for id_ in sorted(test)] for arm in ARMS}
+    by_arm = {arm: [paired[id_, arm] for id_ in sorted(test)] for arm in arms}
     for id_, sample in sorted(test.items()):
         delta = paired[id_, study.candidate].score - paired[id_, study.incumbent].score
         deltas[sample.lineage].append(delta)
@@ -196,6 +215,10 @@ def analyze(
     elif (
         interval is None
         or study.evidence_class == "synthetic"
+        or not all(_digest(pin) for pin in (
+            identity.partition_digest, identity.evaluator_digest, identity.runtime_digest,
+            identity.tokenizer_digest, identity.arm_plan_digest,
+        ))
         or independently_verified is None
         or independently_verified(study, samples, rows) is not True
     ):

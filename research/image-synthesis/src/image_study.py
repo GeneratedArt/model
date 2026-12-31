@@ -36,3 +36,10 @@ def compare_image(*, request: Request, observed: bytes, reference: bytes, intend
         "edge_seam":seam/(request.height*3*255),"blank":blank,
         "editable_layers":editable_layers,"independent_preference":None,
     }
+
+
+def diffusion_worker(engine):
+    """Use a prepared text-to-image pipeline only in the explicitly enabled research port."""
+    from prepared_pipeline import PipelineWorker
+
+    return PipelineWorker(engine, "local-diffusion-v1", "direct-image")

@@ -3,7 +3,9 @@ import unittest
 
 from analysis import ARMS, ExperimentProposal, Outcome, RunIdentity, Sample, Study, analyze, validate_proposal
 
-IDENTITY = RunIdentity("a" * 64, seed=3, context_limit=4096, latency_budget_ms=500)
+IDENTITY = RunIdentity("a" * 64, seed=3, context_limit=4096, latency_budget_ms=500,
+                       partition_digest="1"*64, evaluator_digest="2"*64, runtime_digest="3"*64,
+                       tokenizer_digest="4"*64, arm_plan_digest="5"*64)
 STUDY = Study(IDENTITY, "base", "retrieval_tools", min_gain=0.1, min_groups=2, evidence_class="synthetic")
 
 
@@ -66,3 +68,28 @@ class Tests(unittest.TestCase):
         validate_proposal(proposal, STUDY, samples)
         with self.assertRaisesRegex(ValueError, "invalid_experiment_proposal"):
             validate_proposal(replace(proposal, eligible_samples=("2",)), STUDY, samples)
+
+    def test_matched_optional_prompt_and_prebuilt_adapter_arms(self):
+        samples, outcomes = fixture()
+        additions = ("prompt_specialized", "approved_adapter")
+        identity = replace(IDENTITY, adapter_digest="c"*64)
+        study = replace(STUDY, optional_arms=additions, candidate="approved_adapter", identity=identity)
+        rows = tuple(replace(row, run=identity) for row in outcomes)
+        rows += tuple(replace(row, arm=arm, score=0.9)
+                      for arm in additions for row in rows if row.arm == "base")
+        report = analyze(study, samples, rows)
+        self.assertAlmostEqual(report["mean_paired_gain"], 0.4)
+        self.assertEqual(report["decision"], "insufficient-evidence")
+        with self.assertRaisesRegex(ValueError, "incomplete_pairs"):
+            analyze(study, samples, rows[:-1])
+        stale = replace(rows[-1], run=replace(identity, arm_plan_digest="0"*64))
+        with self.assertRaisesRegex(ValueError, "unmatched_run"):
+            analyze(study, samples, (*rows[:-1], stale))
+
+    def test_unpinned_observed_input_cannot_trigger_an_experiment(self):
+        samples, outcomes = fixture()
+        identity = replace(IDENTITY, evaluator_digest=None)
+        study = replace(STUDY, identity=identity, evidence_class="observed")
+        rows = tuple(replace(row, run=identity) for row in outcomes)
+        self.assertEqual(analyze(study, samples, rows, lambda *_: True)["decision"],
+                         "insufficient-evidence")

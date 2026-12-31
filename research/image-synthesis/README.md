@@ -23,3 +23,7 @@ until the #175 and #183 owners qualify a typed media operation. The reference co
 observed counts, seam error, local image error, blank output and editability separately. Independent
 preference is a separate review. Disable the real-worker injection or restore the earlier versioned
 request and manifest to roll back.
+
+The opt-in `diffusion_worker` connects the research port to a prepared local text-to-image pipeline with the pinned recipe. The trusted host supplies the pipeline, a bounded prompt resolver, a seeded device generator and a peak-memory meter within its approved offline and resource boundary. The adapter has no loader. The baseline profile refuses image controls for this text-to-image pipeline before reservation. It validates RGB8 shape and exact frame count, checks cancellation between inference steps, and verifies captured frame digests before comparison.
+
+Run `python3 -B bench/inference/media_evaluation.py` for the two image sizes paired with an editable procedural reference. These are original synthetic outputs. Similarity and subject-layout measurements describe this fixture. Independent preference remains unknown.

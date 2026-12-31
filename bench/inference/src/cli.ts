@@ -2,12 +2,14 @@
 import { describeHost } from "./host.ts";
 import { CANDIDATES, cellId, planMatrix } from "./matrix.ts";
 import { compare, decideCapacity } from "./report.ts";
+import { initialRecommendations } from "./recommendations.ts";
 import { runCell } from "./run.ts";
 import { syntheticOptions } from "./synthetic.ts";
 
 const USAGE = `Usage: bench <command>
   host       coarse facts about this machine
   plan       every cell for the named candidates, with why it is blocked
+  recommend  model and method inventory with its qualification gaps
   synthetic  run the harness on virtual time; the output is not a measurement`;
 
 // Nothing on this machine is authorized. Real runs need a reviewed configuration first.
@@ -42,6 +44,9 @@ switch (process.argv[2]) {
     );
     break;
   }
+  case "recommend":
+    console.log(JSON.stringify(initialRecommendations(planned), null, 2));
+    break;
   case "synthetic": {
     const results = [];
     for (const { cell } of planned.filter(
