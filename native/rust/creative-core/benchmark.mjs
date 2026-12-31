@@ -1,8 +1,9 @@
+import { performance } from "node:perf_hooks";
 import { mulberry32 } from "../../../bench/p5/src/streams.ts";
 
 const samples = 40;
 
-function measure(size: number) {
+function measure(size) {
   const start = performance.now();
   const next = mulberry32(0xffffffff);
   const words = new Uint32Array(size);

@@ -14,7 +14,7 @@ refuse before allocating. The versioned command returns canonical JSON and exits
 error code for invalid requests. Roll back by continuing to use the existing TypeScript kernels.
 
 For CPU timing, run `cargo run --release --locked --offline --manifest-path native/rust/creative-core/Cargo.toml --example seed_timing`
-and `node native/rust/creative-core/benchmark.ts` from the repository root. Compare the tail word
+and `node native/rust/creative-core/benchmark.mjs` from the repository root. Compare the tail word
 per size before comparing the first in-process duration, median, p95 and Linux process peak RSS.
 Both commands time generating and allocating the words. Process start, compilation, encoding and
 validation are outside the timed interval. Peak RSS includes each runtime. Use the independent

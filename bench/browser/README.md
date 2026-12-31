@@ -30,3 +30,6 @@ For installed Chromium, set `GART_CHROMIUM_PATH` to its absolute executable path
 `NODE_PATH` at the trusted Playwright installation if it is outside this checkout. Launch explicitly
 enables Chromium's own sandbox and refuses options that disable it. An incompatible namespace or
 sandbox reports a blocked launch.
+
+Closed-frame tests require Chromium to load local `data:` frame documents. When a managed policy
+blocks that scheme, Chromium loads an error document and those tests cannot qualify frame telemetry.
