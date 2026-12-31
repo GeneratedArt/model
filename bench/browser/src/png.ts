@@ -21,13 +21,16 @@ export function decodePng(bytes: Uint8Array): Raster {
     const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
     const body = at + 8;
     if (body + length + 4 > bytes.length) throw new Error("PNG is truncated");
+    if (at === 8 && type !== "IHDR") throw new Error("PNG is missing its header");
     if (type === "IHDR") {
+      if (at !== 8 || length !== 13) throw new Error("PNG has an invalid header");
       width = view.getUint32(body);
       height = view.getUint32(body + 4);
       const [depth, color, , , interlace] = bytes.subarray(body + 8, body + 13);
       channels = color === 6 ? 4 : color === 2 ? 3 : 0;
       if (depth !== 8 || channels === 0 || interlace !== 0)
         throw new Error("unsupported PNG format");
+      if (width === 0 || height === 0) throw new Error("PNG has invalid dimensions");
       if (width * height > MAX_PIXELS) throw new Error("PNG is too large");
     } else if (type === "IDAT") data.push(bytes.subarray(body, body + length));
     else if (type === "IEND") break;
