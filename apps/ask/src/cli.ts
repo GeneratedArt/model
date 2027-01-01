@@ -16,6 +16,7 @@ import { GraphStore, openSnapshot, resolveRevision } from "@generatedart/repo-gr
 import { Ask, plain, render } from "./ask.ts";
 import { evaluate, type Case } from "./evaluate.ts";
 import { identify, UsageError } from "./project.ts";
+import { importHistory } from "../../../packages/change-history/src/history.ts";
 import type { NativeMode } from "./native-retrieval.ts";
 import { DEFAULT_VARIANT, VARIANTS, type Variant } from "./retrieve.ts";
 
@@ -30,7 +31,9 @@ const { positionals, values } = parseArgs({
     offline: { type: "boolean", default: true },
     json: { type: "boolean", default: false },
     evaluate: { type: "string" },
+    history: { type: "string" },
     fact: { type: "string" },
+    "compare-fact": { type: "string" },
     "native-retrieve": { type: "string" },
     repository: { type: "string" },
     "repository-id": { type: "string" },
@@ -44,6 +47,9 @@ if (
   variant === undefined ||
   [text !== "", values.evaluate !== undefined, values.fact !== undefined].filter(Boolean).length !==
     1 ||
+  (values["compare-fact"] !== undefined &&
+    (values.fact === undefined || !/^[0-9a-f]{40}$/u.test(values["compare-fact"]))) ||
+  (values.history !== undefined && (text === "" || values["native-retrieve"] !== undefined)) ||
   (values["native-retrieve"] !== undefined &&
     (text === "" || !["lexical", "symbol", "fusion"].includes(values["native-retrieve"])))
 ) {
@@ -91,10 +97,19 @@ if (values.evaluate !== undefined) {
   const cases = JSON.parse(readFileSync(values.evaluate, "utf8")) as Case[];
   const report = evaluate(ask, cases, common, () => performance.now());
   console.log(JSON.stringify({ revision, ...report }, null, 2));
+} else if (values.history !== undefined) {
+  const rows: unknown = JSON.parse(readFileSync(values.history, "utf8"));
+  if (!Array.isArray(rows)) throw new Error("invalid_history_file");
+  const history = importHistory(project.repositoryId, [], [{ cursor: null, next: null, rows }]);
+  console.log(plain(JSON.stringify(ask.searchHistory({ ...common, text }, history.rows), null, 2)));
 } else if (values.fact !== undefined) {
-  const fact = ask.fact({ ...common, text: "structured fact" }, JSON.parse(values.fact) as unknown);
+  const input: unknown = JSON.parse(values.fact);
+  const scope = { ...common, text: "structured fact" };
+  const earlier = values["compare-fact"];
+  const fact =
+    earlier === undefined ? ask.fact(scope, input) : ask.factDifference(scope, earlier, input);
   console.log(plain(JSON.stringify(fact, null, 2)));
-  if (fact.status === "abstained") process.exitCode = 3;
+  if (fact.status === "abstained" || fact.status === "unresolved") process.exitCode = 3;
 } else if (values["native-retrieve"] !== undefined) {
   console.log(
     plain(

@@ -115,6 +115,14 @@ describe("answers", () => {
     const reworded = structuredClone(a);
     for (const s of reworded.statements) Object.assign(s, { text: "made up" });
     assert.equal(ask.verify(reworded), false);
+    const { digest: _original, ...rehashed } = structuredClone(a);
+    const statement = rehashed.statements.find((item) => item.kind !== "quote");
+    assert.ok(statement);
+    Object.assign(statement, { text: "The cited source proves deployment succeeded." });
+    assert.equal(
+      ask.verify({ ...rehashed, digest: structuredDigest("answer/1", rehashed) }),
+      false,
+    );
     // Even with a recomputed digest, a quote has to match the lines it cites.
     const forged = structuredClone(ask.ask(q("How is the capture worker deployed?")));
     const quote = forged.statements.find((s) => s.kind === "quote");

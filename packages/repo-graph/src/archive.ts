@@ -59,6 +59,7 @@ export function importArchive(input: unknown, pin: ArchivePin): Snapshot {
   return {
     identity: { repositoryId: pin.id, repository: pin.repository },
     revision: pin.revision,
+    coverage: "selected",
     committedAt: new Date(input["at"]).toISOString(),
     entries,
     read(ids) {

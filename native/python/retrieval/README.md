@@ -24,3 +24,9 @@ python3 -B native/python/retrieval/benchmark.py
 If retrieval scope changes during ranking, discard the result. Use the existing lexical
 path when the native worker or approved model is unavailable. Rebuild derived vectors
 from the current graph and authority when rolling back.
+
+Resolve current authority before each source load, descriptor calculation and learned rerank
+callback. If the authority changes, the run refuses before sending more candidate bytes.
+Candidate text is bounded by an aggregate 24 MiB limit. The disposable feature overlay checks
+vector shape and eligible identities on read. Cached vectors carry no standalone authority.
+The fixture encoder remains synthetic and local.

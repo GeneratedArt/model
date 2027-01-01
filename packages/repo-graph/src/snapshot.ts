@@ -13,6 +13,7 @@ export interface TreeEntry {
 export interface Snapshot {
   readonly identity?: { readonly repositoryId: number; readonly repository: string };
   readonly revision: string;
+  readonly coverage?: "complete" | "selected";
   readonly committedAt: string;
   readonly entries: readonly TreeEntry[];
   read(blobs: readonly string[]): Map<string, Buffer>;
@@ -67,6 +68,7 @@ export function openSnapshot(repo: string, revision: string): Snapshot {
   const allowed = new Set(entries.map(({ blob }) => blob));
   return {
     revision,
+    coverage: "complete",
     committedAt,
     entries,
     read(blobs) {

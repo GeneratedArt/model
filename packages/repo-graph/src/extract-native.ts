@@ -46,7 +46,7 @@ export function pythonFacts(files: readonly PySource[]): Fact[][] {
       const parsed = raw.map((fact: unknown): Fact => {
         if (
           !isPlainObject(fact) ||
-          !["symbol", "import", "native_unresolved", "parse_error"].includes(
+          !["symbol", "import", "native_unresolved", "parse_error", "constant_value"].includes(
             String(fact["kind"]),
           ) ||
           typeof fact["name"] !== "string" ||
@@ -72,10 +72,10 @@ export function extractRust(source: string, sink: FactSink): void {
   const code = maskSource(source, "rust");
   const spans = braceSpans(code);
   const line = lineCounter(source);
-  const blocks: { qualifier: string; end: number; macro: boolean }[] = [];
+  const blocks: { qualifier: string; end: number; macro: boolean; conditional: boolean }[] = [];
   // Rust's higher grammar is intentionally unresolved for inferred types, macros and imports.
   const statements =
-    /(^|[;{}\n])\s*(?:#\s*\[([^\]\n]+)\]\s*)?(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern)\s+)*(?:(fn|mod|struct|enum|trait|const|type|static)\s+([A-Za-z_][\w]*)|(impl)\s+([^;{\n]+)|(?:macro_rules\s*!\s*)(\w+)|(use)\s+([^;\n]+);)/gu;
+    /(^|[;{}\n])\s*((?:#\s*\[[^\]\n]+\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern)\s+)*(?:(fn|mod|struct|enum|trait|const|type|static)\s+([A-Za-z_][\w]*)|(impl)\s+([^;{\n]+)|(?:macro_rules\s*!\s*)(\w+)|(use)\s+([^;\n]+);)/gu;
   for (const m of code.matchAll(statements)) {
     const boundary = m.index + (m[1]?.length ?? 0);
     const at = boundary + code.slice(boundary, m.index + m[0].length).search(/\S/u);
@@ -100,7 +100,9 @@ export function extractRust(source: string, sink: FactSink): void {
     const opening = nextBrace !== -1 && (nextEnd === -1 || nextBrace < nextEnd) ? nextBrace : -1;
     const close = spans.get(opening);
     const marker = m[2] ?? "";
-    const conditional = /^(?:cfg(?:_attr)?|path)\b/u.test(marker);
+    const conditional =
+      blocks.some((block) => block.conditional) ||
+      /#\s*\[\s*(?:cfg(?:_attr)?|path)\b/u.test(marker);
     const startLine = line(at);
     const endLine = line(tag === "use" ? headEnd - 1 : (close ?? headEnd - 1));
     const data = {
@@ -130,7 +132,7 @@ export function extractRust(source: string, sink: FactSink): void {
     if (tag !== "use" && tag !== "macro")
       sink.add("symbol", qualified, startLine, endLine, parent, data);
     if (close !== undefined && ["impl", "mod", "fn", "trait", "macro"].includes(tag)) {
-      blocks.push({ qualifier: qualified, end: close, macro: tag === "macro" });
+      blocks.push({ qualifier: qualified, end: close, macro: tag === "macro", conditional });
     }
   }
 }

@@ -132,3 +132,91 @@ test("a scope change during ranking suppresses the computed result", (t) => {
   });
   assert.throws(() => f.ask.search({ ...f.q, variant: "vector" }), /permissions changed/);
 });
+
+test("explicit engineering questions cite positive facts and withhold a conflicting or revoked binding", (t) => {
+  const { ask, q, revoke } = setup(t);
+  const value = ask.ask({ ...q, text: "What is the value of WIDTH in `api.ts`?" });
+  assert.equal(value.status, "answered");
+  const [valueStatement] = value.statements;
+  assert.ok(valueStatement);
+  assert.equal(valueStatement.text, "WIDTH: 16");
+  assert.equal(valueStatement.citations[0]?.path, "api.ts");
+  assert.equal(ask.verify(value, q), true);
+  assert.equal(ask.ask({ ...q, text: "What is the binding `camera`?" }).status, "abstained");
+  const guards = ask.ask({ ...q, text: "What guards POST /preview?" });
+  assert.equal(guards.statements[0]?.text, '/preview: ["POST","requireArtist"]');
+  assert.match(
+    ask.ask({ ...q, text: "What is the type of preview.size?" }).statements[0]?.text ?? "",
+    /INTEGER/,
+  );
+  revoke("api.ts");
+  assert.equal(ask.verify(value, q), false);
+  assert.equal(ask.ask({ ...q, text: value.question }).status, "abstained");
+});
+
+test("fact differences and history queries cite two exact authorized revisions", (t) => {
+  const repository = new SyntheticRepo();
+  t.after(() => repository.dispose());
+  const file = "src/settings.py";
+  const before = repository.write({ [file]: "LIMIT = 16\n" }).commit("first declaration");
+  const after = repository.write({ [file]: "LIMIT = 24\n" }).commit("second declaration");
+  const store = new GraphStore(":memory:");
+  t.after(() => store.close());
+  for (const rev of [before, after]) store.indexProject(project, openSnapshot(repository.dir, rev));
+  const q = {
+    revision: after,
+    purpose: "engineering",
+    at: "2026-03-01T00:00:00.000Z",
+    text: "Issue #12",
+  };
+  let withheld = false;
+  const ask = new Ask({
+    project,
+    store,
+    evidenceClass: "synthetic",
+    grants: {
+      permits: ({ revision, purpose }) =>
+        purpose === q.purpose && [before, after].includes(revision),
+    },
+    sources: {
+      view: ({ revision }) => ({
+        epoch: withheld ? "p1" : "p0",
+        permits: () => !withheld || revision === after,
+      }),
+    },
+  });
+  const result = ask.factDifference(q, before, { kind: "constant", name: "LIMIT", path: file });
+  assert.equal(result.status, "changed");
+  assert.deepEqual([result.before.value, result.after.value], [16, 24]);
+  assert.equal(result.before.citations[0]?.source.origin.kind, "git");
+  assert.equal(result.before.revision, before);
+  const old = store.file(project.namespace, before, file);
+  const next = store.file(project.namespace, after, file);
+  assert.ok(old && next);
+  const rows = [
+    {
+      repositoryId: project.repositoryId,
+      number: 5,
+      base: before,
+      head: after,
+      merged: after,
+      parents: [before],
+      disposition: "merged" as const,
+      at: q.at,
+      changes: [{ path: file, before: old.blob, after: next.blob }],
+      issues: [12],
+      attempts: [],
+      reviewRef: null,
+    },
+  ];
+  assert.equal(ask.searchHistory(q, rows)[0]?.change.revision, after);
+  withheld = true;
+  assert.deepEqual(ask.searchHistory(q, rows), []);
+  const unavailable = ask.factDifference(q, before, {
+    kind: "constant",
+    name: "LIMIT",
+    path: file,
+  });
+  assert.equal(unavailable.status, "unresolved");
+  assert.equal(unavailable.before.citations.length, 0);
+});

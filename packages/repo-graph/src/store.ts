@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { openPrivateDatabase } from "@generatedart/evidence-store";
 import {
@@ -5,6 +6,7 @@ import {
   sealRecord,
   sha256,
   sliceLines,
+  structuredDigest,
   type SourceRef,
 } from "@generatedart/contracts";
 import { admit, extract, EXTRACTOR_VERSION, looksSecret } from "./extract.ts";
@@ -42,6 +44,8 @@ export interface IndexReport {
   readonly unresolved: number;
   readonly excluded: Readonly<Record<string, number>>;
   readonly graphDigest: string;
+  readonly selectionDigest: string;
+  readonly coverage: "complete" | "selected";
 }
 
 const SCHEMA = `
@@ -81,6 +85,10 @@ CREATE INDEX IF NOT EXISTS edges_to ON edges(namespace, revision, "to");
 `;
 
 type Row = Record<string, string | number | null>;
+
+function gitBlobId(bytes: Buffer): string {
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
 
 export class GraphStore {
   readonly #db: DatabaseSync;
@@ -155,11 +163,34 @@ export class GraphStore {
     ) {
       throw new Error("invalid index namespace or immutable revision");
     }
+    const entries = [...snapshot.entries].sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    );
+    if (
+      entries.length > 150_000 ||
+      entries.some(
+        (entry, i) =>
+          typeof entry.path !== "string" ||
+          entries[i - 1]?.path === entry.path ||
+          !/^[a-f0-9]{40}$/u.test(entry.blob) ||
+          !Number.isSafeInteger(entry.size) ||
+          entry.size < 0,
+      )
+    )
+      throw new Error("invalid_snapshot_tree");
+    const selectionDigest = structuredDigest("repository-selection/1", [
+      snapshot.committedAt,
+      snapshot.coverage ?? "selected",
+      entries.map(({ path, blob, size }) => [path, blob, size]),
+    ]);
     const known = this.report(namespace, snapshot.revision);
-    if (known !== null) return known;
+    if (known !== null) {
+      if (known.selectionDigest !== selectionDigest) throw new Error("revision_selection_changed");
+      return known;
+    }
 
     const exclusions: { path: string; reason: string }[] = [];
-    const admitted = snapshot.entries.filter((entry) => {
+    const admitted = entries.filter((entry) => {
       const decision = admit(entry.path, entry.size);
       if (!decision.admitted) exclusions.push({ path: entry.path, reason: decision.reason });
       return decision.admitted;
@@ -171,6 +202,7 @@ export class GraphStore {
       throw new Error("repository snapshot exceeds the indexing budget");
     }
     const blobs = snapshot.read(admitted.map((e) => e.blob));
+    const checkedBlobs = new Set<string>();
     const cached = this.#db.prepare(
       "SELECT facts FROM fact_cache WHERE extractor = ? AND path = ? AND blob = ?",
     );
@@ -186,6 +218,10 @@ export class GraphStore {
         const bytes = blobs.get(entry.blob);
         if (bytes === undefined || bytes.length !== entry.size)
           throw new Error("snapshot blob unavailable");
+        if (!checkedBlobs.has(entry.blob)) {
+          if (gitBlobId(bytes) !== entry.blob) throw new Error("snapshot_blob_integrity");
+          checkedBlobs.add(entry.blob);
+        }
         let source: string;
         try {
           source = decoder.decode(bytes);
@@ -237,6 +273,8 @@ export class GraphStore {
         unresolved: graph.edges.filter((e) => e.resolution === "unresolved").length,
         excluded,
         graphDigest: graphDigest(graph),
+        selectionDigest,
+        coverage: snapshot.coverage ?? "selected",
       };
       this.#delete(namespace, snapshot.revision);
       this.#write(namespace, snapshot, files, exclusions, graph, report);
@@ -390,7 +428,10 @@ export class GraphStore {
     if (file === null) {
       throw new ContractError("unresolved_reference", "file is not in the indexed revision");
     }
-    const bytes = sliceLines(Buffer.from(file.source), at.start, at.end);
+    const source = Buffer.from(file.source);
+    if (gitBlobId(source) !== file.blob)
+      throw new ContractError("digest_mismatch", "indexed blob bytes do not match the citation");
+    const bytes = sliceLines(source, at.start, at.end);
     const identity = sha256(`${project.namespace}\n${revision}\n${at.path}\n${at.start}-${at.end}`);
     return sealRecord<"SourceRef">({
       schema: "SourceRef",

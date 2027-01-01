@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { admit, extract, graphDigest, GraphStore, link, type Snapshot } from "../src/index.ts";
@@ -171,30 +172,42 @@ test("static embedded shader facts cite host source and dynamic interpolation st
   assert.ok(flat.some((f) => f.kind === "native_unresolved" && f.name === "generated"));
 });
 
-function snap(revision: string, rows: [string, string, string][]): Snapshot {
+function snap(revision: string, rows: [string, string][]): Snapshot {
+  const blobs = rows.map(([path, source]) => ({
+    path,
+    source,
+    blob: createHash("sha1")
+      .update(`blob ${Buffer.byteLength(source)}\0`)
+      .update(source)
+      .digest("hex"),
+  }));
   return {
     revision,
     committedAt: "2026-03-01T00:00:00.000Z",
-    entries: rows.map(([path, blob, source]) => ({ path, blob, size: Buffer.byteLength(source) })),
+    entries: blobs.map(({ path, blob, source }) => ({
+      path,
+      blob,
+      size: Buffer.byteLength(source),
+    })),
     read: (ids) =>
       new Map(
-        rows
-          .filter(([, id]) => ids.includes(id))
-          .map(([, id, source]) => [id, Buffer.from(source)]),
+        blobs
+          .filter(({ blob }) => ids.includes(blob))
+          .map(({ blob, source }) => [blob, Buffer.from(source)]),
       ),
   };
 }
 
 test("cache reuse, rename and newer symbol spans match a cold build", (t) => {
   const old = snap("a".repeat(40), [
-    ["art/sketch.py", "1".repeat(40), PY],
-    ["art/helper.py", "2".repeat(40), "def scale(): pass"],
-    ["piece.wgsl", "3".repeat(40), WGSL],
+    ["art/sketch.py", PY],
+    ["art/helper.py", "def scale(): pass"],
+    ["piece.wgsl", WGSL],
   ]);
   const next = snap("b".repeat(40), [
-    ["art/sketch.py", "1".repeat(40), PY],
-    ["other/helper.py", "2".repeat(40), "def scale(): pass"],
-    ["piece.wgsl", "3".repeat(40), WGSL],
+    ["art/sketch.py", PY],
+    ["other/helper.py", "def scale(): pass"],
+    ["piece.wgsl", WGSL],
   ]);
   const warmed = new GraphStore(":memory:");
   const cold = new GraphStore(":memory:");
@@ -229,4 +242,52 @@ test("cache reuse, rename and newer symbol spans match a cold build", (t) => {
   ]) {
     assert.equal(admit(rejected, 512).admitted, false);
   }
+});
+
+test("a snapshot cannot change selection under one SHA or publish forged bytes", (t) => {
+  const store = new GraphStore(":memory:");
+  t.after(() => store.close());
+  const first = snap("f".repeat(40), [["lib.py", "LIMIT = 16\n"]]);
+  store.index("model", first);
+  const expanded = snap(first.revision, [
+    ["lib.py", "LIMIT = 16\n"],
+    ["branch.rs", "fn fold() {}\n"],
+  ]);
+  assert.throws(() => store.index("model", expanded), /revision_selection_changed/u);
+  const wrong = {
+    ...first,
+    revision: "d".repeat(40),
+    read: () => new Map(first.entries.map(({ blob }) => [blob, Buffer.from("LIMIT = 64\n")])),
+  };
+  assert.throws(() => store.index("model", wrong), /snapshot_blob_integrity/u);
+  assert.equal(store.report("model", wrong.revision), null);
+  assert.equal(store.file("model", first.revision, "lib.py")?.source, "LIMIT = 16\n");
+});
+
+test("qualified native members retain conditional declarations and Python constants require one write", () => {
+  const rust = extract(
+    "conditional.rs",
+    '#[allow(dead_code)]\n#[cfg(feature = "native")]\nmod engine {\n  fn render() {}\n}\nfn ordinary() {}',
+  );
+  assert.equal(
+    rust.find((fact) => fact.name === "engine::render" && fact.kind === "symbol")?.data[
+      "conditional"
+    ],
+    true,
+  );
+  assert.equal(rust.find((fact) => fact.name === "ordinary")?.data["conditional"], false);
+  const glsl = extract(
+    "choice.glsl",
+    "#if EXTENSION\nuniform int sampleCount;\n#endif\nuniform int scale;",
+  );
+  assert.equal(glsl.find((fact) => fact.name === "sampleCount")?.data["conditional"], true);
+  assert.equal(glsl.find((fact) => fact.name === "scale")?.data["conditional"], false);
+  const py = extract(
+    "settings.py",
+    "LIMIT: int = 18\nCHANGING = 12\nif enabled:\n    CHANGING = 24\nDYNAMIC = compute()\n",
+  );
+  assert.deepEqual(
+    py.filter((f) => f.kind === "constant_value").map((f) => [f.name, f.start, f.data["value"]]),
+    [["LIMIT", 1, 18]],
+  );
 });

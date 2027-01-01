@@ -71,3 +71,16 @@ The Python module and embedded shader fixtures include malicious-looking text, m
 syntax, overlapping names, renames and different line endings. A cold and an incremental
 graph converge at the same revision. To roll back, regenerate the index with the earlier
 extractor and the same approved snapshots.
+
+Extractor version `repo-graph/5` checks Git blob identity before accepting decoded text and
+again when citing stored bytes. It binds the sorted tree selection and its coverage to each
+revision. A different selection under the same commit is refused until the caller explicitly
+drops and rebuilds that disposable revision. The index continues to reuse facts for unchanged
+path and blob pairs when advancing to a new commit. Old extractor caches are rebuilt.
+
+Python AST extraction records simple module-level integer and boolean literal assignments
+when it finds one syntactic write. These are source declarations. Rust items inherit
+conditional compilation from enclosing items, and GLSL preprocessor branches mark their symbols
+and bindings conditional. Structured fact answers abstain when such a declaration is the only
+match and its condition has not been resolved. Rebuilding the prior extractor against the
+same authorized pins is the rollback path.

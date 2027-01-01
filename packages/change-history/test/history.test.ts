@@ -157,3 +157,21 @@ test("three observed closed website pull requests replay against their exact mer
     result.digest,
   );
 });
+
+test("history lookup matches authorized issue and PR references without retrieving a foreign revision", async () => {
+  const { historySearch } = await import("../src/history.ts");
+  const local = { ...old, changes: [{ path: "src/brush.ts", before: blob, after: newBlob }] };
+  const foreign = { ...local, repositoryId: 99, number: 123 };
+  assert.deepEqual(
+    historySearch([foreign, local], 52, "issue #12", () => false),
+    [],
+  );
+  const [hit] = historySearch([foreign, local], 52, "issue #12", () => true);
+  assert.ok(hit);
+  assert.equal(hit.change.number, 4);
+  assert.deepEqual(hit.issues, [12]);
+  assert.equal(hit.change.revision, merged);
+  assert.equal(historySearch([local], 52, "PR #4", () => true).length, 1);
+  assert.equal(historySearch([local], 52, "brush", () => true).length, 1);
+  assert.equal(historySearch([local], 52, "PR #123", () => true).length, 0);
+});
