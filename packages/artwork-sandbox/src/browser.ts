@@ -75,6 +75,7 @@ export interface BrowserRun {
   survivors: number;
   clean: boolean;
   wallMs: number;
+  peakMemoryBytes?: number | null;
 }
 
 const CGROUP = "/sys/fs/cgroup";
@@ -148,15 +149,17 @@ class Cgroups {
   #apply(limits: BrowserLimits) {
     const [memory, pids, cpu] = this.#paths as [string, string, string];
     for (const p of this.#paths) mkdirSync(p);
-    const set = (file: string, value: number) => {
+    const set = (file: string, value: number, tolerance = 0) => {
       writeFileSync(file, String(value));
       // The kernel may round down to a page. It must not ignore the value.
       const actual = Number(readFileSync(file, "utf8"));
-      if (!(actual <= value && actual > value - 65_536)) throw new Error("limit was not applied");
+      if (!(actual > 0 && actual <= value && value - actual <= tolerance))
+        throw new Error("limit was not applied");
     };
-    set(`${memory}/memory.limit_in_bytes`, limits.memoryBytes);
-    set(`${memory}/memory.memsw.limit_in_bytes`, limits.memoryBytes);
+    set(`${memory}/memory.limit_in_bytes`, limits.memoryBytes, 65_535);
+    set(`${memory}/memory.memsw.limit_in_bytes`, limits.memoryBytes, 65_535);
     set(`${pids}/pids.max`, limits.pids);
+    set(`${cpu}/cpu.cfs_period_us`, 100_000);
     set(`${cpu}/cpu.cfs_quota_us`, limits.cpuPercent * 1000);
   }
   processes(): number[] {
@@ -166,6 +169,16 @@ class Cgroups {
   oomKills(): number {
     const text = readFileSync(`${this.#paths[0] ?? ""}/memory.oom_control`, "utf8");
     return Number(/^oom_kill (\d+)$/m.exec(text)?.[1] ?? NaN);
+  }
+  peakMemoryBytes(): number | null {
+    try {
+      const bytes = Number(
+        readFileSync(`${this.#paths[0] ?? ""}/memory.max_usage_in_bytes`, "utf8"),
+      );
+      return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+    } catch {
+      return null;
+    }
   }
   killAll() {
     for (const pid of this.processes()) {
@@ -276,6 +289,7 @@ export async function runBrowser(
   cancel?: AbortSignal,
   rules: BrowserRules = STRICT,
   tokenHash?: string,
+  launcher = browserPath(),
 ): Promise<BrowserRun> {
   const started = performance.now();
   // Checked by the caller, so it cannot change the page around it.
@@ -305,7 +319,7 @@ export async function runBrowser(
     [
       ...["-euc", JOIN, "sh", groups.name],
       ...["unshare", "--net", "--ipc", "--uts", "--mount", "--pid", "--fork", "--kill-child"],
-      ...["--mount-proc", "/bin/sh", "-euc", ENTER, "sh", browserPath(), ...FLAGS],
+      ...["--mount-proc", "/bin/sh", "-euc", ENTER, "sh", launcher, ...FLAGS],
     ],
     { env: { ...HOST_ENV, HOME: "/tmp" }, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );
@@ -499,6 +513,7 @@ export async function runBrowser(
       await sleep(20);
     }
     run.survivors = groups.processes().length;
+    run.peakMemoryBytes = groups.peakMemoryBytes();
     // The kernel can hold a cgroup briefly after its last process has gone.
     for (let i = 0; i < 50 && groups.left(); i++) {
       groups.remove();

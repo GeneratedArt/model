@@ -15,6 +15,42 @@ const PROFILE_DATA = {
     tool: "chromium",
     phases: ["validate", "launch", "capture", "cleanup", "replay"],
   },
+  "engineering-test": {
+    boundary: "runner",
+    projectKind: "engineering-test",
+    tool: "node-22.24.0-linux-x64",
+    phases: ["validate", "launch", "capture", "cleanup", "replay"],
+  },
+  "python-script": {
+    boundary: "unregistered",
+    projectKind: "creative-code",
+    tool: "python3",
+    phases: ["validate", "launch", "capture", "cleanup", "replay"],
+  },
+  "rust-native": {
+    boundary: "unregistered",
+    projectKind: "native-renderer",
+    tool: "cargo",
+    phases: ["validate", "build", "launch", "capture", "cleanup", "replay"],
+  },
+  "browser-webgl": {
+    boundary: "unregistered",
+    projectKind: "gpu-webgl",
+    tool: "chromium",
+    phases: ["validate", "build", "launch", "capture", "cleanup", "replay"],
+  },
+  "browser-webgpu": {
+    boundary: "unregistered",
+    projectKind: "gpu-webgpu",
+    tool: "chromium",
+    phases: ["validate", "build", "launch", "capture", "cleanup", "replay"],
+  },
+  "media-offline": {
+    boundary: "unregistered",
+    projectKind: "media",
+    tool: "ffmpeg",
+    phases: ["validate", "launch", "capture", "cleanup", "replay"],
+  },
   "processing-jvm": {
     boundary: "unregistered",
     projectKind: "creative-code",
@@ -119,3 +155,5 @@ export function inspectProfile(profile: string, probes: HostProbes) {
   } as const;
   return { ...receipt, digest: structuredDigest("creative-toolchain-inventory/v1", receipt) };
 }
+
+export * from "./qualification.ts";

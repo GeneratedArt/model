@@ -1,12 +1,25 @@
 import { readFileSync } from "node:fs";
 import { readZip, Reject, type ArchiveLimits } from "@generatedart/ci-receipts";
-import { digestOf, safeRelativePath, SHA256, sha256 } from "@generatedart/security-policy";
+import {
+  bool,
+  closed,
+  digestOf,
+  int,
+  list,
+  nullable,
+  oneOf,
+  safeRelativePath,
+  SHA256,
+  sha256,
+  str,
+} from "@generatedart/security-policy";
 
 /** `preview` means isolated preview only. No state means that a bundle is safe. */
 export type AdmissionState = "rejected" | "quarantined" | "preview";
 
 export type Finding =
   // Rejected: the bytes or the permission are wrong.
+  | "REQUEST_INVALID"
   | "ARCHIVE_INVALID"
   | "DIGEST_MISMATCH"
   | "ENTRY_MISSING"
@@ -28,6 +41,7 @@ export type Finding =
   | "NOT_TEXT";
 
 const REJECTS = new Set<Finding>([
+  "REQUEST_INVALID",
   "ARCHIVE_INVALID",
   "DIGEST_MISMATCH",
   "ENTRY_MISSING",
@@ -83,7 +97,7 @@ export interface Admission {
   files: ReadonlyMap<string, Buffer> | null;
 }
 
-export const SCANNER_VERSION = "1";
+export const SCANNER_VERSION = "2";
 export const ENTRY = "index.html";
 
 /** The product template caps the compressed bundle at 3 MiB. */
@@ -94,6 +108,38 @@ export const ARTWORK_LIMITS: ArchiveLimits & { maxArchiveBytes: number } = {
   maxTotalBytes: 24 * 1024 * 1024,
   maxRatio: 100,
 };
+
+const rightsShape = closed({
+  recordDigest: () => null,
+  purpose: () => null,
+  expiresAt: () => null,
+  revoked: () => null,
+});
+
+const requestShape = closed({
+  expectedDigest: str(SHA256),
+  assets: list(
+    closed({
+      path: (value) =>
+        typeof value === "string" && value.length <= 512 && value.isWellFormed()
+          ? null
+          : "invalid path",
+      digest: str(SHA256),
+      role: oneOf("entry", "asset", "dependency"),
+    }),
+    ARTWORK_LIMITS.maxEntries,
+  ),
+  rights: nullable(rightsShape),
+});
+const libraryShape = list(
+  closed({
+    name: str(/\S/u),
+    version: str(/\S/u),
+    digest: str(SHA256),
+    reviewDigest: str(SHA256),
+  }),
+  ARTWORK_LIMITS.maxEntries,
+);
 
 const starts = (...bytes: number[]) => {
   const magic = Buffer.from(bytes);
@@ -162,16 +208,20 @@ const byPath = (a: string[], b: string[]) => ((a[0] ?? "") < (b[0] ?? "") ? -1 :
 export function loadLibraries(
   file: URL | string = new URL("../dependencies.json", import.meta.url),
 ): Library[] {
-  const parsed = JSON.parse(readFileSync(file, "utf8")) as {
-    schema: string;
-    libraries: Library[];
-  };
-  if (parsed.schema !== "generatedart.artwork-dependencies/v1")
-    throw new Error("unsupported dependency list");
-  for (const l of parsed.libraries)
-    if (!SHA256.test(l.digest) || !SHA256.test(l.reviewDigest))
-      throw new Error("a library needs a digest and a review");
-  return parsed.libraries;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (
+      !closed({
+        schema: oneOf("generatedart.artwork-dependencies/v1"),
+        "note?": str(),
+        libraries: libraryShape,
+      })(parsed, "allowlist")
+    )
+      return (parsed as { libraries: Library[] }).libraries;
+  } catch {
+    // Host paths and malformed contents stay out of public errors.
+  }
+  throw new Error("invalid artwork dependency list");
 }
 
 /** Static intake. Nothing in the bundle is executed, rendered or written to disk. */
@@ -181,12 +231,16 @@ export function admit(
   opts: { now: number; libraries?: readonly Library[] },
 ): Admission {
   const libraries = opts.libraries ?? loadLibraries();
+  if (libraryShape(libraries, "allowlist")) throw new Error("invalid artwork dependency list");
   const findings: AdmissionReceipt["findings"] = [];
   const add = (code: Finding, file: number | null = null) => findings.push({ code, file });
   const archiveDigest = sha256(archive);
   let files: Map<string, Buffer> | null = null;
 
-  if (archiveDigest !== request.expectedDigest) add("DIGEST_MISMATCH");
+  const at = Number.isSafeInteger(opts.now) && opts.now >= 0 ? opts.now : null;
+  const valid = !requestShape(request, "request") && at !== null;
+  if (!valid) add("REQUEST_INVALID");
+  else if (archiveDigest !== request.expectedDigest) add("DIGEST_MISMATCH");
   else {
     try {
       if (archive.length > ARTWORK_LIMITS.maxArchiveBytes)
@@ -198,9 +252,12 @@ export function admit(
     }
   }
 
-  const { rights } = request;
-  if (!rights || !SHA256.test(rights.recordDigest)) add("RIGHTS_MISSING");
-  else for (const problem of rightsProblems(rights, opts.now)) add(problem);
+  const rights = valid ? request.rights : null;
+  if (valid) {
+    if (!rights || typeof rights.recordDigest !== "string" || !SHA256.test(rights.recordDigest))
+      add("RIGHTS_MISSING");
+    else for (const problem of rightsProblems(rights, opts.now)) add(problem);
+  }
 
   if (files) {
     const declared = new Map(request.assets.map((a) => [a.path, a]));
@@ -218,10 +275,9 @@ export function admit(
       const digest = sha256(data);
       if (!asset) add("ASSET_UNDECLARED", index);
       else if (asset.digest !== digest) add("ASSET_DIGEST_MISMATCH", index);
-      // Only exact reviewed bytes skip the scan. The declared role never does.
-      if (reviewed.has(digest)) return;
-      if (asset?.role === "dependency" || path.startsWith("vendor/"))
-        add("DEPENDENCY_NOT_REVIEWED", index);
+      const dependency = asset?.role === "dependency" || path.startsWith("vendor/");
+      if (dependency && mimeOf(path) === FILE_TYPES["js"]?.mime && reviewed.has(digest)) return;
+      if (dependency) add("DEPENDENCY_NOT_REVIEWED", index);
       for (const code of scan(path, data)) add(code, index);
     });
   }
@@ -238,13 +294,18 @@ export function admit(
     findings,
     archiveDigest,
     bundleDigest: files ? bundleDigest(files) : null,
-    assetMapDigest: digestOf(request.assets.map((a) => [a.path, a.digest, a.role]).sort(byPath)),
-    rightsDigest: rights && SHA256.test(rights.recordDigest) ? rights.recordDigest : null,
+    assetMapDigest: digestOf(
+      valid ? request.assets.map((a) => [a.path, a.digest, a.role]).sort(byPath) : [],
+    ),
+    rightsDigest:
+      rights && typeof rights.recordDigest === "string" && SHA256.test(rights.recordDigest)
+        ? rights.recordDigest
+        : null,
     allowlistDigest: digestOf(libraries.map((l) => [l.name, l.version, l.digest, l.reviewDigest])),
     scannerVersion: SCANNER_VERSION,
     files: files?.size ?? 0,
     bytes: files ? [...files.values()].reduce((n, b) => n + b.length, 0) : 0,
-    at: opts.now,
+    at: at ?? 0,
   };
   const receipt: AdmissionReceipt = { ...body, digest: digestOf(body) };
   return { receipt, files: state === "preview" ? files : null };
@@ -279,18 +340,20 @@ export class AdmissionRegister {
     const receipt = this.#receipts.get(digest);
     return (
       receipt?.state === "preview" &&
-      receipt.bundleDigest === bundleDigest(files) &&
       rights !== null &&
+      !rightsShape(rights, "rights") &&
       rights.recordDigest === receipt.rightsDigest &&
-      rightsProblems(rights, now).length === 0
+      rightsProblems(rights, now).length === 0 &&
+      receipt.bundleDigest === bundleDigest(files)
     );
   }
 }
 
 function rightsProblems(rights: Rights, now: number): Finding[] {
   const out: Finding[] = [];
-  if ((rights.revoked as unknown) !== false) out.push("RIGHTS_REVOKED");
+  if (bool(rights.revoked, "revoked") || rights.revoked) out.push("RIGHTS_REVOKED");
   if (rights.purpose !== "isolated-preview") out.push("RIGHTS_PURPOSE");
-  if (!(now < rights.expiresAt)) out.push("RIGHTS_EXPIRED");
+  if (int()(now, "now") || int()(rights.expiresAt, "expiresAt") || now >= rights.expiresAt)
+    out.push("RIGHTS_EXPIRED");
   return out;
 }

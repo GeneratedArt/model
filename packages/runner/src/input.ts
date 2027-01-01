@@ -6,7 +6,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -32,11 +32,24 @@ export function readRegular(path: string, maxBytes: number): Buffer {
     throw new InputRejected("NOT_A_REGULAR_FILE");
   }
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) throw new InputRejected("NOT_A_REGULAR_FILE");
-    if (stat.size > maxBytes) throw new InputRejected("TOO_LARGE");
-    const data = readFileSync(fd);
-    if (data.length > maxBytes) throw new InputRejected("TOO_LARGE");
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || stat.size > BigInt(maxBytes))
+      throw new InputRejected("TOO_LARGE");
+    const data = Buffer.alloc(Number(stat.size));
+    for (let offset = 0; offset < data.length;) {
+      const count = readSync(fd, data, offset, data.length - offset, offset);
+      if (count === 0) throw new InputRejected("FILE_CHANGED");
+      offset += count;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (after.size > BigInt(maxBytes)) throw new InputRejected("TOO_LARGE");
+    if (
+      after.size !== stat.size ||
+      after.mtimeNs !== stat.mtimeNs ||
+      after.ctimeNs !== stat.ctimeNs
+    )
+      throw new InputRejected("FILE_CHANGED");
     return data;
   } finally {
     closeSync(fd);

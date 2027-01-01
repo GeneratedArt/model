@@ -53,3 +53,30 @@ used by the test adapter. This verifies origin and transport integrity.
 The independent oracle still needs a trust boundary outside the program
 under test. Forward the lease's abort signal in `TestRunSpec` to cancel
 through the runner.
+
+## Jobs approved for their exact input
+
+`Runner.runBound` checks the current host approval before admission, before
+launch (using the staged input digest), and after teardown before releasing
+artifacts. `Runner.identity` describes the policy and measured Node executable
+and shared library closure the operator can approve. The runner checks that
+closure at launch and again before publication. Keep the executable, libraries
+and host image on trusted storage during the job. The deadline and resource
+limits still apply if the approval service becomes unavailable. Forward a lease
+abort signal for immediate teardown on revocation.
+
+Each completed receipt carries the observed CPU, memory, swap and PID ceilings
+from the job's cgroups. Memory readback uses the kernel's page-rounded cap.
+Missing or different limits withhold artifacts. Peak
+memory is reported when the kernel exposes a counter. A readback mismatch or
+missing approval invalidates output even if the program exits successfully.
+Existing callers of `Runner.run` continue to use the original policy-based
+interface.
+
+Reproduce with `pnpm test packages/runner`. The bound job regression withdraws
+approval after a benign file has been produced and verifies that the file
+stays private. It then verifies a new job on the same host. Run
+`GART_REQUIRE_RUNNER=1 pnpm test packages/runner` on a dedicated Linux x64 host
+with the pinned Node, `runc`, namespaces and writable cgroups to require the
+real boundary. To roll back a failed qualification, stop supplying approvals,
+cancel outstanding jobs and retain only the redacted refusal and cleanup receipts.

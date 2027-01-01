@@ -105,7 +105,7 @@ test("archive limits hold for size, count and unsafe paths", () => {
   const many = Object.fromEntries(
     Array.from({ length: ARTWORK_LIMITS.maxEntries + 1 }, (_, i) => [`a${i}.txt`, "x"]),
   );
-  assert.deepEqual(codes(submit(many)), ["ARCHIVE_INVALID"]);
+  assert.deepEqual(codes(submit(many, { assets: [] })), ["ARCHIVE_INVALID"]);
   assert.deepEqual(codes(submit({ ...GOOD, "../x.js": "1" })), ["ARCHIVE_INVALID"]);
   assert.deepEqual(codes(submit({ ...GOOD, "z.txt": Buffer.alloc(9 << 20) })), ["ARCHIVE_INVALID"]);
 });
@@ -174,4 +174,37 @@ test("content that needs a decision is quarantined with a reason", () => {
 test("receipts carry no name or text from the bundle", () => {
   const a = submit({ ...GOOD, "secret-title.js": "fetch('private words')" });
   assert.doesNotMatch(JSON.stringify(a.receipt), /secret-title|private words/);
+});
+
+test("oversized or unrecognized admission metadata fails before archive inspection", () => {
+  const archive = Buffer.from("synthetic archive");
+  const valid = { expectedDigest: sha256(archive), assets: [], rights: RIGHTS };
+  const path = "private-marker.txt";
+  const asset = { path, digest: sha256("asset"), role: "asset" } as const;
+  const requests = [
+    { ...valid, assets: Array(ARTWORK_LIMITS.maxEntries + 1).fill(asset) },
+    { ...valid, metadata: path },
+    { ...valid, assets: [{ ...asset, role: "executable" as "asset" }] },
+  ];
+  for (const request of requests) {
+    const result = admit(archive, request, { now: NOW, libraries: [] });
+    assert.deepEqual(codes(result), ["REQUEST_INVALID"]);
+    assert.equal(result.receipt.files, 0);
+    assert.equal(result.files, null);
+    assert.doesNotMatch(JSON.stringify(result.receipt), /private-marker/);
+  }
+  assert.deepEqual(codes(admit(archive, valid, { now: NaN, libraries: [] })), ["REQUEST_INVALID"]);
+});
+
+test("reviewed dependency bytes still undergo the HTML entry scan", () => {
+  const entry = "<!doctype html><script>1</script>";
+  const library = {
+    name: "fixture",
+    version: "1",
+    digest: sha256(entry),
+    reviewDigest: sha256("review"),
+  };
+  const admission = submit({ ...GOOD, "index.html": entry }, {}, [library]);
+  assert.equal(admission.receipt.state, "quarantined");
+  assert.deepEqual(codes(admission), ["INLINE_SCRIPT"]);
 });

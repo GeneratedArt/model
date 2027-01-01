@@ -59,3 +59,26 @@ The built-in fixture executor accepts only the live immutable capability from
 this process's `probeSandbox`. Deserialized receipts and caller-supplied VM
 claims cannot establish isolation. With no VM, the request path for artwork
 still ends in refusal.
+
+## Admission and fixture identity
+
+Scanner version 2 rejects malformed or oversized asset maps before ZIP
+expansion. Reviewed dependency digests apply to declared JavaScript or JavaScript
+under the designated vendor directory. The HTML entry remains subject to ordinary
+intake checks. A preview request still needs the in-process admission record and
+current rights.
+
+The fixture probe measures the configured Chromium launcher and checks it before
+and after every fixture. `verifiesFixture` checks that the result originated
+from this process and that its receipt and captured bytes are intact. The launcher
+measurement covers that file. Wrappers, the Chromium installation, fonts, OS
+image and driver require separate operator review. Kernel memory peak, when
+available, belongs to the disposable browser's cgroup.
+
+Run `pnpm test packages/artwork-sandbox`. On the dedicated qualifying host use
+`GART_REQUIRE_RUNNER=1 pnpm test packages/artwork-sandbox` to fail the gate when
+the browser boundary is absent. Roll back by disabling fixture qualification
+and retiring its capability. The operator should cancel in-flight fixtures and
+verify the cgroups were removed before reprobe. Real bundles still require a
+disposable credential-free VM and an independent external check of launch,
+egress, file exposure, resource limits and cleanup.

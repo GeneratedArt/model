@@ -5,7 +5,9 @@ import { inspectProfile, PROFILE_IDS } from "./index.ts";
 
 const locations: Record<string, readonly string[]> = {
   "node-22.24.0-linux-x64": [process.execPath],
-  chromium: ["/usr/bin/chromium"],
+  chromium: [process.env["GART_CHROMIUM"] ?? "/opt/pw-browsers/chromium"],
+  python3: ["/usr/bin/python3"],
+  ffmpeg: ["/usr/bin/ffmpeg"],
   "processing-java": ["/usr/bin/processing-java"],
   // Finding a Python interpreter does not establish that py5 is installed.
   py5: [],
@@ -31,9 +33,12 @@ const toolchains = new Map(
       }),
       approvedDigest: PROFILES.toolchains[tool]?.sha256 ?? null,
       observedDigest:
-        runner.capability.checks["toolchainPinned"] === true
-          ? (PROFILES.toolchains[tool]?.sha256 ?? null)
-          : null,
+        tool === "chromium"
+          ? (browser.browserDigest ?? null)
+          : tool === "node-22.24.0-linux-x64" &&
+              runner.capability.checks["toolchainPinned"] === true
+            ? (PROFILES.toolchains[tool]?.sha256 ?? null)
+            : null,
     },
   ]),
 );

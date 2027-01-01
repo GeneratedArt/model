@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
+  checkExecutionApproval,
   closed,
   digestOf,
   evaluate,
@@ -12,14 +13,24 @@ import {
   safeRelativePath,
   sha256,
   str,
+  type ExecutionApproval,
+  type ExecutionUse,
   type LoadedPolicy,
   type ReceiptLog,
   type TrustedContext,
 } from "@generatedart/security-policy";
 import { probe, type Capability } from "./capability.ts";
-import { Engine, type Toolchain } from "./engine.ts";
+import { Engine, matchesToolchain, type ContainerResult, type Toolchain } from "./engine.ts";
 import { InputRejected, readRegular, snapshotInput } from "./input.ts";
-import type { Job, Limits, Profile, RunOutcome, RunReceipt, RunResult } from "./types.ts";
+import type {
+  Job,
+  Limits,
+  Profile,
+  ResourceReadback,
+  RunOutcome,
+  RunReceipt,
+  RunResult,
+} from "./types.ts";
 
 interface ProfileFile {
   toolchains: Record<string, { sha256: string; source: string }>;
@@ -67,6 +78,34 @@ export interface RunnerOptions {
 /** Host facts for the policy check. The runner fills in isolation itself. */
 export type RunContext = Omit<TrustedContext, "isolation">;
 
+/** The host reads the current approval on every crossing. A missing record revokes the run. */
+export type CurrentExecutionApproval = () => { approval: ExecutionApproval; now: number } | null;
+
+export function verifyResourceReadback(
+  result: Pick<
+    ContainerResult,
+    "memoryLimit" | "swapLimit" | "cpuLimit" | "pidsLimit" | "peakMemoryBytes"
+  >,
+  limits: Limits,
+): ResourceReadback | null {
+  // The supported Linux x64 host accounts memory in 4 KiB pages.
+  const accountedMemory = Math.floor(limits.memoryBytes / 4096) * 4096;
+  if (
+    result.memoryLimit !== accountedMemory ||
+    result.swapLimit !== accountedMemory ||
+    result.cpuLimit !== limits.cpus ||
+    result.pidsLimit !== limits.pids
+  )
+    return null;
+  return {
+    memoryBytes: result.memoryLimit,
+    memoryWithSwapBytes: result.swapLimit,
+    cpus: result.cpuLimit,
+    pids: result.pidsLimit,
+    peakMemoryBytes: result.peakMemoryBytes,
+  };
+}
+
 export class Runner {
   readonly #engine: Engine | null;
   readonly #toolchain: Toolchain | null;
@@ -77,6 +116,14 @@ export class Runner {
 
   get capability(): Capability {
     return this.#capability;
+  }
+
+  /** Descriptive material for a host to review and independently approve. */
+  get identity(): { policyDigest: string; toolchainDigest: string | null } {
+    return {
+      policyDigest: this.#policy.digest,
+      toolchainDigest: this.#toolchain?.filesDigest ?? null,
+    };
   }
 
   private constructor(
@@ -151,6 +198,32 @@ export class Runner {
     ctx: RunContext,
     cancel?: AbortSignal,
   ): Promise<RunResult> {
+    return this.#run(rawJob, inputDir, ctx, cancel);
+  }
+
+  runBound(
+    rawJob: unknown,
+    inputDir: string,
+    ctx: RunContext,
+    current: CurrentExecutionApproval,
+    cancel?: AbortSignal,
+  ): Promise<RunResult> {
+    return this.#run(
+      rawJob,
+      inputDir,
+      ctx,
+      cancel,
+      typeof current === "function" ? current : () => null,
+    );
+  }
+
+  async #run(
+    rawJob: unknown,
+    inputDir: string,
+    ctx: RunContext,
+    cancel?: AbortSignal,
+    current?: CurrentExecutionApproval,
+  ): Promise<RunResult> {
     const receipt: RunReceipt = {
       schema: "generatedart.runner-receipt/v1",
       outcome: "REJECTED",
@@ -164,6 +237,8 @@ export class Runner {
       jobDigest: null,
       inputDigest: null,
       toolchainDigest: null,
+      approvalDigest: null,
+      resourceReadback: null,
       limits: null,
       wallMs: 0,
       stdout: null,
@@ -193,7 +268,6 @@ export class Runner {
       : undefined;
     if (!profile) return end("REJECTED", "PROFILE_NOT_APPROVED");
     receipt.profile = job.profile;
-    receipt.jobDigest = digestOf(job);
     if (job.entries.length === 0 || job.entries.length > profile.maxEntries)
       return end("REJECTED", "ENTRY_COUNT");
     for (const p of [...job.entries, ...job.artifacts.map((a) => a.path)]) {
@@ -210,6 +284,31 @@ export class Runner {
       limits[key] = value;
     }
     receipt.limits = limits;
+    receipt.jobDigest = digestOf(job);
+    const use: ExecutionUse = {
+      project: ctx.project,
+      jobDigest: receipt.jobDigest,
+      policyDigest: this.#policy.digest,
+    };
+    let lastAt = ctx.now;
+    const check = (bindings: ExecutionUse) => {
+      if (current === undefined) return null;
+      try {
+        const latest = current();
+        if (latest === null || latest.now < lastAt) return "EXECUTION_APPROVAL_UNAVAILABLE";
+        const decision = checkExecutionApproval(latest.approval, bindings, latest.now);
+        lastAt = latest.now;
+        if (decision.digest === null) return decision.reason;
+        if (receipt.approvalDigest !== null && receipt.approvalDigest !== decision.digest)
+          return "EXECUTION_APPROVAL_CHANGED";
+        receipt.approvalDigest = decision.digest;
+        return null;
+      } catch {
+        return "EXECUTION_APPROVAL_UNAVAILABLE";
+      }
+    };
+    const refusal = check(use);
+    if (refusal !== null) return end("DENIED", refusal);
 
     const request = {
       tool: "runner.execute",
@@ -247,34 +346,48 @@ export class Runner {
       receipt.inputDigest = snapshot.digest;
       if (!job.entries.every((e) => snapshot.files.has(e)))
         throw new InputRejected("ENTRY_MISSING");
-      const argv = [...profile.arguments, ...job.entries.map((e) => `/input/${e}`)];
-      const r = await engine.run(workspace, this.#toolchain, argv, limits, cancel);
-      receipt.wallMs = r.wallMs;
-      receipt.survivors = r.survivors;
-      receipt.exitCode = r.stop ? null : r.exitCode;
-      if (r.survivors > 0) receipt.clean = false;
-      if (r.survivors > 0) result = end("CLEANUP_FAILED", "SURVIVING_PROCESS");
-      else if (r.stop) result = end(r.stop);
-      else if (Number.isNaN(r.oomKills) || Number.isNaN(r.pidLimitHits) || r.exitCode === null)
-        result = end("RUNNER_ERROR", "NO_CONTAINER_STATE");
-      else if (r.oomKills > 0) result = end("OOM_KILLED");
-      else if (r.pidLimitHits > 0) result = end("PID_LIMIT");
+      const binding: ExecutionUse = {
+        ...use,
+        inputDigest: snapshot.digest,
+        toolchainDigest: receipt.toolchainDigest,
+      };
+      const before = check(binding);
+      if (before !== null) result = end("DENIED", before);
+      else if (cancel?.aborted) result = end("CANCELLED");
+      else if (current !== undefined && !matchesToolchain(this.#toolchain))
+        result = end("BLOCKED", "TOOLCHAIN_CHANGED");
       else {
-        const collected = collectArtifacts(workspace.output, job, limits.outputBytes);
-        receipt.undeclaredFiles = collected.undeclared;
-        if (collected.problem) result = end("ARTIFACT_REJECTED", collected.problem);
+        const argv = [...profile.arguments, ...job.entries.map((e) => `/input/${e}`)];
+        const r = await engine.run(workspace, this.#toolchain, argv, limits, cancel);
+        receipt.resourceReadback = verifyResourceReadback(r, limits);
+        receipt.wallMs = r.wallMs;
+        receipt.survivors = r.survivors;
+        receipt.exitCode = r.stop ? null : r.exitCode;
+        if (r.survivors > 0) receipt.clean = false;
+        if (r.survivors > 0) result = end("CLEANUP_FAILED", "SURVIVING_PROCESS");
+        else if (r.stop) result = end(r.stop);
+        else if (Number.isNaN(r.oomKills) || Number.isNaN(r.pidLimitHits) || r.exitCode === null)
+          result = end("RUNNER_ERROR", "NO_CONTAINER_STATE");
+        else if (r.oomKills > 0) result = end("OOM_KILLED");
+        else if (r.pidLimitHits > 0) result = end("PID_LIMIT");
+        else if (receipt.resourceReadback === null) result = end("BLOCKED", "LIMIT_READBACK");
         else {
-          receipt.stdout = { bytes: r.stdout.length, sha256: sha256(r.stdout) };
-          receipt.stderr = { bytes: r.stderr.length, sha256: sha256(r.stderr) };
-          receipt.artifacts = [...collected.files].map(([path, data]) => ({
-            path,
-            bytes: data.length,
-            sha256: sha256(data),
-          }));
-          result = {
-            receipt: { ...receipt, outcome: "COMPLETED" },
-            evidence: { stdout: r.stdout, stderr: r.stderr, artifacts: collected.files },
-          };
+          const collected = collectArtifacts(workspace.output, job, limits.outputBytes);
+          receipt.undeclaredFiles = collected.undeclared;
+          if (collected.problem) result = end("ARTIFACT_REJECTED", collected.problem);
+          else {
+            receipt.stdout = { bytes: r.stdout.length, sha256: sha256(r.stdout) };
+            receipt.stderr = { bytes: r.stderr.length, sha256: sha256(r.stderr) };
+            receipt.artifacts = [...collected.files].map(([path, data]) => ({
+              path,
+              bytes: data.length,
+              sha256: sha256(data),
+            }));
+            result = {
+              receipt: { ...receipt, outcome: "COMPLETED" },
+              evidence: { stdout: r.stdout, stderr: r.stderr, artifacts: collected.files },
+            };
+          }
         }
       }
     } catch (err) {
@@ -288,8 +401,23 @@ export class Runner {
       // Evidence from a job that could not be cleaned up is not released.
       return end("CLEANUP_FAILED", "WORKSPACE_REMAINS");
     }
-    if (result.receipt.outcome === "COMPLETED")
+    if (result.receipt.outcome === "COMPLETED") {
+      const publication = check({
+        ...use,
+        ...(receipt.inputDigest === null ? {} : { inputDigest: receipt.inputDigest }),
+        toolchainDigest: receipt.toolchainDigest,
+      });
+      const changed = current !== undefined && !matchesToolchain(this.#toolchain);
+      if (publication !== null || cancel?.aborted || changed) {
+        receipt.exitCode = null;
+        receipt.stdout = null;
+        receipt.stderr = null;
+        receipt.artifacts = [];
+        if (publication !== null) return end("DENIED", publication);
+        return cancel?.aborted ? end("CANCELLED") : end("BLOCKED", "TOOLCHAIN_CHANGED");
+      }
       this.#completed.set(result, digestOf(result.receipt));
+    }
     return result;
   }
 }
