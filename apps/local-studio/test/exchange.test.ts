@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encode, type Frame, type Invocation } from "../../../native/contracts/v1/frames.mjs";
-import { readReply } from "../src/exchange.ts";
+import { readReply, readSupervisor, ReplyDecoder } from "../src/exchange.ts";
 import { acceleratorFacts } from "../src/hardware.ts";
 
 const header = { protocol_version: 1, request_id: "fixture-1" } as const;
@@ -67,4 +67,43 @@ test("reports accelerator candidates without claiming engine qualification", () 
     metal: "unsupported",
     cuda: "not_detected",
   });
+});
+
+test("validates provisional chunks across split UTF-8 and stops preview on rejection", () => {
+  const observed = { ...terminal, evidence_class: "observed" } as const;
+  const seen: string[] = [];
+  const decoder = new ReplyDecoder(call, "observed", (text) => {
+    seen.push(text);
+    return true;
+  });
+  const stream = wire({ ...chunk, text: "○" }, observed);
+  const split = stream.indexOf(Buffer.from("○")) + 1;
+  assert.equal(decoder.push(stream.subarray(0, split)), true);
+  assert.deepEqual(seen, []);
+  assert.equal(decoder.push(stream.subarray(split)), true);
+  assert.deepEqual(seen, ["○"]);
+  assert.equal(decoder.finish().state, "result");
+  assert.equal(decoder.push(wire(chunk)), false);
+  assert.deepEqual(decoder.finish(), { state: "error", code: "invalid_frame" });
+
+  const cancelled = new ReplyDecoder(call, "observed", () => false);
+  assert.equal(cancelled.push(stream), false);
+  assert.deepEqual(cancelled.finish(), { state: "error", code: "invalid_frame" });
+  assert.equal(new ReplyDecoder(call, "observed").push(Buffer.alloc(65_536)), false);
+});
+
+test("requires a bounded supervisor readback consistent with process exit", () => {
+  const report = {
+    schema: "generatedart.supervisor-readback/v1",
+    wallMs: 42,
+    sampledRssBytes: 16_384,
+    exit: 0,
+  };
+  const encodeReport = (input: unknown) => Buffer.from(JSON.stringify(input));
+  assert.deepEqual(readSupervisor(encodeReport(report), 0), report);
+  assert.equal(readSupervisor(encodeReport(report), 72), null);
+  assert.equal(readSupervisor(encodeReport({ ...report, wallMs: -1 }), 0), null);
+  assert.equal(readSupervisor(encodeReport({ ...report, sampledRssBytes: "16384" }), 0), null);
+  assert.equal(readSupervisor(encodeReport({ ...report, extra: true }), 0), null);
+  assert.equal(readSupervisor(Buffer.alloc(4097), 0), null);
 });

@@ -1,4 +1,4 @@
-"""A single-use stdio worker for the repository-authored CPU fixture."""
+"""Native v1 stdio worker for the CPU fixture and authorized local GGUF."""
 
 import json
 import os
@@ -146,6 +146,17 @@ if __name__ == "__main__":
                 status = 0
             except (OSError, ImportError, FixtureError):
                 status = 2
+        elif len(args) == 6 and args[0] == "--gguf-check":
+            from llama_adapter import inspect_artifact
+            _, path, namespace, version, runtime_digest, weights = args
+            try:
+                size = inspect_artifact(path, weights, namespace, (version, runtime_digest))
+                print(json.dumps({"status": "verified", "size_bytes": size}))
+            except FixtureError as error:
+                print(json.dumps({"status": error.code}))
+            except OSError:
+                print(json.dumps({"status": "artifact_mismatch"}))
+            status = 0
         elif len(args) == 5 and args[0] == "--gguf":
             status = run(args[1:])
         else:

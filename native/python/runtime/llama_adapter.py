@@ -2,12 +2,14 @@
 
 import codecs
 from dataclasses import replace
+import errno
 import hashlib
 from importlib.metadata import distribution
 from importlib.util import find_spec
 from itertools import islice
 import json
 import os
+import socket
 from pathlib import Path
 import stat
 
@@ -116,10 +118,54 @@ def generate(engine, prompt, context, limit, now, check):
     yield Result(finish, len(prefix), count, first, int((now() - started) * 1000))
 
 
-def launch(path, expected, host_namespace, runtime, call, now, cancelled):
+def require_namespace(host_namespace):
     # Check before looking up or importing the optional runtime.
     if os.readlink("/proc/self/ns/net") == host_namespace:
         raise FixtureError("unavailable")
+    for open_socket in (socket.socket, socket.socketpair):
+        try:
+            opened = open_socket()
+        except OSError as error:
+            if error.errno == errno.EPERM:
+                continue
+            raise FixtureError("unavailable") from None
+        for handle in opened if isinstance(opened, tuple) else (opened,):
+            handle.close()
+        raise FixtureError("unavailable")
+
+
+def verified_model(path, expected, runtime):
+    """Return the same open descriptor that inference will hand to llama.cpp."""
+    try:
+        version = package_identity()
+    except ImportError:
+        raise FixtureError("unavailable") from None
+    if version != runtime:
+        raise FixtureError("artifact_mismatch")
+    fd = open_regular(path)
+    try:
+        if os.read(fd, 4) != b"GGUF":
+            raise FixtureError("artifact_mismatch")
+        os.lseek(fd, 0, os.SEEK_SET)
+        actual, facts = fingerprint(fd, MAX_MODEL)
+        if actual != expected:
+            raise FixtureError("artifact_mismatch")
+        return fd, facts
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def inspect_artifact(path, expected, host_namespace, runtime):
+    """Non-inference preflight in the same supervisor profile."""
+    require_namespace(host_namespace)
+    fd, facts = verified_model(path, expected, runtime)
+    os.close(fd)
+    return facts.st_size
+
+
+def launch(path, expected, host_namespace, runtime, call, now, cancelled):
+    require_namespace(host_namespace)
     started = now()
     deadline = started + call["deadline_ms"] / 1000
 
@@ -130,14 +176,8 @@ def launch(path, expected, host_namespace, runtime, call, now, cancelled):
             raise FixtureError("deadline")
 
     check()
-    if package_identity() != runtime:
-        raise FixtureError("artifact_mismatch")
-    fd = open_regular(path)
+    fd, facts = verified_model(path, expected, runtime)
     try:
-        actual, facts = fingerprint(fd, MAX_MODEL)
-        if actual != expected or os.read(fd, 4) != b"GGUF":
-            raise FixtureError("artifact_mismatch")
-        os.lseek(fd, 0, os.SEEK_SET)
         check()
         from llama_cpp import Llama
 

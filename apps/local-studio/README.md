@@ -37,60 +37,82 @@ Send SIGINT or SIGTERM to the running CLI. The studio cancels the request and cl
 
 If the grant expired, explicitly authorize another short fixture session. If a digest changed, verify the intended build and artifacts before configuring a new profile. If namespace enforcement is unavailable, choose an authorized Linux host that supports it. Remove the `GART_FIXTURE_*` environment entries to disable the profile, or invoke the doctor without a profile. No engine package or model needs to be downloaded for first run. See [runtime evidence and follow-up](RUNTIME-EVIDENCE.md).
 
-## Approved Linux CPU GGUF pilot
+## Commission an approved Linux CPU GGUF model
 
-The optional pilot runs a single raw text completion using a reviewed
-`llama-cpp-python` CPU installation. It binds an expiring on-host approval to
-an exact project, machine, Python and supervisor binaries, worker source,
-engine package files, model revision, license evidence and weights. The GGUF
-contains its tokenizer, so the weights digest also pins the tokenizer container.
-The pilot supports one user message, greedy text generation and one request per
-process. Route it explicitly to reasoning, code or creative code. Vision,
-embeddings, reranking and callable tool proposals need separate qualified paths.
+Use a dedicated Linux x64 account with access limited to the approved installation, model, and license. Use Python 3.12 and the Linux helpers above. The neural profile requires a `setpriv` build with `--seccomp-filter` and working unprivileged user and network namespaces. The model and engine must already be present in an approved local store. Start with a reviewed CPU build of `llama-cpp-python` and a small instruct-tuned GGUF with an embedded tokenizer. The worker uses one user message and greedy raw completion, so select a model that can respond to the plain commissioning prompts.
 
-On an authorized Linux x64 host, build the supervisor as above. Use the already
-installed Python which owns the reviewed offline CPU engine. Verify its
-provenance and native dependencies separately. The following commands report
-identity without loading a model. Keep the output private.
+Build the supervisor using the offline steps above. Set `GART_FIXTURE_PYTHON` to the canonical executable belonging to the same reviewed Python installation as the CPU engine. Set `APPROVED_GGUF` and `APPROVED_LICENSE` to canonical absolute paths outside Git. Keep the identity output private.
 
 ```bash
+node apps/local-studio/src/neural-cli.ts discover
 node apps/local-studio/src/neural-cli.ts identity
-/usr/bin/unshare --user --map-root-user --net -- \
-  "$GART_FIXTURE_PYTHON" -I -B native/python/runtime/worker.py --llama-package
+/usr/bin/unshare --user --map-root-user --net -- /usr/bin/true
+/usr/bin/setpriv --help
+"$GART_FIXTURE_PYTHON" -I -B native/python/runtime/worker.py --llama-package
 sha256sum "$GART_FIXTURE_PYTHON" "$GART_FIXTURE_SUPERVISOR" "$APPROVED_GGUF" "$APPROVED_LICENSE"
 ```
 
-Create a user-owned mode-0600 JSON file outside Git following
-`NeuralApproval` in [neural.ts](src/neural.ts). Use schema
-`generatedart.cpu-gguf-approval/v1`, the reported identities and SHA-256
-hex without a prefix. Pin the authorized model family, exact release
-revision, precision, permitted purpose `local-inference`, observed host
-memory budget and a short expiry in Unix milliseconds. Use
-`tokenizerFormat: "gguf-embedded"`, `decoding: "greedy-raw-text"`,
-`modalities: ["text"]` and `toolCalling: "unsupported"`. Confirm the GGUF
-and license files are in the private store and that the operator actually
-approved the model, license and host. Give the worker a context up to 4096,
-a deadline up to 300 seconds and an address-space budget big enough for
-the resident weights, tokenizer, native library and KV cache.
+Record the reviewed package version and digest. Package identity includes Python source and native package files. Separately review the Python startup configuration and native system library dependencies as part of approving the host. Inventory reports candidates even when they cannot execute. MLX and PyTorch have no registered isolation and artifact profiles. Keep them unavailable until their platform enforcement and approved artifacts can be tested.
+
+Create a user-owned mode-0600 JSON file outside Git and set `PRIVATE_GGUF_APPROVAL` to its canonical path. Review the [approval schema](src/neural.ts). Use the shape below and replace every placeholder with reviewed values. Digests are lowercase SHA-256 hex. Set the project scope and a short future expiry in Unix milliseconds. Size the memory envelope using the approved weights, tokenizer, runtime libraries, and KV cache. Leave headroom for rendering. The values below are example budgets.
+
+```json
+{
+  "schema": "generatedart.cpu-gguf-approval/v1",
+  "project": "local-commissioning",
+  "expiresAtMs": 0,
+  "hostDigest": "<host digest from identity>",
+  "python": { "path": "<canonical Python>", "digest": "<Python digest>" },
+  "supervisor": { "path": "<canonical supervisor>", "digest": "<supervisor digest>" },
+  "workerSourceDigest": "<worker source digest from identity>",
+  "runtimeVersion": "<package version>",
+  "runtimeDigest": "<package digest>",
+  "artifact": {
+    "path": "<canonical GGUF>",
+    "modelId": "<approved model ID>",
+    "family": "<supported model family>",
+    "revision": "<exact release revision>",
+    "weightsDigest": "<GGUF digest>",
+    "tokenizerDigest": "<same GGUF digest>",
+    "quantization": "<reviewed precision>",
+    "license": "<license identifier>",
+    "licenseFile": "<canonical license evidence>",
+    "licenseDigest": "<license evidence digest>",
+    "purposes": ["local-inference"]
+  },
+  "routes": ["reasoning", "creative_code", "code"],
+  "contextTokens": 512,
+  "maxOutputTokens": 64,
+  "memoryBytes": 2147483648,
+  "renderHeadroomBytes": 536870912,
+  "wallMs": 120000,
+  "tokenizerFormat": "gguf-embedded",
+  "decoding": "greedy-raw-text",
+  "modalities": ["text"],
+  "toolCalling": "unsupported"
+}
+```
+
+The embedded tokenizer and weights are pinned by the same container digest. The doctor verifies the installed package, GGUF magic, and exact artifact bytes inside the Rust-supervised profile before it reports `PREFLIGHT_READY`. It performs no inference. The worker repeats verification and loads from the open descriptor.
 
 ```bash
 node apps/local-studio/src/neural-cli.ts doctor "$PRIVATE_GGUF_APPROVAL"
-node apps/local-studio/src/neural-cli.ts run "$PRIVATE_GGUF_APPROVAL"
+node apps/local-studio/src/neural-cli.ts commission "$PRIVATE_GGUF_APPROVAL" --stream
+node apps/local-studio/src/neural-cli.ts commission "$PRIVATE_GGUF_APPROVAL"
 ```
 
-The doctor verifies installation and checks the namespace prerequisite.
-The worker verifies the exact GGUF bytes on the file handle before loading it.
-The host releases a result after the supervisor reports teardown. The
-native first-token measurement includes artifact verification, model load
-and prefill. Gateway delivery timings include buffering and cleanup. The
-pilot deliberately reloads the model for each request. Warm-resident
-benchmark cells still require a persistent approved worker. The CPU profile
-uses a new network namespace and a trusted, fixed native executable and
-library closure. It gives the process read access under the invoking
-account. Use a dedicated approved host account with access limited to the
-needed installation and model files.
+Commissioning runs plain text, creative code, and a repository question in that order. Each starts a fresh worker. A blocked request leaves later tasks `NOT_RUN`. The output binds the model, approval and runtime digests to each observed result and reports native token use, time to the first token, elapsed time and the supervisor's sampled peak worker RSS. The first-token measurement includes verification, model load, and prefill. Repeating the run samples startup with potentially warm host caches. Both runs reload the model.
 
-To stop, send SIGINT or SIGTERM, then check the supervisor's teardown
-evidence. To revoke, remove the private approval. The gateway re-reads it
-before launch and before releasing a result. An uncertain teardown reserves
-the device until reconciliation. No approval or engine is bundled.
+Check that the plain text answers its prompt, have a reviewer inspect the JavaScript expression, and verify that the repository result reports `source_match` against its pinned Git object and cited line. A completed process alone does not qualify output quality. Generated output is returned as data. The CLI does not execute it.
+
+If separately approved, set `toolCalling` to `palette-json` and run the optional structured request.
+
+```bash
+node apps/local-studio/src/neural-cli.ts run "$PRIVATE_GGUF_APPROVAL" palette
+```
+
+The gateway validates a proposal for exactly three hexadecimal RGB colors. The tool has no executor. Single tasks can also be run with `text`, `creative`, or `repository`.
+
+Send SIGINT or SIGTERM to the CLI process during generation to close the supervisor input. The supervisor kills and reaps the worker before confirming stop. With `--stream`, stderr reports provisional chunks and stdout reports results after successful teardown and approval recheck. Discard provisional chunks after a cancelled or failed request. The supervisor uses a separate network namespace and rejects socket creation and separate child processes before Python starts. It keeps address-space, CPU, descriptor, and wall limits. The profile assumes trusted installed code and the worker can access files available to the invoking OS user.
+
+Revoke access by removing the approval file. The gateway rechecks it before launch, during opt-in streaming, and before returning an observed result. An uncertain teardown retains the memory reservation. Separate CLI processes have independent brokers. Embedded callers can pass the shared render and inference broker. On a host that cannot enforce this profile, retain the refusal and the inventory as evidence. Run the synthetic regression control separately.
