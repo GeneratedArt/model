@@ -68,6 +68,7 @@ test("GGUF approval requires a scoped profile and embedded tokenizer identity", 
         approval,
         approvalDigest: digest,
         namespace: "net:[0]",
+        artifactBytes: 4,
       }),
     { code: "policy_denied", reason: "unverified_preflight" },
   );
