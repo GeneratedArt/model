@@ -273,28 +273,34 @@ export function compileStoryboard(input: Storyboard): CompiledStory {
     tracks,
     digest: structuredDigest("art-storyboard/v1/timeline", story),
   };
-  for (let frame = 0; frame < story.frames; frame++) {
-    const scene = sampleStory(result, frame);
-    for (const subject of story.subjects) {
-      if (!subject.keepInFrame) continue;
-      const pose = scene.subjects.get(subject.id);
-      if (pose === undefined || pose.opacity === 0) continue;
-      const [x, y, w, h] = subject.box;
-      const theta = (pose.angle * Math.PI) / 180;
-      const hw = (pose.scale * (Math.abs(Math.cos(theta)) * w + Math.abs(Math.sin(theta)) * h)) / 2;
-      const hh = (pose.scale * (Math.abs(Math.sin(theta)) * w + Math.abs(Math.cos(theta)) * h)) / 2;
-      const u = (x + w / 2 + pose.x - 0.5 - scene.camera.x) * scene.camera.zoom + 0.5;
-      const v = (y + h / 2 + pose.y - 0.5 - scene.camera.y) * scene.camera.zoom + 0.5;
-      if (
-        u - hw * scene.camera.zoom < -1e-8 ||
-        u + hw * scene.camera.zoom > 1 + 1e-8 ||
-        v - hh * scene.camera.zoom < -1e-8 ||
-        v + hh * scene.camera.zoom > 1 + 1e-8
-      )
-        throw new Error("subject_outside_frame");
-    }
-  }
+  for (let frame = 0; frame < story.frames; frame++)
+    checkProjectedSubjects(story.subjects, sampleStory(result, frame));
   return result;
+}
+
+/** Validate the same protected geometry after a fixed-tick control is applied. */
+export function checkProjectedSubjects(
+  subjects: readonly Subject[],
+  scene: Pick<ReturnType<typeof sampleStory>, "camera" | "subjects">,
+) {
+  for (const subject of subjects) {
+    if (!subject.keepInFrame) continue;
+    const pose = scene.subjects.get(subject.id);
+    if (pose === undefined || pose.opacity === 0) continue;
+    const [x, y, w, h] = subject.box;
+    const theta = (pose.angle * Math.PI) / 180;
+    const hw = (pose.scale * (Math.abs(Math.cos(theta)) * w + Math.abs(Math.sin(theta)) * h)) / 2;
+    const hh = (pose.scale * (Math.abs(Math.sin(theta)) * w + Math.abs(Math.cos(theta)) * h)) / 2;
+    const u = (x + w / 2 + pose.x - 0.5 - scene.camera.x) * scene.camera.zoom + 0.5;
+    const v = (y + h / 2 + pose.y - 0.5 - scene.camera.y) * scene.camera.zoom + 0.5;
+    if (
+      u - hw * scene.camera.zoom < -1e-8 ||
+      u + hw * scene.camera.zoom > 1 + 1e-8 ||
+      v - hh * scene.camera.zoom < -1e-8 ||
+      v + hh * scene.camera.zoom > 1 + 1e-8
+    )
+      throw new Error("subject_outside_frame");
+  }
 }
 
 function read(items: readonly Scheduled[] | undefined, frame: number, channel: Channel) {

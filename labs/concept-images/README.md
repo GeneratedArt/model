@@ -16,3 +16,14 @@ The renderer accepts no external assets, arbitrary source or neural callback.
 A palette exclusion, overflow, unknown geometry or a protected repaint fails validation.
 A repaint returns the prior bounds and palette role as a digest-bound inverse. Restore the original
 plan and compiler projects for exact rollback.
+
+`planApprovedImage` consumes the existing CreativeBrief approval and maps exact named
+colours, subject counts, explicit exclusions and an empty centre into editable orbit, sparse
+or left-of-centre layouts. Unsupported structure requests are refused. Artist copy stays in
+a separate layer. In the demonstration, three blue circles and the title remain separate
+editable SVG groups, with the ground colour reported as inferred. A 320 × 180 raster is
+generated from the same layout.
+
+In video, an unlocked VisualProgram layer samples its own procedural frame. A locked one
+keeps the approved source frame. The animated renderer checks the projected clear areas
+conservatively before painting. An edited movement into a held clear region refuses the frame.

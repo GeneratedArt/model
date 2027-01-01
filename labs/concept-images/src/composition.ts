@@ -214,6 +214,7 @@ export interface Camera {
 export interface View {
   readonly camera: Camera;
   readonly poses: ReadonlyMap<string, Pose>;
+  readonly programTick?: number;
 }
 
 function transform(layer: Layer, view: View | undefined) {
@@ -237,14 +238,20 @@ const boxPaint = (area: GlyphBox, colour: string): Paint => ({
   colour,
   alpha: 1,
 });
-function shapes(layer: Layer, plan: Composition, paint: (role: string) => string): Paint[] {
+function shapes(
+  layer: Layer,
+  plan: Composition,
+  paint: (role: string) => string,
+  programTick = 0,
+): Paint[] {
   const colour = paint(layer.ink);
   const { shape: form, bounds: box } = layer;
   if (form.kind === "copy")
     return glyphs(form.text, box, plan.width, plan.height).map((area) => boxPaint(area, colour));
   if (form.kind === "procedural") {
     const { program, frame } = form;
-    return frameGeometry(program, frame).marks.map(({ x, y, radius, ink, alpha }) => ({
+    const sample = (frame + (layer.locked ? 0 : programTick)) % program.frames;
+    return frameGeometry(program, sample).marks.map(({ x, y, radius, ink, alpha }) => ({
       kind: "ellipse",
       colour: program.palette[ink] ?? colour,
       alpha,
@@ -356,6 +363,8 @@ function channels(ink: string) {
 /** The trusted reference consumes data and produces pixels without running generated source. */
 export function rasterComposition(plan: Composition, view?: View) {
   const checked = inspectComposition(plan);
+  const programTick = view?.programTick ?? 0;
+  if (!integer(programTick, 0, 10000)) throw new Error("invalid_program_tick");
   const { width, height } = plan;
   const rgba = new Uint8Array(width * height * 4);
   const background = [...channels(checked.paint(plan.background)), 255];
@@ -375,7 +384,19 @@ export function rasterComposition(plan: Composition, view?: View) {
     const centerX = lx + lw / 2,
       centerY = ly + lh / 2;
     const clip = layerClip(layer);
-    for (const shape of shapes(layer, plan, checked.paint)) {
+    if (view !== undefined && plan.clear.length > 0) {
+      const extents = clip ?? layer.bounds;
+      const [x, y, w, h] = extents;
+      const dx = x + w / 2 - centerX,
+        dy = y + h / 2 - centerY;
+      const cx = t.cx + t.scale * (dx * t.cosine - dy * t.sine);
+      const cy = t.cy + t.scale * (dx * t.sine + dy * t.cosine);
+      const hw = (t.scale * (Math.abs(t.cosine) * w + Math.abs(t.sine) * h)) / 2;
+      const hh = (t.scale * (Math.abs(t.sine) * w + Math.abs(t.cosine) * h)) / 2;
+      if (plan.clear.some((area) => overlap(area, [cx - hw, cy - hh, 2 * hw, 2 * hh])))
+        throw new Error("animated_negative_space_occupied");
+    }
+    for (const shape of shapes(layer, plan, checked.paint, programTick)) {
       const [x, y, w, h] = shape.box;
       const corners = [
         [x, y],

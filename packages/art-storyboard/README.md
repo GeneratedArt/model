@@ -13,3 +13,8 @@ For a six-second smooth loop at 24 fps, export frames 0 through 143. The endpoin
 while retaining subject identity. The contact sheet marks the sampled times and supports reduced
 motion inspection. Perspective and focus are timeline concepts with separate renderer capability.
 `retime` reports the invalidated action spans and returns a digest-bound inverse.
+
+Contact sheets show bounded view-space trails inside each shot, label frame and cue identifiers,
+and retain timestamped captions. Reduced-motion inspection shows the opening pose of each
+shot while preserving the original timestamp and cue. The video route validates the same
+protected subject bounds after applying fixed-tick interactive controls.

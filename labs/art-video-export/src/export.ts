@@ -2,7 +2,13 @@ import { link, mkdir, mkdtemp, rm, stat, statfs, writeFile } from "node:fs/promi
 import { join } from "node:path";
 import { sha256, structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { presentationTime } from "../../../packages/art-storyboard/src/timeline.ts";
-import { checkSource, rgbFrame, type VideoSource } from "./source.ts";
+import {
+  checkSource,
+  checkFrameProvenance,
+  rgbFrame,
+  snapshotVideoSource,
+  type VideoSource,
+} from "./source.ts";
 import { admitTools, fileDigest, type MediaToolPins } from "./tools.ts";
 
 const AUDIO_RATE = 48000;
@@ -36,12 +42,40 @@ export function calibration(source: VideoSource, cueFrame: number): Calibration 
   return { pcmS16le: bytes, original: true, sampleRate: AUDIO_RATE, source: source.digest };
 }
 
-function opaqueFrames(source: VideoSource, hashes: string[], signal: AbortSignal) {
+interface FrameChanges {
+  insideShot: number | null;
+  cuts: number | null;
+  loopJoin: number | null;
+}
+function meanByteDelta(a: Buffer, b: Buffer) {
+  let total = 0;
+  for (let i = 0; i < a.length; i++) total += Math.abs((a[i] ?? 0) - (b[i] ?? 0));
+  return total / a.length;
+}
+
+function opaqueFrames(
+  source: VideoSource,
+  hashes: string[],
+  changes: FrameChanges,
+  signal: AbortSignal,
+) {
   return (function* () {
     let visible = false;
+    let first: Buffer | undefined, previous: Buffer | undefined;
+    const cut = new Set(
+      source.editable.storyboard.shots
+        .filter(({ transition }) => transition === "cut")
+        .map(({ start }) => start),
+    );
     for (let index = 0; index < source.count; index++) {
       signal.throwIfAborted();
       const rgb = rgbFrame(source, index);
+      first ??= rgb;
+      if (previous !== undefined) {
+        const channel = cut.has(index) ? "cuts" : "insideShot";
+        changes[channel] = Math.max(changes[channel] ?? 0, meanByteDelta(previous, rgb));
+      }
+      previous = rgb;
       if (!visible) {
         for (let offset = 3; offset < rgb.length; offset += 3) {
           if (rgb[offset] !== rgb[0] || rgb[offset + 1] !== rgb[1] || rgb[offset + 2] !== rgb[2]) {
@@ -54,7 +88,11 @@ function opaqueFrames(source: VideoSource, hashes: string[], signal: AbortSignal
       yield rgb;
     }
     if (!visible) throw new Error("blank_video");
-    if (source.loop && hashes[0] === hashes.at(-1)) throw new Error("duplicate_loop_boundary");
+    if (source.loop) {
+      if (hashes[0] === hashes.at(-1)) throw new Error("duplicate_loop_boundary");
+      if (first !== undefined && previous !== undefined)
+        changes.loopJoin = meanByteDelta(previous, first);
+    }
   })();
 }
 
@@ -116,6 +154,7 @@ interface ProbeTrack {
   height?: number;
   time_base?: string;
   avg_frame_rate?: string;
+  pix_fmt?: string;
   color_space?: string;
   color_range?: string;
   color_transfer?: string;
@@ -161,6 +200,8 @@ export async function inspectVideoFile(
     video?.codec_name !== "ffv1" ||
     video.width !== source.width ||
     video.height !== source.height ||
+    video.pix_fmt !== "bgr0" ||
+    video.avg_frame_rate !== `${source.rate.numerator}/${source.rate.denominator}` ||
     video.color_space !== "gbr" ||
     (video.color_transfer !== undefined && video.color_transfer !== "iec61966-2-1") ||
     video.tags?.GART_TRANSFER !== "iec61966-2-1" ||
@@ -326,6 +367,8 @@ export async function inspectVideoFile(
     first: expected[0],
     last: expected.at(-1),
     pixels: "exact-rgb24" as const,
+    resolution: [video.width, video.height],
+    averageFrameRate: video.avg_frame_rate,
     transferTag: video.color_transfer ?? "project-metadata",
     audio: audioResult,
   };
@@ -342,8 +385,8 @@ export interface ExportOptions {
   readonly signal?: AbortSignal;
 }
 
-export async function exportVideo(source: VideoSource, config: ExportOptions) {
-  checkSource(source);
+export async function exportVideo(input: VideoSource, config: ExportOptions) {
+  const source = snapshotVideoSource(input);
   if (
     !/^[a-z][a-z0-9-]{0,47}$/u.test(config.name) ||
     config.rights.source !== source.approvedBrief ||
@@ -353,6 +396,8 @@ export async function exportVideo(source: VideoSource, config: ExportOptions) {
     config.wallMs > 120_000
   )
     throw new Error("video_export_denied");
+  const { root, name } = config;
+  const rights = { ...config.rights };
   const signals = [AbortSignal.timeout(config.wallMs), ...(config.signal ? [config.signal] : [])];
   const signal = AbortSignal.any(signals);
   signal.throwIfAborted();
@@ -373,26 +418,28 @@ export async function exportVideo(source: VideoSource, config: ExportOptions) {
   const budget = BigInt(
     source.width * source.height * source.count * 6 + (audio?.length ?? 0) * 2 + 4 * 1024 * 1024,
   );
-  const space = await statfs(config.root, { bigint: true });
+  const space = await statfs(root, { bigint: true });
   if (space.bavail * space.bsize < budget || budget > BigInt(DECODE_LIMIT * 2))
     throw new Error("video_storage_limit");
-  const work = await mkdtemp(join(config.root, ".video-work-"));
+  const work = await mkdtemp(join(root, ".video-work-"));
   try {
     const tool = await admitTools(config.pins, config.approved, work, signal);
     if (audio !== null)
       await writeFile(join(work, "calibration.pcm"), audio, { flag: "wx", mode: 0o600 });
     const frameDigests: string[] = [];
+    const changes: FrameChanges = { insideShot: null, cuts: null, loopJoin: null };
     const validation: { error: unknown } = { error: null };
     const frames = (function* () {
       try {
-        yield* opaqueFrames(source, frameDigests, signal);
+        yield* opaqueFrames(source, frameDigests, changes, signal);
       } catch (error) {
         validation.error = error;
         throw error;
       }
     })();
+    const argumentsUsed = encodeArgs(source, audio !== null);
     try {
-      await tool.encode(encodeArgs(source, audio !== null), {
+      await tool.encode(argumentsUsed, {
         cwd: work,
         signal,
         cap: 1024,
@@ -401,6 +448,8 @@ export async function exportVideo(source: VideoSource, config: ExportOptions) {
     } catch (error) {
       throw validation.error ?? error;
     }
+    const project = checkFrameProvenance(source, frameDigests, signal);
+    const projectJson = JSON.stringify(project, null, 2) + "\n";
     const derivative = join(work, "derivative.mkv");
     const { size } = await stat(derivative);
     if (size < 1 || BigInt(size) > budget) throw new Error("video_storage_limit");
@@ -421,19 +470,32 @@ export async function exportVideo(source: VideoSource, config: ExportOptions) {
       alpha: "opaque",
       toolchain: { pins: tool.pins, encoder: tool.version, probe: tool.probeVersion },
       captions: source.captions,
+      provenance: {
+        renderer: project.renderer,
+        project: sha256(projectJson),
+        frames: structuredDigest("art-video/v1/rgb-frame-digests", frameDigests),
+        frameRange: { start: 0, endExclusive: source.count },
+        rights,
+        encoderArguments: argumentsUsed,
+      },
+      temporal: {
+        distinctFrames: new Set(frameDigests).size,
+        repeatedNeighbours: frameDigests.filter(
+          (digest, index) => index > 0 && digest === frameDigests[index - 1],
+        ).length,
+        firstAndLastIdentical: frameDigests[0] === frameDigests.at(-1),
+        meanChannelDeltaUnit: "8-bit-code-values",
+        highestInsideShotDelta: changes.insideShot,
+        highestCutDelta: changes.cuts,
+        loopJoinDelta: changes.loopJoin,
+      },
     };
     const digest = structuredDigest("art-video/v1/decode-receipt", receipt);
-    const folder = join(config.root, config.name);
+    const folder = join(root, name);
     const published = join(folder, "video.mkv");
-    const project = {
-      version: 1,
-      source: source.digest,
-      approvedBrief: source.approvedBrief,
-      ...source.editable,
-    };
     await mkdir(folder, { mode: 0o700 });
     try {
-      await writeFile(join(folder, "project.json"), JSON.stringify(project, null, 2) + "\n", {
+      await writeFile(join(folder, "project.json"), projectJson, {
         flag: "wx",
         mode: 0o600,
       });

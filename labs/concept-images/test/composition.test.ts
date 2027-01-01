@@ -6,6 +6,7 @@ import type { VisualProgram } from "../../../packages/visual-program/src/program
 import {
   exportRaster,
   inspectComposition,
+  rasterComposition,
   repaint,
   vectorComposition,
   type Composition,
@@ -302,4 +303,28 @@ test("approved layout expands exact counts without a model route", () => {
   );
   assert.equal(result.route, "code-vector");
   assert.throws(() => deriveLayout(request, () => false), /layout_brief_unapproved/u);
+});
+
+test("the approved procedural kernel advances with the video tick and honours a locked layer", () => {
+  const dots = texture.nodes[0];
+  assert.ok(dots);
+  const shape: Layer["shape"] = {
+    kind: "procedural",
+    frame: 0,
+    program: {
+      ...texture,
+      nodes: [
+        dots,
+        { id: "drift", op: "animate", inputs: ["dots"], args: [8, 1, 0], stream: null },
+        { id: "output", op: "output", inputs: ["drift"], args: [], stream: null },
+      ],
+    },
+  };
+  const study = { ...base, layers: [{ ...layer("grain", [0.18, 0.2, 0.64, 0.6]), shape }] };
+  const view = { camera: { x: 0, y: 0, zoom: 1 }, poses: new Map() };
+  const first = rasterComposition(study, view).rgba;
+  assert.notDeepEqual(first, rasterComposition(study, { ...view, programTick: 6 }).rgba);
+  assert.deepEqual(first, rasterComposition(study, { ...view, programTick: 24 }).rgba);
+  const locked = { ...study, layers: study.layers.map((item) => ({ ...item, locked: true })) };
+  assert.deepEqual(first, rasterComposition(locked, { ...view, programTick: 6 }).rgba);
 });

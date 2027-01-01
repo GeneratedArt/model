@@ -19,3 +19,31 @@ beside the movie. Unapproved tools, duplicate output names, corrupt data and bla
 publication. A PNG sequence is returned through a separate incomplete export path. Reusing its
 prefix requires the same source revision and frame digests. Roll back by retaining the source
 and removing the local derivative folder.
+
+## Reopenable project and evidence
+
+Run `node labs/art-video-export/src/demo.ts <existing-local-directory>` to render the
+original silent **Orbit Tide** study. The prompt goes through the repository's controlled
+brief parser and approval. The resulting 320 × 180 programme uses a 144-frame, 24 fps
+half-open loop with object orbits, a returning camera move and an empty central region.
+Alongside the playable movie, the command writes the editable layout, storyboard contact sheet,
+captions, still proof and versioned project.
+
+`asVideoSource` accepts optional archived motion controls for unlocked subjects or the
+orthographic camera. Recorded gestures and synthetic control values are sampled with the same
+rational presentation clock as the encoder. Locked layers and protected viewport or clear-area
+constraints remain enforced. Missing device state in the trace refuses the frame.
+Procedural loops that have no declared join proof require review before encoding.
+
+Before publication, `restoreVideoProject` reconstructs the renderer input from the saved
+project and checks every frame digest against it. FFprobe verifies the stream rate, pixel
+format, dimensions and timestamps independently. FFmpeg decodes every RGB frame for an
+exact byte comparison. The receipt binds the renderer version, project file digest, timeline,
+frame range, frame digest sequence, encoder arguments, executable identities and local
+derivative rights. Mean byte differences separate within-shot movement, deliberate cuts and
+the virtual loop's visible join. The last visible frame precedes the virtual time endpoint.
+
+The demonstration is silent. The existing optional PCM fixtures contain a calibration pulse.
+Keep the saved project for a reproducible re-export and restore the previous project revision
+to roll back an edit. Procedural scene export and the disabled neural video experiments
+remain separate routes.

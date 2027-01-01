@@ -4,9 +4,18 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { calibration, exportVideo, inspectVideoFile } from "../src/export.ts";
-import { checkResume, incompleteSequence } from "../src/source.ts";
+import {
+  asVideoSource,
+  checkFrameProvenance,
+  checkResume,
+  incompleteSequence,
+  restoreVideoProject,
+  videoProject,
+} from "../src/source.ts";
 import { admitTools, fileDigest } from "../src/tools.ts";
 import { movingClip } from "./fixtures.ts";
+import { compileStoryboard } from "../../../packages/art-storyboard/src/timeline.ts";
+import type { MotionControls } from "../src/motion-controls.ts";
 
 const fixtureTools = process.env["GART_RUN_MEDIA"] === "1";
 const rates = [
@@ -98,6 +107,12 @@ for (const rate of rates)
           withAudio ? Math.round(((48 * rate.denominator) / rate.numerator) * 48000) : undefined,
         );
         assert.equal(await fileDigest(result.file), result.output);
+        assert.equal(
+          await fileDigest(join(root, "crossing", "project.json")),
+          result.provenance.project,
+        );
+        assert.equal(result.provenance.renderer.version, 2);
+        assert.deepEqual(result.provenance.frameRange, { start: 0, endExclusive: 48 });
         await access(result.file);
         assert.deepEqual(await readdir(root), ["crossing"]);
         const tidy = (await readdir(join(root, "crossing"))).sort();
@@ -181,3 +196,66 @@ test(
     );
   },
 );
+
+test("editable project round-trips and rejects substituted evidence or a changed renderer", () => {
+  const { source } = movingClip({ numerator: 24, denominator: 1 });
+  const digests = [...incompleteSequence(source).frames()].map(({ rgbDigest }) => rgbDigest);
+  const project = checkFrameProvenance(source, digests);
+  assert.deepEqual(restoreVideoProject(project).makeFrame(17), source.makeFrame(17));
+  assert.throws(
+    () => checkFrameProvenance(source, [...digests.slice(1), digests[0] ?? ""]),
+    /video_frame_provenance_mismatch/u,
+  );
+  assert.throws(
+    () => restoreVideoProject({ ...project, source: "sha256:" + "a".repeat(64) }),
+    /video_project_mismatch/u,
+  );
+  assert.throws(
+    () => restoreVideoProject({ ...project, renderer: { ...project.renderer, version: 1 as 2 } }),
+    /video_renderer_unavailable/u,
+  );
+});
+
+test("the approved fixed-tick gesture is part of the project and controls real rendered pixels", () => {
+  const { layout, story, source } = movingClip({ numerator: 30000, denominator: 1001 });
+  const motion: MotionControls = {
+    version: 1,
+    trace: {
+      version: 1,
+      tickRate: 120,
+      ticks: 193,
+      seed: 10,
+      initialViewport: [96, 64],
+      events: [
+        { kind: "touch", phase: "down", id: 0, x: 49000, y: 200, tick: 7, order: 0 },
+        { kind: "touch", phase: "up", id: 0, x: 49000, y: 200, tick: 60, order: 1 },
+      ],
+    },
+    bindings: [{ target: "kite", channel: "y", input: "displacement", gain: 0.14 }],
+  };
+  const tracked = asVideoSource(layout, compileStoryboard(story), motion);
+  assert.notEqual(tracked.digest, source.digest);
+  assert.deepEqual(tracked.makeFrame(0), source.makeFrame(0));
+  assert.notDeepEqual(tracked.makeFrame(11), source.makeFrame(11));
+  assert.deepEqual(restoreVideoProject(videoProject(tracked)).makeFrame(11), tracked.makeFrame(11));
+  assert.throws(() => {
+    const locked = {
+      ...layout,
+      layers: layout.layers.map((layer) => ({ ...layer, locked: true })),
+    };
+    asVideoSource(locked, compileStoryboard(story), motion);
+  }, /locked_motion_layer/u);
+  const { trace } = motion;
+  const lost = asVideoSource(layout, compileStoryboard(story), {
+    ...motion,
+    trace: {
+      ...trace,
+      events: [
+        { kind: "context", state: "lost", tick: 12, order: 0 },
+        { kind: "context", state: "restored", tick: 28, order: 1 },
+      ],
+    },
+  });
+  assert.throws(() => lost.makeFrame(4), /motion_context_unavailable/u);
+  assert.doesNotThrow(() => lost.makeFrame(8));
+});

@@ -229,3 +229,12 @@ test("controlled clauses compile to reviewed dependencies and a return path", ()
   );
   assert.throws(() => orderActions("Then rise", [action], 36), /timing_sequence_missing_anchor/u);
 });
+
+test("contact sheets retain shot and time while reduced motion omits trails", () => {
+  const story = compileStoryboard({ ...brief, actions: [move, returnHome] });
+  const scenic = contactSheet(story, [36, 72]);
+  assert.match(scenic.svg, /data-frame="36"/u);
+  assert.match(scenic.svg, /data-path="foil"/u);
+  assert.equal(scenic.timeline, story.digest);
+  assert.doesNotMatch(contactSheet(story, [36, 72], true).svg, /<polyline/u);
+});
