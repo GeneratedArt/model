@@ -1,6 +1,16 @@
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 
-export type ShaderEffect = "gradient" | "distance" | "displacement" | "feedback" | "compute";
+import {
+  FIELD_PROFILES,
+  GLSL_FIELDS,
+  WGSL_FIELDS,
+  MAX_FIELD_EVALUATIONS,
+  sampleExtraField,
+  type FieldEffect,
+} from "./fields.ts";
+
+export type ShaderEffect =
+  "gradient" | "distance" | "displacement" | "feedback" | "compute" | FieldEffect;
 export type ShaderTarget = "glsl-es" | "wgsl";
 type Stage = "fragment" | "vertex" | "compute";
 export interface Uniforms {
@@ -95,6 +105,7 @@ fn vertex(@builtin(vertex_index) n: u32) -> @builtin(position) vec4f {
 `;
 
 const GLSL_VISUAL = {
+  ...GLSL_FIELDS,
   gradient: "float value = clamp((uv.x + uv.y) * gain * 0.5, 0.0, 1.0);",
   distance: "float value = max(0.0, 1.0 - abs(length(uv - vec2(0.5)) - 0.25) * 32.0 * gain);",
   displacement: "float value = 1.0;",
@@ -104,6 +115,7 @@ const GLSL_VISUAL = {
   result = vec4(mix(colour.rgb * value, remembered, clamp(gain, 0.0, 0.95)), colour.a);`,
 };
 const WGSL_VISUAL = {
+  ...WGSL_FIELDS,
   gradient: "let value = clamp((uv.x + uv.y) * scene.gain * 0.5, 0.0, 1.0);",
   distance: "let value = max(0.0, 1.0 - abs(length(uv - vec2f(0.5)) - 0.25) * 32.0 * scene.gain);",
   displacement: "let value = 1.0;",
@@ -116,7 +128,7 @@ const WGSL_VISUAL = {
 export function authorShader(target: ShaderTarget, effect: ShaderEffect) {
   if (
     !["glsl-es", "wgsl"].includes(target) ||
-    !["gradient", "distance", "displacement", "feedback", "compute"].includes(effect)
+    (effect !== "compute" && !Object.hasOwn(GLSL_VISUAL, effect))
   ) {
     throw new Error("unknown_shader_profile");
   }
@@ -287,6 +299,12 @@ export function bindingDiagnostics(effect: ShaderEffect, host: HostBindings) {
   const issues: { code: string; stage: "host" | Stage }[] = [];
   if (host.contextLost === true) issues.push({ code: "context_lost", stage: "host" });
   if (!viewport(host.width, host.height)) issues.push({ code: "viewport_budget", stage: "host" });
+  if (
+    Object.hasOwn(FIELD_PROFILES, effect) &&
+    FIELD_PROFILES[effect as FieldEffect].steps * host.width * host.height > MAX_FIELD_EVALUATIONS
+  ) {
+    issues.push({ code: "field_evaluation_budget", stage: "fragment" });
+  }
   if (!Number.isSafeInteger(host.frame) || host.frame < 0 || host.frame !== host.uniformFrame) {
     issues.push({ code: "stale_uniforms", stage: "host" });
   }
@@ -333,7 +351,7 @@ export function bindingDiagnostics(effect: ShaderEffect, host: HostBindings) {
 
 /** Analytic CPU comparisons in top-left normalized coordinates and linear RGBA. */
 export function sampleField(
-  effect: "gradient" | "distance" | "feedback",
+  effect: "gradient" | "distance" | "feedback" | FieldEffect,
   u: Uniforms,
   x: number,
   y: number,
@@ -348,7 +366,9 @@ export function sampleField(
       ? Math.min(1, ((x + y) * u.gain) / 2)
       : effect === "distance"
         ? Math.max(0, 1 - Math.abs(distance - 0.25) * 32 * u.gain)
-        : 1 - distance;
+        : effect === "feedback"
+          ? 1 - distance
+          : sampleExtraField(effect, x, y, u.gain, u.phase);
   const weight = effect === "feedback" ? Math.min(u.gain, 0.95) : 0;
   if (effect === "feedback" && prior === undefined) throw new Error("previous_frame_required");
   if (prior?.some((channel) => !Number.isFinite(channel) || channel < 0 || channel > 1))

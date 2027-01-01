@@ -1,4 +1,4 @@
-import { structuredDigest } from "../../../packages/contracts/src/index.ts";
+import { isPlainObject, structuredDigest } from "../../../packages/contracts/src/index.ts";
 
 export type Format = "r32uint" | "rgba8unorm" | "vec2f";
 export type Operator =
@@ -30,6 +30,11 @@ export const LIMITS = { bytes: 8 * 1024 * 1024, axis: 256, invocations: 128, wor
 const ID = /^[a-z][a-z0-9-]{0,47}$/u;
 const integer = (n: number, min: number, max: number) =>
   Number.isInteger(n) && n >= min && n <= max;
+const array = (value: unknown): boolean => Array.isArray(value);
+const closed = (value: unknown, keys: readonly string[]) =>
+  isPlainObject(value) &&
+  Reflect.ownKeys(value).length === keys.length &&
+  keys.every((key) => Object.hasOwn(Object.getOwnPropertyDescriptor(value, key) ?? {}, "value"));
 const stage: Record<Operator, Pass["stage"]> = {
   displace: "vertex",
   instance: "vertex",
@@ -42,6 +47,9 @@ const stage: Record<Operator, Pass["stage"]> = {
 
 export function planPipeline(p: Pipeline, maximum = LIMITS.bytes) {
   if (
+    !closed(p, ["version", "resources", "passes", "output"]) ||
+    !array(p.resources) ||
+    !array(p.passes) ||
     (p.version as unknown) !== 1 ||
     p.resources.length < 2 ||
     p.resources.length > 24 ||
@@ -55,6 +63,8 @@ export function planPipeline(p: Pipeline, maximum = LIMITS.bytes) {
   const resources = new Map<string, Resource>();
   for (const r of p.resources) {
     if (
+      !closed(r, ["id", "width", "height", "format", "samples", "external"]) ||
+      typeof (r.id as unknown) !== "string" ||
       !ID.test(r.id) ||
       resources.has(r.id) ||
       !integer(r.width, 1, LIMITS.axis) ||
@@ -85,6 +95,11 @@ export function planPipeline(p: Pipeline, maximum = LIMITS.bytes) {
   }
   for (const [index, pass] of p.passes.entries()) {
     if (
+      !closed(pass, ["id", "operator", "stage", "reads", "writes", "after", "workgroup"]) ||
+      !array(pass.reads) ||
+      !array(pass.after) ||
+      pass.after.length > p.passes.length ||
+      typeof (pass.id as unknown) !== "string" ||
       !ID.test(pass.id) ||
       byID.has(pass.id) ||
       !Object.hasOwn(stage, pass.operator) ||
@@ -121,6 +136,7 @@ export function planPipeline(p: Pipeline, maximum = LIMITS.bytes) {
       const g = pass.workgroup;
       if (
         g === null ||
+        !array(g) ||
         (g.length as number) !== 3 ||
         !g.every((n) => integer(n, 1, LIMITS.workgroupAxis)) ||
         g[0] * g[1] * g[2] > LIMITS.invocations ||

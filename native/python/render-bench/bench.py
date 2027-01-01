@@ -5,6 +5,7 @@ import json
 import math
 import resource
 import statistics
+import subprocess
 import time
 
 SIZES = ((32, 24), (64, 48), (128, 96))
@@ -57,11 +58,38 @@ def classify(*, observed: bool, adapter: str | None, fallback: bool, qualified: 
     return "observed-unknown-adapter"
 
 
+def verify_rust(binary: str) -> list:
+    """Compare every native output byte with the independent Python image."""
+    reports = []
+    for width, height in SIZES:
+        for complexity in (1, 2):
+            operation = "blur-x" if complexity == 1 else "blur"
+            command = [binary, "raster-v1", operation, str(width), str(height), str(SEED)]
+            result = subprocess.run(command, capture_output=True, check=True, timeout=8)
+            received = json.loads(result.stdout)
+            expected = workload(width, height, complexity)
+            names = ["blur-x", "blur-y"][:complexity]
+            passes = received["passes"]
+            if received["version"] != 1 or [entry["id"] for entry in passes] != names:
+                raise ValueError("rust_raster_receipt")
+            for index, entry in enumerate(passes, 1):
+                if bytes(entry["values"]) != workload(width, height, index):
+                    raise ValueError("rust_raster_pass_differs")
+            reports.append({
+                "width": width, "height": height, "passes": complexity,
+                "matched": len(expected), "digest": "sha256:" + hashlib.sha256(expected).hexdigest(),
+            })
+    return reports
+
+
 def main() -> None:
     parser=argparse.ArgumentParser()
     parser.add_argument("--repeats",type=int,default=REPEATS)
+    parser.add_argument("--rust-binary", help="Path to the locally built creative-core fixture executable")
     args=parser.parse_args()
-    print(json.dumps({"version":1,"cpu":matrix(args.repeats),"peakRssKiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    print(json.dumps({"version":1,"evidenceClass":"synthetic","cpu":matrix(args.repeats),
+        "rustParity": verify_rust(args.rust_binary) if args.rust_binary else None,
+        "peakRssKiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "nativeGpu":"unavailable-unqualified","browserEvidence":"use-checked-in-browser-lab","deviceMemory":None},indent=2))
 
 

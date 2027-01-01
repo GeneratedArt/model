@@ -129,6 +129,8 @@ export function compare(
   if (seen.length !== expected.length || seen.length === 0) {
     throw new RangeError("pictures must be the same size and not empty");
   }
+  if (!Number.isFinite(tolerance) || tolerance < 0)
+    throw new RangeError("invalid picture tolerance");
   let largest = 0;
   let beyond = 0;
   let nonFinite = 0;

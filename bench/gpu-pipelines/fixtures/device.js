@@ -1,14 +1,27 @@
 /* Only the original built-in #202 fixtures use this page. */
-globalThis.runFixture = async ({ name, width, height, inputs, vertex, fragment, compute }) => {
+globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragment, compute }) => {
   const started = performance.now();
-  if (name === "particles" || name === "reduction") {
+  if (api === "webgpu") {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) return { status: "unavailable", reason: "webgpu_adapter_unavailable" };
+    const reduction = name === "reduction";
+    const image = name === "blur" || name === "feedback";
+    const groups = reduction ? [1, 1, 1] : [Math.ceil(width / 8), Math.ceil(height / 4), 1];
+    if (adapter.limits.maxStorageBufferBindingSize < width * height * 4 ||
+        adapter.limits.maxComputeInvocationsPerWorkgroup < (reduction ? 8 : 32) ||
+        adapter.limits.maxComputeWorkgroupSizeX < 8 ||
+        adapter.limits.maxComputeWorkgroupSizeY < (reduction ? 1 : 4) ||
+        Math.max(...groups) > adapter.limits.maxComputeWorkgroupsPerDimension) {
+      return { status: "unavailable", reason: "webgpu_limits" };
+    }
     const device = await adapter.requestDevice();
     const held = [];
     let lost = null;
     void device.lost.then((info) => { lost = info.reason; });
-    const outputCount = name === "reduction" ? 1 : width * height;
+    const outputCount = reduction ? 1 : width * height;
+    const jobs = name === "blur" ? [["blur-x", 0], ["blur-y", 1]]
+      : name === "feedback" ? [["feedback", 2], ["feedback-repeat", 2]]
+      : [[reduction ? "reduce" : "particle-update", 0]];
     try {
       device.pushErrorScope("validation");
       const source = device.createShaderModule({ code: compute });
@@ -18,43 +31,57 @@ globalThis.runFixture = async ({ name, width, height, inputs, vertex, fragment, 
         return { status: "compile_error", diagnostics: diagnostics.messages.map(({ message, lineNum }) => ({ message, lineNum })) };
       }
       const pipeline = await device.createComputePipelineAsync({
-        layout: "auto", compute: { module: source, entryPoint: name === "reduction" ? "reduce" : "update" },
+        layout: "auto", compute: { module: source, entryPoint: image ? "image" : reduction ? "reduce" : "update" },
       });
       const buffer = (size, usage) => {
         const created = device.createBuffer({ size, usage });
         held.push(created);
         return created;
       };
-      const uniforms = buffer(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const points = buffer(width * height * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-      const output = buffer(outputCount * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
-      const result = buffer(outputCount * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-      device.queue.writeBuffer(uniforms, 0, Uint32Array.of(width, height, width * height, 0));
       device.queue.writeBuffer(points, 0, Uint32Array.from(inputs.source));
-      const bindings = device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [uniforms, points, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
-      });
+      const history = name === "feedback"
+        ? buffer(width * height * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+        : points;
+      if (name === "feedback") device.queue.writeBuffer(history, 0, Uint32Array.from(inputs.history));
       const encoder = device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bindings);
-      if (name === "reduction") pass.dispatchWorkgroups(1, 1, 1);
-      else pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 4), 1);
-      pass.end();
-      encoder.copyBufferToBuffer(output, 0, result, 0, outputCount * 4);
+      let previous = history;
+      const captures = [];
+      for (const [id, mode] of jobs) {
+        const uniforms = buffer(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+        const output = buffer(outputCount * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+        const result = buffer(outputCount * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        device.queue.writeBuffer(uniforms, 0, Uint32Array.of(width, height, width * height, mode));
+        const visible = name === "blur" ? previous : points;
+        const resources = image ? [uniforms, visible, output, previous] : [uniforms, points, output];
+        const bindings = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: resources.map((buffer, binding) => ({ binding, resource: { buffer } })),
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindings);
+        pass.dispatchWorkgroups(...groups);
+        pass.end();
+        encoder.copyBufferToBuffer(output, 0, result, 0, outputCount * 4);
+        captures.push({ id, result });
+        previous = output;
+      }
       device.queue.submit([encoder.finish()]);
       const validation = await device.popErrorScope();
       if (validation) return { status: "validation_error", reason: validation.message };
-      await result.mapAsync(GPUMapMode.READ);
-      const values = Array.from(new Uint32Array(result.getMappedRange()));
-      result.unmap();
+      const logicalPasses = [];
+      for (const { id, result } of captures) {
+        await result.mapAsync(GPUMapMode.READ);
+        logicalPasses.push({ id, values: Array.from(new Uint32Array(result.getMappedRange())) });
+        result.unmap();
+      }
       const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
       return {
-        status: lost === null ? "ran" : "context_lost", api: "webgpu", logicalPasses: [{ id: name === "reduction" ? "reduce" : "particle-update", values }],
+        status: lost === null ? "ran" : "context_lost", api: "webgpu", logicalPasses,
         adapter: [vendor, architecture, description].filter(Boolean).join(" ") || null, fallback: Boolean(isFallbackAdapter),
         precision: "u32", elapsedMs: performance.now() - started, deviceTime: null,
-        features: [...adapter.features].sort(), resourceBytes: 16 + width * height * 4 + outputCount * 8,
+        features: [...adapter.features].sort(), resourceBytes: held.reduce((bytes, item) => bytes + item.size, 0),
       };
     } catch (error) {
       return { status: lost === null ? "device_error" : "context_lost", reason: String(error) };

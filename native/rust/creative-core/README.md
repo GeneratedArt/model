@@ -19,3 +19,16 @@ per size before comparing the first in-process duration, median, p95 and Linux p
 Both commands time generating and allocating the words. Process start, compilation, encoding and
 validation are outside the timed interval. Peak RSS includes each runtime. Use the independent
 Python vectors for correctness and keep fixture timings separate from application performance.
+
+The `raster-v1 <kind> <width> <height> <u32 seed>` command exposes integer workloads
+`blur-x`, `blur`, `feedback`, `particles` and `reduction`. It returns each ordered pass as
+`{id, values}`, with unsigned words in row-major order. Axes are bounded to 256 and reduction
+accepts at most 256 input samples. Values in the kernel inputs are limited to 0–255.
+The fixture comparison digests encode words in little-endian order.
+
+Run the `raster_timing` release example for cold, median, p95 and process peak RSS across the
+three extents and two pass counts. It times checked fixture input generation and in-process
+execution including allocation. CLI start and JSON are outside the measured interval.
+Run `GART_RASTER_RUST_BINARY=/absolute/path/to/creative-core pnpm test bench/gpu-pipelines`
+to compare the Rust command with the TypeScript oracle. The Python render benchmark independently
+compares its bytes at all six sizing and pass-count settings.

@@ -15,3 +15,19 @@ lost context and texture aliasing. Viewports are limited to 1,048,576 pixels.
 The caller supplies the qualified browser context, pipeline and render targets. The CPU oracle
 checks selected field samples. Compiler receipts and output comparisons remain separate.
 Restore the previous module digest and rebind its corresponding manifest to undo an edit.
+
+## Procedural fields
+
+Use `authorShader("wgsl", "raymarch")` for a sphere sampled along orthographic rays. Up to 32
+samples find the first signed-distance crossing and 16 bisections refine it. The center at unit
+gain uses the input colour and a corner has zero RGB. The CPU oracle verifies an analytic surface
+intersection. `volume` integrates a radial density in 32 steps and uses a closed-form CPU integral.
+`texture` selects a deterministic woven band using integer arithmetic, with phase shifting its
+pattern. Each profile returns GLSL ES and WGSL source and the shared 32-byte scene layout.
+
+Use `bindingDiagnostics` before binding. For example, a 512 × 512 ray-marched field exceeds
+4,194,304 field evaluations and reports `field_evaluation_budget` at the fragment stage.
+The local [paired runner](../../bench/gpu-pipelines/README.md) compiles and renders
+the three closed field profiles at 32 × 24. It compares all linear RGBA8 channels to the CPU
+reference with maximum per-channel tolerances of one byte for texture and two bytes for ray
+marching and volume. Target-specific math may vary near a silhouette or a quantization boundary.

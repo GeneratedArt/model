@@ -1,4 +1,5 @@
 //! Version 1 deterministic primitives. This crate uses only safe Rust and the standard library.
+pub mod raster;
 pub const MAX_ITEMS: usize = 65_536;
 pub const VERSION: u32 = 1;
 

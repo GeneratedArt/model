@@ -77,3 +77,15 @@ This engine reports 10 bits for `mediump` and then computes at full precision. A
 - Fragment shaders only. No compute shaders, vertex displacement, blending or multisampling.
 - Results are synthetic and support no claim about any artwork.
 - To roll back, remove `bench/shaders` and its lockfile entry. Nothing depends on it.
+
+## Fixture repair
+
+`repairShaderFixture(lab, "glsl-compile-typo")` captures the compiler diagnostic, records the
+one-line replacement with source digests, then compares a fresh render with an independent CPU
+reference. `wgsl-compile-typo` exercises the WGSL diagnostic and `glsl-dropped-octave` demonstrates
+a shader that compiles while losing visual detail. A missing compiler, a fault that fails to
+reproduce or a repair that still drifts has its own outcome. The paired benchmark runs all three.
+
+This lane admits checked-in shader text and enumerated test faults. Other shader sources and
+vertex overrides are refused before browser evaluation. Output and input texture sizes are
+bounded, and the fixture page is retired if an operation exceeds its outer deadline.

@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
+import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { adapterClass, type BrowserLab } from "../../browser/src/index.ts";
-import { fixture, firstDivergence, originalInputs, reference } from "./fixtures.ts";
+import { comparePassReadback, fixture, originalInputs, reference } from "./fixtures.ts";
 import { planPipeline } from "./graph.ts";
 import { VERTEX_GLSL, FRAGMENT_GLSL, COMPUTE_WGSL } from "./shaders.ts";
 
 type BrowserFixture = "blur" | "feedback" | "particles" | "reduction";
+type Graphics = "webgl2" | "webgpu";
 type DeviceReading =
   | {
       status: "ran";
@@ -14,6 +16,7 @@ type DeviceReading =
       precision: "u32";
       elapsedMs: number;
       resourceBytes: number;
+      features?: string[];
       deviceTime: null;
       logicalPasses: { id: string; values: number[] }[];
     }
@@ -45,21 +48,27 @@ export async function inspectDevice(
   height: number,
   seed: number,
   maximum = 8 * 1024 * 1024,
+  api?: Graphics,
 ) {
   if (!["blur", "feedback", "particles", "reduction"].includes(name))
     throw new Error("unknown_browser_pipeline");
+  const graphics = api ?? (name === "blur" || name === "feedback" ? "webgl2" : "webgpu");
+  if (!["webgl2", "webgpu"].includes(graphics)) throw new Error("unknown_graphics_api");
+  if (graphics === "webgl2" && (name === "particles" || name === "reduction"))
+    return { status: "unavailable" as const, reason: "webgl2_has_no_compute_stage" };
   const p = fixture(name, width, height),
     layout = planPipeline(p, maximum),
     values = originalInputs(width, height, seed);
+  const cells = width * height;
+  const outputs = name === "reduction" ? 1 : cells;
   const bytes =
-    name === "blur"
-      ? 3 * width * height * 4
-      : name === "feedback"
-        ? 4 * width * height * 4
-        : 16 + width * height * 4 + (name === "particles" ? width * height : 1) * 8;
+    graphics === "webgl2"
+      ? (name === "blur" ? 3 : 4) * cells * 4
+      : (name === "feedback" ? 2 : 1) * cells * 4 + p.passes.length * (16 + outputs * 8);
   if (bytes > maximum) throw new Error("browser_allocation_budget");
   const input = {
     name,
+    api: graphics,
     width,
     height,
     inputs: { source: [...values.source], history: [...values.history] },
@@ -79,17 +88,34 @@ export async function inspectDevice(
       `globalThis.runFixture(${JSON.stringify(input)})`,
     );
     if (seen.status !== "ran") return seen;
+    if (seen.api !== graphics || seen.resourceBytes !== bytes)
+      return { status: "validation_error" as const, reason: "device_receipt_resources" };
     const classification = seen.fallback === true ? "software" : adapterClass(seen.adapter);
+    const comparison = comparePassReadback(reference(p, seed), seen.logicalPasses);
+    if (comparison.status !== "compared")
+      return { status: "validation_error" as const, reason: comparison.reason };
     return {
       ...seen,
       classification,
+      evidenceClass: "synthetic" as const,
+      shaderRevision: structuredDigest(
+        "gpu-pipelines/v1/shaders",
+        graphics === "webgpu"
+          ? { compute: COMPUTE_WGSL }
+          : { vertex: VERTEX_GLSL, fragment: FRAGMENT_GLSL },
+      ),
+      adapterFingerprint: structuredDigest("gpu-pipelines/v1/adapter", {
+        api: seen.api,
+        adapter: seen.adapter,
+        fallback: seen.fallback,
+        browser: lab.version,
+        features: seen.features ?? [],
+      }),
       layout: layout.digest,
       peakPlannedBytes: layout.bytes,
       liveInputs: await source.externalInputs(),
-      divergence: firstDivergence(
-        reference(p, seed),
-        seen.logicalPasses.map(({ id, values }) => ({ id, values: Uint32Array.from(values) })),
-      ),
+      comparison,
+      divergence: comparison.divergence,
       browser: lab.version,
       physicalGpuQualified: false,
     };
