@@ -57,3 +57,22 @@ typography. The W3C Web Audio API supplies a separately typed technical timing c
 An undated ink plot remains undated and its donor entry is not an artist credit.
 The Drive mount supplied no material. Direct museum and Getty resources that remain
 unreachable stay listed as unverified leads. Keep the prior catalogue plus withdrawals for rollback.
+
+## Check a supplied source snapshot
+
+Keep public source snapshots and private evidence in a local directory outside Git.
+Name a saved public source `<source-id>.source`. The loader accepts regular files only and
+does not follow a symlink. It checks the full bytes against the already pinned digest and
+checks the field location for object records. A changed, missing, withdrawn, disputed or
+unread source leaves the verification incomplete. Textual source sections still require
+a reviewer to assess the meaning of the located passage. Verification does not promote a
+source-checked claim or authorize use of an artwork.
+
+```sh
+python3 -B knowledge/art-history/src/verify_history.py /private/source-snapshots \
+  riley-blaze-material turner-rain-storm-date vitruvius-temple-proportion
+```
+
+With the recorded public snapshots, this returns `verified-bytes` for all three sources
+and the existing `source-checked` claim state. Apply the current withdrawal list with
+`--withdraw-source`. Exit 3 means at least one source could not be verified.

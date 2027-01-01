@@ -1,3 +1,4 @@
+import type { RasterEvidence } from "./raster.ts";
 import { historicalEvidence, type HistoryQuery } from "./history.ts";
 import {
   retrieveTechniques,
@@ -10,6 +11,7 @@ export interface TechniqueOptions {
   readonly request: TechniqueRequest;
   readonly access: TechniqueAccess;
   readonly diagram?: Diagram;
+  readonly raster?: RasterEvidence;
 }
 import {
   reviewInventory,
@@ -81,7 +83,14 @@ export function planTechnique(
     historyReady &&
     technique !== undefined &&
     methodTarget === technique.request.target
-      ? retrieveTechniques(library, technique.request, technique.access, query, technique.diagram)
+      ? retrieveTechniques(
+          library,
+          technique.request,
+          technique.access,
+          query,
+          technique.diagram,
+          technique.raster,
+        )
       : null;
   const methods = result?.candidates ?? [];
   return {
@@ -101,8 +110,9 @@ export function planTechnique(
       : !historyReady
         ? "historical_evidence_unavailable"
         : methods.length === 0
-          ? "reviewed_method_unavailable"
+          ? (result?.reason ?? "reviewed_method_unavailable")
           : null,
+    visualEvidence: result && "visualEvidence" in result ? result.visualEvidence : null,
     methods: methods.map((method) => ({
       ...method,
       id: method.card,

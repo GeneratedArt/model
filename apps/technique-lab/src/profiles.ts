@@ -17,6 +17,7 @@ export const FEATURES = [
   "optical-motion",
   "four-dimensional-section",
   "animated-volume",
+  "opacity",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 export type Scalar = {
@@ -39,6 +40,18 @@ export interface Profile {
 }
 
 export const PROFILES: readonly Profile[] = [
+  {
+    id: "source-over",
+    cue: "opacity",
+    targets: ["canvas"],
+    inputs: [],
+    work: 80,
+    precision: "f32",
+    control: { name: "opacity", min: 0, max: 1, initial: 0.5 },
+    repair:
+      "Compare a single partially transparent patch over a checked background and inspect the alpha channel.",
+    fallback: "Verify source and background layers independently.",
+  },
   {
     id: "gradient-noise",
     cue: "warp",
@@ -152,6 +165,7 @@ export const PROFILES: readonly Profile[] = [
 ];
 
 export const ALIASES: Readonly<Record<Feature, readonly string[]>> = {
+  opacity: ["mixed opacity", "alpha compositing", "opacité", "opacidad", "透明度"],
   flow: ["streamlines", "vector field", "campo vectorial", "champ vectoriel", "流线"],
   warp: [
     "domain warp",

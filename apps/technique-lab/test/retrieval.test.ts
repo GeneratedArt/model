@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { sha256 } from "../../../packages/contracts/src/index.ts";
 import { Library, loadLibrary, type Contents } from "../../../knowledge/creative/src/index.ts";
 import type { Grant, RightsGraph } from "../../../governance/rights/src/index.ts";
 import {
@@ -9,6 +10,7 @@ import {
   type Diagram,
   type TechniqueRequest,
 } from "../src/retrieval.ts";
+import { rasterReferenceDigest, type RasterEvidence } from "../src/raster.ts";
 import { INPUTS, PROFILES, type Feature } from "../src/profiles.ts";
 import { approveBrief } from "../../../native/contracts/src/artist-brief/brief.ts";
 import { parseBrief } from "../../../native/contracts/src/artist-brief/parser.ts";
@@ -202,6 +204,105 @@ test("permitted diagrams contribute local geometry cues without granting image r
   assert.equal(
     retrieveTechniques(library, request(""), { graph, at }, {}, diagram).reason,
     "diagram_rights_unavailable",
+  );
+});
+
+test("matched visual decisions use permitted pixel evidence without inferring a cause", (t) => {
+  const { graph, library } = synthetic();
+  const width = 32,
+    height = 32;
+  const clear = new Uint8Array(width * height * 4);
+  const islands = Uint8Array.from(clear);
+  for (const [x, y] of [
+    [6, 6],
+    [6, 24],
+    [24, 6],
+    [24, 24],
+  ] as const) {
+    islands[(y * width + x) * 4 + 3] = 255;
+  }
+  const translucent = Uint8Array.from(clear);
+  for (let x = 0; x < width; x++) {
+    translucent[(12 * width + x) * 4 + 3] = 128;
+    translucent[(13 * width + x) * 4 + 3] = 255;
+  }
+  const flat = Uint8Array.from(clear, (_, i) => (i % 4 === 3 ? 255 : 0));
+  const cases = [
+    { id: "spacing", data: islands, expected: "poisson-disc", reason: null },
+    { id: "compositing", data: translucent, expected: "source-over", reason: null },
+    { id: "transparent", data: clear, expected: null, reason: "fully_transparent_reference" },
+    { id: "opaque", data: flat, expected: null, reason: "eligible_evidence_missing" },
+  ] as const;
+  let withPixels = 0;
+  let textOnly = 0;
+  const access = { graph, at };
+  const brief = request("Inspect this reference");
+  for (const item of cases) {
+    const reference = { subject: `original-${item.id}`, width, height, pixels: sha256(item.data) };
+    const evidence = { reference, read: () => item.data };
+    const refused: RasterEvidence = {
+      reference,
+      read: () => assert.fail("unauthorized pixels were read"),
+    };
+    assert.equal(
+      retrieveTechniques(library, brief, access, {}, undefined, refused).reason,
+      "raster_evidence_unavailable",
+    );
+    graph.nodes.push({
+      id: reference.subject,
+      kind: "asset",
+      material: "synthetic",
+      digest: rasterReferenceDigest(reference),
+    });
+    graph.grants.push(grant(reference.subject, ["cite"]));
+    assert.equal(
+      retrieveTechniques(library, brief, access, {}, undefined, refused).reason,
+      "raster_evidence_unavailable",
+    );
+    graph.grants.at(-1)!.permits.push("image-study");
+    const result = retrieveTechniques(library, brief, access, {}, undefined, evidence);
+    const baseline = retrieveTechniques(library, brief, access);
+    const accepted = (x: typeof result) => (x.candidates[0]?.card ?? null) === item.expected;
+    withPixels += Number(accepted(result));
+    textOnly += Number(accepted(baseline));
+    assert.equal(result.reason, item.reason);
+    if ("visualEvidence" in result) {
+      assert.equal(result.visualEvidence.confidence, "pixel-observation");
+      assert.equal(result.visualEvidence.digest, rasterReferenceDigest(reference));
+    } else assert.fail("missing visual trace");
+    if (item.expected !== null)
+      assert.equal(result.candidates[0]?.confidence, "reviewed-method-match");
+    const differentBytes = Uint8Array.from(item.data);
+    differentBytes[0] = 45;
+    assert.equal(
+      retrieveTechniques(library, brief, access, {}, undefined, {
+        ...evidence,
+        read: () => differentBytes,
+      }).reason,
+      "raster_evidence_unavailable",
+    );
+    const withdrawn = {
+      ...evidence,
+      read: () => {
+        graph.grants.at(-1)!.permits = ["cite"];
+        return item.data;
+      },
+    };
+    assert.equal(
+      retrieveTechniques(library, brief, access, {}, undefined, withdrawn).reason,
+      "raster_evidence_unavailable",
+    );
+  }
+  assert.equal(withPixels, 4);
+  assert.equal(textOnly, 2);
+  t.diagnostic(
+    JSON.stringify({
+      evidenceClass: "synthetic",
+      cases: cases.length,
+      textOnly,
+      withPixels,
+      foundationModel: "not-run",
+    }),
   );
 });
 

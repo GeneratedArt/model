@@ -115,10 +115,7 @@ export class Library {
     const card = this.#cards.get(id);
     if (card === undefined) throw new CardError("cards", "unknown card");
     const sources = card.sources.map((s) => this.#source(s.id, id));
-    const keys = new Set([
-      ...card.needs,
-      ...card.implementation.targets.flatMap((t) => TARGET_NEEDS[t] ?? []),
-    ]);
+    const keys = this.#capabilities(card);
     const capabilities = [...keys].sort().map((key) => {
       const support = this.#support.get(key);
       return support === undefined
@@ -147,15 +144,31 @@ export class Library {
     return all.length > 0 ? "outdated" : "unreviewed";
   }
 
-  /** Withdraws a source and returns every card that can no longer be served. */
+  #capabilities(card: Card): Set<string> {
+    return new Set([
+      ...card.needs,
+      ...card.implementation.targets.flatMap((target) => TARGET_NEEDS[target] ?? []),
+    ]);
+  }
+
+  #usesSource(card: Card, source: string): boolean {
+    return (
+      card.sources.some(({ id }) => id === source) ||
+      [...this.#capabilities(card)].some((key) => this.#support.get(key)?.source === source)
+    );
+  }
+
+  /** Withdraws a source and returns every dependent card that can no longer be served. */
   revoke(sourceId: string): string[] {
     this.#source(sourceId, "revoke");
     this.#revoked.add(sourceId);
-    return this.cards.filter((c) => c.sources.some((s) => s.id === sourceId)).map((c) => c.id);
+    return this.cards.filter((card) => this.#usesSource(card, sourceId)).map(({ id }) => id);
   }
 
   #served(): Card[] {
-    return this.cards.filter((c) => !c.sources.some((s) => this.#revoked.has(s.id)));
+    return this.cards.filter((card) =>
+      [...this.#revoked].every((source) => !this.#usesSource(card, source)),
+    );
   }
 
   query(q: Query): Hit[] {

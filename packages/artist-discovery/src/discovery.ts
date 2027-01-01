@@ -57,6 +57,8 @@ const label = (v: string) =>
 const terms = (text: string) =>
   new Set(
     text
+      .normalize("NFD")
+      .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
       .normalize("NFKC")
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu),
@@ -98,7 +100,7 @@ export interface DiscoveryAuthority {
   graph(): RightsGraph;
   readonly journal: Authority;
   grant(asset: Asset, purpose: Purpose): GrantRef | null;
-  confirmRanker?(receipt: string): boolean;
+  confirmRanker?(receipt: string, model: Asset): boolean;
 }
 
 export function discover(
@@ -117,7 +119,7 @@ export function discover(
     ranker !== undefined &&
     (ranker.qualification.mode !== "verified-local" ||
       !digest(ranker.qualification.receipt) ||
-      authority.confirmRanker?.(ranker.qualification.receipt) !== true)
+      authority.confirmRanker?.(ranker.qualification.receipt, ranker.qualification.model) !== true)
   ) {
     throw new Error("unqualified_artist_ranker");
   }
@@ -158,6 +160,31 @@ export function discover(
     );
   }
 
+  function requireCurrent() {
+    const current = authority.journal(query.at);
+    if (
+      scope.head.digest !== current.head.digest ||
+      graphSeal !== graphDigest(authority.graph()) ||
+      (ranker !== undefined &&
+        authority.confirmRanker?.(ranker.qualification.receipt, ranker.qualification.model) !==
+          true) ||
+      used.some(({ asset, purpose, grant }) => {
+        const active = authority.grant(asset, purpose);
+        return (
+          active === null ||
+          active.subject !== grant.subject ||
+          active.revision !== grant.revision ||
+          active.purpose !== grant.purpose ||
+          active.scope !== grant.scope ||
+          active.decision !== grant.decision ||
+          current.permission(grant) !== "eligible"
+        );
+      }) ||
+      scope.head.digest !== authority.journal(query.at).head.digest
+    )
+      throw new Error("artist_discovery_authority_changed");
+  }
+
   if (ranker !== undefined && !permits(ranker.qualification.model, "evaluate", ["model-weights"])) {
     throw new Error("artist_ranker_rights_unavailable");
   }
@@ -179,11 +206,15 @@ export function discover(
     const titleTerms = terms(release.title);
     const matched = [...wanted].filter((word) => categoryTerms.has(word) || titleTerms.has(word));
     const lexical = matched.reduce((sum, word) => sum + (categoryTerms.has(word) ? 2 : 1), 0);
-    const score =
+    let score = 0;
+    if (
       ranker !== undefined &&
       permits(release.artwork, "transform", ["artist-source", "output", "derivative"])
-        ? (ranker.score(query.text, { title: release.title, facets }) ?? 0)
-        : 0;
+    ) {
+      requireCurrent();
+      score = ranker.score(query.text, { title: release.title, facets }) ?? 0;
+      requireCurrent();
+    }
     if (!Number.isFinite(score) || score < -1 || score > 1)
       throw new Error("invalid_artist_ranker_score");
     if (lexical === 0 && score <= 0) continue;
@@ -198,6 +229,7 @@ export function discover(
       credit: release.credit,
       issuer: release.issuer,
       source: release.source,
+      releaseDigest: structuredDigest("artist-discovery-release/1", release),
       preview,
       matched,
       artist: release.artist,
@@ -205,26 +237,7 @@ export function discover(
     });
   }
 
-  const current = authority.journal(query.at);
-  if (
-    scope.head.digest !== current.head.digest ||
-    graphSeal !== graphDigest(authority.graph()) ||
-    (ranker !== undefined && authority.confirmRanker?.(ranker.qualification.receipt) !== true) ||
-    used.some(({ asset, purpose, grant }) => {
-      const active = authority.grant(asset, purpose);
-      return (
-        active === null ||
-        active.subject !== grant.subject ||
-        active.revision !== grant.revision ||
-        active.purpose !== grant.purpose ||
-        active.scope !== grant.scope ||
-        active.decision !== grant.decision ||
-        current.permission(grant) !== "eligible"
-      );
-    }) ||
-    scope.head.digest !== authority.journal(query.at).head.digest
-  )
-    throw new Error("artist_discovery_authority_changed");
+  requireCurrent();
   const ordered = hits.sort((a, b) => b.rank - a.rank || (a.release < b.release ? -1 : 1));
   if (query.diversify) {
     const seen = new Set<string>();

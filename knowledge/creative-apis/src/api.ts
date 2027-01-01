@@ -1,5 +1,6 @@
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { TARGET_CATALOGUE, type TargetProfile } from "../../creative-runtimes/src/profiles.ts";
+import { API_SOURCE_PINS, type ApiSourcePin } from "./source-pins.ts";
 import { indexFixture, type Grammar } from "./index-fixture.ts";
 
 export interface ApiRecord {
@@ -18,7 +19,12 @@ export interface ApiRecord {
   readonly precision: string;
   readonly seed: string;
   readonly allowedUse: "reference";
-  readonly source: { readonly url: string; readonly revision: string; readonly locator: string };
+  readonly source: {
+    readonly url: string;
+    readonly revision: string;
+    readonly locator: string;
+    readonly release?: ApiSourcePin;
+  };
   readonly example: string;
   readonly diagnostic: string;
   readonly contrast: string;
@@ -460,6 +466,7 @@ export const API_RECORDS: readonly ApiRecord[] = ENTRIES.map(
   ([id, profileId, symbol, signature, lifecycle, basis, example, locator, distinction]) => {
     const profile = profileById.get(profileId);
     if (!profile) throw new Error("api_profile_missing");
+    const release = API_SOURCE_PINS[id];
     return {
       version: 1,
       id,
@@ -474,7 +481,12 @@ export const API_RECORDS: readonly ApiRecord[] = ENTRIES.map(
       coordinates: basis,
       ...notes(profile),
       allowedUse: "reference",
-      source: { url: profile.source, revision: profile.version, locator },
+      source: {
+        url: profile.source,
+        revision: profile.version,
+        locator,
+        ...(release === undefined ? {} : { release }),
+      },
       example,
       diagnostic: `Check ${basis} and the ${profile.dialect} lifecycle.`,
       contrast: distinction,
