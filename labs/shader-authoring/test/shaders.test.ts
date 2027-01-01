@@ -145,3 +145,36 @@ test("compute is bounded by the buffer and dispatch dimensions, with a specific 
     { code: "unexpected_compute", stage: "host" },
   ]);
 });
+
+test("bounded texture, sphere and volume retain layouts and distinct analytic behavior", () => {
+  for (const effect of ["texture", "raymarch", "volume"] as const) {
+    for (const target of ["glsl-es", "wgsl"] as const) {
+      const artifact = authorShader(target, effect);
+      assert.equal(artifact.status, "generated");
+      assert.equal(artifact.stage, "fragment");
+      assert.equal(artifact.maps.at(-1)?.effect, effect);
+      assert.deepEqual(artifact.layout, UNIFORM_LAYOUT);
+    }
+    assert.deepEqual(bindingDiagnostics(effect, host), []);
+    const center = sampleField(effect, uniform, 0.5, 0.5);
+    assert.ok((center[0] ?? 0) > 0);
+    assert.equal(center[3], 0.75);
+    if (effect !== "texture") {
+      assert.deepEqual(sampleField(effect, uniform, 0, 0), [0, 0, 0, 0.75]);
+      assert.deepEqual(bindingDiagnostics(effect, { ...host, width: 512, height: 512 }), [
+        { code: "field_evaluation_budget", stage: "fragment" },
+      ]);
+    }
+  }
+  assert.notDeepEqual(
+    sampleField("texture", uniform, 0.5, 0.5),
+    sampleField("texture", { ...uniform, phase: 0.5 }, 0.5, 0.5),
+  );
+  assert.equal(sampleField("raymarch", uniform, 0.5, 0.5)[0], uniform.gain);
+  assert.ok(
+    Math.abs(
+      (sampleField("volume", uniform, 0.5, 0.5)[0] ?? NaN) -
+        (1 - Math.exp(-0.5 * (4 / 3) * 0.8 ** 3)),
+    ) < 1e-12,
+  );
+});

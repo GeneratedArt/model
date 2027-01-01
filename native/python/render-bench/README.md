@@ -13,3 +13,9 @@ earlier fixture dimensions and digest to reproduce previous observations.
 The fixed six-cell browser timing command is `node bench/gpu-pipelines/src/benchmark.ts`
 with Playwright and sandboxed Chromium installed. It takes 24 post-warmup samples per cell
 and records actual adapters, reported fragment precision, CPU comparisons and allocation estimates.
+
+Pass `--rust-binary /absolute/path/to/creative-core` to validate the Rust render kernels against
+independent Python words and byte digests. The Rust `raster_timing` release example measures the
+matching extents and pass counts separately. These CPU workloads include allocation and omit
+process startup. Python and Rust account for different fixture preparation work, so use each
+timing as a baseline for its own implementation.

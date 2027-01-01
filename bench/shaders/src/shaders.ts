@@ -43,11 +43,44 @@ function source(file: string, edits: Edit[]): string {
 
 const HAS_WGSL: readonly ShaderName[] = ["gradient", "value-noise", "sine-hash"];
 
+const NAMES: readonly ShaderName[] = [
+  ...(Object.keys(REFERENCE) as (keyof typeof REFERENCE)[]),
+  "fbm-fast",
+  "texture",
+  "divide",
+  "heavy",
+];
+export const GRADIENT_TYPO = { find: "uv.x * uv.y", replace: "uv.x * uw.y" };
+export const DROPPED_OCTAVE = { find: "i < 4", replace: "i < 3" };
+const approvedFragments = new Set([
+  ...NAMES.map((name) => source(`${name}.frag`, [])),
+  source("fbm-fast.frag", [DROPPED_OCTAVE]),
+  source("gradient.frag", [GRADIENT_TYPO]),
+  source("gradient.frag", [{ find: "uv.x * uv.y", replace: "oops" }]),
+  source("gradient.frag", [
+    { find: "out vec4 color;", replace: "in vec2 v_never;\nout vec4 color;" },
+    { find: "uv.x * uv.y", replace: "v_never.x" },
+  ]),
+]);
+const gradientWgsl = source("gradient.wgsl", []);
+const approvedWgsl = new Set([
+  ...HAS_WGSL.map((name) => source(`${name}.wgsl`, [])),
+  gradientWgsl.replace("uv.x * uv.y", "uw.y"),
+]);
+
+/** This browser lane accepts checked-in fixture source and enumerated test faults. */
+export function isFixtureSource(job: Job, api: "webgl" | "webgpu"): boolean {
+  return api === "webgl"
+    ? job.vertex === undefined && approvedFragments.has(job.fragment)
+    : job.wgsl !== null && approvedWgsl.has(job.wgsl);
+}
+
 export function shaderJob(
   name: ShaderName,
   settings: Partial<FieldSettings> = {},
   edits: Edit[] = [],
 ): Job {
+  if (!NAMES.includes(name)) throw new Error("unknown_shader_fixture");
   const { width, height, seed, scale } = { ...DEFAULTS, ...settings };
   const fragment = source(`${name}.frag`, edits);
   const all: Record<string, Uniform> = {

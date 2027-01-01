@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserLab, SOFTWARE_WEBGPU_ARGS } from "../../browser/src/index.ts";
 import { inspectDevice, inspectVertex } from "../src/browser.ts";
+import { inspectField } from "../src/fields.ts";
+import { ShaderLab } from "../../shaders/src/lab.ts";
+import { repairShaderFixture } from "../../shaders/src/repair.ts";
 import { geometry, inspectPixels, inspectP5Auxiliary, pixelStyles } from "../../p5/src/pixels.ts";
 import { p5Noise, p5Random } from "../../p5/src/streams.ts";
 import { measureInstances } from "../../three/src/instances.ts";
@@ -38,6 +41,71 @@ test(
         assert.deepEqual(result.liveInputs, []);
       });
     }
+    await t.test(
+      "same image passes on WebGL2 and WebGPU at edge and partial-group extents",
+      async (sub) => {
+        for (const [width, height] of [
+          [11, 7],
+          [1, 1],
+        ] as const) {
+          for (const name of ["blur", "feedback"] as const) {
+            const gl = await inspectDevice(browser, name, width, height, 17, undefined, "webgl2");
+            const gpu = await inspectDevice(browser, name, width, height, 17, undefined, "webgpu");
+            if (gpu.status === "unavailable") {
+              sub.skip(gpu.reason ?? "WebGPU unavailable");
+              return;
+            }
+            assert.equal(gl.status, "ran", JSON.stringify(gl));
+            assert.equal(gpu.status, "ran", JSON.stringify(gpu));
+            assert.equal(gl.divergence, null);
+            assert.equal(gpu.divergence, null);
+            assert.deepEqual(gl.comparison.passes, gpu.comparison.passes);
+            assert.deepEqual(gpu.liveInputs, []);
+          }
+        }
+      },
+    );
+    await t.test(
+      "generated field modules compile and match independent linear RGBA samples",
+      async (sub) => {
+        for (const effect of ["texture", "raymarch", "volume"] as const) {
+          for (const target of ["glsl-es", "wgsl"] as const) {
+            await sub.test(`${target} ${effect}`, async (item) => {
+              const observed = await inspectField(browser, effect, target);
+              if (observed.status === "unavailable") {
+                item.skip(observed.reason);
+                return;
+              }
+              assert.equal(observed.status, "ran", JSON.stringify(observed));
+              assert.equal(observed.outside, 0, JSON.stringify(observed));
+              assert.deepEqual(observed.external, []);
+            });
+          }
+        }
+      },
+    );
+    await t.test(
+      "compiler errors and a compiling visual fault require fresh repair readback",
+      async (sub) => {
+        const shaders = await ShaderLab.open(browser);
+        sub.after(() => shaders.close());
+        for (const name of [
+          "glsl-compile-typo",
+          "wgsl-compile-typo",
+          "glsl-dropped-octave",
+        ] as const) {
+          await sub.test(name, async (item) => {
+            const result = await repairShaderFixture(shaders, name);
+            if (result.before.outcome === "unsupported" && name === "wgsl-compile-typo") {
+              item.skip(result.before.detail ?? "WebGPU unavailable");
+              return;
+            }
+            assert.equal(result.status, "verified", JSON.stringify(result));
+            assert.equal(result.after.outcome, "match");
+          });
+        }
+      },
+    );
     await t.test("vertex displacement and instancing on WebGPU", async (sub) => {
       const vertex = await inspectVertex(browser);
       if (vertex.status === "unavailable") {

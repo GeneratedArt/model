@@ -23,10 +23,37 @@ void main() {
   ink=uvec4(value,0u,0u,1u);
 }`;
 export const COMPUTE_WGSL = `
-struct Params { width:u32, height:u32, count:u32, reserved:u32 }
+struct Params { width:u32, height:u32, count:u32, mode:u32 }
 @group(0) @binding(0) var<uniform> size: Params;
 @group(0) @binding(1) var<storage, read> input: array<u32>;
 @group(0) @binding(2) var<storage, read_write> output: array<u32>;
+@group(0) @binding(3) var<storage, read> history: array<u32>;
+fn sample_input(p: vec2i) -> u32 {
+  let end = vec2i(i32(size.width)-1, i32(size.height)-1);
+  let clamped = vec2u(clamp(p, vec2i(0), end));
+  return input[clamped.y * size.width + clamped.x];
+}
+@compute @workgroup_size(8,4,1)
+fn image(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= size.width || id.y >= size.height) { return; }
+  let index = id.y * size.width + id.x;
+  if (index >= size.count || index >= arrayLength(&output)) { return; }
+  let p = vec2i(id.xy);
+  let center = sample_input(p);
+  switch size.mode {
+    case 0u: {
+      output[index] = (sample_input(p-vec2i(1,0))+2u*center+sample_input(p+vec2i(1,0)))/4u;
+    }
+    case 1u: {
+      output[index] = (sample_input(p-vec2i(0,1))+2u*center+sample_input(p+vec2i(0,1)))/4u;
+    }
+    default: {
+      if (index < arrayLength(&history)) {
+        output[index] = (center + 3u * history[index]) / 4u;
+      }
+    }
+  }
+}
 @compute @workgroup_size(8,4,1)
 fn update(@builtin(global_invocation_id) id: vec3u) {
   if(id.x>=size.width||id.y>=size.height) { return; }

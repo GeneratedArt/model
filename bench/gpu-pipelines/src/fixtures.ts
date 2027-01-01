@@ -1,3 +1,4 @@
+import { sha256 } from "../../../packages/contracts/src/index.ts";
 import { planPipeline, type Operator, type Pass, type Pipeline, type Resource } from "./graph.ts";
 
 export type Fixture = "displaced" | "instances" | "blur" | "feedback" | "particles" | "reduction";
@@ -189,4 +190,41 @@ export function firstDivergence(
   return expected.length === actual.length
     ? null
     : { pass: null, index: null, kind: "extra_output" };
+}
+
+/** Freeze integer output bytes in little-endian order and refuse lossy host coercion. */
+export function comparePassReadback(
+  expected: readonly PassReadback[],
+  raw: readonly { readonly id: string; readonly values: readonly number[] }[],
+) {
+  if (raw.length !== expected.length)
+    return { status: "refused" as const, reason: "readback_pass_count" };
+  const actual: PassReadback[] = [];
+  const passes = [];
+  for (const [i, pass] of expected.entries()) {
+    const seen = raw[i];
+    if (!seen || seen.id !== pass.id || seen.values.length !== pass.values.length)
+      return { status: "refused" as const, reason: "readback_pass_layout", pass: pass.id };
+    const packed = Buffer.alloc(seen.values.length * 4);
+    let maximumDelta = 0;
+    let different = 0;
+    for (const [index, word] of seen.values.entries()) {
+      if (!Number.isSafeInteger(word) || word < 0 || word > 0xffffffff)
+        return { status: "refused" as const, reason: "readback_invalid_word", pass: pass.id };
+      packed.writeUInt32LE(word, index * 4);
+      const delta = Math.abs(word - (pass.values[index] ?? NaN));
+      if (delta > 0) different++;
+      maximumDelta = Math.max(maximumDelta, delta);
+    }
+    actual.push({ id: pass.id, values: Uint32Array.from(seen.values) });
+    passes.push({
+      id: pass.id,
+      digest: sha256(packed),
+      maximumDelta,
+      different,
+      samples: seen.values.length,
+    });
+  }
+  const divergence = firstDivergence(expected, actual);
+  return { status: "compared" as const, passes, divergence };
 }

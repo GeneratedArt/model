@@ -5,7 +5,7 @@ import type { WebGpuSupport } from "@generatedart/bench-browser";
 import { compare } from "./reference.ts";
 import type { Difference } from "./reference.ts";
 import type { Job } from "./shaders.ts";
-import { estimatedBytes } from "./shaders.ts";
+import { estimatedBytes, isFixtureSource } from "./shaders.ts";
 import { gpuTime, summarize } from "./timing.ts";
 import type { FrameTimes, GpuTime, Unavailable } from "./timing.ts";
 
@@ -72,11 +72,38 @@ export interface LossReport {
   after: JobResult;
 }
 
+function admit(job: Job, api: "webgl" | "webgpu"): Stopped | null {
+  if (!isFixtureSource(job, api))
+    return { outcome: "unsupported", detail: "shader outside fixture catalog" };
+  if (![job.width, job.height].every((n) => Number.isSafeInteger(n) && n > 0 && n <= 8192))
+    return { outcome: "unsupported", detail: "texture size outside fixture limits" };
+  const textures = Object.entries(job.textures ?? {});
+  if (textures.length > 8) return { outcome: "over_budget", detail: "fixture texture count" };
+  for (const [name, image] of textures) {
+    if (
+      ![image.width, image.height].every((n) => Number.isSafeInteger(n) && n > 0 && n <= 256) ||
+      !["srgb", "linear"].includes(image.space) ||
+      image.data.length !== image.width * image.height * 4 ||
+      !image.data.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
+    )
+      return { outcome: "texture_error", detail: `${name} has invalid texture data` };
+  }
+  for (const [name, uniform] of Object.entries(job.uniforms)) {
+    const values = [uniform.value].flat();
+    if (values.length !== (uniform.type === "vec2" ? 2 : 1) || !values.every(Number.isFinite))
+      return { outcome: "uniform_error", detail: `${name} has invalid uniform data` };
+  }
+  if (estimatedBytes(job) > 16 * 1024 * 1024)
+    return { outcome: "over_budget", detail: "fixture allocation budget" };
+  return null;
+}
+
 const page = (file: string) =>
   readFileSync(new URL(`../fixtures/page/${file}`, import.meta.url), "utf8");
 
 export class ShaderLab {
   readonly #page: LabPage;
+  #closePromise: Promise<void> | undefined;
   private constructor(opened: LabPage) {
     this.#page = opened;
   }
@@ -94,15 +121,17 @@ export class ShaderLab {
   }
 
   close(): Promise<void> {
-    return this.#page.close();
+    return (this.#closePromise ??= this.#page.close());
   }
 
   /** Every call has a deadline, because a stuck driver would otherwise wait for ever. */
   async #call<T>(script: string, deadlineMs = 20_000): Promise<T | Stopped> {
+    if (this.#closePromise) return { outcome: "context_lost", detail: "fixture page closed" };
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<Stopped>((done) => {
       timer = setTimeout(() => {
         done({ outcome: "over_budget", detail: "stopped from outside" });
+        void this.close().catch(() => undefined);
       }, deadlineMs);
     });
     const work = this.#page.page.evaluate<T>(script);
@@ -123,6 +152,8 @@ export class ShaderLab {
   }
 
   runWebGl(job: Job): Promise<JobResult> {
+    const refused = admit(job, "webgl");
+    if (refused) return Promise.resolve(refused);
     return this.#call<JobResult>(`webglBench.run(${JSON.stringify(job)})`);
   }
 
@@ -130,6 +161,8 @@ export class ShaderLab {
     if (job.wgsl === null) {
       return Promise.resolve({ outcome: "unsupported", detail: "no WGSL version" });
     }
+    const refused = admit(job, "webgpu");
+    if (refused) return Promise.resolve(refused);
     return this.#call<JobResult>(`webgpuBench.run(${JSON.stringify(job)})`);
   }
 
@@ -137,6 +170,8 @@ export class ShaderLab {
     job: Job,
     { frames = 60, warmup = 10, budgetMs = 5_000 } = {},
   ): Promise<Performance | Stopped> {
+    const refused = admit(job, "webgl");
+    if (refused) return refused;
     type Timed = {
       outcome: "ran" | "over_budget";
       detail: string | null;
@@ -163,6 +198,8 @@ export class ShaderLab {
   }
 
   lose(job: Job, api: "webgl" | "webgpu"): Promise<LossReport | Stopped> {
+    const refused = admit(job, api);
+    if (refused) return Promise.resolve(refused);
     return this.#call<LossReport>(`${api}Bench.lose(${JSON.stringify(job)})`);
   }
 
