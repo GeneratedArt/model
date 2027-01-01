@@ -36,6 +36,14 @@ export interface Row {
   /** Null when the workload does not call tools. */
   readonly validToolCall: boolean | null;
   readonly accepted: boolean;
+  readonly structuredOutputValid?: boolean;
+  readonly nativeTiming?: NativeTiming;
+}
+
+export interface NativeTiming {
+  /** Includes runtime startup and prompt evaluation if the worker has no separate phase clocks. */
+  readonly firstTokenMs: number | null;
+  readonly elapsedMs: number;
 }
 
 export interface Rate {
@@ -88,6 +96,7 @@ export interface MemorySummary {
   /** On the fullest device, because memory free on another one does not help. */
   readonly minAvailableVramBytes: number | null;
   readonly swapGrowthBytes: number | null;
+  readonly peakSwapUsedBytes?: number | null;
 }
 
 export type StopReason =
@@ -105,7 +114,10 @@ export type StopReason =
   /** The model or runtime that answered is not the planned one. */
   | "wrong_model";
 
-export type CellResult = { readonly cell: Cell } & (
+export type CellResult = {
+  readonly cell: Cell;
+  readonly processPerRequest?: { readonly warmups: readonly Row[] };
+} & (
   | { readonly status: "blocked"; readonly reasons: readonly BlockReason[] }
   /** Partial rows are kept as evidence and never summarized. */
   | {
@@ -146,6 +158,8 @@ export interface Session {
   readonly runtimeVersion: string | null;
   /** Average bytes per token for this tokenizer, used only to size prompts. */
   readonly bytesPerToken: number;
+  /** Consumes the matching supervisor observation for a successful, sequential request. */
+  takeNativeTiming?(result: GatewayResult): NativeTiming | null;
   close(): Promise<void>;
 }
 
@@ -170,6 +184,9 @@ export interface RunOptions {
   readonly matchedPromptKey?: string;
   readonly expectedTokenizer?: string;
   readonly signal?: AbortSignal;
+  /** Three host-cache warmups followed by cold-process requests. No extra health probe. */
+  readonly processPerRequest?: true;
+  readonly requestScope?: Pick<GatewayRequest, "project" | "purpose" | "sampling">;
 }
 
 /** Whether the runtime shut down in time. It may fail in any way, or never answer. */
@@ -262,6 +279,7 @@ class MemoryTracker {
         swap.length === 0 || swap.length < this.#readings.length
           ? null
           : Math.max(...swap) - (swap[0] ?? 0),
+      peakSwapUsedBytes: swap.length === this.#readings.length ? Math.max(...swap) : null,
     };
   }
 }
@@ -308,6 +326,9 @@ function stopFor(error: GatewayError): StopReason | null {
 export async function runCell(planned: PlannedCell, options: RunOptions): Promise<CellResult> {
   const { cell } = planned;
   if (planned.blocked.length > 0) return { cell, status: "blocked", reasons: planned.blocked };
+  if (options.processPerRequest === true && (cell.concurrency !== 1 || cell.phase !== "cold")) {
+    throw new RangeError("the fresh-process protocol needs a cold cell at concurrency one");
+  }
   const clock = options.clock ?? systemClock;
   if (!(options.memoryFloorBytes >= 0)) throw new RangeError("the memory floor is not usable");
   const { machine } = options;
@@ -318,6 +339,7 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
   const seed = options.seed ?? randomInt(2 ** 31);
   const memory = new MemoryTracker(options.memory);
   const rows: Row[] = [];
+  const warmups: Row[] = [];
   const halt = new AbortController();
   const state: { stopped: StopReason | null; model: GatewayResult["model"] | null } = {
     stopped: null,
@@ -420,17 +442,22 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
       // One attempt: a retry would hide a failure.
       budget: { maxOutputTokens, maxAttempts: 1 },
       sampling: { temperature: 0, seed: 1 },
+      ...options.requestScope,
     };
     try {
       const result = await session.gateway.run(request, halt.signal);
       const { output, timing, usage } = result;
       if (
         !isPlanned(result) ||
-        (options.matchedPromptKey !== undefined && result.evidenceClass !== evidenceClass)
+        ((options.matchedPromptKey !== undefined || options.processPerRequest === true) &&
+          result.evidenceClass !== evidenceClass)
       )
         stop("wrong_model");
+      const nativeTiming = session.takeNativeTiming?.(result) ?? null;
+      if (options.processPerRequest === true && nativeTiming === null) stop("wrong_model");
       const short = usage.inputTokens !== null && usage.inputTokens < promptTokens * MIN_FILL;
       if (short && scalesWithContext(cell.route)) stop("misconfigured");
+      if (options.processPerRequest === true && usage.inputTokens === null) stop("misconfigured");
       state.model = result.model;
       return {
         index,
@@ -443,6 +470,10 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
         outputTokens: usage.outputTokens,
         validToolCall: usesTools ? output.kind === "text" && output.proposedCalls.length > 0 : null,
         accepted: task.accept(result),
+        ...(task.structuredOutputValid === undefined
+          ? {}
+          : { structuredOutputValid: task.structuredOutputValid(result) }),
+        ...(nativeTiming === null ? {} : { nativeTiming }),
       };
     } catch (error) {
       if (!(error instanceof GatewayError)) throw error;
@@ -459,15 +490,17 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
         outputTokens: null,
         validToolCall: usesTools ? false : null,
         accepted: false,
+        ...(task.structuredOutputValid === undefined ? {} : { structuredOutputValid: false }),
       };
     }
   };
 
   const measure = async (): Promise<Ran> => {
     // A cold cell measures the first requests after a start, so it has no warm-up.
-    if (cell.phase === "warm") {
+    if (cell.phase === "warm" || options.processPerRequest === true) {
       for (let i = 0; i < WARMUPS && state.stopped === null; i++) {
         const row = await send(-1 - i);
+        warmups.push(row);
         if (!ANSWERED.includes(row.outcome)) stop("warmup_failed");
       }
     }
@@ -493,8 +526,9 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     rows.sort((a, b) => a.index - b.index);
     // A runtime that dies on the last request looks like one failed answer. Ask once more.
     if (!ANSWERED.includes(rows.at(-1)?.outcome ?? "ok") && state.stopped === null) {
-      const { outcome } = await send(MEASURED);
-      if (!ANSWERED.includes(outcome)) {
+      const outcome =
+        options.processPerRequest === true ? rows.at(-1)?.outcome : (await send(MEASURED)).outcome;
+      if (outcome !== undefined && !ANSWERED.includes(outcome)) {
         stop(outcome === "deadline_exceeded" ? "unresponsive" : "runtime_lost");
       }
     }
@@ -525,8 +559,10 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
         failures: rows.filter((row) => row.outcome !== "ok").length,
         firstTokenMs: percentiles(known(rows.map((row) => row.firstTokenMs))),
         latencyMs: latency(rows),
-        prefillTokensPerSecond: percentiles(known(rows.map(prefillRate))),
-        decodeTokensPerSecond: percentiles(known(rows.map(decodeRate))),
+        prefillTokensPerSecond:
+          options.processPerRequest === true ? null : percentiles(known(rows.map(prefillRate))),
+        decodeTokensPerSecond:
+          options.processPerRequest === true ? null : percentiles(known(rows.map(decodeRate))),
         validToolCalls:
           toolRows.length === 0
             ? null
@@ -548,7 +584,11 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     // A failed shutdown must not cost the measurements, or hide the error that came first.
     closed = await closes(session, clock);
   }
-  return { ...result, closed };
+  return {
+    ...result,
+    closed,
+    ...(options.processPerRequest === true ? { processPerRequest: { warmups } } : {}),
+  };
 }
 
 export { cellId };

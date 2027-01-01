@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DeviceAdmission,
+  estimateKvCache,
   runAdmitted,
   type SupervisedExecution,
   type Admission,
@@ -105,6 +106,53 @@ test("reserves physical headroom across inference and render jobs", async () => 
   );
   admission.release(job, "confirmed_stopped");
   grant(await render.result);
+});
+
+test("accounts for KV blocks and consumes render headroom only once", () => {
+  const geometry = {
+    layers: 32,
+    kvHeads: 8,
+    headSize: 128,
+    contextTokens: 4095,
+    sequences: 2,
+    blockTokens: 16,
+    keyBits: 16,
+    valueBits: 8,
+    overheadBytes: 16,
+  };
+  assert.equal(estimateKvCache(geometry), 768 * 1024 ** 2 + 16);
+  assert.equal(estimateKvCache({ ...geometry, contextTokens: 4097 }), 771 * 1024 ** 2 + 16);
+  assert.equal(estimateKvCache({ ...geometry, kvHeads: 0 }), null);
+  assert.equal(estimateKvCache({ ...geometry, layers: Number.MAX_SAFE_INTEGER }), null);
+  const { admission, leases } = setup();
+  grant(
+    admission.reserve(
+      demand("model", {
+        peakAdditionalBytes: GiB,
+        kvCacheBytes: GiB,
+        renderReserveBytes: 2 * GiB,
+      }),
+    ),
+  );
+  const render = demand("actual-render", {
+    workload: "render",
+    modelDigest: null,
+    peakAdditionalBytes: 2 * GiB,
+    residentBytes: 0,
+  });
+  const frame = grant(admission.reserve(render));
+  assert.equal(admission.reserve({ ...render, jobId: "another-render" }).status, "queued");
+  assert.equal(
+    admission.reserve({ ...render, jobId: "fake-render", kvCacheBytes: 1 }).status,
+    "refused",
+  );
+  admission.release(frame, "unconfirmed");
+  assert.equal(leases.get("actual-render")?.quarantined, true);
+  assert.equal(
+    admission.reserve(demand("second", { residentBytes: 0, peakAdditionalBytes: 1 })).status,
+    "queued",
+  );
+  assert.equal(leases.size, 2);
 });
 
 test("shares resident bytes only for a supervisor-verified matching allocation", async () => {
@@ -233,6 +281,93 @@ test("keeps the limit over 1,000 seeded pairs of arrivals and teardown orders", 
       assert.equal(leases.size, 1);
       admission.release(next, "confirmed_stopped");
     }
+    assert.equal(leases.size, 0);
+  }
+});
+
+test("preserves shared pool capacity through 1,000 mixed seeded interleavings", async () => {
+  let state = 0xb48d2e31;
+  const next = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
+  };
+  for (let iteration = 0; iteration < 1000; iteration++) {
+    const { admission, leases, capacity, base, clock } = setup(8);
+    const pending: Extract<Admission, { status: "queued" }>["result"][] = [];
+    const cancelled = new AbortController();
+    const hold = grant(
+      admission.reserve(
+        demand("resident", {
+          residentBytes: 3 * GiB,
+          peakAdditionalBytes: 0,
+          residentIdentity: "resident-epoch-1",
+        }),
+      ),
+    );
+    const submit = (job: Demand, signal?: AbortSignal) => {
+      const decision = admission.reserve(job, signal);
+      if (decision.status === "queued") pending.push(decision.result);
+    };
+    const operations = [
+      () =>
+        submit(
+          demand("render", {
+            workload: "render",
+            modelDigest: null,
+            residentBytes: 0,
+            peakAdditionalBytes: (1 + (next() % 3)) * GiB,
+          }),
+        ),
+      () =>
+        submit(
+          demand("cached", {
+            residentBytes: 3 * GiB,
+            residentIdentity: "resident-epoch-1",
+            peakAdditionalBytes: GiB,
+            kvCacheBytes: (1 + (next() % 2)) * GiB,
+            renderReserveBytes: 2 * GiB,
+          }),
+          cancelled.signal,
+        ),
+      () => submit(demand("cold", { kvCacheBytes: GiB, renderReserveBytes: GiB })),
+      () => submit(demand("independent", { deviceId: "other" })),
+      () => {
+        cancelled.abort();
+      },
+      () => {
+        admission.release(hold, "unconfirmed");
+      },
+      () => {
+        admission.release(hold, "confirmed_stopped");
+      },
+      () => {
+        clock.advance(101);
+        capacity.set("pool", { ...base, epoch: 2, sampledAtMs: 101 });
+        admission.refresh("pool");
+      },
+      () => submit(demand("late", { epoch: 2, residentBytes: GiB, kvCacheBytes: GiB })),
+    ];
+    while (operations.length > 0) {
+      operations.splice(next() % operations.length, 1)[0]?.();
+      const held = [...leases.values()].filter(({ demand }) => demand.deviceId === "pool");
+      const weights = new Map(
+        held.map(({ demand }) => [demand.residentIdentity ?? demand.jobId, demand.residentBytes]),
+      );
+      const transient = held.reduce(
+        (total, { demand }) => total + demand.peakAdditionalBytes + (demand.kvCacheBytes ?? 0),
+        0,
+      );
+      const render =
+        held.find(({ demand }) => demand.jobId === "render")?.demand.peakAdditionalBytes ?? 0;
+      const reserve = Math.max(0, ...held.map(({ demand }) => demand.renderReserveBytes - render));
+      assert.ok([...weights.values()].reduce((a, b) => a + b, 0) + transient + reserve <= 8 * GiB);
+      assert.ok(new Set(held.map(({ demand }) => demand.epoch)).size <= 1);
+    }
+    clock.advance(1001);
+    for (const { lease } of leases.values()) admission.release(lease, "confirmed_stopped");
+    await Promise.all(pending);
     assert.equal(leases.size, 0);
   }
 });

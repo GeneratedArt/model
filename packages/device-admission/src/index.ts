@@ -1,3 +1,5 @@
+export { estimateKvCache, type KvCacheGeometry } from "./kv-cache.ts";
+
 export interface AdmissionClock {
   now(): number;
   after(ms: number, fn: () => void): () => void;
@@ -23,7 +25,11 @@ export interface Demand {
   /** Only a trusted supervisor may supply a verified reuse identity. */
   readonly residentIdentity: string | null;
   readonly residentBytes: number;
+  /** Transient memory excluding the separately supplied KV estimate, if present. */
   readonly peakAdditionalBytes: number;
+  readonly kvCacheBytes?: number;
+  /** An explicit render allocation consumes reserved render headroom in this pool. */
+  readonly workload?: "inference" | "render";
   /** Minimum extra headroom for a simultaneous render in this pool. */
   readonly renderReserveBytes: number;
   readonly deadlineMs: number;
@@ -87,6 +93,7 @@ const memoryKind = (kind: unknown) =>
 const refused = (reason: RefusalReason): FinalDecision => ({ status: "refused", reason });
 
 function valid(demand: Demand): boolean {
+  const workload = demand.workload as unknown;
   return (
     id(demand.deviceId) &&
     id(demand.jobId) &&
@@ -94,6 +101,14 @@ function valid(demand: Demand): boolean {
     memoryKind(demand.kind) &&
     bytes(demand.residentBytes) &&
     bytes(demand.peakAdditionalBytes) &&
+    (demand.kvCacheBytes === undefined || bytes(demand.kvCacheBytes)) &&
+    (workload === undefined ||
+      workload === "inference" ||
+      (workload === "render" &&
+        demand.modelDigest === null &&
+        demand.residentBytes === 0 &&
+        (demand.kvCacheBytes ?? 0) === 0 &&
+        demand.renderReserveBytes === 0)) &&
     bytes(demand.renderReserveBytes) &&
     time(demand.deadlineMs) &&
     (demand.modelDigest === null ||
@@ -107,9 +122,12 @@ function valid(demand: Demand): boolean {
 function requiredBytes(demands: readonly Demand[]): bigint {
   let total = 0n;
   let render = 0;
+  let activeRender = 0n;
   const residents = new Set<string>();
   for (const demand of demands) {
     total += BigInt(demand.peakAdditionalBytes);
+    total += BigInt(demand.kvCacheBytes ?? 0);
+    if (demand.workload === "render") activeRender += BigInt(demand.peakAdditionalBytes);
     render = Math.max(render, demand.renderReserveBytes);
     if (demand.residentIdentity !== null) {
       const key = JSON.stringify([
@@ -123,7 +141,8 @@ function requiredBytes(demands: readonly Demand[]): bigint {
     }
     total += BigInt(demand.residentBytes);
   }
-  return total + BigInt(render);
+  const remainingRender = BigInt(render) - activeRender;
+  return total + (remainingRender > 0n ? remainingRender : 0n);
 }
 
 /** One scheduler per host and lease store. Mutations are synchronous within its event loop. */
@@ -273,7 +292,12 @@ export class DeviceAdmission {
     for (const held of this.#options.leases.values()) {
       if (held.lease.deviceId !== demand.deviceId) continue;
       // An old generation or uncertain worker cannot safely share the new worker's memory.
-      if (held.quarantined || held.demand.epoch !== demand.epoch) return false;
+      if (
+        held.quarantined ||
+        held.demand.epoch !== demand.epoch ||
+        held.demand.kind !== capacity.kind
+      )
+        return false;
       demands.push(held.demand);
     }
     return requiredBytes(demands) <= BigInt(capacity.allocatableBytes);

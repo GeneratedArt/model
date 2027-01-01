@@ -2,7 +2,7 @@
 
 Measures local model configurations and decides capacity from observed results only. Owned by [#12](https://github.com/GeneratedArt/model/issues/12).
 
-**No model has been measured.** Every real cell is blocked. The harness has run only on virtual time with scripted answers.
+**No neural measurements are checked into this repository.** The default matrix marks every real cell blocked. The scripted fixture exercises the benchmark on a virtual clock.
 
 ```bash
 node bench/inference/src/cli.ts plan
@@ -14,12 +14,24 @@ node bench/inference/src/cli.ts synthetic
 
 `plan` lists why cells cannot run. `synthetic` exercises the harness with made-up timings and says so.
 
-## What is still needed
+## Approved CPU baseline
 
-1. An operator authorizes a specific machine.
-2. For each candidate: revision, licence, weight digests, supported runtimes and context, each from a named source. All are null in `CANDIDATES` today.
-3. A `RunOptions.open` function that starts the runtime and returns a gateway with a `LoopbackAdapter`. Its concurrency must be at least the cell's, or latency includes queueing.
-4. The holdout protocol from [#6](https://github.com/GeneratedArt/model/issues/6), before any qualification claim.
+On a clean checkout, follow the [local studio runbook](../../apps/local-studio/README.md) to create a private, expiring GGUF approval for the exact Linux x64 host, installed CPU runtime, artifact, tokenizer, and license. The `qualify` command requires the approval to authorize the `code` route at 4,096 tokens. Select the matching `4bit`, `8bit`, or `reference` precision and record a fixed seed and prompt bytes per token. Use an operator-qualified estimate from the pinned tokenizer. A request that misses the context fill check stops the cell.
+
+```bash
+node bench/inference/src/cli.ts plan
+node bench/inference/src/cli.ts qualify "$PRIVATE_GGUF_APPROVAL" 4bit 78239 2.4 > "$PRIVATE_TRIAL_REPORT"
+```
+
+Set `PRIVATE_TRIAL_REPORT` to a new file outside Git. The command opens only the approved CPU gateway. It exercises a seeded symbol lookup with a closed JSON answer and independently scores the symbol and line against the generated listing. It makes three warm-up requests and up to twenty measured requests at concurrency one. No retry or extra health request runs in this protocol. The worker reloads for every request. Warm-ups can warm the host file cache. A resident-runtime trial requires a different, reviewed runtime profile.
+
+The report binds the clean Git revision, exact cell, model, tokenizer, approval and runtime digests, seed, prompt sizing and scoring version. It includes a digest-bound receipt and sanitized rows. The warm-up rows carry the first observed cold-process timing and later cache-warmed timings. Native time to first token includes startup, verification and prefill. The native post-first-token rate includes output handling through the worker's terminal measurement. Standalone startup and prefill throughput require separate engine clocks and are explicitly unavailable. Gateway p50 and p95 include process cleanup and record failures. The CPU profile reports sampled system RAM and swap, and checks host admission headroom. It does not have a worker RSS peak, discrete VRAM or Apple unified memory measurement. Energy and cost require external measurements or reviewed prices and are null in this run.
+
+If the host is approved for another precision, prepare a separate approval for that artifact. Reuse the seed and prompt sizing for matched raw trials and alternate execution order across repeats. Compare only matching model family, tokenizer, scoring rules and machine. A 16k or 32k context, concurrency two or four, an accelerator, and a resident warm session each require a supported port and independent evidence. The report keeps those combinations blocked.
+
+`decideReviewedCapacity` reports minimum, recommended and maximum **tested** concurrency for one machine, route and context only when the host verifies independent review of the exact warm trials and evidence of simultaneous rendering. It applies the existing quality, latency, swap and RAM/VRAM margin gates. The highest qualifying measured concurrency is a tested configuration, not an extrapolation. This CPU baseline leaves the capacity recommendation blocked. The [holdout protocol](https://github.com/GeneratedArt/model/issues/6) governs specialist qualification.
+
+Rollback is to stop using `qualify` and revoke the private approval. The existing matrix and synthetic lanes are available independently.
 
 ## Protocol
 

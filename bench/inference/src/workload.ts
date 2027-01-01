@@ -5,6 +5,7 @@ export interface BenchTask {
   readonly input: OperationInput;
   /** Independent of the model. True only if the answer is exactly right. */
   readonly accept: (result: GatewayResult) => boolean;
+  readonly structuredOutputValid?: (result: GatewayResult) => boolean;
 }
 
 export const LOOKUP_TOOL: ToolDefinition = {
@@ -33,18 +34,19 @@ export function seeded(seed: number): () => number {
   };
 }
 
+const lookupQuestion = (name: string) =>
+  `\nCall lookup_symbol with the name and line number of ${name} in the listing above.`;
+
 /**
  * A needle-in-a-listing task of a chosen size with one exact answer. The random part comes
  * first, so a runtime cannot reuse a cached prefix from another request.
  */
-function lookupTask(seed: number, promptBytes: number): BenchTask {
+function lookupListing(seed: number, promptBytes: number) {
   const random = seeded(seed);
   const symbol = () =>
     `sym_${Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(random() * 26))).join("")}`;
-  const question = (name: string) =>
-    `\nCall lookup_symbol with the name and line number of ${name} in the listing above.`;
   const lines = [`Listing ${symbol()}`];
-  let size = Buffer.byteLength((lines[0] ?? "") + question("sym_aaaaaa"));
+  let size = Buffer.byteLength((lines[0] ?? "") + lookupQuestion("sym_aaaaaa"));
   const names: string[] = [];
   const seen = new Set<string>();
   while (size < promptBytes || names.length === 0) {
@@ -58,10 +60,15 @@ function lookupTask(seed: number, promptBytes: number): BenchTask {
   }
   const index = Math.floor(random() * names.length);
   const target = names[index] ?? "";
+  return { listing: lines.join("\n"), target, line: index + 1 };
+}
+
+function lookupTask(seed: number, promptBytes: number): BenchTask {
+  const { listing, target, line } = lookupListing(seed, promptBytes);
   return {
     input: {
       operation: "propose_tool",
-      messages: [{ role: "user", content: lines.join("\n") + question(target) }],
+      messages: [{ role: "user", content: listing + lookupQuestion(target) }],
       tools: [LOOKUP_TOOL.name],
     },
     accept: ({ output }) => {
@@ -70,8 +77,54 @@ function lookupTask(seed: number, promptBytes: number): BenchTask {
       return (
         call?.name === LOOKUP_TOOL.name &&
         call.arguments["name"] === target &&
-        call.arguments["line"] === index + 1
+        call.arguments["line"] === line
       );
+    },
+  };
+}
+
+/** A closed JSON response for raw text runtimes. The model never gets a callable tool. */
+export function structuredLookupTask(seed: number, promptBytes: number): BenchTask {
+  const { listing, target, line } = lookupListing(seed, Math.max(0, promptBytes - 80));
+  const answer = ({ output }: GatewayResult) => {
+    if (
+      output.kind !== "text" ||
+      output.finish !== "stop" ||
+      output.proposedCalls.length !== 0 ||
+      Buffer.byteLength(output.text) > 160
+    )
+      return null;
+    const text = output.text.replace(/^[\t\r\n ]+|[\t\r\n ]+$/gu, "");
+    const forward =
+      /^\{\s*"name"\s*:\s*"(sym_[a-z]{6})"\s*,\s*"line"\s*:\s*([1-9][0-9]*)\s*\}$/u.exec(text);
+    const reverse =
+      forward === null
+        ? /^\{\s*"line"\s*:\s*([1-9][0-9]*)\s*,\s*"name"\s*:\s*"(sym_[a-z]{6})"\s*\}$/u.exec(text)
+        : null;
+    const name = forward?.[1] ?? reverse?.[2];
+    const number = Number(forward?.[2] ?? reverse?.[1]);
+    if (name === undefined || !Number.isSafeInteger(number)) return null;
+    try {
+      JSON.parse(text);
+    } catch {
+      return null;
+    }
+    return { name, line: number };
+  };
+  return {
+    input: {
+      operation: "generate",
+      messages: [
+        {
+          role: "user",
+          content: `${listing}\nFind ${target}. Return only a JSON object with its "name" string and "line" integer.`,
+        },
+      ],
+    },
+    structuredOutputValid: (result) => answer(result) !== null,
+    accept: (result) => {
+      const found = answer(result);
+      return found?.name === target && found.line === line;
     },
   };
 }

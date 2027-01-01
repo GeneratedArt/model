@@ -26,3 +26,5 @@ A job reserves its worst case, so concurrent jobs cannot overshoot together. For
 `busyUs` counts the time a runtime slot was held. With a concurrency above one, slots overlap and the sum exceeds wall-clock time, so shared-device cost is then overstated.
 
 Review timelines are partitioned by effective evidence class before they are aggregated. A synthetic revocation cannot withdraw an observed review of the same output. Aggregate measurement and cost totals refuse numbers outside JavaScript's safe integer range. The cost numerator is calculated with exact integers across the two run phases.
+
+Metered energy per independently accepted job is available for a complete observed group. It includes failed and cancelled jobs. Missing samples, missing meter readings, synthetic evidence, or zero accepted work leave the unit total unknown. The dated device-rate path remains separate.
