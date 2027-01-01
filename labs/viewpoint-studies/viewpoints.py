@@ -23,6 +23,7 @@ COURTYARD = (
     Box("gate", -0.46, 7.3, 0.92, 0.4, 2.1),
 )
 HELD_OUT = COURTYARD + (Box("far-post", 2.17, 7.7, 0.47, 0.53, 1.55),)
+CAMERA_ANGLES = (-0.42, 0.19, 0.61)
 
 
 def project(x, y, z, *, horizon=160, center=230):
@@ -136,24 +137,26 @@ def reveal(boxes=COURTYARD, *, progress=0.3, reverse=False, width=260, pace=1.0)
     return tuple(scene)
 
 
-def composite(boxes=COURTYARD, *, cameras=3, plane="front"):
+def composite(boxes=COURTYARD, *, cameras=3, plane="front", depth_order="far-first"):
     _validate(boxes)
     if (
         type(cameras) is not int
         or not 2 <= cameras <= 3
         or plane not in {"front", "roof"}
+        or depth_order not in {"far-first", "near-first-study"}
     ):
         raise Refusal("view_count_or_plane")
     scene = []
     for i in range(cameras):
-        phi = (-0.42, 0.19, 0.61)[i]
+        phi = CAMERA_ANGLES[i]
         foot = 35 + i * (391 / cameras)
         scene.append(
             Primitive(
                 f"camera-{i}", "line", (foot, 315, foot + 115, 315), 2, "guide", 2
             )
         )
-        for b in sorted(boxes, key=lambda box: (-box.z, box.id)):
+        direction = -1 if depth_order == "far-first" else 1
+        for b in sorted(boxes, key=lambda box: (direction * box.z, box.id)):
             multiplier = 16 + 9 * i
             local_points = []
             vertices = _vertices(b)

@@ -13,3 +13,11 @@ carry no construction approval.
 
 Run `python3 -B labs/viewpoint-studies/studio.py --output /path/to/new-study`. The output is editable
 SVG plus a versioned receipt. Use the previous recipe and effective withdrawal list to roll back.
+
+Use `editable.operator_contract()` for bounds, affected layers and dependencies.
+`compare_edit(recipe, "light", 3)` returns a new recipe and a geometry receipt. On the fixed
+courtyard marker, light changes the measured band count and leaves outline, text and camera
+geometry alone. A locked light count and a conflicting edit raise
+`protected_control_conflict`. Keep the initial recipe to replay or roll back. The comparative
+bundle runs one nearby-value ablation against each of the 15 operators in all three profiles,
+records measured changes and lists all affected primitive IDs.

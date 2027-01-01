@@ -13,21 +13,70 @@ PROFILES = {
 }
 
 
-def poster(profile, density=5, *, font="system-sans"):
+def profile_metrics(profile, grid=None, margin=None):
+    if profile not in PROFILES:
+        raise Refusal("design_profile")
+    cols, rows, curve, inset = PROFILES[profile]
+    if grid is not None:
+        if (
+            type(grid) is not tuple
+            or len(grid) != 2
+            or any(type(v) is not int or not 1 <= v <= 8 for v in grid)
+        ):
+            raise Refusal("layout_grid")
+        cols, rows = grid
+    if margin is not None:
+        inset = bounded(margin, 36, 80, "layout_margin")
+    return cols, rows, curve, inset
+
+
+def poster(
+    profile,
+    density=5,
+    *,
+    font="system-sans",
+    grid=None,
+    margin=None,
+    title_scale=40,
+    baseline_shift=0,
+):
     if profile not in PROFILES:
         raise Refusal("design_profile")
     if font != "system-sans":
         raise Refusal("font_outlines_unapproved")
     if type(density) is not int or not 2 <= density <= 10:
         raise Refusal("layout_density")
-    cols, rows, curve, margin = PROFILES[profile]
+    cols, rows, curve, margin = profile_metrics(profile, grid, margin)
+    title_scale = bounded(title_scale, 26, 52, "layout_title")
+    baseline_shift = bounded(baseline_shift, -6, 6, "layout_baseline")
     width, height = 600, 420
     column = (width - 2 * margin) / cols
     cell = (height - 210) / rows
     parts = [
-        Primitive("caption", "label", (margin, 61, 14), 2, "type", text=COPY[1]),
-        Primitive("title", "label", (margin, 109, 40), 1, "type", text=COPY[0]),
-        Primitive("summary", "label", (margin, 392, 17), 1, "type", text=COPY[2]),
+        Primitive(
+            "caption",
+            "label",
+            (margin, 61 + baseline_shift, 14),
+            2,
+            "type",
+            text=COPY[1],
+        ),
+        Primitive(
+            "title",
+            "label",
+            (margin, 109 + baseline_shift, title_scale),
+            1,
+            "type",
+            text=COPY[0],
+        ),
+        Primitive(
+            "summary",
+            "label",
+            (margin, 392 + baseline_shift, 17),
+            1,
+            "type",
+            text=COPY[2],
+        ),
     ]
     for row in range(rows):
         for col in range(cols):
@@ -94,13 +143,13 @@ def poster(profile, density=5, *, font="system-sans"):
     return tuple(parts)
 
 
-def repeat_tile(profile, density=5):
+def repeat_tile(profile, density=5, *, grid=None):
     if profile not in PROFILES:
         raise Refusal("design_profile")
     bounded(density, 2, 10)
     if type(density) is not int:
         raise Refusal("layout_density")
-    cols, rows, curve, _ = PROFILES[profile]
+    cols, rows, curve, _ = profile_metrics(profile, grid)
     w = 192
     result = []
     for j in range(rows):
@@ -144,14 +193,20 @@ def artwork(profile, density, format):
     raise Refusal("unsupported_medium")
 
 
-def folded_object(profile, density=5):
+def folded_object(
+    profile, density=5, *, grid=None, thickness_mm=None, material=False, diagonal=False
+):
     """Editable layered block mesh using the same profile grid and source-density input."""
     if profile not in PROFILES:
         raise Refusal("design_profile")
     if type(density) is not int or not 2 <= density <= 10:
         raise Refusal("layout_density")
-    cols, rows, _, margin = PROFILES[profile]
-    thickness = 1.5 + density * 0.3
+    cols, rows, _, margin = profile_metrics(profile, grid)
+    thickness = (
+        (1.5 + density * 0.3)
+        if thickness_mm is None
+        else bounded(thickness_mm, 0.75, 4.5, "object_thickness")
+    )
     segments = [("base", 0.0, 0.0, 0.0, 12.0, 8.0, thickness)]
     for j in range(rows):
         for i in range(cols):
@@ -172,8 +227,12 @@ def folded_object(profile, density=5):
         "# Contemporary layout exercise from original geometry.",
         "# Independent closed parts. Dimensions are illustrative.",
     ]
+    if material:
+        output.append("mtllib shared-palette.mtl")
     for index, (name, x, y, z, w, h, d) in enumerate(segments):
         output.append(f"o {name}")
+        if material:
+            output.append(f"usemtl slot-{0 if index == 0 else 2 + (index - 1) % 3}")
         for dx, dy, dz in (
             (0, 0, 0),
             (w, 0, 0),
@@ -184,7 +243,8 @@ def folded_object(profile, density=5):
             (w, h, d),
             (0, h, d),
         ):
-            output.append(f"v {x + dx:.5f} {y + dy:.5f} {z + dz:.5f}")
+            shear = (w * 0.18 * dy / h) if diagonal and index else 0
+            output.append(f"v {x + dx + shear:.5f} {y + dy:.5f} {z + dz:.5f}")
         for face in (
             (1, 4, 3, 2),
             (5, 6, 7, 8),
