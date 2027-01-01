@@ -106,11 +106,11 @@ test("qualified recipes require both current review and a purpose-scoped exact r
   const { graph, library } = synthetic();
   const outcome = retrieveTechniques(library, request("minimum gap"), { graph, at });
   assert.equal(outcome.candidates[0]?.card, "poisson-disc");
-  assert.equal(outcome.candidates[0]?.exampleDisplay, "denied");
-  assert.equal(outcome.candidates[0]?.assetPermission, "none");
-  assert.equal(outcome.candidates[0]?.recipe.schema, "technique-recipe-intent/1");
-  assert.equal(outcome.candidates[0]?.citations[0]?.revision, "fixture-1");
-  assert.ok(outcome.candidates[0]?.repairHint.adjustment);
+  assert.equal(outcome.candidates[0].exampleDisplay, "denied");
+  assert.equal(outcome.candidates[0].assetPermission, "none");
+  assert.equal(outcome.candidates[0].recipe.schema, "technique-recipe-intent/1");
+  assert.equal(outcome.candidates[0].citations[0]?.revision, "fixture-1");
+  assert.ok(outcome.candidates[0].repairHint.adjustment);
   const stale = structuredClone(graph);
   stale.nodes.find((node) => node.id === "poisson-disc")!.digest = `sha256:${"1".repeat(64)}`;
   assert.equal(
@@ -185,7 +185,7 @@ test("permitted diagrams contribute local geometry cues without granting image r
   graph.grants.at(-1)!.permits.push("image-study");
   const result = retrieveTechniques(library, request(""), { graph, at }, {}, diagram);
   assert.equal(result.candidates[0]?.card, "delaunay-triangulation");
-  assert.equal(result.candidates[0]?.assetPermission, "none");
+  assert.equal(result.candidates[0].assetPermission, "none");
   const mutated = { ...diagram, marks: diagram.marks.slice(1) };
   assert.equal(
     retrieveTechniques(library, request(""), { graph, at }, {}, mutated).reason,

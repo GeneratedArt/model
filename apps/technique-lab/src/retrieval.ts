@@ -62,7 +62,7 @@ function verifyRequest(q: TechniqueRequest) {
     !TARGETS.includes(q.target) ||
     !Array.isArray(q.inputs) ||
     q.inputs.length > INPUTS.length ||
-    !q.inputs.every((i) => INPUTS.includes(i)) ||
+    !q.inputs.every((i: unknown) => INPUTS.some((input) => input === i)) ||
     !Number.isSafeInteger(q.maxWork) ||
     q.maxWork < 1 ||
     q.maxWork > 1000 ||
@@ -71,7 +71,7 @@ function verifyRequest(q: TechniqueRequest) {
     (q.features !== undefined &&
       (!Array.isArray(q.features) ||
         q.features.length > FEATURES.length ||
-        !q.features.every((feature) => FEATURES.includes(feature))))
+        !q.features.every((feature: unknown) => FEATURES.some((valid) => valid === feature))))
   )
     throw new Error("invalid_technique_request");
 }
@@ -193,7 +193,8 @@ export function retrieveTechniques(
       const citations = card.sources
         .filter((s) => s.role !== "history")
         .map(({ id, role }) => {
-          const source = vocabulary.get(id)!;
+          const source = vocabulary.get(id);
+          if (source === undefined) throw new Error("technical_source_missing");
           return {
             id,
             role,

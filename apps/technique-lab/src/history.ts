@@ -14,6 +14,20 @@ export interface HistoryQuery {
   readonly withdrawnSources?: readonly string[];
 }
 
+function validDateRange(value: unknown) {
+  if (!Array.isArray(value) || value.length !== 2) return false;
+  const [first, last] = value as readonly unknown[];
+  return (
+    typeof first === "number" &&
+    typeof last === "number" &&
+    Number.isInteger(first) &&
+    Number.isInteger(last) &&
+    first >= -10_000 &&
+    last <= 2500 &&
+    first <= last
+  );
+}
+
 export function historicalEvidence(query: HistoryQuery) {
   const withdrawals = query.withdrawnSources ?? [];
   if (
@@ -27,11 +41,7 @@ export function historicalEvidence(query: HistoryQuery) {
         value !== undefined &&
         (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,79}$/u.test(value)),
     ) ||
-    (query.date !== undefined &&
-      (!Array.isArray(query.date) ||
-        query.date.length !== 2 ||
-        query.date.some((year) => !Number.isInteger(year) || year < -10_000 || year > 2500) ||
-        query.date[0] > query.date[1])) ||
+    (query.date !== undefined && !validDateRange(query.date)) ||
     !Array.isArray(withdrawals) ||
     withdrawals.length > 256 ||
     withdrawals.some(
