@@ -9,7 +9,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "3c82f68bf5c83a817384004b9299602e196678fc77ed5af5b1d4e4873e9abd8b",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "poplars-epte"
   },
   {
     "id": "tate-picasso-1",
@@ -21,7 +22,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "9fe854e645bf9e201e73a22062d7cae43dc7ed7cd9e727b2ed75d9b35a322617",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "picasso-papers"
   },
   {
     "id": "tate-riley-1",
@@ -33,7 +35,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "c74c915ac13bcec268410a007c62d66436d8015c123db4024007a22998f0f712",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "riley-blaze"
   },
   {
     "id": "tate-boccioni-1",
@@ -45,7 +48,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "a8128a9d3e6293677858c197822304fa48903480a8c83c0f12e79c4ace8d0f91",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "boccioni-forms"
   },
   {
     "id": "tate-kandinsky-1",
@@ -57,7 +61,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "d2ce57eeb7cdace875f770b2a8379ce9f4868b11da1072721f89368a4e20d0dd",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "kandinsky-cossacks"
   },
   {
     "id": "tate-judd-1",
@@ -69,7 +74,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "934d208c2442b7125bbffb84327dc4cf3743ade597fc19a1b0283ad7aab99f34",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "judd-untitled-1980"
   },
   {
     "id": "tate-lewitt-1",
@@ -81,7 +87,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "e8ac74d9318a1abaf2a22fb2864ab41852e562056ba0192ba0ffb02a77580992",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "lewitt-wall-1970"
   },
   {
     "id": "tate-rothko-1",
@@ -93,7 +100,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "0828288abe843a3a052c40bbe78e3875f947474b7f9d483e90f17c258b9df573",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "rothko-black-1959"
   },
   {
     "id": "tate-gabo-1",
@@ -105,7 +113,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "a6083861631a56c93ec61524526d1c7c7a14457894b5fe500960380f3b5c3831",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "gabo-linear-1"
   },
   {
     "id": "tate-blake-1",
@@ -117,7 +126,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "2f564f62c04cc6a03fab33e86986bf208a576bf44f9a563ef800713071b0b57c",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "blake-newton"
   },
   {
     "id": "tate-turner-1",
@@ -129,7 +139,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "34ac19cc597d55a3bb17a3a9bedfb3ae6b5b54494d1d7173b5058ced1872028a",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "turner-rain-storm"
   },
   {
     "id": "tate-composition-1",
@@ -141,7 +152,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "cb2735d3c8d9c9f1d01fe764f83992f0bc465a30a6ca1e72aa49ef223dc4c2cc",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "mondrian-composition"
   },
   {
     "id": "tate-hepworth-1",
@@ -153,7 +165,8 @@
     "scope": "object-record",
     "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
     "contentDigest": "b9364de321c1b6a07842ab93c309ac99f9bf0894c9deac5ab77ba42920252a79",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "hepworth-sea-form"
   },
   {
     "id": "cooper-asante-1",
@@ -165,7 +178,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "87e3e03adb6ce5abea92575ddba06f7fe0eef4de81b99cec321e7fb44451a52d",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "ghana-prestige-cloth"
   },
   {
     "id": "cooper-javanese-2",
@@ -177,7 +191,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "31158d21f3a195cfde4fa02875e1f0fe3b884f9d0fd9855560e2543bc7bebe66",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "indonesia-sarong"
   },
   {
     "id": "cooper-islamic-2",
@@ -189,7 +204,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "3a23e8c300fbf0de3ff63b56c4f652bd5bd088ddd3ab4e7346e610d3a239150e",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "early-islamic-square"
   },
   {
     "id": "cooper-mughal-1",
@@ -201,7 +217,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "001dfb0a89aa62ba68afcd6618d6cb702a45fd9c92254cde44ca2134d1439bcd",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "indian-embroidered-fragment"
   },
   {
     "id": "cooper-chinese-1",
@@ -213,7 +230,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "a2ac7eb35c6292f5bb27b6fa8a2e1599245c5c474c570f7997e453522ce91a32",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "china-vase-1916"
   },
   {
     "id": "cooper-japanese-1",
@@ -225,7 +243,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "920d2bacd542f68d097dc3575c65bbd1a2d7dd3366ddfe42bb81ae7178cfb3f5",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "nagoya-poster"
   },
   {
     "id": "cooper-art-nouveau-2",
@@ -237,7 +256,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "73b5f81c396c038fc0d8221d41fe4ddb239c2fcd04e50febafa4245b03776ed4",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "england-printed-textile"
   },
   {
     "id": "cooper-art-nouveau-1",
@@ -249,7 +269,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "3748af03241115f50da10c342e6fac6f0d1a92b5c53a42480720a2232ce537ed",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "art-nouveau-revival-paper"
   },
   {
     "id": "cooper-art-deco-1",
@@ -261,7 +282,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "52ad374cf5dc645f878b09d34113cb0bdbbc868308cae4d58893a627aad1e634",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "deco-shop-interior"
   },
   {
     "id": "cooper-bauhaus-1",
@@ -273,7 +295,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "59d0759d2966d7ab82d0ab4a8650c342556b84e062dd612744749d3a5bff0dbb",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "jacquard-pattern-drawing"
   },
   {
     "id": "cooper-de-stijl-1",
@@ -285,7 +308,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "a9b2f0c365c7746c4e09f32be86d4d1f80e28b8e40696d94111e8fe9d3f2dda6",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "de-stijl-exhibition-poster"
   },
   {
     "id": "cooper-swiss-1",
@@ -297,7 +321,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "f6b7c12828e173c476b1597bdc64b91969020b55b893393c9840b441ab7d7020",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "willisau-jazz-poster"
   },
   {
     "id": "cooper-trellis-2",
@@ -309,7 +334,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "622e70bace4be8097b3ffc19dac7be328ed8e417ac3eb8d58abd5061755c54cc",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "treillage-border"
   },
   {
     "id": "cooper-rococo-1",
@@ -321,7 +347,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "5bf310076fb55a4a732e0355af021bc6b9f46b3598c0432f3d5bc26a02e2b7b9",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "dutch-stamped-leather"
   },
   {
     "id": "cooper-ikat-2",
@@ -333,7 +360,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "f94c9a4c06c82840a207edc0c18c7ccb724b231b45601ff090453119cfe6cc40",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "france-silk-fragment"
   },
   {
     "id": "cooper-roman-2",
@@ -345,7 +373,8 @@
     "scope": "object-record",
     "revision": "4272b8fa73697845507ff40cafeb19310218c896",
     "contentDigest": "5e560bc12696abae7c4d0e133ce20bc65e3241bf18fa0af8da494c2ea9dd514c",
-    "permission": "cite-only"
+    "permission": "cite-only",
+    "recordSubject": "roman-tombs-stage-study"
   },
   {
     "id": "vitruvius",
@@ -657,6 +686,122 @@
     "scope": "historical-text",
     "revision": null,
     "contentDigest": null,
+    "permission": "cite-only"
+  },
+  {
+    "id": "tate-gabo-standing-wave",
+    "organisation": "Tate",
+    "title": "Kinetic Construction (Standing Wave)",
+    "url": "https://raw.githubusercontent.com/tategallery/collection/a51d8afc988ed083557e2950f4d0b644e7719f4a/artworks/t/008/t00827-4806.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "a51d8afc988ed083557e2950f4d0b644e7719f4a",
+    "contentDigest": "5f30a3684f5214f48742535620115c5f880f0fbd6a4582d3dea1c4038c5925ad",
+    "permission": "cite-only",
+    "recordSubject": "gabo-standing-wave"
+  },
+  {
+    "id": "cooper-computer-ink-plot",
+    "organisation": "Cooper Hewitt",
+    "title": "Ink Plot",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/186/162/35/18616235.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "309f274c1695ec105ad29d56c176f3e0106dd17409b9af064e2c288d85d9f275",
+    "permission": "cite-only",
+    "recordSubject": "computer-ink-plot"
+  },
+  {
+    "id": "cooper-toronto-type-identity",
+    "organisation": "Cooper Hewitt",
+    "title": "Card, Card with Computer-generated Typographic Exploration of New Identity for Faculty of Architecture Landscape and Design, University of Toronto, 1999",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/186/896/15/18689615.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "2d1b268382686275db06d859e94cbf524490aacd57cc365b668762223ee87181",
+    "permission": "cite-only",
+    "recordSubject": "toronto-type-identity"
+  },
+  {
+    "id": "cooper-gowing-refugee-poster",
+    "organisation": "Cooper Hewitt",
+    "title": "Poster, Labelled 1/8 (Refugee), 2009",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/687/434/71/68743471.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "5386e413efab74a58673b28fd53955a92d65ba63c321fc7d1e9111ceb8deafc8",
+    "permission": "cite-only",
+    "recordSubject": "gowing-refugee-poster"
+  },
+  {
+    "id": "cooper-silk-embroidered-roundels",
+    "organisation": "Cooper Hewitt",
+    "title": "Fragment, The Lion Strangler, early–mid-12th century",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/181/304/61/18130461.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "f7d13d7105021a5cdac67a3ea1f4c186d03babfd802beb57e983b6b82203b671",
+    "permission": "cite-only",
+    "recordSubject": "silk-embroidered-roundels"
+  },
+  {
+    "id": "cooper-medieval-panorama-cover",
+    "organisation": "Cooper Hewitt",
+    "title": "Bookjacket, Bookjacket for \"Medieval Panorama\" by G.G. Coulton, Meridian Books, 1955",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/186/451/33/18645133.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "4a858bf18c9a62da7f10f31cb7f2822629ac27a5b58a59c4afd8449d9fdd8292",
+    "permission": "cite-only",
+    "recordSubject": "medieval-panorama-cover"
+  },
+  {
+    "id": "cooper-orleans-album-page",
+    "organisation": "Cooper Hewitt",
+    "title": "Album Page, Architectural Details from Orleans, Metalwork from Blois, May 5, 1888",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/185/698/43/18569843.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "be06a621f8e09833e5f12cd4fa5362ef2b626560572b7d8a2814e18929cc9883",
+    "permission": "cite-only",
+    "recordSubject": "orleans-album-page"
+  },
+  {
+    "id": "cooper-hirano-theatre-poster",
+    "organisation": "Cooper Hewitt",
+    "title": "Poster, The Killing of Blanqui; Spring in Shanghai, 1979",
+    "url": "https://raw.githubusercontent.com/cooperhewitt/collection/4272b8fa73697845507ff40cafeb19310218c896/objects/186/498/13/18649813.json",
+    "language": "en",
+    "access": "read",
+    "scope": "object-record",
+    "revision": "4272b8fa73697845507ff40cafeb19310218c896",
+    "contentDigest": "8d997eecf8a6ff8dd42b577412e0f48fe02e128473cfaf8ee142d8861f4083a4",
+    "permission": "cite-only",
+    "recordSubject": "hirano-theatre-poster"
+  },
+  {
+    "id": "w3c-web-audio-automation",
+    "organisation": "W3C",
+    "title": "Web Audio API",
+    "url": "https://raw.githubusercontent.com/WebAudio/web-audio-api/f0d739d8363bc15e73b345bf34551fca6d280f36/index.bs",
+    "language": "en",
+    "access": "read",
+    "scope": "technical",
+    "revision": "f0d739d8363bc15e73b345bf34551fca6d280f36",
+    "contentDigest": "b62204e5898a727264be5af121f69e37d2b307ceb9452ada87f09765be48d7f7",
     "permission": "cite-only"
   }
 ]

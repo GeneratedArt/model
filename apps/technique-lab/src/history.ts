@@ -7,6 +7,10 @@ const cwd = fileURLToPath(new URL("../../..", import.meta.url));
 export interface HistoryQuery {
   readonly text: string;
   readonly locale: string;
+  readonly place?: string;
+  readonly medium?: string;
+  readonly date?: readonly [number, number];
+  readonly relation?: string;
   readonly withdrawnSources?: readonly string[];
 }
 
@@ -18,6 +22,16 @@ export function historicalEvidence(query: HistoryQuery) {
     query.text.length > 200 ||
     !query.text.isWellFormed() ||
     !/^[a-z]{2,3}(?:-[A-Z]{2})?$/u.test(query.locale) ||
+    [query.place, query.medium, query.relation].some(
+      (value) =>
+        value !== undefined &&
+        (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,79}$/u.test(value)),
+    ) ||
+    (query.date !== undefined &&
+      (!Array.isArray(query.date) ||
+        query.date.length !== 2 ||
+        query.date.some((year) => !Number.isInteger(year) || year < -10_000 || year > 2500) ||
+        query.date[0] > query.date[1])) ||
     !Array.isArray(withdrawals) ||
     withdrawals.length > 256 ||
     withdrawals.some(
@@ -27,19 +41,21 @@ export function historicalEvidence(query: HistoryQuery) {
   ) {
     throw new Error("invalid_history_query");
   }
-  const child = spawnSync(
-    "python3",
-    [
-      "-B",
-      "labs/viewpoint-studies/studio.py",
-      `--research=${query.text}`,
-      `--language=${query.locale}`,
-      "--mode",
-      "facts",
-      ...[...new Set(withdrawals)].map((id) => `--withdraw-source=${id}`),
-    ],
-    { cwd, encoding: "utf8", timeout: 5000, maxBuffer: 128_000 },
-  );
+  const child = spawnSync("python3", ["-B", "knowledge/art-history/src/query_history.py"], {
+    cwd,
+    encoding: "utf8",
+    timeout: 5000,
+    maxBuffer: 128_000,
+    input: JSON.stringify({
+      text: query.text.trim(),
+      locale: query.locale,
+      place: query.place ?? null,
+      medium: query.medium ?? null,
+      date: query.date ?? null,
+      relation: query.relation ?? null,
+      withdrawnSources: [...new Set(withdrawals)],
+    }),
+  });
   if (child.error || child.status !== 0) throw new Error("history_unavailable");
   const parsed: unknown = JSON.parse(child.stdout);
   if (!isPlainObject(parsed)) throw new Error("invalid_history_receipt");
@@ -75,10 +91,18 @@ export function historicalEvidence(query: HistoryQuery) {
           typeof cite["url"] !== "string" ||
           !cite["url"].startsWith("https://") ||
           typeof cite["locator"] !== "string" ||
-          typeof cite["revision"] !== "string"
+          typeof cite["revision"] !== "string" ||
+          !/^[0-9a-f]{40,64}$/u.test(cite["revision"]) ||
+          typeof cite["contentDigest"] !== "string" ||
+          !/^[0-9a-f]{64}$/u.test(cite["contentDigest"])
         )
           throw new Error("invalid_history_receipt");
-        return { url: cite["url"], locator: cite["locator"], revision: cite["revision"] };
+        return {
+          url: cite["url"],
+          locator: cite["locator"],
+          revision: cite["revision"],
+          digest: cite["contentDigest"],
+        };
       }),
     };
   });

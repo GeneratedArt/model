@@ -1,6 +1,17 @@
 import { historicalEvidence, type HistoryQuery } from "./history.ts";
 import {
-  eligibleMethods,
+  retrieveTechniques,
+  type Diagram,
+  type TechniqueAccess,
+  type TechniqueRequest,
+} from "./retrieval.ts";
+
+export interface TechniqueOptions {
+  readonly request: TechniqueRequest;
+  readonly access: TechniqueAccess;
+  readonly diagram?: Diagram;
+}
+import {
   reviewInventory,
   type Library,
   type Query,
@@ -24,6 +35,7 @@ export function planTechnique(
   library: Library,
   query: Query = {},
   history?: HistoryQuery,
+  technique?: TechniqueOptions,
 ) {
   const checked = requireApproved(brief);
   const semantics = semanticControls(checked.brief);
@@ -62,15 +74,16 @@ export function planTechnique(
         : target.outputs.includes("canvas") && semantics.target === "canvas"
           ? "canvas"
           : undefined;
-  const methods =
-    compatible &&
-    methodTarget !== undefined &&
-    (query.target === undefined || query.target === methodTarget)
-      ? eligibleMethods(library, { ...query, target: methodTarget }).slice(0, 3)
-      : [];
   const observations = history === undefined ? [] : historicalEvidence(history);
   const historyReady = history === undefined || observations.length > 0;
-  const sources = new Map(library.sources.map((source) => [source.id, source]));
+  const result =
+    compatible &&
+    historyReady &&
+    technique !== undefined &&
+    methodTarget === technique.request.target
+      ? retrieveTechniques(library, technique.request, technique.access, query, technique.diagram)
+      : null;
+  const methods = result?.candidates ?? [];
   return {
     outcome: methods.length === 0 || !historyReady ? "abstain" : "candidates",
     observations,
@@ -90,28 +103,11 @@ export function planTechnique(
         : methods.length === 0
           ? "reviewed_method_unavailable"
           : null,
-    methods: (historyReady ? methods : []).map(({ card, digest, evidence }) => ({
-      id: card.id,
-      digest,
-      evidence,
+    methods: methods.map((method) => ({
+      ...method,
+      id: method.card,
+      evidence: "tested",
       role: "technical-method",
-      controls: card.parameters,
-      citations: card.sources
-        .filter((source) => source.role !== "history")
-        .flatMap(({ id, role }) => {
-          const source = sources.get(id);
-          return source
-            ? [
-                {
-                  id,
-                  role,
-                  locator: source.locator,
-                  version: source.version,
-                  checked: source.checked.how,
-                },
-              ]
-            : [];
-        }),
     })),
     reviewInventory: reviewInventory(library),
   };

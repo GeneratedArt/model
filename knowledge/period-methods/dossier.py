@@ -247,6 +247,61 @@ ROWS = (
         "plot stroke width",
         "An SVG export alone says nothing about a historical plotter or its pen.",
     ),
+    (
+        "twelfth-century-material",
+        "Silk and gilded vellum in a dated manuscript-era textile",
+        "silk-embroidered-roundels-medium",
+        "cooper-medieval-panorama-cover",
+        "repetition",
+        "number of neutral strip intersections",
+        "A modern grid supplies no evidence about the fragment's iconography or provenance.",
+    ),
+    (
+        "modern-medieval-revival",
+        "A twentieth-century book jacket about the Middle Ages",
+        "medieval-panorama-cover-date",
+        "cooper-silk-embroidered-roundels",
+        "hierarchy",
+        "relative width of nominal title bands",
+        "A modern book jacket's subject cannot determine its physical date.",
+    ),
+    (
+        "kinetic-work-and-replica",
+        "Standing Wave object and replica chronology",
+        "gabo-standing-wave-date",
+        "tate-riley-1",
+        "motion",
+        "coordinate delta between two explicit snapshots",
+        "A static optical cue does not imply actual displacement. A replica need not share the work's date.",
+    ),
+    (
+        "computer-ink-method",
+        "Computer ink plotting in a museum medium field",
+        "computer-ink-plot-medium",
+        "cooper-gowing-refugee-poster",
+        "sampling",
+        "number of independently drawn marks",
+        "A medium field does not identify a plotting algorithm, date or artist.",
+    ),
+    (
+        "digital-identity-layout",
+        "A dated computer-generated typographic study",
+        "toronto-type-identity-date",
+        "cooper-hirano-theatre-poster",
+        "hierarchy",
+        "change in original layout block count",
+        "A computer-generated design card does not identify its underlying software.",
+    ),
+    (
+        "audiovisual-automation",
+        "Timestamped Web Audio automation",
+        "web-audio-parameter-timing",
+        "svg-coordinates",
+        "timing",
+        "count and order of artist-authored cue points",
+        "The coordinate system of a graphic provides no evidence of an audio clock.",
+    ),
+
 )
 
 
@@ -262,6 +317,16 @@ class Case:
 
 
 CASES = tuple(Case(*row) for row in ROWS)
+
+COMPARISON_SPANS = {
+    "twelfth-century-material": "$.date",
+    "modern-medieval-revival": "$.date",
+    "kinetic-work-and-replica": "$.dateText",
+    "computer-ink-method": "$.medium",
+    "digital-identity-layout": "$.medium",
+    "audiovisual-automation": "Chapter Coordinate Systems, Transformations and Units, viewBox",
+}
+
 
 
 def audit(graph):
@@ -288,15 +353,22 @@ def audit(graph):
                 else [claim.date.start, claim.date.end],
                 "viewingConditions": "study reads the original source scope; physical viewing unverified",
                 "observed": graph.citations(claim),
-                "comparison": {"url": other.url, "status": other.access},
+                "comparison": {
+                    "url": other.url,
+                    "status": other.access,
+                    "revision": other.revision,
+                    "locator": COMPARISON_SPANS.get(case.id),
+                    "role": "comparative context",
+                },
                 "interpretation": {
                     "role": "contemporary experiment",
                     "operator": case.operator,
                     "measure": case.metric,
                     "counterexample": case.counterexample,
                 },
-                "historicalGenerationEligible": state == "approved"
-                and claim.relation == "historical-context",
+                "historicalContextEligible": state == "approved",
+                "historicalGenerationEligible": graph.request_use(claim.id, "transform")["outcome"] == "eligible",
+                "reviewGap": "independent scholarly review pending" if state != "approved" else None,
                 "state": state,
             }
         )

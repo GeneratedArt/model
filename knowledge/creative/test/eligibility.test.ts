@@ -102,3 +102,66 @@ test("an independently tested historical lead cannot authorize a technical retri
   assert.deepEqual(eligibleMethods(checked), []);
   assert.equal(reviewInventory(checked)[0]?.withdrawn, 1);
 });
+
+test("optional target cards inherit the requested browser capability gate", () => {
+  const snapshot = loadLibrary();
+  const card = snapshot.cards.find(({ id }) => id === "gradient-noise");
+  const source = snapshot.sources[0];
+  assert.ok(card && source);
+  const technical = { ...source, checked: { ...source.checked, how: "page-read" as const } };
+  const draft: Contents = {
+    cards: [{ ...card, sources: [{ id: technical.id, role: "definition" }] }],
+    sources: [technical],
+    reviews: [],
+    support: {},
+  };
+  const unreviewed = new Library(draft);
+  const reviews = [
+    {
+      card: card.id,
+      verdict: "approved",
+      reviewer: "fixture-peer",
+      at: "2026-03-01",
+      digest: unreviewed.digest(card.id),
+      note: "Synthetic digest fixture.",
+    },
+  ];
+  const reviewed = new Library({ ...draft, reviews });
+  assert.equal(eligibleMethods(reviewed, { target: "canvas" }).length, 1);
+  assert.deepEqual(eligibleMethods(reviewed, { target: "webgpu-wgsl" }), []);
+  assert.deepEqual(
+    eligibleMethods(reviewed, {
+      target: "webgpu-wgsl",
+      browser: { name: "chrome", version: "132" },
+    }),
+    [],
+  );
+  const versions = [
+    {
+      library: "p5",
+      from: "1.0.0",
+      before: "3.0.0",
+      statement: "Return a ready image.",
+      source: technical.id,
+    },
+    {
+      library: "p5",
+      from: "2.0.0",
+      before: null,
+      statement: "Return an unresolved value.",
+      source: technical.id,
+    },
+  ];
+  const altered = {
+    ...draft,
+    cards: [{ ...card, sources: [{ id: technical.id, role: "definition" }], versions }],
+  };
+  const forVersions = new Library(altered);
+  const conflict = new Library({
+    ...altered,
+    reviews: [{ ...reviews[0]!, digest: forVersions.digest(card.id) }],
+  });
+  assert.deepEqual(eligibleMethods(conflict), []);
+  assert.deepEqual(eligibleMethods(conflict, { library: { name: "p5", version: "2.0.0" } }), []);
+  assert.equal(eligibleMethods(conflict, { library: { name: "p5", version: "1.5.0" } }).length, 1);
+});

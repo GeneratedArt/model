@@ -29,6 +29,8 @@ KINDS = frozenset(
         "work",
         "creator",
         "principle",
+        "technology",
+        "method",
     }
 )
 RELATIONS = frozenset(
@@ -42,11 +44,12 @@ RELATIONS = frozenset(
         "documented-influence",
         "comparison",
         "creative-interpretation",
+        "technical-definition",
     }
 )
 METADATA = {
     "work-credit": r"\$\.(?:contributors\[\d+\]\.fc|participants\[\d+\]\.person_name)",
-    "object-date": r"\$\.(?:date|dateText|dateRange)",
+    "object-date": r"\$\.(?:date|dateText|dateRange|dated)",
     "object-medium": r"\$\.medium",
     "object-technique": r"\$\.description",
     "catalogue-classification": r"\$\.(?:movements\[\d+\]\.name|title)",
@@ -231,18 +234,22 @@ class Source:
     revision: str | None
     content_digest: str | None
     permission: Literal["cite-only", "restricted"]
+    record_subject: str | None = None
 
     @classmethod
     def parse(cls, raw):
-        row = closed(
-            raw,
-            "id organisation title url language access scope revision contentDigest permission",
-        )
+        fields = "id organisation title url language access scope revision contentDigest permission"
+        if type(raw) is dict and "recordSubject" in raw:
+            fields += " recordSubject"
+        row = closed(raw, fields)
         access = choice(row["access"], {"read", "unavailable"}, "source_access")
         permission = choice(
             row["permission"], {"cite-only", "restricted"}, "source_permission"
         )
         uri = url(row["url"])
+        record_subject = token(row["recordSubject"]) if "recordSubject" in row else None
+        if record_subject is not None and (access != "read" or row["scope"] != "object-record"):
+            raise Refusal("object_subject_scope")
         if access == "read":
             revision, digest = row["revision"], row["contentDigest"]
             if (
@@ -271,6 +278,7 @@ class Source:
             row["revision"],
             row["contentDigest"],
             permission,
+            record_subject,
         )
 
 
@@ -388,12 +396,18 @@ class Review:
 
 
 class Graph:
-    def __init__(self, *, sources, entities, claims, reviews, withdrawals=()):
+    def __init__(self, *, sources, entities, claims, reviews, withdrawals=(), require_object_bindings=False):
         self.sources = unique(map(Source.parse, array(sources)), lambda s: s.id)
         self.entities = unique(map(Entity.parse, array(entities)), lambda e: e.id)
         self.claims = unique(map(Claim.parse, array(claims)), lambda c: c.id)
         self.reviews = tuple(map(Review.parse, array(reviews)))
         self._withdrawn = set()
+        for source in self.sources.values():
+            if source.record_subject is None:
+                if require_object_bindings and source.scope == "object-record" and source.access == "read":
+                    raise Refusal("object_subject_required")
+            elif source.record_subject not in self.entities or self.entities[source.record_subject].kind != "work":
+                raise Refusal("object_subject_scope")
         for c in self.claims.values():
             if (
                 c.subject not in self.entities
@@ -421,6 +435,7 @@ class Graph:
                 for k in ("sources", "entities", "claims", "reviews")
             },
             withdrawals=withdrawals,
+            require_object_bindings=True,
         )
 
     def digest(self, claim_id):
@@ -432,11 +447,17 @@ class Graph:
         ids = {c.subject, c.place, c.medium}
         if c.object is not None:
             ids.add(c.object)
+        sources = []
+        for span in c.spans:
+            source = asdict(self.sources[span.source])
+            if source["record_subject"] is None:
+                del source["record_subject"]
+            sources.append(source)
         payload = {
             "schema": "history-claim/1",
             "claim": asdict(c),
             "subjects": {key: asdict(self.entities[key]) for key in sorted(ids)},
-            "sources": [asdict(self.sources[s.source]) for s in c.spans],
+            "sources": sources,
         }
         return hashlib.sha256(
             json.dumps(
@@ -481,11 +502,14 @@ class Graph:
         if not all(s.access == "read" for s in sources):
             return False
         if c.relation in METADATA:
-            return self.entities[c.subject].kind == "work" and any(
+            return self.entities[c.subject].kind == "work" and all(
                 source.scope == "object-record"
+                and source.record_subject in {None, c.subject}
                 and re.fullmatch(METADATA[c.relation], span.locator)
-                for source, span in zip(sources, c.spans)
+                for source, span in zip(sources, c.spans, strict=True)
             )
+        if c.relation == "technical-definition":
+            return all(source.scope == "technical" for source in sources)
         return any(s.scope == "historical-text" for s in sources)
 
     def state(self, claim_id):
@@ -503,7 +527,7 @@ class Graph:
             and (other.subject, other.relation, other.exclusive_group)
             == (c.subject, c.relation, c.exclusive_group)
             and (other.object, other.place, other.date) != (c.object, c.place, c.date)
-            and self._active(other)
+            and all(self.sources[span.source].permission == "cite-only" for span in other.spans)
             and self._supported(other)
             for other in self.claims.values()
         ):
@@ -528,11 +552,25 @@ class Graph:
                 "locator": s.locator,
                 "revision": self.sources[s.source].revision,
                 "scope": self.sources[s.source].scope,
+                "contentDigest": self.sources[s.source].content_digest,
                 "access": self.sources[s.source].access,
                 "permission": "citation-only",
             }
             for s in c.spans
+            if s.source not in self._withdrawn and self.sources[s.source].permission == "cite-only"
         ]
+
+    def request_use(self, claim_id, purpose):
+        """A public citation supplies no permission to use a protected asset."""
+        choice(purpose, {"cite", "display", "image-study", "transform", "redistribute", "training"}, "purpose")
+        status = self.state(claim_id)
+        allowed = purpose == "cite" and status == "approved"
+        return {
+            "outcome": "eligible" if allowed else "denied",
+            "purpose": purpose,
+            "reason": None if allowed else "asset_rights_unavailable" if purpose != "cite" else status,
+            "citations": self.citations(self.claims[claim_id]) if allowed else [],
+        }
 
     def _result(self, c, status, language):
         from dataclasses import asdict
@@ -543,6 +581,7 @@ class Graph:
             "subject": entity.id,
             "label": entity.name(language),
             "relation": c.relation,
+            "object": c.object,
             "place": c.place,
             "medium": c.medium,
             "date": None if c.date is None else asdict(c.date),
@@ -561,6 +600,7 @@ class Graph:
         place=None,
         medium=None,
         date=None,
+        date_end=None,
         mode="facts",
         limit=10,
         relation=None,
@@ -578,6 +618,18 @@ class Graph:
         integer(limit, 1, 40)
         if date is not None:
             integer(date)
+        if date_end is not None:
+            integer(date_end)
+            if date is None or date > date_end:
+                raise Refusal("date_order")
+        end = date if date_end is None else date_end
+        matched_aliases = _script_aliases(text, self.entities.values())
+        named_works = {
+            entity.id for entity in self.entities.values()
+            if entity.kind == "work" and any(_normal(alias) == _normal(text)
+                                             for _, names in entity.names for alias in names)
+        } if text else set()
+
         if text and not wanted:
             return {"outcome": "abstain", "records": []}
         makers = {}
@@ -587,7 +639,7 @@ class Graph:
                 and credit.object is not None
                 and self._active(credit)
                 and self._supported(credit)
-                and (mode == "research" or self.state(credit.id) == "approved")
+                and self.state(credit.id) in ({"source-checked", "approved"} if mode == "research" else {"approved"})
             ):
                 makers.setdefault(credit.subject, []).append(
                     self.entities[credit.object]
@@ -595,12 +647,13 @@ class Graph:
         scored = []
         for c in self.claims.values():
             if (
-                (place is not None and place != c.place)
+                (named_works and not named_works.intersection({c.subject, c.object}))
+                or (place is not None and place != c.place)
                 or (medium is not None and medium != c.medium)
                 or (relation is not None and relation != c.relation)
                 or (
                     date is not None
-                    and (c.date is None or not c.date.start <= date <= c.date.end)
+                    and (c.date is None or c.date.start > end or c.date.end < date)
                 )
             ):
                 continue
@@ -618,11 +671,12 @@ class Graph:
             ]
             names = frozenset().union(*(_words(x) for x in labels))
             notes = _words(c.note + " " + c.relation + " " + c.place)
-            score = 3 * len(wanted & names) + len(wanted & notes)
+            script_match = bool(matched_aliases & {_normal(alias) for alias in labels})
+            score = 3 * len(wanted & names) + len(wanted & notes) + 5 * script_match
             if any(_normal(text) == _normal(alias) for alias in labels):
                 score += 8
             if wanted and (
-                score == 0 or len(wanted & (names | notes)) * 2 < len(wanted)
+                score == 0 or (not script_match and len(wanted & (names | notes)) * 2 < len(wanted))
             ):
                 continue
             scored.append((score, c.id, self._result(c, status, language)))
@@ -631,3 +685,48 @@ class Graph:
             "outcome": "found" if scored else "abstain",
             "records": [item[2] for item in scored[:limit]],
         }
+
+
+    def connections(self, name, *, language="en", mode="facts", depth=1, limit=12):
+        """Follow actual cited claims. A path is never reported as a new claim."""
+        locale(language)
+        choice(mode, {"facts", "research"}, "query_mode")
+        depth, limit = integer(depth, 1, 2), integer(limit, 1, 24)
+        starts = self.resolve(name)
+        if len(starts) != 1:
+            return {"outcome": "ambiguous" if starts else "abstain", "entities": list(starts), "edges": []}
+        frontier, visited = set(starts), set(starts)
+        selected = {}
+        for _ in range(depth):
+            new = set()
+            for c in sorted(self.claims.values(), key=lambda item: item.id):
+                if c.object is None or not ({c.subject, c.object} & frontier) or c.id in selected:
+                    continue
+                status = self.state(c.id)
+                if status in {"withdrawn", "candidate", "disputed"} or (mode == "facts" and status != "approved"):
+                    continue
+                selected[c.id] = self._result(c, status, language)
+                new.update({c.subject, c.object} - visited)
+                if len(selected) == limit:
+                    break
+            if len(selected) == limit or not new:
+                break
+            frontier = new
+            visited.update(new)
+        return {"outcome": "found" if selected else "abstain", "entities": list(starts), "edges": list(selected.values())}
+
+
+def _script_aliases(text, entities):
+    """Chinese aliases may occur inside a continuous sentence without word spaces."""
+    run = re.compile(r"[\u3400-\u9fff]{2,}")
+    query = _normal(text)
+    if not run.search(query):
+        return frozenset()
+    return frozenset(
+        _normal(alias)
+        for entity in entities
+        for language, aliases in entity.names
+        if language.startswith("zh")
+        for alias in aliases
+        if run.fullmatch(alias) and _normal(alias) in query
+    )
