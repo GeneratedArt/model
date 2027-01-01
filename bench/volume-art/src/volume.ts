@@ -12,12 +12,15 @@ export interface Field {
   readonly tick: number;
   readonly period: number;
   readonly density: number;
+  readonly vector?: { readonly kind: "vortex"; readonly radiansPerTick: number };
 }
 export interface Grid {
   readonly field: Field;
   readonly values: Float32Array;
   readonly valid: Uint8Array;
+  readonly vectors?: Float32Array;
 }
+const bytesPerVoxel = (f: Field) => (f.vector === undefined ? 5 : 17);
 const count = (f: Field) => f.shape[0] * f.shape[1] * f.shape[2];
 const index = (x: number, y: number, z: number, [w, h]: Field["shape"]) => (z * h + y) * w + x;
 const EPS = 1e-10;
@@ -41,11 +44,13 @@ export function validateField(f: Field, budget = 24 * 1024 * 1024) {
     !valid(f.density, 0, 8) ||
     !Number.isSafeInteger(budget) ||
     budget < 1 ||
-    count(f) * 5 > budget
+    (f.vector !== undefined &&
+      ((f.vector.kind as unknown) !== "vortex" || !valid(f.vector.radiansPerTick, -4, 4))) ||
+    count(f) * bytesPerVoxel(f) > budget
   )
     throw new Error("volume_budget_or_shape");
   return {
-    bytes: count(f) * 5,
+    bytes: count(f) * bytesPerVoxel(f),
     max: f.origin.map(
       (x, i) => x + ((f.shape[i] ?? 1) - 1) * (f.spacing[i] ?? 0),
     ) as unknown as Vec3,
@@ -67,16 +72,34 @@ function scalar(f: Field, x: number, y: number, z: number) {
     );
   return f.density * Math.exp(-4 * r * r);
 }
+function fillPlane(
+  f: Field,
+  z: number,
+  localZ: number,
+  values: Float32Array,
+  vectors?: Float32Array,
+) {
+  const [nx, ny] = f.shape;
+  for (let y = 0; y < ny; y++)
+    for (let x = 0; x < nx; x++) {
+      const cell = index(x, y, localZ, f.shape);
+      values[cell] = scalar(f, x, y, z);
+      if (vectors !== undefined && f.vector !== undefined) {
+        const omega = f.vector.radiansPerTick;
+        vectors[cell * 3] = -omega * (y - (ny - 1) / 2) * f.spacing[1];
+        vectors[cell * 3 + 1] = omega * (x - (nx - 1) / 2) * f.spacing[0];
+      }
+    }
+}
+
 export function generateGrid(f: Field, budget?: number): Grid {
   validateField(f, budget);
-  const values = new Float32Array(count(f)),
-    mask = new Uint8Array(count(f));
+  const values = new Float32Array(count(f));
+  const mask = new Uint8Array(values.length);
+  const vectors = f.vector === undefined ? undefined : new Float32Array(values.length * 3);
   mask.fill(1);
-  const [nx, ny, nz] = f.shape;
-  for (let z = 0; z < nz; z++)
-    for (let y = 0; y < ny; y++)
-      for (let x = 0; x < nx; x++) values[index(x, y, z, f.shape)] = scalar(f, x, y, z);
-  return { field: structuredClone(f), values, valid: mask };
+  for (let z = 0; z < f.shape[2]; z++) fillPlane(f, z, z, values, vectors);
+  return { field: structuredClone(f), values, valid: mask, ...(vectors ? { vectors } : {}) };
 }
 
 export function* streamBricks(
@@ -93,7 +116,7 @@ export function* streamBricks(
     depth < 2 ||
     depth > 32 ||
     !Number.isSafeInteger(budget) ||
-    nx * ny * Math.min(nz, depth + 1) * 5 > budget
+    nx * ny * Math.min(nz, depth + 1) * bytesPerVoxel(f) > budget
   )
     throw new Error("brick_budget");
   for (let start = 0; start < nz - 1; start += depth) {
@@ -101,11 +124,11 @@ export function* streamBricks(
     const end = Math.min(nz, start + depth + 1),
       values = new Float32Array(nx * ny * (end - start)),
       valid = new Uint8Array(values.length);
+    const vectors = f.vector === undefined ? undefined : new Float32Array(values.length * 3);
     valid.fill(1);
     for (let z = start; z < end; z++) {
       signal.throwIfAborted();
-      for (let y = 0; y < ny; y++)
-        for (let x = 0; x < nx; x++) values[index(x, y, z - start, f.shape)] = scalar(f, x, y, z);
+      fillPlane(f, z, z - start, values, vectors);
     }
     yield {
       start,
@@ -115,10 +138,11 @@ export function* streamBricks(
       overlap: end < nz ? 1 : 0,
       values,
       valid,
+      ...(vectors ? { vectors } : {}),
     };
   }
 }
-function interpolate(grid: Grid, p: Vec3) {
+function interpolate(grid: Grid, p: Vec3, component: 0 | 1 | 2 | null = null) {
   const { field: f } = grid;
   const axes = [0, 1, 2] as const;
   const ranges = axes.map((i) => {
@@ -136,12 +160,34 @@ function interpolate(grid: Grid, p: Vec3) {
           (x === 0 ? 1 - a[1] : a[1]) * (y === 0 ? 1 - b[1] : b[1]) * (z === 0 ? 1 - c[1] : c[1]);
         if (weight === 0) continue;
         const i = index(a[0] + x, b[0] + y, c[0] + z, f.shape);
-        const density = grid.values[i];
-        if (grid.valid[i] !== 1 || density === undefined || !valid(density, 0, 16)) return null;
+        const density = component === null ? grid.values[i] : grid.vectors?.[i * 3 + component];
+        if (
+          grid.valid[i] !== 1 ||
+          density === undefined ||
+          !valid(density, component === null ? 0 : -3200, component === null ? 16 : 3200)
+        )
+          return null;
         value += weight * density;
       }
   return value;
 }
+export function sampleVector(grid: Grid, point: Vec3, expectedTick: number): Vec3 | null {
+  const { field } = grid;
+  const { max } = validateField(field);
+  if (expectedTick !== field.tick || grid.valid.length !== count(field))
+    throw new Error("stale_or_missing_volume");
+  if (field.vector === undefined) return null;
+  if (grid.vectors?.length !== count(field) * 3) throw new Error("stale_or_missing_volume");
+  if (!point.every((value, i) => valid(value, field.origin[i] ?? Infinity, max[i] ?? -Infinity)))
+    throw new Error("outside_volume");
+  const [x, y, z] = [
+    interpolate(grid, point, 0),
+    interpolate(grid, point, 1),
+    interpolate(grid, point, 2),
+  ];
+  return x === null || y === null || z === null ? null : [x, y, z];
+}
+
 interface Ray {
   readonly origin: Vec3;
   readonly direction: Vec3;

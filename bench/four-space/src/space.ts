@@ -73,7 +73,11 @@ export interface Spin {
   readonly radians: number;
 }
 export function spin(point: Vec4, turns: readonly Spin[]): Vec4 {
-  if (point.some((x) => !Number.isFinite(x) || Math.abs(x) > 1000) || turns.length > 12)
+  if (
+    (point.length as number) !== 4 ||
+    point.some((x) => !Number.isFinite(x) || Math.abs(x) > 1000) ||
+    turns.length > 12
+  )
     throw new Error("invalid_rotation");
   const p: [number, number, number, number] = [...point];
   for (const { plane, radians } of turns) {

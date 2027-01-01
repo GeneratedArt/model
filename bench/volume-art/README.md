@@ -12,3 +12,11 @@ integration. The slice atlas remains available without GPU qualification. GLSL a
 bounded physical interval and a filterable 3D texture through the declared uniform layout. The shader
 sources need a qualified host and independently captured outputs. Restore the field tick, clipping plane
 and transfer settings to undo a change.
+
+**Drift Light** adds a ray-integrated image beside the slice atlas. The optional vortex vectors have physical units of metres per tick and use the same XYZ lattice, validity mask and overlapping brick boundaries as density. They are sampled separately from optical density. An analytic affine vortex checks trilinear interpolation. A three-sample optical integral catches reversed compositing. Large ray plates fail their work budget before allocating pixels.
+
+```bash
+GART_CHROMIUM_PATH=/usr/bin/chromium node bench/volume-art/src/device.ts --software
+```
+
+This opt-in command uses the existing network-isolated BrowserLab with the Chromium sandbox enabled. It executes the GLSL ES and WGSL 3D texture shaders, reads back every float colour in a fixed 8 × 8 target, and compares with the CPU integrator. Timings include draw and readback after four warm-up frames. Byte counts describe fixture payloads and colour and readback buffers. Physical GPU timing and residency require a hardware adapter. Use [the study exporter](../four-space/README.md) for deterministic CPU ray and slice outputs.

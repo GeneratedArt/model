@@ -10,3 +10,5 @@ Three independently sampled fixture pairs have absolute linking number one, with
 refuses that arc. The ribbon transports its side vector and distributes closing rotation over the curve.
 Base walk, phase, proximity threshold, thickness, twist and draw progress stay editable. The proof pairs
 base points with a sculptural view. Restore the prior base list, phase and strip controls for exact replay.
+
+**Linked Nocturne** allows either W pole, plus editable camera, width, colour phase and reveal. The chart validator rejects an invalid prior lift. A clipped path is marked open and receives a distinct colour. A separate projected crossing-count oracle gives absolute linking number one for the same three closed pairs. The [study exporter](../four-space/README.md) emits both the relief and a partially drawn state.

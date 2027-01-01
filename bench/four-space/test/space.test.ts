@@ -152,3 +152,32 @@ test("oblique section points retain exact four-space incidence and oriented poly
     );
   }
 });
+
+test("artist controls change the intended projection and section independently", () => {
+  const options = { normal, transparent: true, reducedMotion: true } as const;
+  const left = (svg: string) => svg.split('<g transform="translate(192 0)">')[0];
+  const right = (svg: string) => svg.split('<g transform="translate(192 0)">')[1];
+  const baseline = sliceAtlas([8], options).svg;
+  const orthographic = sliceAtlas([8], { ...options, projection: { kind: "orthographic" } }).svg;
+  assert.notEqual(left(baseline), left(orthographic));
+  assert.equal(right(baseline), right(orthographic));
+  const shifted = sliceAtlas([8], { ...options, offset: 0.6 }).svg;
+  assert.equal(left(baseline), left(shifted));
+  assert.doesNotMatch(shifted, /<polygon/u);
+  assert.notEqual(sliceAtlas([8], { ...options, shape: "simplex" }).svg, baseline);
+  assert.equal(sliceAtlas([8], options).svg, sliceAtlas([90], options).svg);
+  assert.throws(
+    () => sliceAtlas([8], { ...options, tracks: [{ plane: "zw", offset: 0, revolutions: 1.5 }] }),
+    /invalid_atlas_controls/u,
+  );
+});
+
+test("the 12-pose loop supplies a static reduced-motion frame", async () => {
+  const { sliceLoop } = await import("../src/proof.ts");
+  const controls = { normal, transparent: true, reducedMotion: true } as const;
+  assert.equal(sliceLoop(controls), sliceAtlas([0], controls).svg);
+  const loop = sliceLoop({ ...controls, reducedMotion: false });
+  assert.match(loop, /steps\(12,end\)/u);
+  assert.match(loop, /prefers-reduced-motion/u);
+  assert.match(loop, /translate\(0 2112\)/u);
+});

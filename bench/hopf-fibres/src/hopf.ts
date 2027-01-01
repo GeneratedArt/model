@@ -12,12 +12,22 @@ export function hopf([a, b, c, d]: Vec4): Vec3 {
   return [2 * (a * c + b * d), 2 * (b * c - a * d), a * a + b * b - c * c - d * d];
 }
 export function lift(base: Vec3, previous?: Vec4) {
-  if (!base.every(Number.isFinite) || Math.abs(Math.hypot(...base) - 1) > 1e-8)
+  if (
+    (base.length as number) !== 3 ||
+    !base.every(Number.isFinite) ||
+    Math.abs(Math.hypot(...base) - 1) > 1e-8
+  )
     throw new Error("invalid_base_sphere_point");
   const [x, y, z] = base;
   const r = Math.sqrt((1 + Math.abs(z)) / 2);
   const p: Vec4 = z >= 0 ? [r, 0, x / (2 * r), -y / (2 * r)] : [x / (2 * r), y / (2 * r), r, 0];
   if (previous === undefined) return p;
+  if (
+    (previous.length as number) !== 4 ||
+    !previous.every(Number.isFinite) ||
+    Math.abs(Math.hypot(...previous) - 1) > 1e-8
+  )
+    throw new Error("invalid_prior_lift");
   const re = d4(p, previous),
     im = d4(phase(p, Math.PI / 2), previous);
   return phase(p, Math.atan2(im, re));
@@ -30,10 +40,12 @@ export function fibre(
     readonly error: number;
     readonly maxPoints: number;
     readonly prior?: Vec4;
+    readonly pole?: "positive-w" | "negative-w";
   },
 ) {
-  const { near, error, maxPoints } = options;
+  const { near, error, maxPoints, pole = "positive-w" } = options;
   if (
+    !["positive-w", "negative-w"].includes(pole) ||
     !Number.isFinite(options.phase) ||
     Math.abs(options.phase) > 64 * Math.PI ||
     !Number.isFinite(near) ||
@@ -49,17 +61,18 @@ export function fibre(
     throw new Error("fibre_budget_or_control");
   const origin = phase(lift(base, options.prior), options.phase);
   const quarter = phase(origin, Math.PI / 2);
-  // Fixed pole (0,0,0,1). Clipping in the phase domain avoids bridging the eye.
+  // Clip in the phase domain at the selected W pole to avoid bridging the eye.
+  const sign = pole === "positive-w" ? 1 : -1;
   const amplitude = Math.hypot(origin[3], quarter[3]),
     threshold = 1 - near;
   const clipped = amplitude > threshold;
-  const center = Math.atan2(quarter[3], origin[3]);
+  const center = Math.atan2(sign * quarter[3], sign * origin[3]);
   const excluded = clipped ? Math.acos(threshold / amplitude) : 0;
   const start = clipped ? center + excluded : 0,
     end = clipped ? center + TAU - excluded : TAU;
   const sample = (t: number) => {
     const p = phase(origin, t),
-      scale = 1 / Math.max(near, 1 - p[3]);
+      scale = 1 / Math.max(near, 1 - sign * p[3]);
     const projected: Vec3 = [p[0] * scale, p[1] * scale, p[2] * scale];
     return { p, projected, t };
   };
