@@ -1,5 +1,6 @@
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { TARGET_CATALOGUE, type TargetProfile } from "../../creative-runtimes/src/profiles.ts";
+import { indexFixture, type Grammar } from "./index-fixture.ts";
 
 export interface ApiRecord {
   readonly version: 1;
@@ -397,6 +398,17 @@ const ENTRIES: readonly Entry[] = [
     "Adding a Blender object and linking it are separate operations.",
   ],
   [
+    "geometry-group-input",
+    "geometry-nodes",
+    "new_socket",
+    "NodeTreeInterface.new_socket(name, in_out='INPUT', socket_type='NodeSocketFloat')",
+    "declare editable modifier input",
+    "interface socket identifier; artist-facing name can change",
+    "socket = tree.interface.new_socket(name='Spacing', in_out='INPUT', socket_type='NodeSocketFloat')",
+    "bpy.types.NodeTreeInterface.html#bpy.types.NodeTreeInterface.new_socket",
+    "Blender 4.3 defines group inputs on the interface. A per-node socket or the older tree.inputs API is a different object.",
+  ],
+  [
     "vex-position",
     "vex",
     "P",
@@ -545,7 +557,7 @@ export const API_TASKS = {
     "wgsl-binding",
     "wgsl-vec3",
   ],
-  "editable-mesh": ["blender-mesh"],
+  "editable-mesh": ["blender-mesh", "geometry-group-input"],
 } as const;
 
 export function retrieveTaskApis(
@@ -584,4 +596,49 @@ export function retrieveTaskApis(
     records: matches,
     status: matches.length > 0 ? ("reference" as const) : ("withheld" as const),
   };
+}
+
+const PROFILE_GRAMMAR: Readonly<Partial<Record<string, Grammar>>> = {
+  processing: "pde",
+  openframeworks: "cpp",
+  faust: "faust",
+  "glsl-es": "glsl",
+  wgsl: "wgsl",
+};
+
+/** Attach reviewed API references to exact call sites in a frozen original fixture. */
+export function retrieveFixtureApis(
+  query: {
+    readonly profile: string;
+    readonly version: string;
+    readonly grammar: Grammar;
+    readonly digest: string;
+    readonly source: string;
+  },
+  review: readonly Review[],
+) {
+  const index = indexFixture(query.source, query.grammar);
+  const dialect = Object.hasOwn(PROFILE_GRAMMAR, query.profile)
+    ? PROFILE_GRAMMAR[query.profile]
+    : undefined;
+  if (index.digest !== query.digest)
+    return { status: "withheld" as const, reason: "fixture_changed", records: [] };
+  if (index.status !== "indexed")
+    return { status: "withheld" as const, reason: "incomplete_index", records: [] };
+  if (
+    !dialect ||
+    (query.grammar !== dialect && query.grammar !== "mixed") ||
+    (query.grammar === "mixed" && dialect !== "wgsl" && dialect !== "glsl")
+  )
+    return { status: "withheld" as const, reason: "dialect_mismatch", records: [] };
+  const records = index.sites.flatMap(({ kind, dialect: siteDialect, symbol, line }) => {
+    if (siteDialect !== dialect || kind !== "call") return [];
+    const result = retrieveApis({ profile: query.profile, version: query.version, symbol }, review);
+    return result.status === "reference"
+      ? [{ citation: { source: index.digest, line, dialect }, record: result.record }]
+      : [];
+  });
+  return records.length === 0
+    ? { status: "withheld" as const, reason: "no_current_reference", records }
+    : { status: "reference" as const, records };
 }

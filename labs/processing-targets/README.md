@@ -12,3 +12,9 @@ The fixture has one canvas and local generated geometry. Additional assets, offs
 Processing preprocessing and both display runtimes require qualified host evidence.
 Use the mapped node and diagnostic kind to locate a narrow change. Restore the prior
 VisualProgram and project digest to undo generated changes.
+
+The two numerical kernels are checked-in source shared by the desktop emitter and the original
+fixture probes. The Java host normalizes pointer coordinates in double precision before the draw
+boundary. The fixture review flags misplaced settings, device pixel density drift, foreign p5.js
+calls and reseeding in draw. The sketch lifecycle and renderer export require a qualified
+P2D display host.

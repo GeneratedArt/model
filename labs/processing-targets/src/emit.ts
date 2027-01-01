@@ -185,8 +185,8 @@ void setup() {
 }
 void draw() {
   int frame = Math.max(0, frameCount - 1 - origin) % FRAMES;
-  double px = constrain((float)mouseX / WIDTH, 0, 1);
-  double py = constrain((float)mouseY / HEIGHT, 0, 1);
+  double px = Math.min(1.0, Math.max(0.0, mouseX / (double)WIDTH));
+  double py = Math.min(1.0, Math.max(0.0, mouseY / (double)HEIGHT));
   background(GROUND);
   noStroke();
   for (Mark point : evaluate(frame, px, py)) {
@@ -231,4 +231,43 @@ export function desktopDiagnostic(
     throw new Error("invalid_source_line");
   const source = project.spans.find(({ line }) => line === issue.line) ?? null;
   return { ...issue, project: project.digest, source, hint: hints[issue.code] };
+}
+
+/** Smoke checks for the fixed source shape emitted by this adapter. Use the real host to qualify it. */
+export function reviewDesktopHost(
+  project: Extract<ReturnType<typeof emitDesktop>, { status: "generated" }>,
+  content: string = project.content,
+) {
+  if (Buffer.byteLength(content) > 160_000) throw new Error("desktop_source_budget");
+  const lines = content.trimEnd().split("\n");
+  const py = project.target === "py5";
+  const starts = py ? /^def /u : /^void /u;
+  const settings = lines.findIndex((line) =>
+    (py ? /^def settings\(/u : /^void settings\(/u).test(line),
+  );
+  const draw = lines.findIndex((line) => (py ? /^def draw\(/u : /^void draw\(/u).test(line));
+  const section = (start: number) => {
+    if (start < 0) return [];
+    const next = lines.findIndex((line, i) => i > start && starts.test(line));
+    return lines.slice(start + 1, next < 0 ? lines.length : next);
+  };
+  const set = section(settings);
+  const drawing = section(draw);
+  const size = py ? /^\s*py5\.size\(/u : /^\s*size\(/u;
+  const density = py ? /^\s*py5\.pixel_density\(1\)/u : /^\s*pixelDensity\(1\)/u;
+  return [
+    ...(settings < 0 ||
+    draw < 0 ||
+    !set.some((line) => size.test(line)) ||
+    drawing.some((line) => size.test(line))
+      ? ["lifecycle"]
+      : []),
+    ...(!set.some((line) => density.test(line)) ? ["density"] : []),
+    ...(drawing.some((line) => /(?:^|\W)(?:randomSeed|random_seed)\s*\(/u.test(line))
+      ? ["seed_in_draw"]
+      : []),
+    ...(lines.some((line) => /(?:^|\W)(?:createCanvas|new\s+p5)\s*\(/u.test(line))
+      ? ["foreign_api"]
+      : []),
+  ];
 }

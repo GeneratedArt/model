@@ -10,6 +10,8 @@ import {
   type Trace,
 } from "../src/port.ts";
 import { PORT_FIXTURES, REPLAY, study } from "./fixtures.ts";
+import { replayCpuFixtures } from "../src/cpu-replay.ts";
+import { compareField, portField } from "../src/field.ts";
 
 for (const [id, program] of Object.entries(PORT_FIXTURES)) {
   test(id + " preserves the canonical graph across three source emitters", () => {
@@ -126,4 +128,49 @@ test("artist bytes survive same-region changes and require review for a stale or
   });
   assert.equal(preserveHandRegion(region, "py5", "ink", prior, prior + "\n").status, "conflict");
   assert.equal(preserveHandRegion(region, "p5", "ink", prior, prior).status, "conflict");
+});
+
+for (const lane of ["python", "java"] as const) {
+  test(
+    lane + " pure kernel preserves six programs and three visual checkpoints per case",
+    (context) => {
+      const result = replayCpuFixtures(
+        Object.entries(PORT_FIXTURES).map(([id, graph]) => ({ id, graph, samples: REPLAY })),
+        lane,
+      );
+      if (result.status !== "observed") {
+        assert.equal(result.status, "unavailable");
+        context.skip(result.reason);
+        return;
+      }
+      assert.equal(result.fullHost, "unqualified");
+      assert.equal(result.cases.length, 6);
+      assert.ok(result.cases.every(({ raster }) => raster.length === 3));
+      assert.ok(
+        result.cases.every(({ matches }) => matches),
+        JSON.stringify(result.cases),
+      );
+    },
+  );
+}
+
+test("GLSL and WGSL field plans agree on packed controls and catch normalized row drift", () => {
+  const u = { width: 7, height: 5, phase: 0.25, gain: 0.8, colour: [1, 0.6, 0.3, 0.55] } as const;
+  const glsl = portField("gradient", "glsl-es", u);
+  const wgsl = portField("gradient", "wgsl", u);
+  assert.notEqual(glsl.shader.digest, wgsl.shader.digest);
+  assert.equal(glsl.uniformDigest, wgsl.uniformDigest);
+  const samples = glsl.expected.map(({ col, row }) => {
+    const intensity = u.gain * ((col + 0.5) / 7 + (row + 0.5) / 5) * 0.5;
+    return { col, row: 4 - row, rgba: [intensity, 0.6 * intensity, 0.3 * intensity, 0.55] };
+  });
+  const readback = {
+    shaderDigest: glsl.shader.digest,
+    uniformDigest: glsl.uniformDigest,
+    origin: "bottom-left",
+    samples,
+  } as const;
+  assert.equal(compareField(glsl, readback).status, "matches");
+  assert.equal(compareField(glsl, { ...readback, origin: "top-left" }).status, "differs");
+  assert.equal(compareField(wgsl, readback).status, "refused");
 });

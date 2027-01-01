@@ -13,5 +13,21 @@ input, resize/recovery and cleanup receipts. Lifecycle fixtures reject wrong gen
 restart attempts. Scaling can halve particle count or resolution after artist approval. Keep the
 original workload to reverse either reduction.
 
-Runtime comparisons need isolated SDKs and an approved adapter. Soak, cold and warm runs, the
-instanced sculpture, browser baseline and CPU/GPU timings remain open. No native timing rank is recorded.
+Runtime comparisons need isolated SDKs and an approved adapter. Renderer startup, soak, the
+browser baseline and GPU timings remain open. Native target rankings require measured host evidence.
+
+```bash
+node bench/native-creative-targets/src/experiment.ts
+```
+
+The experiment builds the fixed C++17 and Rust CPU drivers from the same kernel files used in source
+emission. Set `GART_RUSTC` to an approved local compiler path if `rustc` is absent from PATH.
+The first process and two subsequent processes run all six cases. Each initialization and update
+is timed separately and the final signed coordinates and velocities must exactly match the
+TypeScript reference. These are CPU measurements. SDK-linked render or soak results and GPU
+memory remain unavailable.
+
+The C++ app can carry a frozen pointer-event replay with its own digest. The independent sculpture
+fixture exports a shared GLB mesh with 64 instances and preserves their IDs on readback. A
+different seed changes heights. SDK hosts must still render that payload and qualify renderer
+cleanup, restart and performance. Discard the replay or restore its prior digest to undo it.

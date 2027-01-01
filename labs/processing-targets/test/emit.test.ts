@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { frameGeometry } from "../../../packages/visual-program/src/reference.ts";
 import { PORT_FIXTURES, REPLAY } from "../../../bench/creative-portability/test/fixtures.ts";
-import { DESKTOP_VERSION, desktopDiagnostic, emitDesktop } from "../src/emit.ts";
+import { DESKTOP_VERSION, desktopDiagnostic, emitDesktop, reviewDesktopHost } from "../src/emit.ts";
 
 for (const name of ["curve-endpoints", "rain-currents", "gesture-thread"] as const) {
   test("Processing and py5 source for " + name, () => {
@@ -19,6 +19,7 @@ for (const name of ["curve-endpoints", "rain-currents", "gesture-thread"] as con
     assert.match(java.content, /saveFrame\("frame.png"\)/u);
     assert.match(python.content, /py5.save_frame\("frame.png"\)/u);
     for (const project of [java, python]) {
+      assert.deepEqual(reviewDesktopHost(project), []);
       assert.deepEqual(project.evidence, { built: null, executed: null, verified: null });
       const lines = project.content.split("\n");
       for (const span of project.spans) {
@@ -55,6 +56,21 @@ test("source diagnostics resolve a generated line and explain host mistakes", ()
     () => desktopDiagnostic(project, { line: 0, code: "density" }),
     /invalid_source_line/u,
   );
+});
+
+test("desktop lifecycle review identifies incorrect APIs, settings and seed or density drift", () => {
+  const fixture = PORT_FIXTURES["rain-currents"];
+  const java = emitDesktop(fixture, "processing", DESKTOP_VERSION.processing);
+  const python = emitDesktop(fixture, "py5", DESKTOP_VERSION.py5);
+  assert.ok(java.status === "generated" && python.status === "generated");
+  assert.deepEqual(
+    reviewDesktopHost(java, java.content.replace("size(WIDTH", "createCanvas(WIDTH")),
+    ["lifecycle", "foreign_api"],
+  );
+  const edited = python.content
+    .replace("py5.pixel_density(1)", "py5.pixel_density(2)")
+    .replace("def draw():", "def draw():\n    py5.size(WIDTH, HEIGHT)\n    py5.random_seed(2)");
+  assert.deepEqual(reviewDesktopHost(python, edited), ["lifecycle", "density", "seed_in_draw"]);
 });
 
 test("replaying one pointer control preserves the input wave", () => {

@@ -27,6 +27,26 @@ const roles = {
   ink: [0.04, 0.09, 0.12],
 } as const;
 
+export function sceneMaterial(role: Controls["material"]) {
+  return {
+    rgba: [...roles[role], 1] as const,
+    roughness: role === "metal" ? 0.32 : 0.72,
+    metallic: role === "metal" ? 0.7 : 0,
+    colorSpace: "linear-srgb" as const,
+  };
+}
+
+function blenderPaint(role: Controls["material"]) {
+  const { rgba, metallic, roughness } = sceneMaterial(role);
+  return `mat = bpy.data.materials.new("fixture-${role}")
+mat.diffuse_color = ${JSON.stringify(rgba)}
+mat.use_nodes = True
+shader = mat.node_tree.nodes.get("Principled BSDF")
+shader.inputs["Base Color"].default_value = mat.diffuse_color
+shader.inputs["Roughness"].default_value = ${roughness}
+shader.inputs["Metallic"].default_value = ${metallic}`;
+}
+
 export function makeScene(controls: Controls) {
   const keys = ["version", "form", "count", "spacing", "scale", "time", "material"];
   if (
@@ -121,7 +141,6 @@ export function makeScene(controls: Controls) {
 
 function directSource(objects: readonly ObjectSpec[], material: Controls["material"]) {
   const records = JSON.stringify(objects);
-  const rgba = [...roles[material], 1];
   return `import bpy
 
 # Original generated scene. Run in an approved empty workspace.
@@ -130,8 +149,7 @@ if bpy.data.collections.get(NAME) is not None:
     raise RuntimeError("fixture_collection_exists")
 collection = bpy.data.collections.new(NAME)
 bpy.context.scene.collection.children.link(collection)
-mat = bpy.data.materials.new("fixture-${material}")
-mat.diffuse_color = ${JSON.stringify(rgba)}
+${blenderPaint(material)}
 
 for spec in ${records}:
     mesh = bpy.data.meshes.new(spec["id"] + "-mesh")
@@ -185,8 +203,7 @@ half.inputs[1].default_value = 0.5
 translate = tree.nodes.new("GeometryNodeTransform")
 instance = tree.nodes.new("GeometryNodeInstanceOnPoints")
 set_material = tree.nodes.new("GeometryNodeSetMaterial")
-mat = bpy.data.materials.new("fixture-${controls.material}")
-mat.diffuse_color = ${JSON.stringify([...roles[controls.material], 1])}
+${blenderPaint(controls.material)}
 set_material.inputs["Material"].default_value = mat
 link = tree.links.new
 link(inputs.outputs["Count"], circle.inputs["Vertices"])
@@ -236,6 +253,7 @@ export function emitScene(controls: Controls, target: AuthoringTarget, version: 
     scene,
     code,
     nativeArtifact: target === "vex" ? "point-wrangle.vex" : "fixture.py",
+    qualification: target === "vex" ? "research_only" : "source_generated",
     interchange:
       target === "vex"
         ? null

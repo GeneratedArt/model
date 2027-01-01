@@ -14,3 +14,10 @@ Catalogue entries describe candidate support pending independent version and lic
 
 Pin the catalogue version and snapshot fingerprint when recording a selection. Restore the earlier
 catalogue and host snapshot to reproduce an earlier decision.
+
+An explicit library inventory can rule out a missing JVM or SDK even when the target appears in the
+installed list. The emitted Processing and py5 profiles use P2D and require a native OpenGL-capable
+device. Set `requiredGpuClass` for installations where software rendering is unacceptable, and
+`artifactDigest` when a recommendation must apply to the exact measured build. A qualified
+observed receipt supports runtime stages. A synthetic receipt supports catalogue development
+through source generation. Timings and fidelity remain unknown outside the named workload.
