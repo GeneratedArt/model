@@ -30,3 +30,15 @@ It does not request permissions or open an audio output device.
 
 Rollback stages the previous validated score at an edit boundary. A static or muted export works
 independently of live device and network profiles.
+
+```sh
+node labs/live-art-programs/src/export.ts /path/to/profile-bundle
+GART_CHROMIUM_PATH=/path/to/chromium node labs/live-art-programs/src/reactive-device.ts \
+  /path/to/moving-cartography/sound-features.json /path/to/shader-proof
+```
+
+The bundle separates authored source, host-specific cues, sample clocks and local host detection. Hydra takes visual cues. SuperCollider receives a non-realtime score. Faust requires a host to apply sample-indexed control events. Finding an executable or a resolvable module does not qualify execution. The Node process host probe is separate from the observed Chromium `OfflineAudioContext` fixture.
+
+The shader proof runs an authored GLSL ES fragment shader in sandboxed WebGL2 and compares every readback pixel with an independent CPU calculation. It measures the static fallback, two feature-driven frames and a repeated presentation after frame loss. The feature data contains bounded derived energies and no full PCM or capture input. The shader test does not require Hydra. Physical GPU playback, Hydra execution, SuperCollider NRT output and Faust target rendering are separate qualifications.
+
+A delayed display frame resolves the committed audio state at its original sample. A presentation beyond the rendered cursor is explicitly unrendered. A disposed or superseded compile cannot install an edit onto a different active score. Use the original score and a cue boundary to restore a prior revision.

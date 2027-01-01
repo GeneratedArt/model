@@ -16,6 +16,15 @@ test("the independent Python wave math, geometry and visual frame references pas
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("causal features and shifted or discontinuous PCM timestamps have independent checks", () => {
+  const result = spawnSync("python3", ["-B", "bench/wave-art/test_reactive.py"], {
+    encoding: "utf8",
+    timeout: 45_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test(
   "Rust oscillator, replay and cancellation tests and independent decoded PCM checks pass",
   { skip: process.env["GART_RUN_AV_RUST"] === "1" ? false : "opt-in Rust synthesis fixture" },

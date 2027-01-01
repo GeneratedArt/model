@@ -87,3 +87,36 @@ pub fn render(
         meters: engine.meters,
     })
 }
+
+/// Serialize a bounded result from our own spectral stage with a separate peak measurement.
+pub(crate) fn filtered(
+    mut writer: impl Write,
+    rate: u32,
+    channels: usize,
+    samples: &[f32],
+) -> Result<Report, RenderError> {
+    if samples.iter().any(|value| !value.is_finite()) {
+        return Err(Refusal::NonFinite.into());
+    }
+    let frames = (samples.len() / channels) as u64;
+    let mut meters = [Meter::default(); 2];
+    header(&mut writer, frames, rate, channels as u16)?;
+    let mut buffer = Vec::with_capacity(MAX_BLOCK * channels * 2);
+    for chunk in samples.chunks(MAX_BLOCK * channels) {
+        buffer.clear();
+        for (i, &value) in chunk.iter().enumerate() {
+            let value = f64::from(value);
+            let accepted = value.clamp(-crate::LIMIT, crate::LIMIT);
+            let meter = &mut meters[i % channels];
+            meter.limit_count += u64::from(accepted != value);
+            meter.peak = meter.peak.max(accepted.abs());
+            meter.sample_sum += accepted;
+            meter.samples += 1;
+            buffer.extend_from_slice(
+                &((accepted * f64::from(i16::MAX)).round() as i16).to_le_bytes(),
+            );
+        }
+        writer.write_all(&buffer)?;
+    }
+    Ok(Report { frames, meters })
+}

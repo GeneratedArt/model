@@ -9,7 +9,23 @@ import wave
 from waves import Refusal
 
 
-def verify_movie(movie, wav, clock, frames, cue, slow_visual):
+def verify_audio_clock(packets, scale, rate, frames):
+    cursor = Fraction(0)
+    for packet in packets:
+        try:
+            pts = int(packet["pts"]) * scale
+            duration = int(packet["duration"]) * scale
+        except (KeyError, ValueError, TypeError) as error:
+            raise Refusal("movie_audio_timestamps") from error
+        if pts != cursor or duration <= 0 or (duration * rate).denominator != 1:
+            raise Refusal("movie_audio_timestamps")
+        cursor += duration
+    if cursor != Fraction(frames, rate):
+        raise Refusal("movie_audio_duration")
+    return len(packets)
+
+
+def verify_movie(movie, wav, clock, frames, cue, slow_visual, *, geometry_ramp=True):
     def run(program, *args):
         return subprocess.run(
             [program, "-v", "error", *args], check=True, capture_output=True, timeout=30
@@ -71,6 +87,22 @@ def verify_movie(movie, wav, clock, frames, cue, slow_visual):
         Fraction(i * clock.denominator, clock.numerator) for i in range(len(times))
     ]:
         raise Refusal("movie_timestamps")
+    audio_packets = json.loads(
+        run(
+            "ffprobe",
+            "-select_streams",
+            "a:0",
+            "-show_packets",
+            "-show_entries",
+            "packet=pts,duration",
+            "-of",
+            "json",
+            str(movie),
+        )
+    )["packets"]
+    audio_count = verify_audio_clock(
+        audio_packets, Fraction(audio["time_base"]), clock.rate, frames
+    )
     at = next((i for i in range(len(times)) if clock.sample(i) >= cue), None)
     ratio_frame = next(
         (i for i in range(len(times)) if clock.sample(i) // slow_visual >= cue), None
@@ -81,11 +113,12 @@ def verify_movie(movie, wav, clock, frames, cue, slow_visual):
         "pcmByteIdentity": True,
         "videoTimeBase": str(scale),
         "audioTimeBase": audio["time_base"],
+        "audioPacketsOnSampleClock": audio_count,
         "sha256": _digest(movie),
         "firstDisplayFrameAtAudioCue": at,
         "firstDisplaySampleAtAudioCue": None if at is None else clock.sample(at),
         "audioCueDisplayDelaySamples": None if at is None else clock.sample(at) - cue,
-        "firstRatioChangeFrame": ratio_frame,
+        "firstRatioChangeFrame": ratio_frame if geometry_ramp else None,
     }
 
 

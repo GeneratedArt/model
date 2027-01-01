@@ -5,6 +5,8 @@ use std::f64::consts::TAU;
 mod dsp;
 use dsp::VoiceState;
 
+pub mod graph;
+pub mod spectrum;
 pub mod study;
 pub mod wav;
 
@@ -27,6 +29,7 @@ pub enum Refusal {
     BufferBudget,
     InvalidClock,
     NonFinite,
+    SpectrumBudget,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +57,16 @@ pub struct Tone {
 pub enum Oscillator {
     Additive(Vec<Tone>),
     Wavetable(Vec<Tone>),
+    AmplitudeMod {
+        tones: Vec<Tone>,
+        rate_hz: f64,
+        depth: f64,
+    },
+    FrequencyMod {
+        tones: Vec<Tone>,
+        rate_hz: f64,
+        deviation_hz: f64,
+    },
     Noise,
     Resonator {
         modes: Vec<Tone>,
@@ -71,6 +84,26 @@ impl Oscillator {
         let tones = match self {
             Self::Noise => return Ok(1),
             Self::Additive(tones) | Self::Wavetable(tones) => tones,
+            Self::AmplitudeMod {
+                tones,
+                rate_hz,
+                depth,
+            } => {
+                if !within(*rate_hz, 1., 400.) || !within(*depth, 0., 1.) {
+                    return Err(Refusal::ControlRange);
+                }
+                tones
+            }
+            Self::FrequencyMod {
+                tones,
+                rate_hz,
+                deviation_hz,
+            } => {
+                if !within(*rate_hz, 1., 400.) || !within(*deviation_hz, 0., *rate_hz * 2.) {
+                    return Err(Refusal::ControlRange);
+                }
+                tones
+            }
             Self::Resonator { modes, radius } => {
                 if !within(*radius, 0., 0.9995) {
                     return Err(Refusal::UnstableResonance);
@@ -153,8 +186,27 @@ fn within(n: f64, lo: f64, hi: f64) -> bool {
     n.is_finite() && lo <= n && n <= hi
 }
 
-fn frequency(value: f64, highest: u8, rate: u32) -> Result<(), Refusal> {
-    if !within(value, 1., f64::from(rate) * 0.45 / f64::from(highest)) {
+fn frequency(value: f64, highest: u8, rate: u32, oscillator: &Oscillator) -> Result<(), Refusal> {
+    let (guard, minimum) = match oscillator {
+        Oscillator::AmplitudeMod { rate_hz, .. } => (*rate_hz, 1.),
+        Oscillator::FrequencyMod {
+            rate_hz,
+            deviation_hz,
+            ..
+        } => {
+            if f64::from(highest) * deviation_hz / rate_hz > 2. {
+                return Err(Refusal::Nyquist);
+            }
+            // Narrowband index <= 2. Reserve ten sidebands, with diminishing residual energy beyond that bound.
+            (10. * rate_hz, 1. + deviation_hz)
+        }
+        _ => (0., 1.),
+    };
+    if !within(
+        value,
+        minimum,
+        (f64::from(rate) * 0.45 - guard) / f64::from(highest),
+    ) {
         return Err(Refusal::Nyquist);
     }
     Ok(())
@@ -190,7 +242,7 @@ impl Score {
                 return Err(Refusal::ControlRange);
             }
             let highest = v.oscillator.highest(self.rate)?;
-            frequency(v.frequency_hz, highest, self.rate)?;
+            frequency(v.frequency_hz, highest, self.rate, &v.oscillator)?;
             harmonics.push(highest);
         }
         let mut previous = None;
@@ -210,7 +262,7 @@ impl Score {
                 return Err(Refusal::ControlRange);
             }
             match c.parameter {
-                Parameter::Frequency => frequency(c.value, harmonics[i], self.rate)?,
+                Parameter::Frequency => frequency(c.value, harmonics[i], self.rate, &v.oscillator)?,
                 Parameter::Gain if within(c.value, 0., 0.5) => (),
                 Parameter::Pan if within(c.value, -1., 1.) => (),
                 _ => return Err(Refusal::ControlRange),

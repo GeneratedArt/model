@@ -58,6 +58,18 @@ struct Mode {
 enum Kernel {
     Additive(Vec<Tone>),
     Wavetable(Vec<f64>),
+    AmplitudeMod {
+        tones: Vec<Tone>,
+        rate_hz: f64,
+        depth: f64,
+        phase: f64,
+    },
+    FrequencyMod {
+        tones: Vec<Tone>,
+        rate_hz: f64,
+        deviation_hz: f64,
+        phase: f64,
+    },
     Noise,
     Resonator(Box<([Mode; 8], Vec<Tone>, f64)>),
     Grains {
@@ -127,6 +139,26 @@ impl VoiceState {
         let kernel = match &voice.oscillator {
             Oscillator::Additive(tones) => Kernel::Additive(tones.clone()),
             Oscillator::Wavetable(tones) => Kernel::Wavetable(table(tones)),
+            Oscillator::AmplitudeMod {
+                tones,
+                rate_hz,
+                depth,
+            } => Kernel::AmplitudeMod {
+                tones: tones.clone(),
+                rate_hz: *rate_hz,
+                depth: *depth,
+                phase: 0.,
+            },
+            Oscillator::FrequencyMod {
+                tones,
+                rate_hz,
+                deviation_hz,
+            } => Kernel::FrequencyMod {
+                tones: tones.clone(),
+                rate_hz: *rate_hz,
+                deviation_hz: *deviation_hz,
+                phase: 0.,
+            },
             Oscillator::Noise => Kernel::Noise,
             Oscillator::Resonator { modes, radius } => Kernel::Resonator(Box::new((
                 [Mode { re: 0., im: 0. }; 8],
@@ -163,10 +195,30 @@ impl VoiceState {
         let frequency = self.frequency.sample();
         let pan = self.pan.sample();
         let gain = self.gain.sample();
-        let delta = frequency / f64::from(rate);
+        let mut delta = frequency / f64::from(rate);
         let wave = match &mut self.kernel {
             Kernel::Additive(tones) => additive(tones, self.phase),
             Kernel::Wavetable(data) => lookup(data, self.phase),
+            Kernel::AmplitudeMod {
+                tones,
+                rate_hz,
+                depth,
+                phase,
+            } => {
+                let envelope = 1. - *depth * 0.5 * (1. - (TAU * *phase).sin());
+                *phase = (*phase + *rate_hz / f64::from(rate)).fract();
+                additive(tones, self.phase) * envelope
+            }
+            Kernel::FrequencyMod {
+                tones,
+                rate_hz,
+                deviation_hz,
+                phase,
+            } => {
+                delta += *deviation_hz * (TAU * *phase).sin() / f64::from(rate);
+                *phase = (*phase + *rate_hz / f64::from(rate)).fract();
+                additive(tones, self.phase)
+            }
             Kernel::Noise => self.random.signed(),
             Kernel::Resonator(bank) => {
                 let (states, modes, radius) = bank.as_mut();
