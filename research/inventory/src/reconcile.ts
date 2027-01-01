@@ -103,6 +103,9 @@ export function reconcile(
     schema: "inventory/1",
     observedAt: input.listing.observedAt,
     register: input.register.state === "read" ? "LOCATED" : "PENDING_REGISTER_LOOKUP",
+    ...(input.register.state === "read"
+      ? { registerSource: { fileId: input.register.fileId, revision: input.register.revision } }
+      : {}),
     records: attested.sort((a, b) => (a.id < b.id ? -1 : 1)),
     counts,
     series,
@@ -490,6 +493,7 @@ function checkSeries(source: SeriesInput, series: InventoryInput["series"]): Ser
     unexpected,
     repeated,
     aliases,
+    ...(source.read.source === undefined ? {} : { source: source.read.source }),
   };
 }
 

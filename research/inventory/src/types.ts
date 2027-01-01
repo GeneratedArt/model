@@ -4,7 +4,7 @@ export type Unavailable = "access_denied" | "missing" | "not_attempted" | "inter
 export interface ObservedFile {
   readonly fileId: string;
   readonly title: string;
-  readonly kind: "document" | "spreadsheet" | "folder" | "other";
+  readonly kind: "document" | "spreadsheet" | "folder" | "pdf" | "other";
   /** Folder IDs from the approved root down to the parent. */
   readonly ancestry: readonly string[];
   readonly modifiedAt: string;
@@ -58,7 +58,15 @@ export type RegisterRead =
 export interface SeriesInput {
   readonly name: string;
   readonly read:
-    { readonly state: "read"; readonly ids: readonly string[] } | { readonly state: Unavailable };
+    | { readonly state: "read"; readonly ids: readonly string[]; readonly source?: SeriesSource }
+    | { readonly state: Unavailable };
+}
+
+export interface SeriesSource {
+  readonly fileId: string;
+  readonly revision: string;
+  readonly tab: string;
+  readonly range: string | null;
 }
 
 export const FACETS = ["verified", "rightsQualified", "indexed", "evaluated", "approved"] as const;
@@ -139,6 +147,7 @@ export interface SeriesCheck {
   readonly repeated: readonly string[];
   /** Spellings folded into the canonical form, such as `ci-7`. */
   readonly aliases: readonly { readonly from: string; readonly to: string }[];
+  readonly source?: SeriesSource;
 }
 
 export interface Unresolved {
@@ -151,6 +160,7 @@ export interface Inventory {
   readonly schema: "inventory/1";
   readonly observedAt: string;
   readonly register: "LOCATED" | "PENDING_REGISTER_LOOKUP";
+  readonly registerSource?: { readonly fileId: string; readonly revision: string };
   readonly records: readonly InventoryRecord[];
   readonly counts: readonly CountCheck[];
   readonly series: readonly SeriesCheck[];

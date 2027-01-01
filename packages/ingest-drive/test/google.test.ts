@@ -21,7 +21,7 @@ const meta = (id: string, mimeType: string, parents: string[], version = "7") =>
   version,
 });
 
-function provider(answer: (url: URL) => Reply) {
+function provider(answer: (url: URL) => Reply, scope?: { rootId: string; sharedDriveId?: string }) {
   const seen: { url: URL; init: RequestInit | undefined }[] = [];
   const fake = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -29,7 +29,11 @@ function provider(answer: (url: URL) => Reply) {
     const { status = 200, body } = answer(url);
     return Promise.resolve(new Response(JSON.stringify(body), { status }));
   };
-  const drive = new GoogleDriveProvider({ fetch: fake, token: () => Promise.resolve("t") });
+  const drive = new GoogleDriveProvider({
+    fetch: fake,
+    token: () => Promise.resolve("t"),
+    ...(scope === undefined ? {} : { scope }),
+  });
   return { drive, seen };
 }
 
@@ -111,6 +115,66 @@ function workspace(url: URL): Reply {
 }
 
 describe("GoogleDriveProvider", () => {
+  it("rechecks nested ancestry after extraction and refuses a moved document", async () => {
+    let nestedParent = "root";
+    let contentReads = 0;
+    const { drive } = provider(
+      (url) => {
+        if (url.pathname.endsWith("/files/doc1"))
+          return { body: meta("doc1", "application/vnd.google-apps.document", ["nested"]) };
+        if (url.pathname.endsWith("/files/nested"))
+          return { body: meta("nested", folder, [nestedParent]) };
+        if (url.pathname.endsWith("/documents/doc1")) {
+          contentReads++;
+          nestedParent = "outside";
+        }
+        return workspace(url);
+      },
+      { rootId: "root" },
+    );
+    await assert.rejects(drive.export({ ...doc, parentId: "nested" }), code("not_found"));
+    await assert.rejects(drive.export({ ...doc, parentId: "nested" }), code("not_found"));
+    assert.equal(contentReads, 1);
+  });
+
+  it("uses the supplied shared drive for folder and change listing", async () => {
+    const { drive, seen } = provider(workspace, { rootId: "root", sharedDriveId: "library" });
+    await drive.listChildren("root", null);
+    await drive.startCursor();
+    await drive.listChanges("10");
+    const scoped = seen.filter(({ url }) => !url.pathname.endsWith("/files/root"));
+    assert.equal(scoped.length, 3);
+    assert.ok(
+      scoped.every(
+        ({ url, init }) => url.searchParams.get("driveId") === "library" && init?.method === "GET",
+      ),
+    );
+    assert.equal(scoped[0]?.url.searchParams.get("corpora"), "drive");
+  });
+
+  it("interrupts a repeated page token instead of completing a walk", async () => {
+    const { drive } = provider((url) =>
+      url.pathname.endsWith("/files")
+        ? { body: { files: [], nextPageToken: "repeat" } }
+        : workspace(url),
+    );
+    const at = "2026-03-01T00:00:00.000Z";
+    const index = new DriveIndex(":memory:", () => new Date(at));
+    try {
+      const receipt = await sync(index, drive, {
+        rootId: "root",
+        rights: {
+          decide: () => ({ outcome: "denied", policyVersion: "fixture", validUntil: null }),
+        },
+        now: () => at,
+      });
+      assert.equal(receipt.outcome, "interrupted");
+      assert.equal(receipt.reason, "folder_pagination_unconfirmed");
+      assert.equal(receipt.pendingPages, 1);
+    } finally {
+      index.close();
+    }
+  });
   it("syncs a synthetic workspace with GET requests to known hosts only", async () => {
     const { drive, seen } = provider(workspace);
     const rights: RightsPort = {

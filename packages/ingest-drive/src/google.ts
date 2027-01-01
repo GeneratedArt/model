@@ -9,6 +9,7 @@ import {
   type Page,
   type Section,
 } from "./provider.ts";
+import { witnessLocation } from "./ancestry.ts";
 
 type Json = Record<string, unknown>;
 const HOSTS = new Set(["www.googleapis.com", "docs.googleapis.com", "sheets.googleapis.com"]);
@@ -76,12 +77,24 @@ export class GoogleDriveProvider implements DriveProvider {
   readonly #token: () => Promise<string>;
 
   readonly #pdf: PdfExtractor | undefined;
+  readonly #scope: { rootId: string; sharedDriveId?: string } | undefined;
 
-  constructor(options: { fetch: typeof fetch; token: () => Promise<string>; pdf?: PdfExtractor }) {
+  constructor(options: {
+    fetch: typeof fetch;
+    token: () => Promise<string>;
+    pdf?: PdfExtractor;
+    scope?: { rootId: string; sharedDriveId?: string };
+  }) {
     this.#fetch = options.fetch;
     this.name = options.fetch === globalThis.fetch ? "drive" : "synthetic";
     this.#pdf = options.pdf;
     this.#token = options.token;
+    const { scope } = options;
+    if (scope !== undefined) {
+      id(scope.rootId);
+      if (scope.sharedDriveId !== undefined) id(scope.sharedDriveId);
+      this.#scope = { ...scope };
+    }
   }
 
   async #request(
@@ -160,23 +173,38 @@ export class GoogleDriveProvider implements DriveProvider {
   }
 
   async listChildren(folderId: string, pageToken: string | null): Promise<Page<DriveFile>> {
+    const folder = this.#scope === undefined ? null : await this.getFile(folderId);
+    if (folder !== null && (folder.kind !== "folder" || folder.trashed))
+      throw new DriveError("access_denied");
+    const before =
+      folder !== null && folderId !== this.#scope?.rootId ? await this.#witness(folder) : null;
     const body = await this.#get("www.googleapis.com", "/drive/v3/files", {
       q: `'${id(folderId)}' in parents and trashed = false`,
       fields: `nextPageToken,incompleteSearch,files(${FIELDS})`,
       pageSize: "200",
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
+      ...(this.#scope?.sharedDriveId === undefined
+        ? {}
+        : { corpora: "drive", driveId: this.#scope.sharedDriveId }),
       ...(pageToken === null ? {} : { pageToken }),
     });
     // A partial answer would later look like deleted files.
     if (body["incompleteSearch"] === true) throw new DriveError("unavailable");
     if (!Array.isArray(body["files"])) throw new DriveError("unexpected_response");
+    if (folder !== null) {
+      if (before === null) await this.#sameRevision(folder);
+      else await this.#witness(folder, before.ancestry);
+    }
     return { items: body["files"].map((f) => this.#file(f)), next: str(body["nextPageToken"]) };
   }
 
   async startCursor(): Promise<string> {
     const path = "/drive/v3/changes/startPageToken";
-    const body = await this.#get("www.googleapis.com", path, { supportsAllDrives: "true" });
+    const body = await this.#get("www.googleapis.com", path, {
+      supportsAllDrives: "true",
+      ...(this.#scope?.sharedDriveId === undefined ? {} : { driveId: this.#scope.sharedDriveId }),
+    });
     return need(body["startPageToken"]);
   }
 
@@ -188,6 +216,7 @@ export class GoogleDriveProvider implements DriveProvider {
       includeRemoved: "true",
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
+      ...(this.#scope?.sharedDriveId === undefined ? {} : { driveId: this.#scope.sharedDriveId }),
     });
     if (!Array.isArray(body["changes"])) throw new DriveError("unexpected_response");
     const items = body["changes"].flatMap((c): Change[] => {
@@ -195,7 +224,9 @@ export class GoogleDriveProvider implements DriveProvider {
       if (change["changeType"] === "drive") return [];
       const fileId = id(need(change["fileId"]));
       const gone = change["removed"] === true || change["file"] === undefined;
-      return [{ fileId, file: gone ? null : this.#file(change["file"]) }];
+      const file = gone ? null : this.#file(change["file"]);
+      if (file !== null && file.fileId !== fileId) throw new DriveError("unexpected_response");
+      return [{ fileId, file }];
     });
     const next = str(body["nextPageToken"]);
     return { items, next, cursor: next === null ? need(body["newStartPageToken"]) : null };
@@ -214,7 +245,7 @@ export class GoogleDriveProvider implements DriveProvider {
   }
 
   async export(file: DriveFile): Promise<Extract> {
-    await this.#sameRevision(file);
+    const before = await this.#witness(file);
     let sections: Section[];
     switch (file.kind) {
       case "document":
@@ -229,8 +260,19 @@ export class GoogleDriveProvider implements DriveProvider {
       default:
         throw new DriveError("unavailable");
     }
-    await this.#sameRevision(file);
+    await this.#witness(file, before.ancestry);
     return { revision: file.revision, sections };
+  }
+
+  async #witness(file: DriveFile, previous?: readonly string[]) {
+    const rootId = this.#scope?.rootId;
+    if (rootId === undefined) {
+      return { file: await this.#sameRevision(file), ancestry: [] };
+    }
+    const current = await witnessLocation(this, rootId, file);
+    if (previous !== undefined && current.ancestry.join("/") !== previous.join("/"))
+      throw new DriveError("access_denied");
+    return current;
   }
 
   /** Exact single-column read for the inventory reconciler, with a live host grant. */
@@ -253,12 +295,13 @@ export class GoogleDriveProvider implements DriveProvider {
       !tab.isWellFormed()
     )
       throw new DriveError("unexpected_response");
-    const verify = async () => {
-      const observed = await this.#sameRevision(file);
-      const allowed: unknown = await current(observed).catch(() => false);
+    const verify = async (previous?: readonly string[]) => {
+      const observed = await this.#witness(file, previous);
+      const allowed: unknown = await current(observed.file).catch(() => false);
       if (allowed !== true) throw new DriveError("access_denied");
+      return observed.ancestry;
     };
-    await verify();
+    const before = await verify();
     const escaped = `'${tab.replaceAll("'", "''")}'!${range}`;
     const body = await this.#get(
       "sheets.googleapis.com",
@@ -288,7 +331,7 @@ export class GoogleDriveProvider implements DriveProvider {
       )
     )
       throw new DriveError("unexpected_response");
-    await verify();
+    await verify(before);
     return {
       fileId: file.fileId,
       revision: file.revision,
