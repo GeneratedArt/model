@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
 import { sha256, sliceLines, validateRecord, verifyContent } from "@generatedart/contracts";
 import {
@@ -337,6 +339,29 @@ describe("citations", () => {
       () => store.cite(project, sha, { path: "gone.ts", start: 1, end: 1 }, options),
       /not in the indexed revision/,
     );
+  });
+
+  it("rejects indexed source bytes that no longer match their Git blob", () => {
+    const { repo, sha } = fresh({ "a.ts": "const a = 1;\n" });
+    const dir = mkdtempSync(join(tmpdir(), "tampered-repo-graph-"));
+    const path = join(dir, "index.sqlite");
+    const graph = new GraphStore(path);
+    try {
+      graph.index("syn", openSnapshot(repo.dir, sha));
+      assert.equal(graph.pathStatus("syn", sha, "a.ts"), "indexed");
+      assert.equal(graph.pathStatus("syn", sha, "missing.ts"), "absent");
+      const editor = new DatabaseSync(path);
+      try {
+        editor.prepare("UPDATE files SET source = ? WHERE namespace = ?").run("forged", "syn");
+      } finally {
+        editor.close();
+      }
+      assert.throws(() => graph.file("syn", sha, "a.ts"), /indexed blob bytes/);
+      assert.throws(() => graph.files("syn", sha), /indexed blob bytes/);
+    } finally {
+      graph.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("covers every non-blank line of a file with passages", () => {

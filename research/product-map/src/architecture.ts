@@ -154,7 +154,12 @@ export function architecture(store: GraphStore, project: Project, revision: stri
           .filter((path) => !workflows.has(path))
           .map((path) => ({
             path,
-            state: "unknown-in-this-selection" as const,
+            state: {
+              absent: "missing-from-pinned-tree",
+              indexed: "declaration-unresolved",
+              excluded: "excluded-from-index",
+              unknown: "unknown-in-this-selection",
+            }[store.pathStatus(project.namespace, revision, path)],
             origin: store.cite(
               project,
               revision,

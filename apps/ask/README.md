@@ -120,3 +120,43 @@ preserves the distinction between an approved PR observation and code at an exac
 suite, including exact fact, refusal, symbol-path and byte-digest checks. Pass a pinned local
 Model checkout as its first argument to run the same suite against the earlier implementation.
 The independently held-out threshold remains 45/50.
+
+## Local learned retrieval
+
+The opt-in modes `dense`, `learned-fusion`, `rerank-10` and `rerank-25` require an
+[approved ONNX CPU installation](../../native/python/retrieval/README.md). Provide a local
+approval with `--retrieval-approval <file>`. The approval pins the repository ID, revision,
+classification, purpose, exact file selection, runtime and model artifacts. The worker
+receives only selected passages and returns checked source locations. Retrieval refuses to
+produce a learned receipt when the runtime, scope, isolation or artifacts are unavailable.
+
+Add `--grounded-native` to an explicit native mode to resolve supported deterministic claims
+first. Other questions return related evidence with a partial status or abstain. A similarity
+score provides a retrieval signal. Exact citations and a verified declaration support a fact.
+Named file questions reparse the cited bytes for factual values. History search considers
+observations through the authorized query time. Workflow documentation distinguishes a
+missing path in a complete tree, a file with an unresolved workflow declaration, an excluded
+file and a path outside the selected archive.
+
+Run the matched public development study from the repository root:
+
+```sh
+node apps/ask/src/cli.ts --repo . --repository GeneratedArt/model --repository-id 1510083655 \
+  --ref 317ae0fb701d434f0772140c1d48c621409805da \
+  --retrieval-study apps/ask/fixtures/model-retrieval-development.json
+```
+
+All arms use an identical bounded corpus and at most five returned non-overlapping passages.
+The report gives Recall@5 over labeled spans, MRR@5 across cases with labeled spans, citation
+readback accuracy, labeled span precision, and p95 end-to-end search time including worker
+startup. Grounded results give exact claims, unsupported claims and expected abstentions.
+Unqualified arms report `NOT_RUN` or `INCOMPLETE`; use a separately approved profile to
+measure learned arms. The public development questions exercise six files at their pinned
+revision. They are suitable for regression checks and tuning.
+
+An independent evaluator can supply a cohort outside Git with `split: "external-held-out"`,
+a matching `--ref`, and `--held-out-digest sha256:<hex>` recorded before execution. Use
+the same JSON structure as the public cohort. Freeze the candidate revision, rubric and
+questions before running. The CLI outputs aggregate metrics and never indexes the questions
+or gold labels. The evaluator still needs to judge support and review the exact candidate
+revision independently. The 45/50 gate stays in force.

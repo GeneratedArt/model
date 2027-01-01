@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { GraphStore, importArchive } from "../../../packages/repo-graph/src/index.ts";
+import { GraphStore, importArchive, openSnapshot } from "../../../packages/repo-graph/src/index.ts";
+import { SyntheticRepo } from "../../../packages/repo-graph/test/synthetic-repo.ts";
 import { architecture, compareArchitecture } from "../src/architecture.ts";
 
 const old = {
@@ -72,5 +73,26 @@ test("source diagrams compare binding, route, schedule and build changes with ex
   assert.throws(
     () => compareArchitecture(first, { ...later, repositoryId: 51 }),
     /repository identity/,
+  );
+});
+
+test("workflow drift distinguishes a missing path from an unresolved declaration", (t) => {
+  const repository = new SyntheticRepo();
+  t.after(() => repository.dispose());
+  const store = new GraphStore(":memory:");
+  t.after(() => store.close());
+  const missing = repository.write(old).commit("documented workflow is absent");
+  store.indexProject(project, openSnapshot(repository.dir, missing));
+  assert.equal(
+    architecture(store, project, missing).documented[0]?.state,
+    "missing-from-pinned-tree",
+  );
+  const present = repository
+    .write({ ".github/workflows/release.yml": "# TODO\n" })
+    .commit("no declaration yet");
+  store.indexProject(project, openSnapshot(repository.dir, present));
+  assert.equal(
+    architecture(store, project, present).documented[0]?.state,
+    "declaration-unresolved",
   );
 });

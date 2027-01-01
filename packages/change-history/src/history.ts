@@ -206,9 +206,15 @@ function locate(row: Observation, change: Change, added: ReadonlyMap<string, str
 
 export type TimelineChange = ReturnType<typeof locate>;
 
-export function timeline(rows: readonly Observation[], repositoryId: number, path: string) {
+export function timeline(
+  rows: readonly Observation[],
+  repositoryId: number,
+  path: string,
+  asOf?: string,
+) {
+  if (asOf !== undefined && !instant(asOf)) throw new Error("history_clock_unverified");
   if (!isSafeRelativePath(path)) throw new Error("history_path");
-  return latestRows(rows, repositoryId)
+  return latestRows(asOf === undefined ? rows : rows.filter((row) => row.at <= asOf), repositoryId)
     .flatMap((row) =>
       row.changes
         .filter((change) => change.path === path)
@@ -223,15 +229,19 @@ export function historySearch(
   repositoryId: number,
   query: string,
   permits: (change: TimelineChange) => boolean,
+  asOf?: string,
 ) {
   if (rows.length > 10_000 || query.length > 512 || query.trim() === "")
     throw new Error("history_query_bounds");
+  if (asOf !== undefined && !instant(asOf)) throw new Error("history_clock_unverified");
   const reference = /^(issue|pr|pull request)\s+#?(\d+)\??$/iu.exec(query.trim());
   const wanted = new Set(query.toLowerCase().match(/[a-z0-9_]+/gu));
   const result = [];
   let inspected = 0;
   for (const row of latestRows(
-    rows.filter((item) => item.repositoryId === repositoryId),
+    rows.filter(
+      (item) => item.repositoryId === repositoryId && (asOf === undefined || item.at <= asOf),
+    ),
     repositoryId,
   )) {
     if (reference !== null) {

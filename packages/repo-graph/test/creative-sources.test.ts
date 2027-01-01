@@ -122,6 +122,33 @@ test("Rust retains unresolved scope syntax and binds only a unique explicit loca
   assert.ok(right.edges.every((edge) => !edge.to.startsWith("left:")));
 });
 
+test("Rust claims only bounded unconditional literal values", () => {
+  const source = [
+    "const LIMIT: u64 = 65_536;",
+    "pub const SHIFT: i8 = -128;",
+    "const ENABLED: bool = true;",
+    "const OUT_OF_RANGE: u8 = 256;",
+    "const EXPR: u64 = LIMIT + 1;",
+    "#[cfg(unix)]",
+    "const CONDITIONAL: u64 = 7;",
+    'const LABEL: &str = "const FAKE: u16 = 1;";',
+    "const COMPUTED: u8 = { const INNER: u8 = 4; INNER };",
+  ].join("\n");
+  const values = extract("fixture.rs", source)
+    .filter(({ kind }) => kind === "constant_value")
+    .map(({ name, start, data }) => [name, start, data["value"]]);
+  assert.deepEqual(values, [
+    ["LIMIT", 1, 65536],
+    ["SHIFT", 2, -128],
+    ["ENABLED", 3, true],
+    ["OUT_OF_RANGE", 4, null],
+    ["EXPR", 5, null],
+    ["CONDITIONAL", 6, null],
+    ["LABEL", 8, null],
+    ["COMPUTED", 9, null],
+  ]);
+});
+
 test("shader fixtures identify stages, resources, locations and unsupported preprocessing", () => {
   const wgsl = extract("art/study.wgsl", WGSL);
   for (const name of ["camera", "paint", "xy", "vertex_main", "fragment_main", "update"])

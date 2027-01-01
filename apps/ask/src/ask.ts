@@ -9,6 +9,7 @@ import {
 import type { Memory } from "@generatedart/memory";
 import {
   analyse,
+  extract,
   link,
   passages,
   type Finding,
@@ -26,6 +27,7 @@ import {
   type TimelineChange,
 } from "../../../packages/change-history/src/history.ts";
 import { rankNative, type NativeMode } from "./native-retrieval.ts";
+import { localRetrieval } from "./local-retrieval.ts";
 import { DEFAULT_VARIANT, Retriever, type Embed, type Ranked, type Variant } from "./retrieve.ts";
 import { PROBLEM, terms, words, type Term } from "./words.ts";
 
@@ -339,16 +341,38 @@ export class Ask {
     return answer;
   }
 
-  nativeSearch(q: Question, mode: NativeMode = "lexical") {
+  nativeSearch(
+    q: Question,
+    mode: NativeMode = "lexical",
+    options: { approval?: string; paths?: readonly string[]; completeCorpus?: boolean } = {},
+  ) {
     const scope = this.#scope(q);
     const { store, project } = this.#options;
-    const rows = rankNative(
-      project,
-      q,
-      store.files(project.namespace, q.revision, scope.paths),
-      scope.key,
-      mode,
-    );
+    const learned =
+      mode === "dense" || mode === "learned-fusion" || mode === "rerank-10" || mode === "rerank-25";
+    if (learned && options.approval === undefined)
+      throw new Error("local_retrieval_approval_required");
+    const local =
+      learned && options.approval !== undefined
+        ? localRetrieval(options.approval, project, q, mode === "learned-fusion" ? "fusion" : mode)
+        : undefined;
+    const selected = options.paths ?? (local === undefined ? undefined : [...local.paths]);
+    const paths =
+      selected === undefined
+        ? scope.paths
+        : new Set(
+            selected.filter(
+              (path) => (scope.paths?.has(path) ?? true) && (local?.paths.has(path) ?? true),
+            ),
+          );
+    if (selected !== undefined && selected.length !== paths?.size)
+      throw new NotPermitted("source permission unavailable");
+    const files = store.files(project.namespace, q.revision, paths);
+    if (selected !== undefined && files.length !== selected.length)
+      throw new Error("retrieval_source_unavailable");
+    this.#recheck(q, scope);
+    const rows = rankNative(project, q, files, scope.key, mode, local, options.completeCorpus);
+    this.#recheck(q, scope);
     const citations = rows.hits.map((row) =>
       this.#cite(q, { ...row, shows: row.symbol || "matching source" }),
     );
@@ -360,17 +384,67 @@ export class Ask {
       citations,
       considered: rows.considered,
       retained: rows.retained,
+      execution: rows.execution,
     };
   }
 
-  fact(q: Question, input: unknown) {
+  /** Learned similarity can suggest citations. A factual conclusion still needs a verified declaration. */
+  grounded(q: Question, mode: NativeMode, options: Parameters<Ask["nativeSearch"]>[2] = {}) {
+    const scope = this.#scope(q);
+    if (outside(q.text) !== null)
+      return {
+        status: "abstained" as const,
+        reason: "external_evidence_required",
+        evidence: null,
+        fact: null,
+      };
+    const input = engineeringFactQuery(q.text);
+    if (input !== null) {
+      const fact = this.fact(q, input, options.paths);
+      this.#recheck(q, scope);
+      return { status: fact.status, reason: fact.reason, evidence: null, fact };
+    }
+    const evidence = this.nativeSearch(q, mode, options);
+    this.#recheck(q, scope);
+    return {
+      status: evidence.citations.length > 0 ? ("partial" as const) : ("abstained" as const),
+      reason: "no_supported_fact",
+      evidence,
+      fact: null,
+    };
+  }
+
+  fact(q: Question, input: unknown, selected?: readonly string[]) {
     const scope = this.#scope(q);
     const query = parseFactQuery(input);
     const { store, project } = this.#options;
-    const result = extractFact(
-      query,
-      factRows(query, store.files(project.namespace, q.revision, scope.paths)),
-    );
+    if (selected?.some((path) => scope.paths?.has(path) === false))
+      throw new NotPermitted("source permission unavailable");
+    const paths = selected === undefined ? scope.paths : new Set(selected);
+    if (
+      selected !== undefined &&
+      selected.some((path) => store.pathStatus(project.namespace, q.revision, path) !== "indexed")
+    )
+      throw new Error("retrieval_source_unavailable");
+    const named = query.path;
+    const source =
+      named !== undefined && paths?.has(named) !== false
+        ? store.file(project.namespace, q.revision, named)
+        : null;
+    // Reparse named source from pinned bytes before using its fact cache.
+    const sources =
+      named === undefined
+        ? store.files(project.namespace, q.revision, paths)
+        : source === null
+          ? []
+          : [
+              {
+                ...source,
+                path: named,
+                facts: extract(named, source.source.replaceAll("\r\n", "\n")),
+              },
+            ];
+    const result = extractFact(query, factRows(query, sources));
     const citations = result.evidence.map((row) => this.#cite(q, { ...row, shows: row.name }));
     this.#recheck(q, scope);
     const body = {
@@ -406,11 +480,11 @@ export class Ask {
     return { ...body, digest: structuredDigest("grounded-difference/1", body) };
   }
 
-  verifyFact(q: Question, input: unknown, answer: unknown): boolean {
+  verifyFact(q: Question, input: unknown, answer: unknown, paths?: readonly string[]): boolean {
     try {
       return (
         structuredDigest("verified-grounded-fact/1", answer) ===
-        structuredDigest("verified-grounded-fact/1", this.fact(q, input))
+        structuredDigest("verified-grounded-fact/1", this.fact(q, input, paths))
       );
     } catch {
       return false;
@@ -432,8 +506,11 @@ export class Ask {
         const scope = this.#scope({ ...q, revision: check.revision });
         if (check.blob === null)
           return (
+            scope.paths === undefined &&
             store.report(project.namespace, check.revision)?.coverage === "complete" &&
-            store.file(project.namespace, check.revision, check.path) === null &&
+            !store
+              .identities(project.namespace, check.revision)
+              .some(({ path }) => path === check.path) &&
             !store
               .exclusions(project.namespace, check.revision)
               .some(({ path }) => path === check.path)
@@ -450,7 +527,7 @@ export class Ask {
 
   changes(q: Question, path: string, observations: readonly Observation[]) {
     const active = this.#scope(q);
-    const changes = timeline(observations, this.#options.project.repositoryId, path).filter(
+    const changes = timeline(observations, this.#options.project.repositoryId, path, q.at).filter(
       (change) => this.#historyScope(q, change),
     );
     this.#recheck(q, active);
@@ -461,8 +538,12 @@ export class Ask {
   searchHistory(q: Question, observations: readonly Observation[]) {
     const active = this.#scope(q);
     const { project } = this.#options;
-    const hits = historySearch(observations, project.repositoryId, q.text, (change) =>
-      this.#historyScope(q, change),
+    const hits = historySearch(
+      observations,
+      project.repositoryId,
+      q.text,
+      (change) => this.#historyScope(q, change),
+      q.at,
     );
     this.#recheck(q, active);
     return hits
@@ -507,6 +588,23 @@ export class Ask {
       evidenceClass,
     });
     return { ...at, source };
+  }
+
+  verifyCitation(q: Question, citation: Citation): boolean {
+    try {
+      const current = this.#scope(q);
+      if (current.paths !== undefined && !current.paths.has(citation.path)) return false;
+      if (citation.source.createdAt > q.at) return false;
+      const rebuilt = this.#cite({ ...q, at: citation.source.createdAt }, citation);
+      this.#recheck(q, current);
+      return (
+        rebuilt.source.digest === citation.source.digest &&
+        structuredDigest("citation-readback/1", rebuilt.source) ===
+          structuredDigest("citation-readback/1", citation.source)
+      );
+    } catch {
+      return false;
+    }
   }
 
   #answer(q: Question, lessons: readonly Claim[], loaded: Loaded): Answer {

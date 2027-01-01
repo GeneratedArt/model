@@ -218,7 +218,8 @@ def semantic(query, sources, texts, embed, require):
 
 
 def search(
-    query, candidates, scope, get_view, mode="lexical", local=None, rerank=None, limit=5
+    query, candidates, scope, get_view, mode="lexical", local=None, rerank=None, limit=5,
+    require_local=False,
 ):
     if (
         mode not in MODES
@@ -230,6 +231,8 @@ def search(
         or not instant(scope.at)
     ):
         raise Refusal("invalid_query")
+    if require_local and (local is None or (mode.startswith("rerank-") and rerank is None)):
+        raise Refusal("local_semantic_unavailable")
     candidates = tuple(candidates)
     if len(candidates) > LIMIT:
         raise Refusal("corpus_budget")
@@ -289,10 +292,10 @@ def search(
         except Refusal as error:
             if str(error) == "permissions_changed":
                 raise
-            if mode == "dense":
+            if mode == "dense" or require_local:
                 raise Refusal("local_semantic_unavailable") from None
         except (OSError, RuntimeError):
-            if mode == "dense":
+            if mode == "dense" or require_local:
                 raise Refusal("local_semantic_unavailable") from None
         else:
             lists.append(ranked(values))
@@ -324,10 +327,11 @@ def search(
                     ordered[:top], key=lambda k: (-reweighted[k], -fused[k], k)
                 )
             except Refusal as error:
-                if str(error) == "permissions_changed":
+                if str(error) == "permissions_changed" or require_local:
                     raise
             except (OSError, RuntimeError):
-                pass
+                if require_local:
+                    raise Refusal("local_reranking_unavailable") from None
     end = require()
     hits = []
     for key in ordered:

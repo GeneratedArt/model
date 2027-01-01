@@ -76,9 +76,15 @@ export function extractRust(source: string, sink: FactSink): void {
   // Rust's higher grammar is intentionally unresolved for inferred types, macros and imports.
   const statements =
     /(^|[;{}\n])\s*((?:#\s*\[[^\]\n]+\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern)\s+)*(?:(fn|mod|struct|enum|trait|const|type|static)\s+([A-Za-z_][\w]*)|(impl)\s+([^;{\n]+)|(?:macro_rules\s*!\s*)(\w+)|(use)\s+([^;\n]+);)/gu;
+  let depth = 0;
+  let scanned = 0;
   for (const m of code.matchAll(statements)) {
     const boundary = m.index + (m[1]?.length ?? 0);
     const at = boundary + code.slice(boundary, m.index + m[0].length).search(/\S/u);
+    for (; scanned < at; scanned++) {
+      if (code[scanned] === "{") depth++;
+      if (code[scanned] === "}") depth--;
+    }
     while (blocks.length > 0 && (blocks.at(-1)?.end ?? -1) < at) blocks.pop();
     if (blocks.some((b) => b.macro)) continue;
     const tag =
@@ -131,8 +137,30 @@ export function extractRust(source: string, sink: FactSink): void {
     }
     if (tag !== "use" && tag !== "macro")
       sink.add("symbol", qualified, startLine, endLine, parent, data);
+    if (tag === "const" && depth === 0) {
+      const simpleTail =
+        nextEnd >= headEnd && nextEnd - headEnd <= 160 && (nextBrace === -1 || nextEnd < nextBrace);
+      sink.add("constant_value", ident, startLine, simpleTail ? line(nextEnd) : startLine, null, {
+        ...data,
+        value: conditional || !simpleTail ? null : rustLiteral(code.slice(headEnd, nextEnd)),
+      });
+    }
     if (close !== undefined && ["impl", "mod", "fn", "trait", "macro"].includes(tag)) {
       blocks.push({ qualifier: qualified, end: close, macro: tag === "macro", conditional });
     }
   }
+}
+
+/** Source literals only. Never resolve a name, evaluate a Rust expression or expand a macro. */
+function rustLiteral(tail: string): number | boolean | null {
+  const boolean = /^\s*:\s*bool\s*=\s*(true|false)\s*$/u.exec(tail)?.[1];
+  if (boolean !== undefined) return boolean === "true";
+  const integer = /^\s*:\s*([ui])(8|16|32|64|128)\s*=\s*(-?[0-9][0-9_]*)\s*$/u.exec(tail);
+  if (integer?.[3] === undefined) return null;
+  const value = Number(integer[3].replaceAll("_", ""));
+  const signed = integer[1] === "i";
+  const limit = 2 ** (Number(integer[2]) - (signed ? 1 : 0));
+  return Number.isSafeInteger(value) && value >= (signed ? -limit : 0) && value < limit
+    ? value
+    : null;
 }
