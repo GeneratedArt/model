@@ -250,3 +250,128 @@ test("rejects billboards, unknown provenance, missing materials and wrong units"
     /invalid_scene_node/u,
   );
 });
+
+test("typed descriptions bind containment, stacks and two left coordinate bases to reviewed anchors", () => {
+  const commands = [
+    ["two translucent vessels inside an open frame", "inside"],
+    ["two opaque blocks stacked on a pedestal", "supported-by"],
+    ["two blocks to the viewer's left of a pedestal", "left-of"],
+    ["two ribbons to the object's left of a pedestal", "left-of"],
+  ] as const;
+  for (const [command, kind] of commands) {
+    const brief = approveBrief(
+      {
+        version: 1,
+        revision: 1,
+        source: sourceFor(command, "en", "typed"),
+        features: [
+          feature("dimensions", 3),
+          feature("deliverables", ["scene3d"]),
+          feature("subjectCount", 2),
+        ],
+        open: [],
+      },
+      1,
+    );
+    const words = spatialWords(command);
+    const scale = { size: [0.45, 0.8, 0.28], spacing: 0.7, clearance: 0.13 } as const;
+    assert.throws(() => sceneFromBrief(brief, words, scale), /unreviewed_anchor_scale/u);
+    const layout = sceneFromBrief(brief, words, {
+      ...scale,
+      anchorSize: [2, 1.8, 0.85],
+      anchorYaw: 0.54,
+    });
+    assert.equal(layout.scene.nodes.length, 3);
+    assert.equal(layout.scene.relations.filter((relation) => relation.kind === kind).length, 2);
+    assert.deepEqual(layout.observations.violations, []);
+    const compiled = assemble(layout.scene);
+    assert.equal(compiled.status, "assembled");
+    assert.ok(decodeGlb(compiled.glb.bytes).instances[0]?.yaw);
+  }
+  assert.equal(spatialWords("two blocks left of a pedestal").status, "unresolved");
+  assert.equal(spatialWords("one fins around an empty chamber").status, "unresolved");
+});
+
+test("a tilted poster still fails depth validation and edits must preserve a rotated enclosure", () => {
+  const card = { ...object("card", [0.35, 0, 0.97], [0.24, 0.24, 0.24]), parent: "holder" };
+  const holder = { ...object("holder", [0, 0, 0], [1, 1, 2]), yaw: Math.PI / 3 };
+  const scene: SemanticScene = {
+    ...base,
+    nodes: [holder, card],
+    relations: [
+      { kind: "inside", subject: card.id, object: holder.id, margin: 0, basis: "object-local" },
+    ],
+  };
+  const proof = inspectScene(scene);
+  assert.equal(proof.violations.length, 1);
+  const mesh = {
+    positions: [
+      [0, 0, 0],
+      [1, 0, 1],
+      [1, 1, 2],
+    ] as const,
+    normals: [] as const,
+    uv: [] as const,
+    indices: [0, 1, 2],
+  };
+  assert.throws(
+    () => multiView([{ id: "tilted", mesh, offset: [0, 0, 0], material: matte, yaw: 0.5 }]),
+    /billboard_only/u,
+  );
+  assert.throws(
+    () =>
+      inspectScene({
+        ...scene,
+        nodes: [holder, { ...card, modelUri: "unreviewed" }],
+      } as SemanticScene),
+    /invalid_scene_node/u,
+  );
+});
+
+test("artifact delivery retains camera certificates and bounds a separately approved local fixture", async () => {
+  const { deliverScene, compareObjectFixture } = await import("../src/delivery.ts");
+  const { encodeGlb } = await import("../../../bench/procedural-3d/src/gltf.ts");
+  const { foldedPanel } = await import("../../../bench/procedural-3d/src/mesh.ts");
+  const layout = sceneFromBrief(approved, spatialWords(text), {
+    size: [0.4, 1.2, 0.18],
+    spacing: 1.6,
+    clearance: 1.8,
+  });
+  const delivery = deliverScene(layout.scene);
+  assert.equal(delivery.status, "assembled");
+  assert.ok(delivery.cameraTests.every((v) => v.outsideFrame + v.depthClipped === 0));
+  assert.deepEqual(
+    delivery.proof.views.map(({ counts }) => [...counts]),
+    delivery.readback.views.map(({ counts }) => [...counts]),
+  );
+  const specimen = encodeGlb(
+    [
+      {
+        id: "folded-alternative",
+        mesh: foldedPanel(0.35, 1.1, 0.05, 3, 0.1),
+        material: matte,
+        offset: [0, 0, 0],
+      },
+    ],
+    true,
+  );
+  const grants = {
+    approval: "synthetic-original-offline-fixture",
+    brief: layout.scene.approvedBrief,
+    digest: specimen.digest,
+    bounds: [0.4, 1.2, 0.18],
+  } as const;
+  const observed = compareObjectFixture(layout.scene, specimen.bytes, grants);
+  assert.equal(observed.generatorExecution, "unmeasured");
+  assert.equal(observed.baseline.length, 3);
+  assert.ok(observed.candidate.triangles > 100);
+  assert.throws(
+    () =>
+      compareObjectFixture(layout.scene, specimen.bytes, { ...grants, bounds: [0.4, 1.2, 0.04] }),
+    /object_fixture_bounds/u,
+  );
+  assert.throws(
+    () => compareObjectFixture(layout.scene, specimen.bytes, { ...grants, brief: "unreviewed" }),
+    /unapproved_object_fixture/u,
+  );
+});

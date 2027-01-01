@@ -84,5 +84,37 @@ export const PROFILES = {
     system: "mass",
     ratio: 1.18,
   },
+  organic: {
+    region: "United States and international practice",
+    period: "early and mid-twentieth century",
+    motif: "continuity among site, material, and inhabitable form",
+    variation: "Site relationships and indoor-outdoor connections vary across Wright's works.",
+    counterexample: "Curvature alone does not establish a relationship to site or occupation.",
+    source: "https://whc.unesco.org/en/list/1496/",
+    system: "rib-canopy",
+    ratio: 1.24,
+  },
+  parametric: {
+    region: "international architectural design discourse",
+    period: "late twentieth and early twenty-first centuries",
+    motif: "parameter relationships coordinate a family of changing elements",
+    variation:
+      "Parametricism is a proposed design position. Parametric tools also serve other architectures.",
+    counterexample: "A freeform surface can be sculpted without any parametric relationships.",
+    source: "https://doi.org/10.1002/ad.912",
+    system: "folded-screen",
+    ratio: 1.32,
+  },
+  computational: {
+    region: "university research pavilion programme in Stuttgart, Germany",
+    period: "2014–2015 case study",
+    motif: "differentiated elements assembled into a larger articulated surface",
+    variation:
+      "The cited research pavilion integrates fabrication and biological inspiration. These fixtures use neither its material process nor its geometry.",
+    counterexample: "A repeated panel grid by itself supplies no assembly or fabrication evidence.",
+    source: "https://www.icd.uni-stuttgart.de/projects/icd-itke-research-pavilion-2014-15/",
+    system: "segmented-screen",
+    ratio: 1.46,
+  },
 } as const;
 export type ProfileId = keyof typeof PROFILES;

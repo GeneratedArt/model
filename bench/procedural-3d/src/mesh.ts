@@ -1,22 +1,29 @@
 import { add, bounds3, cross, dot, mul, sub, unit, type Vec2, type Vec3 } from "./vector.ts";
 
+import { inspectBaseTexture, type BaseTexture } from "./texture.ts";
+
+export type Tangent = readonly [number, number, number, number];
+
 export interface Mesh {
   readonly positions: readonly Vec3[];
   readonly normals: readonly Vec3[];
   readonly uv: readonly Vec2[];
   readonly indices: readonly number[];
+  readonly tangents?: readonly Tangent[];
 }
 export interface Instance {
   readonly id: string;
   readonly mesh: Mesh;
   readonly material: Material;
   readonly offset: Vec3;
+  readonly yaw?: number;
 }
 export interface Material {
   readonly rgba: readonly [number, number, number, number];
   readonly roughness: number;
   readonly metallic: number;
   readonly colorSpace: "linear-srgb";
+  readonly baseTexture?: BaseTexture;
 }
 const bounded = (n: number, min: number, max: number) => Number.isFinite(n) && min <= n && n <= max;
 const resolution = (n: number, min: number, max: number) =>
@@ -34,6 +41,7 @@ export function checkMaterial(m: Material) {
     ![...m.rgba, m.roughness, m.metallic].every((x) => bounded(x, 0, 1))
   )
     throw new Error("material_transfer_or_range");
+  if (m.baseTexture !== undefined) inspectBaseTexture(m.baseTexture);
 }
 
 function patch(
@@ -183,6 +191,13 @@ export function instanceField(count: number, seed: number, step: number) {
   }));
 }
 
+/** Resolve a topology index without trusting unchecked array indexing. */
+export function meshEntry<T>(entries: readonly T[], index: number): T {
+  const value = entries[index];
+  if (value === undefined) throw new Error("invalid_index");
+  return value;
+}
+
 export function inspectMesh(mesh: Mesh) {
   const n = mesh.positions.length;
   if (
@@ -191,7 +206,8 @@ export function inspectMesh(mesh: Mesh) {
     mesh.indices.length > 120_000 ||
     mesh.indices.length % 3 !== 0 ||
     mesh.normals.length !== n ||
-    mesh.uv.length !== n
+    mesh.uv.length !== n ||
+    (mesh.tangents !== undefined && mesh.tangents.length !== n)
   )
     throw new Error("mesh_budget_or_shape");
   if (
@@ -211,6 +227,20 @@ export function inspectMesh(mesh: Mesh) {
     )
   )
     throw new Error("normal_length");
+  if (mesh.tangents !== undefined)
+    for (const [i, tangent] of mesh.tangents.entries()) {
+      const [x, y, z, sign] = tangent;
+      const normal = mesh.normals[i];
+      if (
+        (tangent.length as number) !== 4 ||
+        !normal ||
+        Math.abs(Math.hypot(x, y, z) - 1) > 1e-4 ||
+        ![x, y, z].every(Number.isFinite) ||
+        (sign !== -1 && sign !== 1) ||
+        Math.abs(dot([x, y, z], normal)) > 1e-4
+      )
+        throw new Error("invalid_mesh_tangent");
+    }
   for (let at = 0; at < mesh.indices.length; at += 3) {
     const i = mesh.indices[at] ?? -1,
       j = mesh.indices[at + 1] ?? -1,
@@ -252,6 +282,34 @@ export function inspectMesh(mesh: Mesh) {
     bounds: bounds3(mesh.positions),
     vertices: n,
     triangles: mesh.indices.length / 3,
-    bytes: n * 32 + mesh.indices.length * 4,
+    bytes: n * (mesh.tangents === undefined ? 32 : 48) + mesh.indices.length * 4,
   };
+}
+
+/** One orientable façade patch. Its analytic normal follows the XY parameterization. */
+export function foldedPanel(
+  width: number,
+  height: number,
+  amplitude: number,
+  folds: number,
+  phase: number,
+): Mesh {
+  if (
+    !bounded(width, 0.1, 12) ||
+    !bounded(height, 0.1, 12) ||
+    !bounded(amplitude, 0, 0.5) ||
+    !resolution(folds, 1, 8) ||
+    !bounded(phase, -2 * Math.PI, 2 * Math.PI)
+  )
+    throw new Error("invalid_folded_panel");
+  return patch(12, folds * 10, (u, v) => {
+    const t = 2 * Math.PI * folds * u + phase;
+    const wave = 0.58 + 0.42 * Math.sin(Math.PI * v);
+    const dzdx = (amplitude * 2 * Math.PI * folds * Math.cos(t) * wave) / width;
+    const dzdy = (amplitude * 0.42 * Math.PI * Math.sin(t) * Math.cos(Math.PI * v)) / height;
+    return {
+      p: [(u - 0.5) * width, (v - 0.5) * height, amplitude * Math.sin(t) * wave],
+      n: [-dzdx, -dzdy, 1],
+    };
+  });
 }

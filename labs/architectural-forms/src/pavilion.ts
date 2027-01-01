@@ -1,6 +1,7 @@
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 import {
   box,
+  foldedPanel,
   sweep,
   matte,
   type Instance,
@@ -8,8 +9,14 @@ import {
   type Material,
 } from "../../../bench/procedural-3d/src/mesh.ts";
 import { encodeGlb } from "../../../bench/procedural-3d/src/gltf.ts";
-import { add, bounds3, type Vec2, type Vec3 } from "../../../bench/procedural-3d/src/vector.ts";
+import {
+  bounds3,
+  placePoint,
+  type Vec2,
+  type Vec3,
+} from "../../../bench/procedural-3d/src/vector.ts";
 import { multiView } from "../../concept-scenes/src/proof.ts";
+import { wovenTexture } from "../../../bench/procedural-3d/src/texture.ts";
 import { PROFILES, type ProfileId } from "./profiles.ts";
 
 const footprint = { width: 8, depth: 8, clearWidth: 2.4 } as const;
@@ -23,9 +30,40 @@ export interface Pavilion {
   readonly light: number;
   readonly wind: number;
   readonly claim: "fictional-art-study";
+  readonly ornament?: number;
+  readonly curvature?: number;
+  readonly cutAt?: number;
 }
 const proper = (n: number, min: number, max: number) => Number.isFinite(n) && min <= n && n <= max;
+/** Two circular centres with common springline. Set centre spacing to zero for a round arch. */
+export function archCenterline(
+  halfSpan: number,
+  springHeight: number,
+  centerOffset: number,
+): Vec2[] {
+  if (
+    !proper(halfSpan, 0.08, 4) ||
+    !proper(springHeight, 0.1, 8) ||
+    !proper(centerOffset, 0, halfSpan)
+  )
+    throw new Error("invalid_arch_profile");
+  const radius = halfSpan + centerOffset;
+  const limit = Math.acos(centerOffset / radius);
+  const right = Array.from({ length: 13 }, (_, i): Vec2 => [
+    i === 12 ? 0 : radius * Math.cos((limit * i) / 12) - centerOffset,
+    springHeight + radius * Math.sin((limit * i) / 12),
+  ]);
+  return [
+    ...right,
+    ...right
+      .slice(0, -1)
+      .reverse()
+      .map(([x, y]): Vec2 => [-x, y]),
+  ];
+}
+
 export function pavilion(control: Pavilion) {
+  const { ornament = 0, curvature = 0.5, cutAt = 0 } = control;
   if (
     (control.version as unknown) !== 1 ||
     (control.claim as unknown) !== "fictional-art-study" ||
@@ -35,7 +73,10 @@ export function pavilion(control: Pavilion) {
     control.bays > 5 ||
     !proper(control.openness, 0, 1) ||
     !proper(control.light, 0, 1) ||
-    !proper(control.wind, -1, 1)
+    !proper(control.wind, -1, 1) ||
+    !proper(ornament, 0, 1) ||
+    !proper(curvature, 0, 1) ||
+    !proper(cutAt, -3.2, 3.2)
   )
     throw new Error("invalid_pavilion_controls");
   const description = PROFILES[control.profile];
@@ -49,6 +90,17 @@ export function pavilion(control: Pavilion) {
   const open: number[] = [];
   const sidePositions = [-3.45, 3.45];
   const system = description.system;
+  const screenPaint: Material = {
+    ...frame,
+    rgba: [0.74, 0.55, 0.4, 1],
+    roughness: 0.79,
+    baseTexture: wovenTexture({
+      size: 32,
+      repeats: 4,
+      ground: [0.14, 0.06, 0.025],
+      thread: [0.72, 0.54, 0.25],
+    }),
+  };
   const toSide = (mesh: Mesh): Mesh => {
     const transform = ([x, y, z]: Vec3): Vec3 => [z, y, -x];
     return {
@@ -69,24 +121,10 @@ export function pavilion(control: Pavilion) {
       const post = system === "mass" ? 0.42 : system === "trabeated" ? 0.23 : 0.14;
       solid(`post-${side}-${i}`, [post, height, post], [x, height / 2, origin]);
       if (radial) {
-        const w = (bay - post * 2) * 0.43,
-          h = system === "pointed-arch" ? w * 1.22 : w;
-        const path = Array.from({ length: 25 }, (_, j): Vec2 => {
-          const t = (j / 24) * Math.PI,
-            y = Math.sin(t);
-          return [
-            w * Math.cos(t),
-            height - h - 0.09 + (system === "pointed-arch" ? 1.22 : 1) * h * y,
-          ];
-        });
-        // The two arcs meet with a deliberate change in slope at the crown.
-        const profile =
-          system === "pointed-arch"
-            ? path.map(([px, py], j): Vec2 => [
-                px,
-                py - Math.abs(j - 12) * 0.004 + (j === 12 ? 0.035 : 0),
-              ])
-            : path;
+        const w = (bay - post * 2) * 0.43;
+        const center = system === "pointed-arch" ? w * (0.33 + 0.42 * curvature) : 0;
+        const rise = Math.sqrt((w + center) ** 2 - center ** 2);
+        const profile = archCenterline(w, height - rise - 0.09, center);
         objects.push({
           id: `arch-${side}-${i}`,
           mesh: toSide(sweep(profile, 0.065, 8)),
@@ -106,6 +144,42 @@ export function pavilion(control: Pavilion) {
           );
         }
         open.push((bay - post * 2) * openness);
+      } else if (system === "rib-canopy") {
+        const span = (bay - 2 * post) * 0.43;
+        const route = Array.from({ length: 21 }, (_, j): Vec2 => {
+          const t = (Math.PI * j) / 20;
+          return [
+            span * Math.cos(t),
+            height * 0.52 +
+              height * 0.36 * Math.sin(t) +
+              curvature * 0.19 * Math.sin(t * 3 + i * 0.2),
+          ];
+        });
+        objects.push({
+          id: `rib-${side}-${i}`,
+          mesh: toSide(sweep(route, 0.062, 10)),
+          offset: [x, 0, z],
+          material: frame,
+        });
+        open.push(bay - 2 * post);
+      } else if (system === "folded-screen" || system === "segmented-screen") {
+        const panels = system === "folded-screen" ? 2 : 3;
+        const segment = (bay - 2 * post) / panels;
+        const gap = 0.15 + 0.45 * screen;
+        for (let j = 0; j < panels; j++) {
+          const span = segment * (1 - gap);
+          const amplitude =
+            0.035 + (curvature * 0.19 + ornament * 0.1) * (0.55 + 0.45 * control.light);
+          const phase = (((i + j) % 4) * Math.PI) / 3 + shift;
+          objects.push({
+            id: `fold-${side}-${i}-${j}`,
+            mesh: toSide(foldedPanel(span, height * (0.58 + 0.08 * j), amplitude, 2 + j, phase)),
+            yaw: side === 0 ? 0 : Math.PI,
+            material: screenPaint,
+            offset: [x, height * 0.5, origin + post + (j + 0.5) * segment],
+          });
+        }
+        open.push((bay - 2 * post) * gap);
       } else if (system === "mass") {
         solid(
           `mass-${side}-${i}`,
@@ -124,12 +198,21 @@ export function pavilion(control: Pavilion) {
         open.push(bay - post * 2);
       }
     }
+    if (ornament > 0)
+      for (let i = 0; i < modules * 3; i++) {
+        const z = -3.6 + (i + 0.5) * (7.2 / (modules * 3));
+        solid(
+          `ornament-${side}-${i}`,
+          [0.12 + ornament * 0.11, 0.03 + ornament * 0.09, 0.14],
+          [x - 0.28 + side * 0.56, height + 0.14, z],
+        );
+      }
     solid(`post-${side}-end`, [0.17, height, 0.17], [x, height / 2, 3.6]);
     solid(`canopy-${side}`, [0.77, 0.12, 7.5], [x, height + 0.24, 0]);
   }
-  const projections = objects.map(({ id, mesh, offset }) => ({
+  const projections = objects.map(({ id, mesh, offset, yaw }) => ({
     id,
-    bounds: bounds3(mesh.positions.map((p) => add(p, offset))),
+    bounds: bounds3(mesh.positions.map((p) => placePoint(p, offset, yaw))),
   }));
   if (
     projections.some(
@@ -143,24 +226,29 @@ export function pavilion(control: Pavilion) {
   const path = Array.from({ length: 17 }, (_, i) => ({
     frame: i * 4,
     eye: [0, 1.5, -3.6 + i * 0.45] as Vec3,
-    target: [(i - 8) * 0.09, 1.6, -2.5 + i * 0.4] as Vec3,
+    target: [1.55 * Math.sin(((i - 2) * Math.PI) / 18), 1.42, -2.5 + i * 0.4] as Vec3,
     near: 0.1,
     far: 24,
   }));
-  const cutGeometry = objects.flatMap(({ id, mesh, offset }) => {
+  const cutGeometry = objects.flatMap(({ id, mesh, offset, yaw }) => {
     const segments: [Vec2, Vec2][] = [];
     for (let at = 0; at < mesh.indices.length; at += 3) {
       const corners = mesh.indices.slice(at, at + 3).flatMap((key) => {
         const local = mesh.positions[key];
-        return local === undefined ? [] : [add(local, offset)];
+        return local === undefined ? [] : [placePoint(local, offset, yaw)];
       });
       const crossings: Vec2[] = [];
+      const distances = corners.map((p) => p[2] - cutAt);
+      if (distances.every((d) => Math.abs(d) < 1e-10)) continue;
       for (const [index, p] of corners.entries()) {
-        const next = corners[(index + 1) % 3];
-        if (next === undefined) continue;
-        if (Math.abs(p[2]) < 1e-10) crossings.push([p[0], p[1]]);
-        if ((p[2] < -1e-10 && next[2] > 1e-10) || (p[2] > 1e-10 && next[2] < -1e-10)) {
-          const t = p[2] / (p[2] - next[2]);
+        const j = (index + 1) % 3,
+          next = corners[j],
+          a = distances[index],
+          b = distances[j];
+        if (next === undefined || a === undefined || b === undefined) continue;
+        if (Math.abs(a) < 1e-10) crossings.push([p[0], p[1]]);
+        if ((a < -1e-10 && b > 1e-10) || (a > 1e-10 && b < -1e-10)) {
+          const t = a / (a - b);
           crossings.push([p[0] + t * (next[0] - p[0]), p[1] + t * (next[1] - p[1])]);
         }
       }
@@ -189,7 +277,12 @@ export function pavilion(control: Pavilion) {
     plan,
     cut,
     cutGeometry,
+    cutAt,
     path,
+    elevation: projections.map(({ id, bounds }) => ({
+      id,
+      outline: [bounds.lo[2], bounds.lo[1], bounds.hi[2], bounds.hi[1]],
+    })),
     views: multiView(objects),
     glb: encodeGlb(objects, true),
     description,

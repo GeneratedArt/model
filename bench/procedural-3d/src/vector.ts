@@ -26,3 +26,12 @@ export function bounds3(points: readonly Vec3[]) {
     }
   return { lo, hi };
 }
+
+export const rotateY = (p: Vec3, radians: number): Vec3 => [
+  p[0] * Math.cos(radians) + p[2] * Math.sin(radians),
+  p[1],
+  p[2] * Math.cos(radians) - p[0] * Math.sin(radians),
+];
+
+export const placePoint = (p: Vec3, offset: Vec3, yaw = 0): Vec3 =>
+  add(offset, yaw === 0 ? p : rotateY(p, yaw));
