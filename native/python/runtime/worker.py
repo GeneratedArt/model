@@ -31,7 +31,7 @@ def request(fd: int) -> tuple[bytes, bytes]:
     raise FrameError("invalid_frame")
 
 
-def run() -> int:
+def run(profile: tuple[str, ...] = ()) -> int:
     try:
         wire, leftover = request(0)
         call = decode(wire)
@@ -71,6 +71,27 @@ def run() -> int:
 
     deadline = monotonic() + call["deadline_ms"] / 1000
     try:
+        if profile:
+            from llama_adapter import launch
+            path, namespace, version, runtime_digest = profile
+            identity = call["identity"]
+            if (identity["adapter_id"] != "llama-cpp-cpu"
+                    or identity["artifact_digest"] != identity["tokenizer_digest"]
+                    or not 1 <= call["max_output_tokens"] <= 512
+                    or not 1 <= call["context_limit"] <= 4096
+                    or len(call["messages"]) != 1 or call["messages"][0]["role"] != "user"):
+                raise FixtureError("unavailable")
+            for event in launch(path, identity["artifact_digest"], namespace,
+                                (version, runtime_digest), call, monotonic, cancelled):
+                if isinstance(event, Chunk):
+                    send("chunk", sequence=event.sequence, text=event.text)
+                else:
+                    if event.output_tokens == 0:
+                        raise FixtureError("worker_failure")
+                    send("result", finish=event.finish, evidence_class=event.evidence_class,
+                         usage={"input_tokens": event.input_tokens, "output_tokens": event.output_tokens},
+                         latency={"elapsed_ms": event.elapsed_ms, "first_token_ms": event.first_token_ms})
+            return 0
         identity = call["identity"]
         if identity["adapter_id"] != "fixture":
             raise FixtureError("unavailable")
@@ -109,12 +130,26 @@ def run() -> int:
         send("error", code=error.code)
     except (OSError, ValueError, AttributeError, RecursionError):
         send("error", code="artifact_mismatch")
+    except (ImportError, RuntimeError, MemoryError):
+        send("error", code="worker_failure")
     return 0
 
 
 if __name__ == "__main__":
     try:
-        status = run()
+        args = tuple(sys.argv[1:])
+        if args == ("--llama-package",):
+            from llama_adapter import package_identity
+            try:
+                version, digest = package_identity()
+                print(json.dumps({"runtime_version": version, "runtime_digest": digest}))
+                status = 0
+            except (OSError, ImportError, FixtureError):
+                status = 2
+        elif len(args) == 5 and args[0] == "--gguf":
+            status = run(args[1:])
+        else:
+            status = run() if not args else 2
     except BrokenPipeError:
         status = 1
     raise SystemExit(status)

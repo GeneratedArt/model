@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 from typing import Literal
 
-ErrorCode = Literal["artifact_mismatch", "unavailable", "context_overflow", "deadline", "cancelled"]
+ErrorCode = Literal["artifact_mismatch", "unavailable", "context_overflow", "deadline", "cancelled", "worker_failure"]
 
 
 class FixtureError(Exception):
@@ -29,9 +29,9 @@ class Result:
     finish: Literal["stop", "length"]
     input_tokens: int
     output_tokens: int
-    first_token_ms: int
+    first_token_ms: int | None
     elapsed_ms: int
-    evidence_class: Literal["synthetic"] = "synthetic"
+    evidence_class: Literal["synthetic", "observed"] = "synthetic"
 
 
 @dataclass(frozen=True)

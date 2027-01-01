@@ -1,4 +1,4 @@
-//! Linux supervisor for one repository-authored fixture request.
+//! Linux supervisor for one fixture or operator-approved GGUF request.
 //! Worker output remains untrusted v1 frames. Only this process reports teardown via exit status.
 #![forbid(unsafe_code)]
 
@@ -66,11 +66,18 @@ fn receive() -> (Receiver<Vec<u8>>, Receiver<()>) {
     (frame_rx, cancel_rx)
 }
 
-fn supervise(python: &str, worker: &str) -> i32 {
+struct Limits {
+    address_space: u64,
+    cpu_seconds: u64,
+    wall: Duration,
+    worker_args: Vec<String>,
+}
+
+fn supervise(python: &str, worker: &str, limits: Limits) -> i32 {
     if !cfg!(target_os = "linux") || !path(python) || !path(worker) {
         return REFUSED;
     }
-    let deadline = Instant::now() + WATCH;
+    let deadline = Instant::now() + limits.wall;
     let (frames, cancel) = receive();
     let Ok(frame) = frames.recv_timeout(WATCH) else {
         return REFUSED;
@@ -88,12 +95,13 @@ fn supervise(python: &str, worker: &str) -> i32 {
             "--net",
             "--",
             "/usr/bin/setpriv",
+            "--no-new-privs",
             "--pdeathsig",
             "KILL",
             "--",
             "/usr/bin/prlimit",
-            "--as=268435456",
-            "--cpu=2",
+            &format!("--as={}", limits.address_space),
+            &format!("--cpu={}", limits.cpu_seconds),
             "--nofile=32",
             "--",
             python,
@@ -101,6 +109,7 @@ fn supervise(python: &str, worker: &str) -> i32 {
             "-B",
             worker,
         ])
+        .args(limits.worker_args)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
@@ -133,10 +142,50 @@ fn supervise(python: &str, worker: &str) -> i32 {
     }
 }
 
+fn fixture_limits() -> Limits {
+    Limits {
+        address_space: 268_435_456,
+        cpu_seconds: 2,
+        wall: WATCH,
+        worker_args: vec![],
+    }
+}
+
+fn neural_limits(args: &[String]) -> Option<Limits> {
+    let [profile, weights, namespace, version, runtime_digest, memory, wall] = args else {
+        return None;
+    };
+    let address_space = memory.parse::<u64>().ok()?;
+    let wall_ms = wall.parse::<u64>().ok()?;
+    if profile != "--gguf"
+        || !path(weights)
+        || !(536_870_912..=17_179_869_184).contains(&address_space)
+        || !(1_000..=300_000).contains(&wall_ms)
+    {
+        return None;
+    }
+    Some(Limits {
+        address_space,
+        cpu_seconds: wall_ms.div_ceil(1000),
+        wall: Duration::from_millis(wall_ms),
+        worker_args: vec![
+            profile.clone(),
+            weights.clone(),
+            namespace.clone(),
+            version.clone(),
+            runtime_digest.clone(),
+        ],
+    })
+}
+
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     process::exit(match args.as_slice() {
-        [python, worker] => supervise(python, worker),
+        [python, worker] => supervise(python, worker, fixture_limits()),
+        [python, worker, rest @ ..] => match neural_limits(rest) {
+            Some(limits) => supervise(python, worker, limits),
+            None => REFUSED,
+        },
         _ => REFUSED,
     });
 }
@@ -154,7 +203,28 @@ mod tests {
     }
 
     #[test]
+    fn native_profile_has_an_explicit_and_bounded_envelope() {
+        let local_file = env::current_exe().unwrap();
+        let mut args = vec![
+            "--gguf".into(),
+            local_file.to_string_lossy().into_owned(),
+            "net:[0]".into(),
+            "test-version".into(),
+            "fixture-digest".into(),
+            "1073741824".into(),
+            "1201".into(),
+        ];
+        let limits = neural_limits(&args).unwrap();
+        assert_eq!(limits.address_space, 1_073_741_824);
+        assert_eq!(limits.cpu_seconds, 2);
+        assert_eq!(limits.wall, Duration::from_millis(1201));
+        args[6] = "300001".into();
+        assert!(neural_limits(&args).is_none());
+        assert_eq!(fixture_limits().cpu_seconds, 2);
+    }
+
+    #[test]
     fn arbitrary_relative_executable_is_refused() {
-        assert_eq!(supervise("python3", "worker.py"), REFUSED);
+        assert_eq!(supervise("python3", "worker.py", fixture_limits()), REFUSED);
     }
 }

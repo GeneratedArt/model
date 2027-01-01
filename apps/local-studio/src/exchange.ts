@@ -11,6 +11,7 @@ export interface Executables {
   readonly supervisor: string;
   readonly python: string;
   readonly worker: string;
+  readonly args?: readonly string[];
 }
 
 type Complete = Extract<Frame, { type: "result" }>;
@@ -20,7 +21,11 @@ export type Reply =
 
 const failed = (code: NativeError): Reply => ({ state: "error", code });
 
-export function readReply(call: Invocation, wire: Uint8Array): Reply {
+export function readReply(
+  call: Invocation,
+  wire: Uint8Array,
+  evidenceClass: Complete["evidence_class"] = "synthetic",
+): Reply {
   const buffer = Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength);
   const chunks: string[] = [];
   let terminal: Reply | undefined;
@@ -32,14 +37,23 @@ export function readReply(call: Invocation, wire: Uint8Array): Reply {
       const frame = decode(wire.subarray(start, end + 1));
       if (frame.request_id !== call.request_id) return failed("invalid_frame");
       if (frame.type === "chunk") {
-        if (frame.sequence !== chunks.length || chunks.length >= call.max_output_tokens)
+        if (
+          frame.sequence !== chunks.length ||
+          chunks.length >= call.max_output_tokens + (evidenceClass === "observed" ? 1 : 0)
+        )
           return failed("invalid_frame");
         chunks.push(frame.text);
       } else if (frame.type === "result") {
         const { input_tokens, output_tokens } = frame.usage;
         if (
-          frame.evidence_class !== "synthetic" ||
-          output_tokens !== chunks.length ||
+          frame.evidence_class !== evidenceClass ||
+          output_tokens === null ||
+          (evidenceClass === "synthetic"
+            ? output_tokens !== chunks.length
+            : output_tokens < 1 ||
+              output_tokens > call.max_output_tokens ||
+              chunks.length === 0 ||
+              chunks.length > output_tokens + 1) ||
           input_tokens === null ||
           input_tokens + output_tokens > call.context_limit ||
           (frame.latency.first_token_ms !== null &&
@@ -58,7 +72,12 @@ export function readReply(call: Invocation, wire: Uint8Array): Reply {
   return terminal ?? failed("worker_failure");
 }
 
-export function exchange(executables: Executables, call: Invocation, signal: AbortSignal) {
+export function exchange(
+  executables: Executables,
+  call: Invocation,
+  signal: AbortSignal,
+  evidenceClass: Complete["evidence_class"] = "synthetic",
+) {
   const wire = encode(call);
   return new Promise<{
     value: Reply;
@@ -68,10 +87,14 @@ export function exchange(executables: Executables, call: Invocation, signal: Abo
       resolve({ value: failed("cancelled"), teardown: "confirmed_stopped" });
       return;
     }
-    const child = spawn(executables.supervisor, [executables.python, executables.worker], {
-      env: {},
-      stdio: ["pipe", "pipe", "ignore"],
-    });
+    const child = spawn(
+      executables.supervisor,
+      [executables.python, executables.worker, ...(executables.args ?? [])],
+      {
+        env: {},
+        stdio: ["pipe", "pipe", "ignore"],
+      },
+    );
     let started = false;
     let oversized = false;
     let length = 0;
@@ -100,7 +123,7 @@ export function exchange(executables: Executables, call: Invocation, signal: Abo
         : signal.aborted
           ? failed("cancelled")
           : status === 0
-            ? readReply(call, Buffer.concat(blocks))
+            ? readReply(call, Buffer.concat(blocks), evidenceClass)
             : failed(status === 70 ? "unavailable" : status === 72 ? "deadline" : "worker_failure");
       resolve({ value, teardown });
     });
