@@ -2530,5 +2530,529 @@
     "author": "history-editor",
     "context": "ordinary",
     "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-standing-wave-date",
+    "subject": "gabo-standing-wave",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed-technical-medium",
+    "date": null,
+    "note": "Tate records 1919–20 for the work and separately identifies this object as a 1985 replica.",
+    "spans": [
+      {
+        "source": "tate-gabo-standing-wave",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-standing-wave-medium",
+    "subject": "gabo-standing-wave",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "mixed-technical-medium",
+    "date": null,
+    "note": "Tate lists the material as Metal, wood and electric motor.",
+    "spans": [
+      {
+        "source": "tate-gabo-standing-wave",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-standing-wave-credit",
+    "subject": "gabo-standing-wave",
+    "relation": "work-credit",
+    "object": "naum-gabo",
+    "place": "undetermined",
+    "medium": "mixed-technical-medium",
+    "date": null,
+    "note": "Tate credits Naum Gabo as artist.",
+    "spans": [
+      {
+        "source": "tate-gabo-standing-wave",
+        "locator": "$.contributors[0].fc"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "computer-ink-plot-medium",
+    "subject": "computer-ink-plot",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "unspecified-material",
+    "date": null,
+    "note": "Cooper Hewitt lists the material as computer ink plot.",
+    "spans": [
+      {
+        "source": "cooper-computer-ink-plot",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "toronto-type-identity-date",
+    "subject": "toronto-type-identity",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1999,
+      "end": 1999,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt dates this computer-generated design card to 1999.",
+    "spans": [
+      {
+        "source": "cooper-toronto-type-identity",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "toronto-type-identity-medium",
+    "subject": "toronto-type-identity",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1999,
+      "end": 1999,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists the material as printed card stock.",
+    "spans": [
+      {
+        "source": "cooper-toronto-type-identity",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "toronto-type-identity-credit",
+    "subject": "toronto-type-identity",
+    "relation": "work-credit",
+    "object": "bruce-mau",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1999,
+      "end": 1999,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt credits Bruce Mau as designer.",
+    "spans": [
+      {
+        "source": "cooper-toronto-type-identity",
+        "locator": "$.participants[1].person_name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gowing-refugee-poster-date",
+    "subject": "gowing-refugee-poster",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 2009,
+      "end": 2009,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt dates this laser-plotted poster to 2009.",
+    "spans": [
+      {
+        "source": "cooper-gowing-refugee-poster",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gowing-refugee-poster-medium",
+    "subject": "gowing-refugee-poster",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 2009,
+      "end": 2009,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists the material as laser plotter print with hand-applied stickers on paper.",
+    "spans": [
+      {
+        "source": "cooper-gowing-refugee-poster",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gowing-refugee-poster-credit",
+    "subject": "gowing-refugee-poster",
+    "relation": "work-credit",
+    "object": "mark-gowing",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 2009,
+      "end": 2009,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt credits Mark Gowing as designer.",
+    "spans": [
+      {
+        "source": "cooper-gowing-refugee-poster",
+        "locator": "$.participants[1].person_name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "silk-embroidered-roundels-date",
+    "subject": "silk-embroidered-roundels",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "textile",
+    "date": {
+      "start": 1100,
+      "end": 1150,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt dates this silk fragment to the early to mid-twelfth century.",
+    "spans": [
+      {
+        "source": "cooper-silk-embroidered-roundels",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "silk-embroidered-roundels-medium",
+    "subject": "silk-embroidered-roundels",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "textile",
+    "date": {
+      "start": 1100,
+      "end": 1150,
+      "approximate": true
+    },
+    "note": "Cooper Hewitt lists the material as silk, gilded vellum.",
+    "spans": [
+      {
+        "source": "cooper-silk-embroidered-roundels",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "context-sensitive",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "medieval-panorama-cover-date",
+    "subject": "medieval-panorama-cover",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1955,
+      "end": 1955,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt dates Alvin Lustig's book jacket to 1955.",
+    "spans": [
+      {
+        "source": "cooper-medieval-panorama-cover",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "medieval-panorama-cover-medium",
+    "subject": "medieval-panorama-cover",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1955,
+      "end": 1955,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists the material as lithography in red, black and white ink on white shiny wove paper.",
+    "spans": [
+      {
+        "source": "cooper-medieval-panorama-cover",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "medieval-panorama-cover-credit",
+    "subject": "medieval-panorama-cover",
+    "relation": "work-credit",
+    "object": "alvin-lustig",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1955,
+      "end": 1955,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt credits Alvin Lustig as designer.",
+    "spans": [
+      {
+        "source": "cooper-medieval-panorama-cover",
+        "locator": "$.participants[2].person_name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "orleans-album-page-date",
+    "subject": "orleans-album-page",
+    "relation": "object-date",
+    "object": null,
+    "place": "france",
+    "medium": "paper",
+    "date": {
+      "start": 1888,
+      "end": 1888,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt dates this architectural study to May 5, 1888.",
+    "spans": [
+      {
+        "source": "cooper-orleans-album-page",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "orleans-album-page-medium",
+    "subject": "orleans-album-page",
+    "relation": "object-medium",
+    "object": null,
+    "place": "france",
+    "medium": "paper",
+    "date": {
+      "start": 1888,
+      "end": 1888,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists the material as brush and watercolor, graphite on thick cream wove paper tipped into binding with fabric.",
+    "spans": [
+      {
+        "source": "cooper-orleans-album-page",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "orleans-album-page-credit",
+    "subject": "orleans-album-page",
+    "relation": "work-credit",
+    "object": "whitney-warren-jr",
+    "place": "france",
+    "medium": "paper",
+    "date": {
+      "start": 1888,
+      "end": 1888,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt credits Whitney Warren Jr. as artist.",
+    "spans": [
+      {
+        "source": "cooper-orleans-album-page",
+        "locator": "$.participants[1].person_name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "hirano-theatre-poster-date",
+    "subject": "hirano-theatre-poster",
+    "relation": "object-date",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1979,
+      "end": 1979,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt dates this screenprinted theatre poster to 1979.",
+    "spans": [
+      {
+        "source": "cooper-hirano-theatre-poster",
+        "locator": "$.date"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "hirano-theatre-poster-medium",
+    "subject": "hirano-theatre-poster",
+    "relation": "object-medium",
+    "object": null,
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1979,
+      "end": 1979,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt lists the material as screenprint on paper.",
+    "spans": [
+      {
+        "source": "cooper-hirano-theatre-poster",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "hirano-theatre-poster-credit",
+    "subject": "hirano-theatre-poster",
+    "relation": "work-credit",
+    "object": "koga-hirano",
+    "place": "undetermined",
+    "medium": "paper",
+    "date": {
+      "start": 1979,
+      "end": 1979,
+      "approximate": false
+    },
+    "note": "Cooper Hewitt credits Kôga Hirano as designer.",
+    "spans": [
+      {
+        "source": "cooper-hirano-theatre-poster",
+        "locator": "$.participants[1].person_name"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "web-audio-parameter-timing",
+    "subject": "web-audio",
+    "relation": "technical-definition",
+    "object": "audio-param-automation",
+    "place": "global-digital",
+    "medium": "digital",
+    "date": null,
+    "note": "An AudioParam orders its automation events by event time.",
+    "spans": [
+      {
+        "source": "w3c-web-audio-automation",
+        "locator": "#dfn-automation-event"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "gabo-replica-compare",
+    "subject": "gabo-standing-wave",
+    "relation": "comparison",
+    "object": "catalogue-replica",
+    "place": "undetermined",
+    "medium": "mixed-technical-medium",
+    "date": null,
+    "note": "Distinguish a work's conception interval from a replica's physical date.",
+    "spans": [
+      {
+        "source": "tate-gabo-standing-wave",
+        "locator": "$.dateText"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
+  },
+  {
+    "id": "ink-plot-interpretation",
+    "subject": "computer-ink-plot",
+    "relation": "creative-interpretation",
+    "object": "early-computer-plotting",
+    "place": "global-digital",
+    "medium": "digital",
+    "date": null,
+    "note": "An original bounded sequence of marks tests a plotting constraint.",
+    "spans": [
+      {
+        "source": "cooper-computer-ink-plot",
+        "locator": "$.medium"
+      }
+    ],
+    "author": "history-editor",
+    "context": "ordinary",
+    "exclusiveGroup": null
   }
 ]

@@ -2,6 +2,11 @@ import { type Library, type Query, type Hit } from "./library.ts";
 
 /** Technique selection uses the existing independently reviewed gate and a checked technical source. */
 export function eligibleMethods(library: Library, query: Query = {}): readonly Hit[] {
+  if (
+    query.browser === undefined &&
+    (query.target === "webgl-glsl" || query.target === "webgpu-wgsl")
+  )
+    return [];
   const sources = new Map(library.sources.map((source) => [source.id, source]));
   return library
     .query({ ...query, approvedOnly: true, evidence: "tested" })
@@ -15,8 +20,12 @@ export function eligibleMethods(library: Library, query: Query = {}): readonly H
         });
       return (
         implemented &&
+        (query.browser !== undefined || card.needs.length === 0) &&
+        (query.library !== undefined || card.versions.length === 0) &&
         !warnings.some((warning) =>
-          /not supported|partly supported|unknown|nothing is recorded/i.test(warning),
+          /not supported|partly supported|unknown|nothing is recorded|conflicting documentation/i.test(
+            warning,
+          ),
         )
       );
     });

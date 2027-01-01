@@ -34,3 +34,26 @@ Pass a list of withdrawn source IDs from local review with `--withdrawals` or su
 with repeated `--withdraw-source` arguments. Commit an independent
 decision on an exact evidence digest only after verifying the cited section and contextual rights.
 Rollback restores the earlier approved catalogue and preserves the current withdrawal list.
+
+## Object scope, connections and use
+
+Read object sources bind an individual work ID into the evidence digest. A plausible metadata
+field from another work therefore cannot substantiate the claim. Rival supported observations
+remain disputed after one source is withdrawn. The withdrawn source is omitted from receipts.
+French, Spanish and Chinese labels retain the source's date bounds and approximate status.
+Chinese alias matching supports complete aliases in continuous text.
+
+`Graph.connections(name, language=..., depth=...)` returns at most two steps of existing
+edges. An ambiguous label returns its possible entities. A path is never a new influence claim.
+`Graph.request_use` evaluates citation separately from display, image study, transformation,
+redistribution and training. This catalogue grants no asset use. A checked source can be read in
+research mode; a factual citation needs an independently approved digest. The approval slate is
+still empty.
+
+The expansion adds individually pinned Tate and Cooper Hewitt records on a medieval
+textile, a later medieval-themed dust jacket, Gabo's Standing Wave with both work and replica
+dates, architectural documentation, a Japanese theatre poster, computer plotting and digital
+typography. The W3C Web Audio API supplies a separately typed technical timing claim.
+An undated ink plot remains undated and its donor entry is not an artist credit.
+The Drive mount supplied no material. Direct museum and Getty resources that remain
+unreachable stay listed as unverified leads. Keep the prior catalogue plus withdrawals for rollback.

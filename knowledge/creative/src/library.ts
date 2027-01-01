@@ -115,7 +115,26 @@ export class Library {
     const card = this.#cards.get(id);
     if (card === undefined) throw new CardError("cards", "unknown card");
     const sources = card.sources.map((s) => this.#source(s.id, id));
-    return structuredDigest("method-card/2", { card, sources, code: this.#code[id] ?? null });
+    const keys = new Set([
+      ...card.needs,
+      ...card.implementation.targets.flatMap((t) => TARGET_NEEDS[t] ?? []),
+    ]);
+    const capabilities = [...keys].sort().map((key) => {
+      const support = this.#support.get(key);
+      return support === undefined
+        ? { key, support: null }
+        : {
+            key,
+            support,
+            source: this.#source(support.source, id),
+          };
+    });
+    return structuredDigest("method-card/3", {
+      card,
+      sources,
+      capabilities,
+      code: this.#code[id] ?? null,
+    });
   }
 
   #review(id: string): Hit["review"] {
@@ -187,13 +206,12 @@ export class Library {
     const { browser } = q;
     if (browser === undefined) return [];
     const who = `${browser.name} ${browser.version}`;
-    const targets = card.implementation.targets.filter(
-      (t) => q.target === undefined || t === q.target,
-    );
+    const targets = q.target === undefined ? card.implementation.targets : [q.target];
     const needs = new Set([...card.needs, ...targets.flatMap((t) => TARGET_NEEDS[t] ?? [])]);
     return [...needs].flatMap((need) => {
       const support = this.#support.get(need);
-      if (support === undefined) return [`Support for ${need} is unknown.`];
+      if (support === undefined || this.#revoked.has(support.source))
+        return [`Support for ${need} is unknown.`];
       const full = support.full[browser.name];
       const partial = support.partial[browser.name];
       if (full !== null && compareVersions(browser.version, full) >= 0) return [];
@@ -223,7 +241,11 @@ export class Library {
     return {
       statements: apply.map((v) => v.statement),
       warnings:
-        apply.length === 0 ? [`Nothing is recorded for ${library.name} ${library.version}.`] : [],
+        apply.length === 0
+          ? [`Nothing is recorded for ${library.name} ${library.version}.`]
+          : new Set(apply.map((v) => v.statement)).size > 1
+            ? [`Conflicting documentation for ${library.name} ${library.version}.`]
+            : [],
     };
   }
 

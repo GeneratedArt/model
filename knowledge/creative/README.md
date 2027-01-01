@@ -66,3 +66,13 @@ non-historical documentation. The population remains empty until independent rev
 `reviewInventory` reports per-family totals and review state, separating tested implementation
 from historical influence. The history graph in `knowledge/art-history/` owns factual edges,
 not the tested method cards. No card review was added by this branch.
+
+The v3 review digest also binds declared browser requirements, their support records and their
+source versions. An approval from the earlier digest needs another review. The strict technique
+gate requires an explicit browser for WebGL and WebGPU, including `any`-target cards. Unavailable
+support and conflicting applicable API documentation exclude candidates. The library lookup remains
+available for documenting unsupported variants.
+
+Use `pnpm test knowledge/creative apps/technique-lab` for the supported/unsupported lookups and
+case audit. The authored examples and all existing pass and fail oracles remain attached.
+Independent card approvals and primary-source review are still required to meet the 24-card target.

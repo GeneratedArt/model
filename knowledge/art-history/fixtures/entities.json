@@ -1468,5 +1468,304 @@
       ]
     },
     "dates": null
+  },
+  {
+    "id": "mixed-technical-medium",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Mixed technical fabrication"
+      ],
+      "es": [
+        "Fabricación técnica mixta"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "unspecified-material",
+    "kind": "material",
+    "names": {
+      "en": [
+        "Material unspecified"
+      ],
+      "es": [
+        "Material sin especificar"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "audio-param-automation",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Audio parameter automation"
+      ],
+      "es": [
+        "Automatización de parámetros de audio"
+      ],
+      "fr": [
+        "Automatisation des paramètres audio"
+      ],
+      "zh": [
+        "音频参数自动化"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "web-audio",
+    "kind": "technology",
+    "names": {
+      "en": [
+        "Web Audio API"
+      ],
+      "es": [
+        "API de audio web"
+      ],
+      "fr": [
+        "API audio web"
+      ],
+      "zh": [
+        "网页音频"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "early-computer-plotting",
+    "kind": "technique",
+    "names": {
+      "en": [
+        "Computer ink plotting"
+      ],
+      "es": [
+        "Trazado informático con tinta"
+      ],
+      "fr": [
+        "Tracé informatique à l’encre"
+      ],
+      "zh": [
+        "计算机墨水绘图"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "catalogue-replica",
+    "kind": "principle",
+    "names": {
+      "en": [
+        "Replica chronology"
+      ],
+      "es": [
+        "Cronología de réplicas"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "gabo-standing-wave",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Kinetic Construction (Standing Wave)"
+      ],
+      "es": [
+        "Construcción cinética"
+      ],
+      "fr": [
+        "Construction cinétique"
+      ],
+      "zh": [
+        "动力构成"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "computer-ink-plot",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Ink Plot"
+      ],
+      "es": [
+        "Trazado con tinta"
+      ],
+      "fr": [
+        "Tracé à l’encre"
+      ],
+      "zh": [
+        "墨水绘图"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "toronto-type-identity",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Toronto typographic identity study"
+      ],
+      "es": [
+        "Identidad tipográfica de Toronto"
+      ],
+      "fr": [
+        "Identité typographique de Toronto"
+      ],
+      "zh": [
+        "多伦多字体设计"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "bruce-mau",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Bruce Mau"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "gowing-refugee-poster",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Labelled 1/8 (Refugee) poster"
+      ],
+      "es": [
+        "Cartel Labelled 1/8"
+      ],
+      "fr": [
+        "Affiche Labelled 1/8"
+      ],
+      "zh": [
+        "标签海报"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "mark-gowing",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Mark Gowing"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "silk-embroidered-roundels",
+    "kind": "work",
+    "names": {
+      "en": [
+        "The Lion Strangler textile fragment"
+      ],
+      "es": [
+        "Fragmento textil medieval"
+      ],
+      "fr": [
+        "Fragment textile médiéval"
+      ],
+      "zh": [
+        "中世纪纺织残片"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "medieval-panorama-cover",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Medieval Panorama book jacket",
+        "Medieval Panorama"
+      ],
+      "es": [
+        "Cubierta de Panorama medieval"
+      ],
+      "fr": [
+        "Couverture de Panorama médiéval"
+      ],
+      "zh": [
+        "中世纪全景书封"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "alvin-lustig",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Alvin Lustig"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "orleans-album-page",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Architectural Details from Orleans"
+      ],
+      "es": [
+        "Detalles arquitectónicos de Orleans"
+      ],
+      "fr": [
+        "Détails architecturaux d’Orléans"
+      ],
+      "zh": [
+        "奥尔良建筑细节"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "whitney-warren-jr",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Whitney Warren Jr."
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "hirano-theatre-poster",
+    "kind": "work",
+    "names": {
+      "en": [
+        "Spring in Shanghai theatre poster"
+      ],
+      "es": [
+        "Cartel de Primavera en Shanghái"
+      ],
+      "fr": [
+        "Affiche de Printemps à Shanghai"
+      ],
+      "zh": [
+        "上海之春海报"
+      ]
+    },
+    "dates": null
+  },
+  {
+    "id": "koga-hirano",
+    "kind": "creator",
+    "names": {
+      "en": [
+        "Kôga Hirano"
+      ]
+    },
+    "dates": null
   }
 ]
