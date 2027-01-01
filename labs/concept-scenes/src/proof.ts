@@ -1,4 +1,11 @@
-import { add, bounds3, type Vec3 } from "../../../bench/procedural-3d/src/vector.ts";
+import {
+  bounds3,
+  cross,
+  dot,
+  placePoint,
+  sub,
+  type Vec3,
+} from "../../../bench/procedural-3d/src/vector.ts";
 import type { Instance } from "../../../bench/procedural-3d/src/mesh.ts";
 
 type View = "front" | "side" | "top";
@@ -19,7 +26,7 @@ export function visibility(instances: readonly Instance[], view: View, size = 64
   )
     throw new Error("view_budget");
   const p = instances.map((part) =>
-    part.mesh.positions.map((v) => coordinates(add(part.offset, v), view)),
+    part.mesh.positions.map((v) => coordinates(placePoint(v, part.offset, part.yaw), view)),
   );
   const bounds = bounds3(p.flat());
   const extent = Math.max(bounds.hi[0] - bounds.lo[0], bounds.hi[1] - bounds.lo[1]);
@@ -71,8 +78,20 @@ export function visibility(instances: readonly Instance[], view: View, size = 64
 }
 export function multiView(instances: readonly Instance[]) {
   const thickness = instances.some(({ mesh }) => {
-    const { lo, hi } = bounds3(mesh.positions);
-    return hi[0] - lo[0] >= 0.02 && hi[1] - lo[1] >= 0.02 && hi[2] - lo[2] >= 0.02;
+    const [origin, ...points] = mesh.positions;
+    if (!origin) return false;
+    const offsets = points.map((point) => sub(point, origin));
+    const along = offsets.reduce<Vec3>(
+      (best, p) => (dot(p, p) > dot(best, best) ? p : best),
+      [0, 0, 0],
+    );
+    const normal = offsets
+      .map((p) => cross(along, p))
+      .reduce<Vec3>((best, p) => (dot(p, p) > dot(best, best) ? p : best), [0, 0, 0]);
+    return (
+      Math.hypot(...normal) > 1e-8 &&
+      offsets.some((p) => Math.abs(dot(normal, p)) >= 0.02 * Math.hypot(...normal))
+    );
   });
   if (!thickness) throw new Error("billboard_only");
   const views = (["front", "side", "top"] as const).map((view) => visibility(instances, view));

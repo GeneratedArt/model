@@ -1,6 +1,14 @@
 import { isPlainObject, sha256, structuredDigest } from "../../../packages/contracts/src/index.ts";
-import { checkMaterial, inspectMesh, type Instance, type Material, type Mesh } from "./mesh.ts";
+import {
+  checkMaterial,
+  inspectMesh,
+  type Instance,
+  type Material,
+  type Mesh,
+  type Tangent,
+} from "./mesh.ts";
 import { type Vec2, type Vec3 } from "./vector.ts";
+import { inspectBaseTexture, type BaseTexture } from "./texture.ts";
 
 const CAP = 32 * 1024 * 1024,
   MAGIC = 0x46546c67,
@@ -48,13 +56,31 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
   )
     throw new Error("gltf_node_budget");
   const bin: Buffer[] = [],
-    bufferViews: { buffer: number; byteOffset: number; byteLength: number; target: number }[] = [],
+    bufferViews: { buffer: number; byteOffset: number; byteLength: number; target?: number }[] = [],
     accessors: object[] = [],
     meshes: object[] = [],
-    materials: object[] = [];
+    materials: object[] = [],
+    images: object[] = [],
+    textures: object[] = [];
+  const textureIds = new Map<string, number>();
   const idByMaterial = new Map<string, number>(),
     idByMesh = new Map<Mesh, Map<number, number>>();
   let length = 0;
+  function embeddedPng(png: Uint8Array): number {
+    const digest = sha256(png);
+    const seen = textureIds.get(digest);
+    if (seen !== undefined) return seen;
+    if (length + align4(png.length) > CAP) throw new Error("gltf_byte_budget");
+    const view = bufferViews.length;
+    bufferViews.push({ buffer: 0, byteOffset: length, byteLength: png.length });
+    bin.push(Buffer.from(png), Buffer.alloc(align4(png.length) - png.length));
+    length += align4(png.length);
+    const index = textures.length;
+    textures.push({ source: images.length });
+    images.push({ bufferView: view, mimeType: "image/png" });
+    textureIds.set(digest, index);
+    return index;
+  }
   function channel(
     values: number[],
     width: number,
@@ -87,12 +113,17 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
     if (
       !id.test(part.id) ||
       (part.offset.length as number) !== 3 ||
-      part.offset.some((v) => !Number.isFinite(v) || Math.abs(v) > 1000)
+      part.offset.some((v) => !Number.isFinite(v) || Math.abs(v) > 1000) ||
+      (part.yaw !== undefined && (!Number.isFinite(part.yaw) || Math.abs(part.yaw) > 2 * Math.PI))
     )
       throw new Error("invalid_gltf_node");
     checkMaterial(part.material);
     const paint = part.material;
-    const materialKey = structuredDigest("procedural-3d/v1/material", paint);
+    const { baseTexture, ...factors } = paint;
+    const materialKey = structuredDigest("procedural-3d/v1/material", {
+      ...factors,
+      ...(baseTexture ? { texture: sha256(baseTexture.png) } : {}),
+    });
     let material = idByMaterial.get(materialKey);
     if (material === undefined) {
       material = materials.length;
@@ -101,6 +132,7 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
           baseColorFactor: paint.rgba,
           metallicFactor: paint.metallic,
           roughnessFactor: paint.roughness,
+          ...(baseTexture ? { baseColorTexture: { index: embeddedPng(baseTexture.png) } } : {}),
         },
         alphaMode: paint.rgba[3] < 1 ? "BLEND" : "OPAQUE",
       });
@@ -114,6 +146,9 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
         POSITION: channel(part.mesh.positions.flat(), 3, "VEC3", 34962, metric.bounds),
         NORMAL: channel(part.mesh.normals.flat(), 3, "VEC3", 34962),
         TEXCOORD_0: channel(part.mesh.uv.flat(), 2, "VEC2", 34962),
+        ...(part.mesh.tangents
+          ? { TANGENT: channel(part.mesh.tangents.flat(), 4, "VEC4", 34962) }
+          : {}),
       };
       const indices = channel([...part.mesh.indices], 1, "SCALAR", 34963);
       mesh = meshes.length;
@@ -125,6 +160,7 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
       name: part.id,
       mesh,
       translation: part.offset,
+      ...(part.yaw ? { rotation: [0, Math.sin(part.yaw / 2), 0, Math.cos(part.yaw / 2)] } : {}),
       extras: { semanticId: part.id, units: "metres" },
     };
   });
@@ -138,8 +174,10 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
     buffers: [{ byteLength: length }],
     bufferViews,
     accessors,
+    ...(images.length > 0 ? { images, textures } : {}),
   };
   const json = Buffer.from(JSON.stringify(doc), "utf8");
+  if (json.length > 1_048_576) throw new Error("gltf_byte_budget");
   const header = Buffer.alloc(20, 0);
   header.writeUInt32LE(MAGIC, 0);
   header.writeUInt32LE(2, 4);
@@ -163,6 +201,7 @@ export function encodeGlb(instances: readonly Instance[], sourceHistory: boolean
     drawCalls: nodes.length,
     meshCount: meshes.length,
     binaryBytes: length,
+    textureCount: textures.length,
     losses: sourceHistory
       ? ["procedural_history_baked", "camera_and_lighting_kept_in_source"]
       : ["camera_and_lighting_kept_in_source"],
@@ -198,9 +237,11 @@ export function decodeGlb(bytes: Uint8Array) {
     (Object.hasOwn(json, "extensionsRequired") || Object.hasOwn(json, "extensionsUsed"))
   )
     throw new Error("unsupported_gltf_extension");
+  const hasImages = isPlainObject(json) && Object.hasOwn(json, "images");
   const doc = object(
     json,
-    "asset scene scenes nodes meshes materials buffers bufferViews accessors",
+    "asset scene scenes nodes meshes materials buffers bufferViews accessors" +
+      (hasImages ? " images textures" : ""),
   );
   const library = object(doc["asset"], "version generator");
   if (library["version"] !== "2.0" || doc["scene"] !== 0) throw new Error("invalid_gltf_version");
@@ -209,14 +250,15 @@ export function decodeGlb(bytes: Uint8Array) {
     throw new Error("external_gltf_buffer");
   if (object(buffer, "byteLength")["byteLength"] !== embedded.length)
     throw new Error("gltf_buffer_size");
-  const views = list(doc["bufferViews"], 4, 512).map((item) => {
-    const view = object(item, "buffer byteOffset byteLength target");
+  const views = list(doc["bufferViews"], 4, 768).map((item) => {
+    const target = isPlainObject(item) && Object.hasOwn(item, "target");
+    const view = object(item, "buffer byteOffset byteLength" + (target ? " target" : ""));
     const offset = whole(view["byteOffset"], 0, embedded.length),
       length = whole(view["byteLength"], 4, embedded.length);
     if (
       view["buffer"] !== 0 ||
       offset % 4 !== 0 ||
-      length % 4 !== 0 ||
+      (target && length % 4 !== 0) ||
       offset + length > embedded.length
     )
       throw new Error("gltf_buffer_range");
@@ -225,10 +267,45 @@ export function decodeGlb(bytes: Uint8Array) {
   let prior = 0;
   for (const view of views) {
     if (view.offset !== prior) throw new Error("gltf_buffer_overlap_or_gap");
-    prior += view.length;
+    const end = prior + view.length;
+    prior = align4(end);
+    if (embedded.subarray(end, prior).some((byte) => byte !== 0))
+      throw new Error("invalid_gltf_padding");
   }
   if (prior !== embedded.length) throw new Error("gltf_buffer_range");
-  const fields = list(doc["accessors"], 4, 512);
+  const attachments = new Set<number>();
+  const images = hasImages
+    ? list(doc["images"], 1, 128).map((item): BaseTexture => {
+        if (isPlainObject(item) && Object.hasOwn(item, "uri"))
+          throw new Error("external_gltf_image");
+        const image = object(item, "bufferView mimeType");
+        const index = whole(image["bufferView"], 0, views.length - 1);
+        const view = views[index];
+        if (
+          !view ||
+          view.target !== undefined ||
+          image["mimeType"] !== "image/png" ||
+          attachments.has(index)
+        )
+          throw new Error("unsupported_gltf_image");
+        attachments.add(index);
+        const png = embedded.subarray(view.offset, view.offset + view.length);
+        const texture: BaseTexture = { png, colorSpace: "srgb" };
+        inspectBaseTexture(texture);
+        return { ...texture, png: new Uint8Array(png) };
+      })
+    : [];
+  const textures = hasImages
+    ? list(doc["textures"], images.length, images.length).map((item, index) => {
+        const record = object(item, "source");
+        if (record["source"] !== index) throw new Error("unsupported_gltf_texture");
+        const image = images[index];
+        if (image === undefined) throw new Error("unsupported_gltf_texture");
+        return image;
+      })
+    : [];
+  const usedTextures = new Set<number>();
+  const fields = list(doc["accessors"], 4, 640);
   const references = new Set<number>();
   function extract(index: unknown, width: number, indices: boolean, position = false) {
     const attr = object(
@@ -245,7 +322,8 @@ export function decodeGlb(bytes: Uint8Array) {
       references.has(k) ||
       view.target !== (indices ? 34963 : 34962) ||
       view.length !== count * width * 4 ||
-      attr["type"] !== (indices ? "SCALAR" : width === 2 ? "VEC2" : "VEC3") ||
+      attr["type"] !==
+        (indices ? "SCALAR" : width === 2 ? "VEC2" : width === 4 ? "VEC4" : "VEC3") ||
       attr["componentType"] !== (indices ? 5125 : 5126)
     )
       throw new Error("invalid_gltf_accessor");
@@ -269,7 +347,18 @@ export function decodeGlb(bytes: Uint8Array) {
   }
   const materials = list(doc["materials"], 1, 128).map((item): Material => {
     const m = object(item, "pbrMetallicRoughness alphaMode"),
-      p = object(m["pbrMetallicRoughness"], "baseColorFactor metallicFactor roughnessFactor");
+      raw = m["pbrMetallicRoughness"];
+    const textured = isPlainObject(raw) && Object.hasOwn(raw, "baseColorTexture");
+    const p = object(
+      raw,
+      "baseColorFactor metallicFactor roughnessFactor" + (textured ? " baseColorTexture" : ""),
+    );
+    let baseTexture: BaseTexture | undefined;
+    if (textured) {
+      const index = whole(object(p["baseColorTexture"], "index")["index"], 0, textures.length - 1);
+      usedTextures.add(index);
+      baseTexture = textures[index];
+    }
     const [r = 0, g = 0, b = 0, a = 1] = reals(p["baseColorFactor"], 4);
     const rough = p["roughnessFactor"],
       metal = p["metallicFactor"];
@@ -284,6 +373,7 @@ export function decodeGlb(bytes: Uint8Array) {
       roughness: rough,
       metallic: metal,
       colorSpace: "linear-srgb",
+      ...(baseTexture ? { baseTexture } : {}),
     };
     checkMaterial(material);
     return material;
@@ -291,7 +381,9 @@ export function decodeGlb(bytes: Uint8Array) {
   const meshes = list(doc["meshes"], 1, 128).map((record) => {
     const [entry] = list(object(record, "primitives")["primitives"], 1, 1);
     const p = object(entry, "attributes indices material mode");
-    const a = object(p["attributes"], "POSITION NORMAL TEXCOORD_0");
+    const raw = p["attributes"];
+    const hasTangents = isPlainObject(raw) && Object.hasOwn(raw, "TANGENT");
+    const a = object(raw, "POSITION NORMAL TEXCOORD_0" + (hasTangents ? " TANGENT" : ""));
     const material = materials[whole(p["material"], 0, materials.length - 1)];
     if (p["mode"] !== 4 || !material) throw new Error("invalid_gltf_primitive");
     const mesh: Mesh = {
@@ -299,11 +391,22 @@ export function decodeGlb(bytes: Uint8Array) {
       normals: extract(a["NORMAL"], 3, false).map(vec3),
       uv: extract(a["TEXCOORD_0"], 2, false).map(([u = 0, v = 0]): Vec2 => [u, v]),
       indices: extract(p["indices"], 1, true).flat(),
+      ...(hasTangents
+        ? {
+            tangents: extract(a["TANGENT"], 4, false).map(
+              ([x = 0, y = 0, z = 0, w = 0]): Tangent => [x, y, z, w],
+            ),
+          }
+        : {}),
     };
     inspectMesh(mesh);
     return { mesh, material };
   });
-  if (references.size !== views.length || references.size !== fields.length)
+  if (
+    references.size + attachments.size !== views.length ||
+    references.size !== fields.length ||
+    usedTextures.size !== textures.length
+  )
     throw new Error("unexpected_gltf_buffer");
   const [scene] = list(doc["scenes"], 1, 1);
   const nodes = list(doc["nodes"], 1, 128);
@@ -311,7 +414,8 @@ export function decodeGlb(bytes: Uint8Array) {
   if (order.some((value, i) => value !== i)) throw new Error("invalid_gltf_scene_order");
   const identities = new Set<string>();
   const instances = nodes.map((node): Instance => {
-    const n = object(node, "name mesh translation extras"),
+    const turned = isPlainObject(node) && Object.hasOwn(node, "rotation");
+    const n = object(node, "name mesh translation extras" + (turned ? " rotation" : "")),
       e = object(n["extras"], "semanticId units");
     const name = n["name"],
       asset = meshes[whole(n["mesh"], 0, meshes.length - 1)];
@@ -325,7 +429,19 @@ export function decodeGlb(bytes: Uint8Array) {
     )
       throw new Error("invalid_gltf_identity");
     identities.add(name);
-    return { id: name, offset: vec3(n["translation"]), ...asset };
+    let yaw: number | undefined;
+    if (turned) {
+      const [x = 0, y = 0, z = 0, w = 0] = reals(n["rotation"], 4);
+      if (x !== 0 || z !== 0 || Math.abs(Math.hypot(y, w) - 1) > 1e-8)
+        throw new Error("unsupported_gltf_rotation");
+      yaw = 2 * Math.atan2(y, w);
+    }
+    return {
+      id: name,
+      offset: vec3(n["translation"]),
+      ...asset,
+      ...(yaw === undefined ? {} : { yaw }),
+    };
   });
   return { instances, digest: sha256(bytes), coordinates: "right-handed-y-up-metres" as const };
 }

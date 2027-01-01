@@ -53,3 +53,48 @@ test("unsupported heritage claims and invalid module controls refuse", () => {
     /invalid_pavilion_controls/u,
   );
 });
+
+test("paired arch centres satisfy independent radial geometry and preserve a common floor", async () => {
+  const { archCenterline } = await import("../src/pavilion.ts");
+  const path = archCenterline(1.2, 1.8, 0.8);
+  assert.equal(path.length, 25);
+  for (const [x, y] of path) {
+    const center = x > 0 ? -0.8 : 0.8;
+    assert.ok(Math.abs((x - center) ** 2 + (y - 1.8) ** 2 - 4) < 1e-10);
+  }
+  assert.ok(path.slice(1).every(([x], index) => x < path[index]![0]));
+  assert.equal(path[12]![0], 0);
+  assert.throws(() => archCenterline(0.2, 2, 2), /invalid_arch_profile/u);
+  const rounded = pavilion({ ...controls, profile: "romanesque" });
+  const pointed = pavilion({ ...controls, profile: "gothic" });
+  assert.deepEqual(rounded.room, pointed.room);
+  assert.notDeepEqual(rounded.cutGeometry, pointed.cutGeometry);
+});
+
+test("controlled ornament, fold and section edits preserve the circulation geometry", () => {
+  const base = pavilion({ ...controls, profile: "parametric", ornament: 0.2, curvature: 0.2 });
+  const edit = pavilion({
+    ...controls,
+    profile: "parametric",
+    ornament: 0.8,
+    curvature: 0.8,
+    cutAt: 0.31,
+    wind: 0.7,
+  });
+  assert.deepEqual(base.room, edit.room);
+  assert.deepEqual(base.path, edit.path);
+  assert.deepEqual(
+    base.plan.map(({ id }) => id),
+    edit.plan.map(({ id }) => id),
+  );
+  assert.notEqual(base.glb.digest, edit.glb.digest);
+  assert.equal(base.glb.textureCount, 1);
+  assert.notDeepEqual(base.cutGeometry, edit.cutGeometry);
+  for (const entry of edit.elevation) assert.ok(edit.plan.some((other) => other.id === entry.id));
+  const folds = edit.plan.filter(({ id }) => id.startsWith("fold-"));
+  for (const left of folds)
+    for (const right of folds) {
+      if (left.id >= right.id || left.id.split("-")[1] !== right.id.split("-")[1]) continue;
+      assert.ok(left.span[3]! <= right.span[1]! || right.span[3]! <= left.span[1]!);
+    }
+});
