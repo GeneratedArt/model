@@ -13,6 +13,7 @@ export class Performance {
   #active;
   #pending: { at: number; ready: ReturnType<typeof parseScore> } | undefined;
   #previous: ReturnType<typeof parseScore> | undefined;
+  #history: { at: number; digest: string }[];
   #cursor = 0;
   #paused = false;
   #generation = 0;
@@ -21,6 +22,7 @@ export class Performance {
 
   constructor(score: unknown) {
     this.#active = parseScore(score);
+    this.#history = [{ at: 0, digest: this.#active.digest }];
   }
 
   get status() {
@@ -40,7 +42,9 @@ export class Performance {
     try {
       const next = parseScore(proposal);
       const current = this.#active.score;
+      const basis = this.#active.digest;
       if (
+        this.#history.length >= 256 ||
         !current.editBoundaries.includes(at) ||
         at <= this.#cursor ||
         next.score.sampleRate !== current.sampleRate ||
@@ -52,6 +56,7 @@ export class Performance {
       const observation = await compile(structuredClone(next.score), next.digest);
       if (
         serial !== this.#generation ||
+        basis !== this.#active.digest ||
         at <= this.#cursor ||
         observation.digest !== next.digest ||
         observation.outcome !== "verified" ||
@@ -83,6 +88,7 @@ export class Performance {
       const before = this.#active.digest;
       this.#previous = this.#active;
       this.#active = this.#pending.ready;
+      this.#history.push({ at: cut, digest: this.#active.digest });
       this.#pending = undefined;
       this.#cursor = end;
       return [
@@ -95,7 +101,12 @@ export class Performance {
   }
 
   rollback(at: number) {
-    if (!this.#previous || at <= this.#cursor || !this.#active.score.editBoundaries.includes(at))
+    if (
+      !this.#previous ||
+      this.#history.length >= 256 ||
+      at <= this.#cursor ||
+      !this.#active.score.editBoundaries.includes(at)
+    )
       return false;
     this.#generation++;
     this.#pending = { at, ready: this.#previous };
@@ -107,10 +118,13 @@ export class Performance {
     const sample = sampleForFrame(frame, this.#active.score);
     this.#dropped += Math.max(0, frame - this.#lastFrame - 1);
     this.#lastFrame = frame;
+    const committed = this.#history.findLast((change) => change.at <= sample);
     return {
       sample,
       referenceAudioCursor: this.#cursor,
-      digest: this.#active.digest,
+      digest: committed?.digest ?? this.#active.digest,
+      basis: sample < this.#cursor ? "rendered-audio" : "unrendered-presentation",
+
       droppedFrames: this.#dropped,
     };
   }

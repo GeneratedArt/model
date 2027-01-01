@@ -14,8 +14,82 @@ fn parse<T: FromStr>(text: &str) -> Result<T, String> {
     text.parse().map_err(|_| "invalid_argument".into())
 }
 
+fn graph(args: &[std::ffi::OsString]) -> Result<(), String> {
+    use generatedart_art_audio::graph::{parse as parse_graph, render, MAX_GRAPH_BYTES};
+    use std::fs::File;
+    use std::io::{Read, Write};
+    let [_, graph, path, block, audibility] = args else {
+        return Err("usage: art-audio --graph GRAPH WAV BLOCK mute|synthesize".into());
+    };
+    let mute = match audibility.to_str() {
+        Some("mute") => true,
+        Some("synthesize") => false,
+        _ => return Err("invalid_audibility".into()),
+    };
+    let block = parse::<usize>(block.to_str().ok_or("invalid_argument")?)?;
+    if !(1..=generatedart_art_audio::MAX_BLOCK).contains(&block) {
+        return Err("invalid_block".into());
+    }
+    if !std::fs::metadata(graph)
+        .map_err(|_| "graph_input_refused")?
+        .is_file()
+    {
+        return Err("graph_input_refused".into());
+    }
+    let file = File::open(graph).map_err(|_| "graph_input_refused")?;
+    if !file
+        .metadata()
+        .map_err(|_| "graph_input_refused")?
+        .is_file()
+    {
+        return Err("graph_input_refused".into());
+    }
+    let mut input = String::new();
+    file.take(MAX_GRAPH_BYTES as u64 + 1)
+        .read_to_string(&mut input)
+        .map_err(|_| "graph_input_refused")?;
+    let graph = parse_graph(&input, mute)?;
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| "wave_output_refused")?;
+    let mut output = BufWriter::new(file);
+    let measured = render(&mut output, &graph, block).map_err(|e| e.code())?;
+    output.flush().map_err(|_| "wave_output_refused")?;
+    let channels = graph.score.layout.channels();
+    println!(
+        concat!(
+            "{{\"version\":1,\"evidenceClass\":\"synthetic\",\"sampleRate\":{},\"frames\":{},",
+            "\"channels\":{},\"block\":{},\"mute\":{},\"spectral\":{},\"voices\":{},\"cues\":{},",
+            "\"peak\":{:?},\"preLimitCount\":{:?},\"sourceLimitCount\":{:?}}}"
+        ),
+        graph.score.rate,
+        measured.frames,
+        channels,
+        block,
+        mute,
+        graph.spectral.is_some(),
+        graph.score.voices.len(),
+        graph.score.cues.len(),
+        measured.meters[..channels]
+            .iter()
+            .map(|m| m.peak)
+            .collect::<Vec<_>>(),
+        measured.meters[..channels]
+            .iter()
+            .map(|m| m.limit_count)
+            .collect::<Vec<_>>(),
+        &measured.source_limit_count[..channels]
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).take(10).collect();
+    if args.first().is_some_and(|arg| arg == "--graph") {
+        return graph(&args);
+    }
     let [path, rate, block, x, y, target, phase, damping, audibility] = args.as_slice() else {
         return Err("usage: art-audio WAV RATE BLOCK X Y TARGET_Y PHASE_PER_MILLE DAMPING_PER_MILLE mute|synthesize".into());
     };

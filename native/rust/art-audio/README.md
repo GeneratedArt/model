@@ -24,3 +24,29 @@ and cue report. `--enable-sound` writes original non-musical tones and textures 
 inspection. No live device is opened. Digital level is a rendering observation.
 
 Rollback uses the previously reviewed score and fixture compiler revision.
+
+## Editable graph
+
+The offline graph uses a closed, line-based v1 format. Blank lines and lines beginning with `#` are ignored. Numbers are ASCII decimals. The score starts with an integer sample clock.
+
+```text
+art-audio/graph-v1
+clock 48000 9600 stereo 1254
+spectrum 1024 160 1450 115 0.185 0.78
+voice 1 0 9600 240 240 240 0 -0.5 0.21 am 32 0.4 1:0.8
+voice 2 0 9600 240 240 440 0 0.6 0.19 fm 28 16 1:0.8
+cue 4800 1 azimuth 52 800
+```
+
+- A clock declares sample rate, frame count, layout and seed. The optional spectrum declares window length, passband low and high in Hz, transition width in Hz, outside gain and wet fraction. It precedes all voices.
+- A voice declares ID, start and exclusive end samples, attack and release durations in samples, carrier Hz, phase in cycles, pan in `[-1,1]`, gain and operator arguments. `additive` and `wavetable` accept `harmonic:weight` pairs. `noise` has no trailing arguments. `resonator` takes radius and modes. `grains` takes duration in samples, rate Hz and synthesized source harmonics. `am` takes modulator Hz and depth. `fm` takes modulator Hz and peak deviation Hz. Both take carrier harmonics.
+- A cue declares sample, voice ID, control, value and ramp duration in samples. Sort by sample, voice, then frequency, gain and pan. Azimuth in degrees resolves to equal-power stereo pan. Elevation, distance and HRTF remain outside this stereo profile.
+
+The spectral stage uses a Hann window, half-window overlap and normalized recombination. It applies a symmetric, smoothly tapered frequency mask to original synthesized PCM. Spectral jobs are limited to twelve seconds at mono or stereo. FM limits each partial's modulation index to two and reserves ten sidebands before the design ceiling. Higher-order energy is not exactly zero. The final waveform receives a fade and peak protection. The receipt separates source and output limiting. Seeking in the spectral result uses the prepared PCM clip because the transform analyzes overlapping windows. Tests compare AM and FM sidebands with independent coefficients and verify unity-mask reconstruction, stopband attenuation and refusal of invalid controls.
+
+```sh
+cargo run --release --locked --offline --manifest-path native/rust/art-audio/Cargo.toml -- \
+  --graph score.txt output.wav 509 synthesize
+```
+
+Use `mute` for exactly silent samples. The path must be new. A previous approved graph is sufficient to replay or roll back. Digital peaks measure the rendered waveform only.

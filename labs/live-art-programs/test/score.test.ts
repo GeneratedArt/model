@@ -120,3 +120,50 @@ test("block-size changes and dropped presentation frames cannot change canonical
   assert.equal(regular.status.current, dropped.status.current);
   assert.equal(sampleForFrame(107892, score), 172799827);
 });
+
+test("late display frames read historical committed score, never a future candidate", async () => {
+  const base = defaultScore();
+  const next = { ...base, initial: { ...base.initial, light: 543 } };
+  const flow = new Performance(base);
+  assert.equal(await flow.stage(next, 12000, trusted), true);
+  flow.advance(4096);
+  assert.equal(flow.display(8).basis, "unrendered-presentation");
+  flow.advance(4096);
+  flow.advance(4096);
+  flow.advance(4096);
+  assert.equal(flow.display(9).digest, parseScore(next).digest);
+
+  const delayed = new Performance(base);
+  await delayed.stage(next, 12000, trusted);
+  for (let i = 0; i < 4; i++) delayed.advance(4096);
+  assert.equal(delayed.display(1).digest, parseScore(base).digest);
+  assert.equal(delayed.display(9).digest, parseScore(next).digest);
+  assert.equal(delayed.status.droppedFrames, 8);
+});
+
+test("profile plans distinguish host availability from measured rendering", async () => {
+  const { profilePlan } = await import("../src/qualification.ts");
+  const missing = {
+    "hydra-synth": false,
+    sclang: false,
+    scsynth: false,
+    faust: false,
+    "offline-audio-context": false,
+  } as const;
+  const score = defaultScore();
+  const hydra = profilePlan("hydra", score, missing);
+  assert.equal(hydra.status, "runtime-unavailable");
+  assert.deepEqual(
+    hydra.cues.map(({ control }) => control),
+    ["light"],
+  );
+  const sc = profilePlan("supercollider", score, { ...missing, sclang: true });
+  assert.deepEqual(sc.missing, ["scsynth"]);
+  assert.deepEqual(
+    sc.cues.filter(({ control }) => control === "gain").map(({ value }) => value),
+    [0, 0],
+  );
+  const faust = profilePlan("faust", score, { ...missing, faust: true });
+  assert.equal(faust.status, "runtime-present-execution-unmeasured");
+  assert.equal(faust.fallback, "silent-static");
+});
