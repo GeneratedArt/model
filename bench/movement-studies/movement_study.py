@@ -46,12 +46,28 @@ def fixtures():
         [abs(sin(i * pi / 24)) for i in range(49)],
         domain="motion",
     )
+    gyroscope = series(
+        "analytic-angular-velocity",
+        ("rad/s", "rad/s", "rad/s"),
+        [(0, 0, pi / 4.8)] * 49,
+        domain="motion",
+    )
+    proximity = series(
+        "ray-distance",
+        "m",
+        [reading(None, "missing") if i == 18 else 1.7 - p[2]
+         for i, p in enumerate(positions)],
+        spacing_us=20_000,
+        domain="motion",
+    )
     return {
         "gesture": position,
         "acceleration": acceleration,
         "orientation": quaternion,
         "depth-points": points,
         "force": force,
+        "gyroscope": gyroscope,
+        "proximity": proximity,
     }
 
 
