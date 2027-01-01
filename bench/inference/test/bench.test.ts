@@ -572,6 +572,10 @@ describe("the planned model and prompts", () => {
             routes: [{ route: c.route, models: ["synthetic"], fallback: false }],
             tools: [LOOKUP_TOOL],
             policy: () => ({ allow: true, reason: "synthetic", policyVersion: "p" }),
+            localTrust: (query) =>
+              query.adapterId === "local" &&
+              query.model.revision === pinned.revision &&
+              query.model.weightsDigest === pinned.weightsDigest,
           }),
         });
         return runCell(

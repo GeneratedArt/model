@@ -1,5 +1,13 @@
-# Python fixture adapter
+# Python fixture worker
 
-Issue #183. This standard-library fixture adapter verifies the artifact and tokenizer bytes, streams deterministic chunks on demand, and supports cancellation, deadline and context limits. The fixtures are repository-authored text. The adapter runs on CPU and reports synthetic provenance. The digest check is a fixture input check. Runtime isolation and host attestation belong to #185.
+The worker reads one native v1 request from stdin and writes bounded JSONL chunks followed by a typed result or error. It checks the fixed manifest and verifies artifact and tokenizer digests on the same bytes it loads. It rejects symlinked fixtures, excessive input or output, unsupported adapters and unknown fixture tasks. It checks cancellation and the monotonic deadline between chunks and exits after each request. The supported runtime profile is the studio's repository-authored CPU fixture.
 
-Run `python3 -B -m unittest discover -s native/python/runtime` from the checkout root. Integration with the #175 worker protocol, the #185 supervisor and the existing TypeScript gateway awaits those interfaces. Actual engine availability remains unverified. No engine modules or model weights are required for these checks.
+```bash
+python3 -B native/contracts/v1/check-python.py
+python3 -I -B native/python/runtime/engine_probe.py
+python3 -B native/python/runtime/benchmark.py --supervisor "$GART_FIXTURE_SUPERVISOR"
+```
+
+The engine probe reads distribution metadata without importing the engines. An installed package is only a prerequisite. MLX on Apple Silicon, PyTorch on supported CPU or CUDA, ONNX Runtime for a compatible ONNX graph, and llama.cpp for a compatible GGUF model may use the v1 worker boundary once approved. The adapter must supply version, license, model and tokenizer identity, device, memory budget and supported operations from verified local configuration. The loader must accept approved local artifacts only and operate under host-enforced offline restrictions. All four engine paths remain unavailable in this profile.
+
+The benchmark compares direct Python stdio with the Rust-supervised path. It records a first launch, three warmups and twenty measured exchanges per path. Every exchange starts a fresh worker. The warmups allow host caches to settle. Measurements include a tested output, process lifetime, time to the first wire chunk, peak process RSS and fixture token throughput. The benchmark separately verifies the private Linux network namespace, the address-space limit and process reap after cancellation and wall timeout. See the [studio runbook](../../../apps/local-studio/README.md).

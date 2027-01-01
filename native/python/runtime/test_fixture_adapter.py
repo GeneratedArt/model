@@ -37,3 +37,13 @@ class FixtureAdapterTests(unittest.TestCase):
                                    (MANIFEST["artifact_digest"], "0" * 64)):
             with self.assertRaisesRegex(FixtureError, "artifact_mismatch"):
                 load_fixture(ROOT, weights, tokenizer)
+
+    def test_artifact_symlink_does_not_open_another_file(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "model.json").symlink_to(ROOT / "model.json")
+            (root / "tokenizer.json").write_bytes((ROOT / "tokenizer.json").read_bytes())
+            with self.assertRaisesRegex(FixtureError, "artifact_mismatch"):
+                load_fixture(root, MANIFEST["artifact_digest"], MANIFEST["tokenizer_digest"])

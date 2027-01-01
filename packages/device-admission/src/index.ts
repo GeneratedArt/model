@@ -242,9 +242,10 @@ export class DeviceAdmission {
   }
 
   #check(demand: Demand): Capacity | RefusalReason {
+    if (demand.deadlineMs <= this.#options.clock.now()) return "deadline";
+    const sample = this.#options.sample(demand.deviceId);
     const now = this.#options.clock.now();
     if (demand.deadlineMs <= now) return "deadline";
-    const sample = this.#options.sample(demand.deviceId);
     if (
       !sample ||
       !bytes(sample.allocatableBytes) ||
@@ -290,5 +291,38 @@ export class DeviceAdmission {
     }
     leases.delete(jobId);
     return refused("budget_denied");
+  }
+}
+
+/** One execution and the supervisor's independent decision about its process lifetime. */
+export interface SupervisedExecution<T> {
+  readonly value: T;
+  readonly teardown: "confirmed_stopped" | "unconfirmed";
+}
+
+/** The lease survives cancellation until the host proves the worker has stopped. */
+export async function runAdmitted<T>(
+  broker: DeviceAdmission,
+  demand: Demand,
+  signal: AbortSignal,
+  launch: (lease: Lease) => Promise<SupervisedExecution<T>>,
+) {
+  const admission = broker.reserve(demand, signal);
+  const decision = admission.status === "queued" ? await admission.result : admission;
+  if (decision.status === "refused") return decision;
+  const { lease } = decision;
+  const cancelled = () => signal.aborted;
+  if (cancelled()) {
+    broker.release(lease, "confirmed_stopped");
+    return { status: "refused", reason: "cancelled" } as const;
+  }
+  let teardown: SupervisedExecution<T>["teardown"] = "unconfirmed";
+  try {
+    const execution = await launch(lease);
+    teardown = execution.teardown;
+    if (cancelled()) return { status: "refused", reason: "cancelled" } as const;
+    return { status: "completed", value: execution.value, teardown } as const;
+  } finally {
+    broker.release(lease, teardown);
   }
 }

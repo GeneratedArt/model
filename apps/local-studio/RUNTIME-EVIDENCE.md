@@ -1,0 +1,27 @@
+# Local runtime progress and evidence
+
+Baseline main is `d1752f4124abb2bc5ff45c8caf8b64e5a03d3f2a`. The branch builds on the merged native frame and admission work in #281 and #280. The pull request records the tested head and retained CI result.
+
+| Issue | Delivered evidence                                                                                                                                                                                                            | Remaining work                                                                                                                                                                  |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #175  | Shared Node and Python frame vectors, standalone Python and Rust test selections that fail empty, locked Rust supervisor build and direct vs. supervised CPU baseline.                                                        | Repository-wide native ownership, locked distribution and CI registration are coordinated through [#2](https://github.com/GeneratedArt/model/issues/2#issuecomment-8266329378). |
+| #11   | Existing routes run the fixture. The gateway denies non-synthetic local dispatch without trusted host verification. Reviewed speech is scoped by handle, revision, consent expiry and request identity.                       | Connect the reviewed-text port to the speech owners' consent broker and verify the actual installed-runtime trust provider.                                                     |
+| #183  | A one-request Python worker loads verified fixture bytes, streams framed results and handles mismatch, unavailable backend, cancellation and context limits.                                                                  | Approved runtime packages, artifacts and a real #12 benchmark cell are required to evaluate model quality or throughput.                                                        |
+| #185  | A private Linux network namespace, resource limits and process reap were observed on the fixture. Adversarial preflight and frame tests cover stale or replayed evidence, stale files, unexpected paths and forged responses. | Bind a production trust verifier to immutable opened runtime and model inputs. Qualify OS enforcement on each supported engine/profile.                                         |
+| #190  | One shared broker carries the memory lease across real fixture process lifetime. Synthetic render competition verifies delay and quarantine under ambiguous teardown.                                                         | Wire physical GPU and renderer capacity with a qualified host sampler before permitting simultaneous production workloads.                                                      |
+| #199  | Doctor refuses by default. The opt-in CPU fixture runs both first-run tasks through the gateway with exact output, usage and teardown.                                                                                        | Independent review and an authorized hardware and model run before real-model pilot qualification.                                                                              |
+
+## CPU fixture observations
+
+The Linux x86_64 run used Python 3.12.14, Rust 1.85.1 and Node 22.24.0. No CUDA device nodes were detected. Metal and all four optional engine executions were untested. The benchmark invoked each path once, warmed host caches with three exchanges, then measured twenty fresh workers across both tasks.
+
+| Path                   | First process | First wire chunk p50 | Exchange p50 / p95 | Peak process RSS | Fixture tokens/s |
+| ---------------------- | ------------: | -------------------: | -----------------: | ---------------: | ---------------: |
+| Direct Python stdio    |     240.21 ms |            121.65 ms | 139.47 / 253.94 ms |       13,184 KiB |            16.27 |
+| Rust-supervised Python |     167.65 ms |            101.07 ms | 116.42 / 176.68 ms |       13,184 KiB |            19.56 |
+
+Single-host variance can exceed differences between the two runs. These measurements do not establish which path is faster. The Rust supervisor is used to enforce local process policy. The benchmark observed a different network namespace, a 256 MiB address-space cap and successful process reap after both cancellation and the hard wall deadline. The first-run CLI tasks produced their expected two and three fixture tokens respectively.
+
+The repository-authored artifact is `tiny-studio@v1` with SHA-256 `e4376d77ea7a0d115a2cc5647b3e79ed07ff5807c923511205175feef1f1c0ee`. The fixture tokenizer SHA-256 is `191fa1a086a4e85701b0d8468b8245e2362d7c5aaa89fbaf78ac0ec71bd3ea76`. Both output and benchmarks are synthetic. Namespace and process checks describe observed OS behavior for that fixture.
+
+Use the [studio runbook](README.md) to reproduce and disable the profile. Reproduce the standalone checks from the [native contract runbook](../../native/contracts/v1/README.md) and [supervisor runbook](../../native/rust/inference-supervisor/README.md).

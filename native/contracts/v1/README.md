@@ -1,8 +1,8 @@
 # Proposed native inference protocol v1
 
-Issue #175. This is a fixture proposal pending independent review and the single workspace integration under #2.
+Issue #175. This is a fixture contract pending independent review and the single workspace integration under #2.
 
-TypeScript owns routing, policy, rights, tool validation and its public gateway API. Python owns installed local engine adapters and tensor operations behind a supervised child. Start on CPU using the synthetic fixture. Apple Metal/MLX and Linux CUDA remain unavailable until the operator supplies approved toolchains, artifacts, and local isolation evidence. A measured CPU bottleneck may justify a Rust sidecar. Keep the same framing and compare process, FFI and native library options on the same fixtures before choosing one.
+TypeScript owns routing, policy, rights, tool validation and its public gateway API. Python owns installed local engine adapters and tensor operations behind a supervised child. Start on CPU using the synthetic fixture. Apple Metal/MLX and Linux CUDA remain unavailable until the operator supplies approved toolchains, artifacts, and local isolation evidence. The fixture uses a standalone Rust process supervisor. Keep the same framing if measurements later justify comparing FFI or a native model library.
 
 ## Framing and lifecycle
 
@@ -16,6 +16,8 @@ A fixture result carries `synthetic` evidence. The wire's provenance field does 
 
 From the checkout root, run `node --test native/contracts/v1/check.mjs` and `python3 -B -m unittest discover -s native/contracts/v1`. Both consume the same fixtures and reject malformed input, unsupported versions and overflow. `<oversize>` in the vector table expands to 65,536 bytes of ASCII data.
 
-The root integration will register the native subtrees, define separate nonempty Python and Rust test selections, verify deliberate failure propagation, ignore local caches and native build outputs, and record owner-approved runtime versions, locked offline dependency sets, and a dependency inventory. This proposal has no external dependencies. A supported engine should ship only compatible, checksum-pinned local artifacts and use an explicit capability response on unsupported devices. Retained CI and existing gateway APIs continue to apply. Enable a native adapter only after the protocol, trust evidence and rollback behavior have been accepted.
+Run the nonempty native test lanes with `python3 -B native/contracts/v1/check-python.py` and `bash native/contracts/v1/check-rust.sh`. Both refuse an empty selection.
 
-Run `python3 -B native/contracts/v1/benchmark.py` to compare direct Python decoding with one local stdio child on the same invocation frame. It times ten first exchanges and 200 warmed exchanges, records peak child RSS on Linux, and verifies that a malformed in-bound frame is rejected without poisoning the next frame. The numbers describe CPU fixture transport and parsing. Native Rust, inference engines, Metal and CUDA are unmeasured.
+The #2 root integration will register the native subtrees, define separate nonempty Python and Rust test selections, verify deliberate failure propagation, ignore local caches and native build outputs, and record owner-approved runtime versions, locked offline dependency sets, and a dependency inventory. This proposal has no external dependencies. A supported engine should ship only compatible, checksum-pinned local artifacts and use an explicit capability response on unsupported devices. Retained CI and existing gateway APIs continue to apply. Enable a native adapter only after the protocol, trust evidence and rollback behavior have been accepted.
+
+Run `python3 -B native/contracts/v1/benchmark.py` to compare direct Python decoding with one local stdio child on the same invocation frame. It times ten first exchanges and 200 warmed exchanges, records peak child RSS on Linux, and verifies that a malformed in-bound frame is rejected without poisoning the next frame. The numbers describe CPU fixture transport and parsing. Run the [fixture worker benchmark](../../python/runtime/README.md) to compare direct Python stdio and Rust supervision. Real inference engines, Metal and CUDA are unmeasured.

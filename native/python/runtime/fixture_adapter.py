@@ -4,6 +4,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Literal
 
@@ -78,13 +80,34 @@ class FixtureAdapter:
         )
 
 
-def load_fixture(root: Path, artifact_digest: str, tokenizer_digest: str) -> FixtureAdapter:
+def read_fixture(root: Path, name: str, limit: int = 8192) -> bytes:
+    """Read only a regular file beneath the fixed fixture directory."""
+    parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    finally:
+        os.close(parent)
+    with os.fdopen(handle, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            raise FixtureError("artifact_mismatch")
+        data = stream.read(limit + 1)
+        after = os.fstat(stream.fileno())
+        if len(data) != before.st_size or (before.st_mtime_ns, before.st_ctime_ns) != (
+            after.st_mtime_ns, after.st_ctime_ns
+        ):
+            raise FixtureError("artifact_mismatch")
+        return data
+
+
+def load_fixture(
+    root: Path, artifact_digest: str, tokenizer_digest: str, task: str | None = None
+) -> FixtureAdapter:
     """Load bounded fixture bytes from an operator-injected directory, checking bytes read."""
     try:
-        with (root / "model.json").open("rb") as artifact:
-            model = artifact.read(8193)
-        with (root / "tokenizer.json").open("rb") as artifact:
-            tokenizer = artifact.read(8193)
+        name = "model.json" if task is None else "studio-model.json"
+        model = read_fixture(root, name)
+        tokenizer = read_fixture(root, "tokenizer.json")
         if (
             max(len(model), len(tokenizer)) > 8192
             or sha256(model).hexdigest() != artifact_digest
@@ -92,7 +115,9 @@ def load_fixture(root: Path, artifact_digest: str, tokenizer_digest: str) -> Fix
         ):
             raise FixtureError("artifact_mismatch")
         data = json.loads(model)
-        tokens = data["tokens"] if type(data) is dict and data.keys() == {"tokens"} else ()
+        field = "tokens" if task is None else task
+        keys = {"tokens"} if task is None else {"source-symbol", "palette"}
+        tokens = data.get(field) if type(data) is dict and data.keys() == keys else None
         if (
             type(tokens) is not list
             or not 1 <= len(tokens) <= 16

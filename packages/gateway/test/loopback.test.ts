@@ -29,10 +29,12 @@ async function gatewayFor(runtime: Runtime, handler: Handler, runtimeName = "syn
   });
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
+  const weightsDigest = `sha256:${"a".repeat(64)}`;
   return new Gateway({
     models: [
       model({
         adapterId: "local",
+        weightsDigest,
         runtimeName,
         routes: ["code", "vision", "embedding", "reranking"],
         operations: ["generate", "propose_tool", "embed", "rerank", "inspect_image"],
@@ -54,6 +56,8 @@ async function gatewayFor(runtime: Runtime, handler: Handler, runtimeName = "syn
     })),
     tools: [readFile],
     policy: allowAll,
+    localTrust: (query) =>
+      query.adapterId === "local" && query.model.weightsDigest === weightsDigest,
   });
 }
 
