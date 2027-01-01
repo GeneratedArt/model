@@ -62,7 +62,11 @@ type ModelPort = {
 export interface Candidate {
   readonly program: VisualProgram;
   readonly structure: Structure;
-  readonly method: "deterministic_composition" | "only_reviewed_method" | "injected_proposal";
+  readonly method:
+    | "deterministic_template"
+    | "deterministic_composition"
+    | "only_reviewed_method"
+    | "injected_proposal";
   readonly rationale: readonly { readonly node: string; readonly source: string }[];
   readonly metrics: {
     readonly visiblePixels: readonly number[];
@@ -75,7 +79,7 @@ export interface Candidate {
 const id = (v: unknown) => typeof v === "string" && Object.hasOwn(families, v);
 const finishes: readonly string[] = ["plain", "warp", "echo"];
 
-function readIntent(intent: ProgramIntent): ProgramIntent {
+export function readIntent(intent: ProgramIntent): ProgramIntent {
   const keys = [
     "version",
     "briefDigest",
@@ -290,6 +294,18 @@ function selectStructures(intent: ProgramIntent): Structure[] {
   return finishOrder
     .flatMap((finish) => [preferred, ...fallbacks].map((family) => ({ family, finish })))
     .filter((structure) => compatible(intent, structure));
+}
+
+/** One fixed structure. The comparison uses the same graph validator and renderer as search. */
+export function templateCandidate(source: ProgramIntent): Candidate | null {
+  const intent = readIntent(source);
+  const structure = { family: intent.arrangement, finish: "plain" as const };
+  if (!compatible(intent, structure)) return null;
+  try {
+    return construct(intent, structure, "deterministic_template");
+  } catch {
+    return null;
+  }
 }
 
 export function synthesize(
