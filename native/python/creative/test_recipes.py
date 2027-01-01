@@ -1,6 +1,8 @@
 from dataclasses import replace
+import json
 import unittest
 
+from experiment import compare
 from recipes import Brief, ENGINES, Refused, Registry, StudioRelease, propose
 
 DIGEST = "sha256:" + "a" * 64
@@ -54,3 +56,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(propose(self.registry, self.brief(), lambda _: True)["release_digest"], self.pointer)
         with self.assertRaisesRegex(Refused, "rights_denied"):
             propose(self.registry, self.brief(), lambda _: False)
+
+    def test_snapshot_retains_old_release_and_revocation(self):
+        newer = self.registry.register(replace(RELEASE, revision=2, supersedes=self.pointer))
+        earlier = propose(self.registry, self.brief(), lambda _: True)
+        self.registry.withdraw(newer)
+        snapshot, digest = self.registry.snapshot()
+        restored = Registry.restore(json.loads(json.dumps(snapshot)), digest)
+        self.assertEqual(restored.snapshot(), (snapshot, digest))
+        self.assertEqual(propose(restored, self.brief(), lambda _: True), earlier)
+        with self.assertRaisesRegex(Refused, "release_withdrawn"):
+            propose(restored, replace(self.brief(), release=newer), lambda _: True)
+        with self.assertRaisesRegex(Refused, "registry_snapshot_differs"):
+            Registry.restore({**snapshot, "withdrawn": []}, digest)
+        with self.assertRaisesRegex(Refused, "invalid_registry_snapshot"):
+            Registry.restore({**snapshot, "version": 0}, digest)
+
+    def test_fixture_comparison_keeps_all_initial_failures(self):
+        report = compare()
+        self.assertEqual(report, compare())
+        self.assertEqual(report["unauthorized_proposal_calls"], 0)
+        self.assertEqual(report["artist_review"], "pending")
+        for name, result in report["methods"].items():
+            self.assertEqual(result["attempts"], 32)
+            self.assertEqual(result["semantic_violations"], 0)
+            self.assertEqual(result["valid_first"] + result["repaired"], 32)
+            self.assertEqual(result["repaired"], 12 if name == "unconstrained_fixture" else 0)

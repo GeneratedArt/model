@@ -88,3 +88,5 @@ To roll back, revert the commit that added this package.
 ## CPU fixture evidence
 
 `judgeReferenceReplay` checks a draft synthetic manifest against the exact named CPU reference digest. A browser environment is never attached to this result. Existing browser replay continues through `judgeReplay`, and the historic v1 fixtures retain their canonical bytes. The v1 image output shape refuses audio-only outputs, which need a separate replay companion.
+
+`verifyBundle` compares a supplied in-memory file tree with the validated manifest. It requires the complete file set and checks every byte length and digest. A manifest with placeholder file hashes passes shape validation but fails byte verification. The compiler uses this check when binding a synthetic Python recipe to the original Canvas bundle. `serializeManifest(manifest, 0)` refuses an unsupported downgrade. No v1 bytes or digest domains changed.

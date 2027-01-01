@@ -402,7 +402,9 @@ export function validateManifest(value: unknown): ArtworkManifest {
 }
 
 /** One canonical line, newline included. */
-export function serializeManifest(m: ArtworkManifest): string {
+export function serializeManifest(m: ArtworkManifest, targetVersion = 1): string {
+  if (targetVersion !== 1)
+    throw new ContractError("unsupported_version", "only version 1 is supported", "/schemaVersion");
   return `${canonicalize(validateManifest(m))}\n`;
 }
 

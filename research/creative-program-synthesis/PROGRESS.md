@@ -1,0 +1,14 @@
+# Compiler and generative algorithm progress
+
+Base `d1752f4124abb2bc5ff45c8caf8b64e5a03d3f2a`. The pull request records the tested commit, commands, measurements, artifact digests, CI and non-author review status. The existing contracts and emitters came from #283, with independent evaluation and rendering boundaries from #294, #295 and #288.
+
+| Issue | Added evidence and behavior                                                                                                                                  | Remaining qualification                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| #21   | Exact v1 file-tree verification and explicit refusal of unsupported downgrade. Legacy canonical records still round-trip.                                    | Non-author review of the new verifier.                                                  |
+| #179  | Digest-bound Python registry snapshots, revocation replay, 32-brief fixture comparison and a checked Python recipe to Canvas manifest path.                  | Real local model comparison, additional renderer profiles and approved product lineage. |
+| #201  | Stable editable JSON interchange, closed data-list validation and a masked two-layer edit with independent random-stream and focal-lock checks.              | Non-author review of the v1 admission changes.                                          |
+| #207  | Stable source across JSON key order, callback-safe artifact capture, insertion-aware three-way merge and graph-to-manifest verification.                     | Browser output comparison and target-specific shader coverage.                          |
+| #279  | Fresh CPU observations for eight held-out combinations, bounded motion repair and rollback, compile, replay, visual diversity and edit sensitivity evidence. | Reviewed retrieval baseline, local inference and independent artistic assessment.       |
+| #256  | Twelve working lessons with executable faults, control dependencies, decoded raster invariants and editable source.                                          | Qualified browser renders and independent teaching and artistic review.                 |
+
+The #23 sandbox probe blocked setup at `namespaceSetup` and reported no VM boundary or enforceable GPU isolation. Canvas, p5.js, SVG and Three.js artifacts were emitted from synthetic inputs and checked for source validity. The rendered evidence uses the trusted CPU reference. Actual p5.js and Three.js execution needs an approved local dependency and a qualified execution profile. Authorized Drive research was unavailable. The change adds no external dependencies and leaves CI and root contracts intact.
