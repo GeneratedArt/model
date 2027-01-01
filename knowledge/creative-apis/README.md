@@ -12,3 +12,11 @@ unclosed strings and incomplete shader blocks produce partial results. The bindi
 an explicit host slot and source line with a shader declaration in a complete fixture index. It
 provides source navigation for review. Grammar coverage and independent source review are tracked
 separately. Roll back by restoring the prior catalogue and review receipts.
+
+`retrieveFixtureApis` attaches reviewed API cards to lexical calls in a frozen fixture.
+For example, the Processing Java call `ellipse(16, 20, 4, 7)` can cite its original line and
+the exact reviewed Processing card. A changed fixture digest, unclosed call, inconsistent shader
+marker or incompatible dialect withholds that citation. Duplicate WGSL group and binding slots
+withhold host links. Review applies to each exact card and revision. The index never grants
+execution authority. The Blender 4.3 Geometry Nodes card documents interface sockets separately
+from mesh authoring.

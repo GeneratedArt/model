@@ -8,6 +8,8 @@ import {
   simulate,
   type Workload,
 } from "../src/workload.ts";
+import { runNativeKernels } from "../src/run-kernels.ts";
+import { sculptureFixture } from "../src/sculpture.ts";
 
 const base: Workload = {
   version: 1,
@@ -36,6 +38,10 @@ for (const [width, height] of [
       assert.ok(first);
       assert.equal(first.x, 2816);
       assert.equal(first.y, 9728);
+      const replay = nativeProjects(fixture, [last, start]);
+      assert.deepEqual(replay.replay, [start, last]);
+      assert.notEqual(replay.replayDigest, proposed.replayDigest);
+      assert.match(replay.cpp["main.cpp"], /case 47u: state.tick\(true, 11, 38\);/u);
       assert.deepEqual(played.particles.slice(1), simulate(fixture, []).particles.slice(1));
       assert.ok(
         played.particles.every(
@@ -44,6 +50,24 @@ for (const [width, height] of [
       );
     });
   }
+}
+
+for (const lane of ["cpp", "rust"] as const) {
+  test(lane + " CPU kernel matches every fixed-point reference across repeated runs", (context) => {
+    const report = runNativeKernels(lane);
+    if (report.status !== "observed") {
+      context.skip(report.reason);
+      return;
+    }
+    assert.equal(report.gpu, "unqualified");
+    assert.deepEqual(
+      report.runs.map(({ kind }) => kind),
+      ["cold", "repeat", "repeat"],
+    );
+    assert.ok(
+      report.runs.every(({ cases }) => cases.length === 6 && cases.every(({ exact }) => exact)),
+    );
+  });
 }
 
 test("independent unsigned stream and signed subpixel update", () => {
@@ -71,6 +95,19 @@ test("independent unsigned stream and signed subpixel update", () => {
   assert.equal(lowerQuality(base, "density").workload.count, 8);
   assert.equal(lowerQuality(base, "resolution").workload.width, 48);
   assert.equal(lowerQuality(base, "resolution").requiresApproval, true);
+});
+
+test("the native sculpture payload uses one mesh with stable IDs and seed-dependent heights", () => {
+  const first = sculptureFixture(2027, 64);
+  const next = sculptureFixture(2028, 64);
+  assert.equal(first.meshCount, 1);
+  assert.equal(first.instances.length, 64);
+  assert.deepEqual(
+    first.instances.map(({ id }) => id),
+    next.instances.map(({ id }) => id),
+  );
+  assert.notEqual(first.digest, next.digest);
+  assert.equal(first.evidence.nativeHost, "unqualified");
 });
 
 test("lifecycle observations reject stale resources, early disposal and invalid resize", () => {

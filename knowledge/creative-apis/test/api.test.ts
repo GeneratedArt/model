@@ -4,6 +4,7 @@ import {
   API_RECORDS,
   recordDigest,
   retrieveApis,
+  retrieveFixtureApis,
   retrieveTaskApis,
   type ApiRecord,
   type Review,
@@ -144,4 +145,37 @@ test("host-provided binding slots map to shader source and reject ambiguous allo
     linkFixtureBindings(indexFixture("fn truncated() {", "wgsl"), [slot]).status,
     "withheld",
   );
+});
+
+test("fixture citations require matching digest, complete syntax, dialect and active card", () => {
+  const source = "// exercise\nvoid draw() { ellipse(16, 20, 4, 7); }";
+  const digest = indexFixture(source, "pde").digest;
+  const query = {
+    source,
+    digest,
+    grammar: "pde",
+    profile: "processing",
+    version: "4.4.10",
+  } as const;
+  const review = API_RECORDS.map(decision);
+  const result = retrieveFixtureApis(query, review);
+  assert.equal(result.status, "reference");
+  const [record] = result.records;
+  assert.ok(record);
+  assert.equal(record.record.id, "java-ellipse");
+  assert.deepEqual(record.citation, { source: digest, line: 2, dialect: "pde" });
+  assert.equal(retrieveFixtureApis(query, []).status, "withheld");
+  assert.equal(retrieveFixtureApis({ ...query, source: source + "\n" }, review).status, "withheld");
+  assert.equal(retrieveFixtureApis({ ...query, grammar: "cpp" }, review).status, "withheld");
+  assert.equal(indexFixture("ellipse(16,", "pde").status, "partial");
+  assert.equal(
+    indexFixture("// fixture-shader wgsl\n// fixture-shader glsl\n// end-fixture-shader", "mixed")
+      .status,
+    "partial",
+  );
+  const coincident = indexFixture(
+    "@group(0) @binding(2) var<uniform> brush: vec4f;\n@group(0) @binding(2) var<uniform> ink: vec4f;",
+    "wgsl",
+  );
+  assert.deepEqual(linkFixtureBindings(coincident, []).unresolved, ["ambiguous_shader_slot"]);
 });

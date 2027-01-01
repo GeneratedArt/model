@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 
 export interface Workload {
@@ -57,8 +58,7 @@ export interface Input {
   readonly xPixels: number;
   readonly yPixels: number;
 }
-export function simulate(w: Workload, events: readonly Input[]) {
-  const particles = initial(w);
+function indexedEvents(w: Workload, events: readonly Input[]) {
   const eventByTick = new Map<number, Input>();
   for (const event of events) {
     if (
@@ -69,8 +69,14 @@ export function simulate(w: Workload, events: readonly Input[]) {
     ) {
       throw new Error("invalid_native_input");
     }
-    eventByTick.set(event.tick, event);
+    eventByTick.set(event.tick, { ...event });
   }
+  return eventByTick;
+}
+
+export function simulate(w: Workload, events: readonly Input[]) {
+  const particles = initial(w);
+  const eventByTick = indexedEvents(w, events);
   const spanX = w.width * SUBPIXELS;
   const spanY = w.height * SUBPIXELS;
   for (let tick = 0; tick < w.ticks; tick++) {
@@ -90,77 +96,9 @@ export function simulate(w: Workload, events: readonly Input[]) {
   };
 }
 
-const CPP_KERNEL = `
-#pragma once
-#include <cstdint>
-#include <vector>
-struct Particle { std::int32_t x, y, vx, vy; };
-struct Workload {
-  std::int32_t width, height;
-  std::vector<Particle> particles;
-  std::uint32_t seed;
-  std::uint32_t next() { seed = seed * 1664525u + 1013904223u; return seed; }
-  void initialize(std::uint32_t count) {
-    particles.clear(); particles.reserve(count);
-    for (std::uint32_t i = 0; i < count; ++i) {
-      auto x = static_cast<std::int32_t>(next() % (width * 256u));
-      auto y = static_cast<std::int32_t>(next() % (height * 256u));
-      auto vx = static_cast<std::int32_t>(next() % 513u) - 256;
-      auto vy = static_cast<std::int32_t>(next() % 513u) - 256;
-      particles.push_back({x,y,vx,vy});
-    }
-  }
-  // An input is an explicit event at this tick, not wall-clock sampling.
-  void tick(bool input, std::int32_t x = 0, std::int32_t y = 0) {
-    auto sx = width * 256, sy = height * 256;
-    for (auto &point : particles) {
-      if (input && &point == &particles.front()) { point.x = x * 256; point.y = y * 256; continue; }
-      point.x = (point.x + point.vx + sx) % sx;
-      point.y = (point.y + point.vy + sy) % sy;
-    }
-  }
-};
-`;
+const CPP_KERNEL = readFileSync(new URL("./workload.hpp", import.meta.url), "utf8");
 
-const RUST_KERNEL = `
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Particle { pub x: i32, pub y: i32, pub vx: i32, pub vy: i32 }
-pub struct Workload {
-    pub width: i32, pub height: i32, pub particles: Vec<Particle>, pub seed: u32,
-}
-impl Workload {
-    fn next(&mut self) -> u32 {
-        self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        self.seed
-    }
-    pub fn initialize(&mut self, count: usize) {
-        self.particles.clear();
-        self.particles.reserve(count);
-        for _ in 0..count {
-            let x = (self.next() % (self.width as u32 * 256)) as i32;
-            let y = (self.next() % (self.height as u32 * 256)) as i32;
-            let vx = (self.next() % 513) as i32 - 256;
-            let vy = (self.next() % 513) as i32 - 256;
-            self.particles.push(Particle { x, y, vx, vy });
-        }
-    }
-    pub fn tick(&mut self, event: Option<(i32, i32)>) {
-        let (sx, sy) = (self.width * 256, self.height * 256);
-        for (i, p) in self.particles.iter_mut().enumerate() {
-            if let Some((x, y)) = event.filter(|_| i == 0) {
-                p.x = x * 256; p.y = y * 256; continue;
-            }
-            p.x = (p.x + p.vx + sx) % sx;
-            p.y = (p.y + p.vy + sy) % sy;
-        }
-    }
-    pub fn packed_uv(&self) -> Vec<f32> {
-        self.particles.iter().flat_map(|p| [
-            p.x as f32 / (self.width * 256) as f32, p.y as f32 / (self.height * 256) as f32,
-        ]).collect()
-    }
-}
-`;
+const RUST_KERNEL = readFileSync(new URL("./workload.rs", import.meta.url), "utf8");
 
 const WGPU_POINTS = `
 @group(0) @binding(0) var<storage, read> positions: array<vec2f>;
@@ -176,8 +114,9 @@ fn pixel() -> @location(0) vec4f {
 }
 `;
 
-export function nativeProjects(workload: Workload) {
+export function nativeProjects(workload: Workload, events: readonly Input[] = []) {
   checkWorkload(workload);
+  const replay = [...indexedEvents(workload, events).values()].sort((a, b) => a.tick - b.tick);
   const ofApp = `#include "ofMain.h"
 #include "workload.hpp"
 class FieldApp : public ofBaseApp {
@@ -190,7 +129,10 @@ public:
         accumulator += ofGetLastFrameTime();
         unsigned steps = 0;
         while (accumulator >= 1.0 / 60.0 && steps++ < 4 && tick < ${workload.ticks}u) {
-            state.tick(false); ++tick; accumulator -= 1.0 / 60.0;
+            switch (tick) {
+${replay.map(({ tick, xPixels, yPixels }) => `                case ${tick}u: state.tick(true, ${xPixels}, ${yPixels}); break;\n`).join("")}                default: state.tick(false); break;
+            }
+            ++tick; accumulator -= 1.0 / 60.0;
         }
     }
     void draw() override {
@@ -236,6 +178,8 @@ pub fn draw<'a>(pass: &mut wgpu::RenderPass<'a>, binding: &'a wgpu::BindGroup, c
   return {
     workload,
     digest,
+    replay,
+    replayDigest: structuredDigest("native-creative/v1/replay", { workload: digest, replay }),
     evidence: { profile: "generated", built: null, executed: null, verified: null },
     cpp: { "workload.hpp": CPP_KERNEL, "main.cpp": ofApp, required: "openFrameworks 0.12.0" },
     rust: {

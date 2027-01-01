@@ -20,17 +20,28 @@ export function indexFixture(source: string, grammar: Grammar | null) {
   const sites: Site[] = [];
   let dialect: Grammar = grammar;
   let shader = false;
-  let braceDepth = 0;
+  const delimiters: string[] = [];
+  let hostDelimiters: string[] = [];
+  const opening = new Set(["{", "(", "["]);
+  const closing: Readonly<Record<string, string>> = { "}": "{", ")": "(", "]": "[" };
   let partial = false;
   let inComment = false;
   for (const [index, raw] of source.split("\n").entries()) {
     const marker = grammar === "mixed" && !inComment ? raw.trim().match(shaders) : null;
     if (marker) {
+      if (shader) {
+        partial = true;
+        continue;
+      }
+      hostDelimiters = delimiters.splice(0);
       dialect = marker[1] === "wgsl" ? "wgsl" : "glsl";
       shader = true;
       continue;
     }
-    if (!inComment && shader && raw.trim() === "// end-fixture-shader") {
+    if (!inComment && grammar === "mixed" && raw.trim() === "// end-fixture-shader") {
+      if (!shader || delimiters.length) partial = true;
+      delimiters.splice(0, delimiters.length, ...hostDelimiters);
+      hostDelimiters = [];
       dialect = grammar;
       shader = false;
       continue;
@@ -83,8 +94,10 @@ export function indexFixture(source: string, grammar: Grammar | null) {
       /\b(?:dynamicDispatch|eval)\s*\(/u.test(clean)
     )
       partial = true;
-    braceDepth += (line.match(/\{/gu)?.length ?? 0) - (line.match(/\}/gu)?.length ?? 0);
-    if (braceDepth < 0) partial = true;
+    for (const token of line) {
+      if (opening.has(token)) delimiters.push(token);
+      if (Object.hasOwn(closing, token) && delimiters.pop() !== closing[token]) partial = true;
+    }
     const lnum = index + 1;
     const wgsl = /@group\((\d+)\)\s+@binding\((\d+)\)\s+var(?:<\w+(?:,\s*\w+)?>)?\s+(\w+)/u.exec(
       clean,
@@ -123,7 +136,7 @@ export function indexFixture(source: string, grammar: Grammar | null) {
     digest,
     grammar,
     status:
-      partial || braceDepth !== 0 || inComment || shader
+      partial || delimiters.length > 0 || inComment || shader
         ? ("partial" as const)
         : ("indexed" as const),
     sites,
@@ -144,6 +157,9 @@ export function linkFixtureBindings(
   if (shader.status !== "indexed")
     return { status: "withheld" as const, links: [], unresolved: ["incomplete_shader_index"] };
   const shaderBindings = shader.sites.filter(({ kind }) => kind === "binding");
+  const declaredSlots = shaderBindings.flatMap(({ slot }) => (slot === undefined ? [] : [slot]));
+  if (new Set(declaredSlots).size !== declaredSlots.length)
+    return { status: "withheld" as const, links: [], unresolved: ["ambiguous_shader_slot"] };
   const links = [];
   const unresolved = new Set<string>();
   for (const item of host) {

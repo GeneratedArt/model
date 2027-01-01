@@ -156,7 +156,7 @@ export const TARGET_CATALOGUE = {
       "Processing",
       "4.4.10",
       "desktop",
-      "cpu",
+      "native-gpu",
       ["png"],
       graphics,
       "https://processing.org/reference/",
@@ -171,7 +171,7 @@ export const TARGET_CATALOGUE = {
       "py5",
       "0.10.8a0",
       "desktop",
-      "cpu",
+      "native-gpu",
       ["png"],
       graphics,
       "https://py5coding.org/reference/",
@@ -400,6 +400,8 @@ export interface HostSnapshot {
   readonly hosts: readonly Host[];
   readonly devices: readonly Device[];
   readonly installed: readonly string[];
+  /** An explicit inventory refines the older installed-profile claim. */
+  readonly libraries?: readonly string[];
   readonly qualified: readonly string[];
   readonly licenseApproved: readonly string[];
   readonly evidence: readonly Evidence[];
@@ -416,6 +418,8 @@ export interface TargetRequest {
   readonly allowSynthetic: boolean;
   readonly workload: string;
   readonly maxLatencyP95Ms: number | null;
+  readonly requiredGpuClass?: "hardware" | "software";
+  readonly artifactDigest?: string;
 }
 
 const STAGES: Readonly<Record<Stage, number>> = {
@@ -428,15 +432,11 @@ const STAGES: Readonly<Record<Stage, number>> = {
 };
 const rank = { low: 0, medium: 1, high: 2 };
 
-function reportedStage(evidence: Evidence | undefined): Stage {
+function reportedStage(evidence: Evidence | undefined, qualified: boolean): Stage {
   if (evidence === undefined) return "documented";
-  if (
-    evidence.independentlyVerified &&
-    evidence.executed &&
-    evidence.built &&
-    evidence.generated &&
-    evidence.kind === "observed"
-  )
+  if (!qualified || evidence.kind === "synthetic")
+    return evidence.generated ? "generated" : evidence.indexed ? "indexed" : "documented";
+  if (evidence.independentlyVerified && evidence.executed && evidence.built && evidence.generated)
     return "verified";
   if (evidence.executed && evidence.built && evidence.generated) return "executed";
   if (evidence.built && evidence.generated) return "built";
@@ -448,8 +448,11 @@ function usable(evidence: Evidence, profile: TargetProfile, synthetic: boolean):
   return (
     evidence.profile === profile.id &&
     evidence.profileVersion === profile.version &&
-    evidence.sourceDigest.length === 71 &&
     /^sha256:[a-f0-9]{64}$/u.test(evidence.sourceDigest) &&
+    (!evidence.independentlyVerified || evidence.executed) &&
+    (!evidence.executed || evidence.built) &&
+    (!evidence.built || evidence.generated) &&
+    [null, "software", "hardware"].includes(evidence.gpuClass) &&
     (evidence.kind === "observed" || ((evidence.kind as unknown) === "synthetic" && synthetic))
   );
 }
@@ -464,6 +467,10 @@ export function selectTarget(
     (catalogue.version as unknown) !== 1 ||
     request.outputs.length === 0 ||
     !Number.isInteger(minimum) ||
+    (request.artifactDigest !== undefined &&
+      !/^sha256:[a-f0-9]{64}$/u.test(request.artifactDigest)) ||
+    (request.requiredGpuClass !== undefined &&
+      !["hardware", "software"].includes(request.requiredGpuClass)) ||
     (request.maxLatencyP95Ms !== null &&
       (!Number.isFinite(request.maxLatencyP95Ms) || request.maxLatencyP95Ms <= 0)) ||
     new Set(catalogue.profiles.map(({ id }) => id)).size !== catalogue.profiles.length
@@ -493,29 +500,43 @@ export function selectTarget(
     )
       reasons.push("memory_insufficient");
     if (!host.installed.includes(profile.id)) reasons.push("runtime_unavailable");
+    const libraries = host.libraries;
+    if (
+      libraries !== undefined &&
+      !profile.libraries.every((library) => libraries.includes(library))
+    )
+      reasons.push("library_unavailable");
     if (!host.licenseApproved.includes(profile.id)) reasons.push("license_unapproved");
     if (host.availableMiB === null) reasons.push("memory_unknown");
-    if (minimum >= STAGES.built && !host.qualified.includes(profile.id))
-      reasons.push("profile_unqualified");
-    const records = host.evidence.filter((evidence) =>
-      usable(evidence, profile, request.allowSynthetic),
+    const qualified = host.qualified.includes(profile.id);
+    if (minimum >= STAGES.built && !qualified) reasons.push("profile_unqualified");
+    const records = host.evidence.filter(
+      (evidence) =>
+        usable(evidence, profile, request.allowSynthetic) &&
+        (request.artifactDigest === undefined || request.artifactDigest === evidence.sourceDigest),
     );
     // Multiple contemporaneous receipts need reconciliation, not a highest-score guess.
     const evidence = records.length === 1 ? records[0] : undefined;
     if (records.length > 1) reasons.push("ambiguous_evidence");
-    const stage = reportedStage(evidence);
+    const stage = reportedStage(evidence, qualified);
     if (STAGES[stage] < minimum) reasons.push("evidence_missing");
+    if (request.artifactDigest !== undefined && evidence === undefined)
+      reasons.push("artifact_evidence_missing");
     const measurements = evidence?.measurements;
     const usesGpu = ["webgl2", "webgpu", "native-gpu"].includes(profile.device);
+    const gpuClass =
+      usesGpu && STAGES[stage] >= STAGES.executed ? (evidence?.gpuClass ?? null) : null;
+    if (request.requiredGpuClass !== undefined && gpuClass !== request.requiredGpuClass)
+      reasons.push("gpu_class_unverified");
     const measured =
       evidence?.kind === "observed" &&
       STAGES[stage] >= STAGES.executed &&
       measurements?.workload === request.workload &&
-      (!usesGpu || evidence.gpuClass !== null)
+      (!usesGpu || gpuClass !== null)
         ? measurements
         : null;
     const latency = measured?.latencyP95Ms ?? null;
-    const fidelity = measured?.fidelity ?? null;
+    const fidelity = stage === "verified" ? (measured?.fidelity ?? null) : null;
     const latencyP95Ms =
       latency !== null && Number.isFinite(latency) && latency > 0 ? latency : null;
     const visualFidelity =
@@ -537,7 +558,7 @@ export function selectTarget(
         measurements: {
           latencyP95Ms,
           fidelity: visualFidelity,
-          gpuClass: measured ? (evidence?.gpuClass ?? null) : null,
+          gpuClass,
         },
         tradeOff: {
           requiredLibraries: profile.libraries,

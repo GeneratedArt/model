@@ -254,12 +254,75 @@ test("qualified receipts bound latency to one workload and synthetic data has no
     null,
   );
   const synthetic = selectTarget(
-    { ...request, minimumStage: "executed", allowSynthetic: true },
+    { ...request, minimumStage: "generated", allowSynthetic: true },
     { ...qualified, evidence: [{ ...receipt, kind: "synthetic" }] },
   );
   assert.ok(synthetic.choice);
   assert.equal(synthetic.choice.measurements.latencyP95Ms, null);
   assert.equal(synthetic.choice.evidenceClass, "synthetic");
+  assert.equal(
+    selectTarget(
+      { ...request, minimumStage: "executed", allowSynthetic: true },
+      {
+        ...qualified,
+        evidence: [{ ...receipt, kind: "synthetic" }],
+      },
+    ).choice,
+    null,
+  );
+  assert.equal(
+    selectTarget(
+      { ...request, maxLatencyP95Ms: 16 },
+      {
+        ...qualified,
+        qualified: [],
+      },
+    ).choice,
+    null,
+  );
+});
+
+test("selection requires the requested artifact, installed libraries and observed adapter class", () => {
+  const sourceDigest = "sha256:" + "b".repeat(64);
+  const visual = {
+    ...request,
+    requiredLanguage: "wgsl",
+    effects: ["shader"] as const,
+    requiredGpuClass: "hardware",
+    artifactDigest: sourceDigest,
+  } as const;
+  const evidence: Evidence = {
+    profile: "wgsl",
+    profileVersion: "wgsl-v1",
+    sourceDigest,
+    kind: "observed",
+    indexed: true,
+    generated: true,
+    built: true,
+    executed: true,
+    independentlyVerified: true,
+    gpuClass: "hardware",
+    measurements: null,
+  };
+  const machine = { ...host, qualified: ["wgsl"], evidence: [evidence] };
+  assert.equal(selectTarget(visual, machine).choice?.measurements.gpuClass, "hardware");
+  assert.equal(
+    selectTarget(visual, { ...machine, evidence: [{ ...evidence, gpuClass: "software" }] }).choice,
+    null,
+  );
+  assert.equal(
+    selectTarget({ ...visual, artifactDigest: "sha256:" + "c".repeat(64) }, machine).choice,
+    null,
+  );
+  const py5 = selectTarget(
+    { ...request, outputs: ["png"], requiredHost: "desktop", requiredLanguage: "python" },
+    {
+      ...host,
+      libraries: ["py5"],
+    },
+  );
+  assert.equal(py5.choice, null);
+  assert.ok(py5.rejected.find(({ id }) => id === "py5")?.reasons.includes("library_unavailable"));
 });
 
 test("equal routes use a stable identifier tie break", () => {
