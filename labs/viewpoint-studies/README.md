@@ -14,3 +14,28 @@ an original comparative study.
 Run `python3 -B labs/viewpoint-studies/studio.py --output /path/to/new-study`. Use `--context-free`
 to generate the same diagrams with empty citation traces. Run `python3 -B labs/viewpoint-studies/test_studies.py`
 for validation. Restore the earlier view parameters for undo.
+
+## Shared replay and comparative evidence
+
+```sh
+python3 -B labs/viewpoint-studies/comparative.py --output /path/to/first-replay
+python3 -B labs/viewpoint-studies/comparative.py --recipe /path/to/first-replay/recipe.json --output /path/to/second-replay
+python3 -B labs/viewpoint-studies/test_comparative.py
+```
+
+The version 1 recipe synchronizes the courtyard aperture and layout and craft inputs by
+`sample`. It also controls the forms and still-life instruction score. Save the original JSON
+before editing so that every study can be replayed and rolled back. The bundle contains
+editable SVGs, OBJ meshes with a shared material palette, a frame timeline and a receipt
+with geometry measurements, reference states and artifact digests.
+
+Try `view.reverse` with `sample: 0` to see the last aperture region without changing the
+one-point horizon or camera angles. `view.depthOrder` also supports `near-first-study`
+as a counterexample for painter ordering. Overlapping source footprints are rejected by the
+occlusion exercise. The held-out courtyard uses the same algorithms with different object sizes
+and positions. Grayscale views preserve projected geometry and palette luminance.
+
+The viewing window uses the fixed depth coordinate and the selected planes use schematic
+orthographic projections. The citation trace preserves the specific handscroll and Cubism
+research leads. Run with `--context-free` to remove contextual influence or
+`--withdraw-source <public-source-id>` to suppress the affected observations.
