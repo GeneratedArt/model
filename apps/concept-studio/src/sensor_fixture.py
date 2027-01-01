@@ -19,7 +19,7 @@ def main():
         "association": "expressive", "steps": [{"op": "normalize", "settings": [0, 5]}],
         "limit": [0, 1], "seed": 0, "locked": None, "gap": "static",
     }]}
-    features = tuple(Feature(i, i * 100_000, "synthetic", value) for i, value in enumerate(SYNTHETIC_WAVE))
+    features = tuple(Feature(i, i * 100_000, "value", value) for i, value in enumerate(SYNTHETIC_WAVE))
     legend, results = present(parse_graph(graph), features)
     print(json.dumps({"graph": graph, "legend": legend, "phase": [
         {"value": point.value, "sample": point.influence} for point in results["phase-seed"]

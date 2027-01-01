@@ -13,7 +13,14 @@ export function mappedSensorStudy() {
     maxBuffer: 15000,
   });
   if (result.status !== 0)
-    return { status: "blocked" as const, verified: false, reason: "mapping_runtime_unavailable" };
+    return {
+      status: "blocked" as const,
+      verified: false,
+      reason:
+        result.error && "code" in result.error && result.error.code === "ENOENT"
+          ? "mapping_runtime_unavailable"
+          : "mapping_worker_failed",
+    };
   const invalid = { status: "blocked" as const, verified: false, reason: "invalid_mapping_trace" };
   let mapping: unknown;
   try {

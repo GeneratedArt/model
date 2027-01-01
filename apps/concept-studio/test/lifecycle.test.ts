@@ -224,11 +224,12 @@ test("scoped reference feedback preserves the centre, supports inverse and expos
 
 test("the optional Python adapter maps only the built-in synthetic wave", (context) => {
   const study = mappedSensorStudy();
-  if (study.status === "blocked") {
+  if (study.status === "blocked" && study.reason === "mapping_runtime_unavailable") {
     assert.equal(study.verified, false);
     context.skip(study.reason);
     return;
   }
+  assert.equal(study.status, "rendered");
   assert.equal(study.verified, true);
   assert.equal(study.seed, 19000);
 });
