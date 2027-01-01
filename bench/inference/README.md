@@ -64,3 +64,17 @@ These are capacity probes with exact answers. They do not show engineering or ar
 ## One-cell fixture preflight
 
 `planFixturePilot(selection, trustedProfile)` checks an explicitly selected warm 4,096-context cell at concurrency one against an injected synthetic host profile. It uses the unchanged matrix rules and also requires runtime version, tokenizer, licence evidence, device profile and approved precision. Preflight returns a plan or stable blockers. It opens no runtime. `runFixturePilot` feeds the selected cell into the existing virtual-clock harness with the pinned fixture identity. The default CLI remains unauthorized. Observed precision comparisons still require #183/#185, approved weights and matching fixtures.
+
+## Matched model evaluation
+
+`node bench/inference/src/cli.ts recommend` prints the checkout's candidate and method inventory. Every real row in this inventory is `not_run`, including named model candidates, creative-code repair, the two Wan conditioning modes and adapter specialization. The matrix emits no winner.
+
+`runPrecisionStudy(study, ports)` runs one warm condition across approved 4-bit, 8-bit and reference configurations. The operator pins the machine, runtime version, tokenizer, corpus/workload, evaluator and each weights digest. `authorize` checks the digest of the complete study against trusted host approvals, including verified artifacts and offline execution. Missing or unsupported arms stay blocked. Each retained arm gets three warmups and twenty measured tasks with identical prompts across precisions. Use a fresh registered seed per repeat. Even and odd repeats reverse the arm order to expose thermal and cache effects. An unconfirmed teardown blocks later arms.
+
+`runCell` still uses the established capacity probes by default. A host may inject a held-out workload and use `specialistTask` to bind a creative code, repair, reasoning or vision observation to the exact output, fixture, rubric and evidence class. Independent compiled/rendered checks must come from an approved evaluator or sandbox. A model's own claim to have compiled or satisfied a prompt is insufficient. Use the existing `toReceipt` artifacts for sanitized per-request rows. Include the study digest, derived comparison and independent evaluator receipt with the run record. Keep the underlying private prompts and captures outside Git.
+
+A precision recommendation requires observed and independently verified pairs, measured latency and memory, a reference with accepted work, and regressions at or below the preregistered loss ceiling. A candidate must use less peak memory with no p95 regression. This is eligibility for that matched condition. Use the existing capacity decision to account for simultaneous rendering headroom before adopting a configuration.
+
+Run `python3 -B bench/inference/media_evaluation.py` for deterministic paired RGB fixture comparisons. The baseline uses editable procedural geometry and the candidate lane runs the synthetic port. The script runs both image sizes and both video conditioning modes, checks captured bytes before scoring and keeps raster editability, motion and intent checks separate. It reports null model recommendations and no independent preference.
+
+See the [issue progress and reproduction record](EVALUATION-EVIDENCE.md).

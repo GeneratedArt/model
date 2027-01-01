@@ -31,7 +31,8 @@ interface Measures {
 }
 
 /** Why a cell cannot be compared, or its measures. */
-function measures({ cell, summary }: Complete): Measures | string {
+function measures({ cell, summary, closed }: Complete): Measures | string {
+  if (!closed) return "teardown_unconfirmed";
   const { latencyMs, memory, accepted } = summary;
   if (memory === null) return "memory_not_measured";
   if (accepted.hits === 0) return "nothing_accepted";
@@ -143,6 +144,7 @@ export function decideCapacity(
       r.status === "complete" &&
       r.evidenceClass === "observed" &&
       r.declaredModel !== null &&
+      r.closed &&
       r.machine === need.machine &&
       r.cell.route === route &&
       r.cell.contextTokens === need.contextTokens &&

@@ -13,3 +13,5 @@ A real study needs #200 partitions, independent normalized and perceptual simila
 Run the versioned synthetic manifest from the checkout root with
 `python3 -B research/specialization/cli.py research/specialization/fixtures/synthetic.json`.
 It exercises all five arms and reports `insufficient-evidence`. A malformed manifest is refused with exit status 2. An observed promotion recommendation also requires an injected independent verifier. The CLI has no such verifier and cannot promote a result.
+
+A study can pre-register `prompt_specialized` and `approved_adapter` in `optional_arms`. Both require paired outcomes for every held-out task under the original conditions. The adapter arm uses an already approved checkpoint pinned by a digest distinct from the base. The runner contains no training or download path. The identity of an observed study must also bind the partition revision, evaluator, runtime, tokenizer and per-arm plan before independent verification can support an experiment request. A missing pin leaves the result at insufficient evidence.

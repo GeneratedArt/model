@@ -195,6 +195,22 @@ class Result:
     provenance: Recipe
 
 
+def verified_frames(request: Request, result: Result, pixels: bytes) -> tuple[bytes, ...]:
+    """Verify captured bytes before computing image or temporal scores."""
+    mock = request.recipe.family == "mock-tensor-v1"
+    if (
+        result.request != request.identity or result.provenance != request.recipe
+        or result.evidence_class != ("synthetic" if mock else "observed")
+        or len(pixels) != request.output_bytes or digest(pixels) != result.digest
+    ):
+        raise Refused("artifact_evidence_mismatch")
+    stride = request.width * request.height * 3
+    frames = tuple(pixels[start:start+stride] for start in range(0, len(pixels), stride))
+    if tuple(digest(frame) for frame in frames) != result.frames:
+        raise Refused("artifact_evidence_mismatch")
+    return frames
+
+
 class MockTensor:
     evidence_class = "synthetic"
 
@@ -254,18 +270,26 @@ def run(
     mock=request.recipe.family=="mock-tensor-v1"
     if (mock and worker.evidence_class!="synthetic") or (not mock and (not real_enabled or worker.evidence_class!="observed")):
         raise Refused("local_adapter_disabled")
-    proof=admit(request)
     model=dict(request.recipe.components)["model"]
-    if (proof is None or proof.request!=request.identity or proof.model!=model or proof.library!=request.recipe.library or
-        proof.device!=request.recipe.device or proof.rights!=request.rights or proof.method!=request.mode or
-        not math.isfinite(proof.expires_at) or proof.expires_at<=now() or proof.locality_enforced is not True or not ref(proof.supervisor)):
-        raise Refused("admission_unverified")
+    def authorize() -> Admission:
+        proof=admit(request)
+        if (proof is None or proof.request!=request.identity or proof.model!=model or proof.library!=request.recipe.library or
+            proof.device!=request.recipe.device or proof.rights!=request.rights or proof.method!=request.mode or
+            not math.isfinite(proof.expires_at) or proof.expires_at<=now() or proof.locality_enforced is not True or not ref(proof.supervisor)):
+            raise Refused("admission_unverified")
+        return proof
+
+    authorize()
+    validate_worker = getattr(worker, "validate", None)
+    if validate_worker is not None:
+        validate_worker(request)
     temp=None
     frame_hashes: list[str]=[]
     checksum=sha256()
     try:
         with reserve(request):
             check()
+            proof=authorize()
             control_bytes=None
             if request.control is not None:
                 control_bytes=read_control(request.control)
@@ -290,6 +314,8 @@ def run(
             check()
             if not mock and worker.peak_bytes is None:
                 raise Refused("resource_observation_missing")
+            if proof.expires_at<=now():
+                raise Refused("admission_unverified")
         check()
         output="sha256:"+checksum.hexdigest()
         final=root/(checksum.hexdigest()+".rgb")

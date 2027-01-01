@@ -548,6 +548,27 @@ describe("cost per accepted result", () => {
     assert.equal(counted?.target.evidenceClass, "synthetic");
   });
 
+  it("keeps a later synthetic revocation from withdrawing an observed outcome", () => {
+    const observed = review(0, "approve", 0, "review", {
+      provenance: { ...review(0, "approve").provenance, evidenceClass: "observed" },
+    });
+    const simulated = review(0, "revoke", 1, "revocation");
+    const targetForReview = { ...target, job: "job-1", evidenceClass: "observed" } as const;
+    const counted = countReviews([observed, simulated], () => targetForReview, AT);
+    const [group] = report([sample({ evidenceClass: "observed" })], period, counted, [rate]);
+    assert.equal(group?.review.accepted, 1);
+    assert.equal(group.cost?.microsPerAccepted, 1);
+  });
+
+  it("refuses an unrepresentable measurement or cost total", () => {
+    const big = sample({ busyUs: Number.MAX_SAFE_INTEGER });
+    assert.throws(() => report([big, sample()], period), /safe integer range/);
+    assert.throws(
+      () => report([big], period, [], [{ ...rate, microsPerHour: Number.MAX_SAFE_INTEGER }]),
+      /safe integer range/,
+    );
+  });
+
   it("reports a large log", () => {
     const many = Array.from({ length: 150_000 }, () => sample({ peakMemoryBytes: 5 }));
     assert.equal(report(many, period)[0]?.peakMemoryBytes, 5);

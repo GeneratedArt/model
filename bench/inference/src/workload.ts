@@ -157,6 +157,8 @@ function matchTask(seed: number, operation: "embed" | "rerank"): BenchTask {
   const position = Math.floor(random() * 5);
   const documents = others.toSpliced(position, 0, match);
   const wins = (scores: readonly number[]) =>
+    scores.length === documents.length &&
+    scores.every(Number.isFinite) &&
     scores.every((score, i) => i === position || score < (scores[position] ?? -Infinity));
   const cosine = (a: readonly number[], b: readonly number[]) =>
     a.reduce((n, value, i) => n + value * (b[i] ?? 0), 0) / (Math.hypot(...a) * Math.hypot(...b));
@@ -169,6 +171,8 @@ function matchTask(seed: number, operation: "embed" | "rerank"): BenchTask {
       if (output.kind === "scores") return wins(output.scores);
       if (output.kind !== "embeddings") return false;
       const [asked = [], ...vectors] = output.vectors;
+      if (asked.length === 0 || vectors.some((vector) => vector.length !== asked.length))
+        return false;
       return wins(vectors.map((vector) => cosine(asked, vector)));
     },
   };

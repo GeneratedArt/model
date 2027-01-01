@@ -96,32 +96,30 @@ export function countReviews(
   locate: (target: Sha256) => ReviewTarget | undefined,
   at: string,
 ): { target: ReviewTarget; accepted: boolean }[] {
-  const latest = new Map<Sha256, Decision>();
+  const latest = new Map<string, { decision: Decision; target: ReviewTarget }>();
   for (const decision of decisions) {
     validateRecord(decision);
     if (decision.kind !== "review" && decision.kind !== "revocation") continue;
     if (decision.verdict === "abstain" || decision.createdAt > at) continue;
-    const previous = latest.get(decision.target.digest);
+    const located = locate(decision.target.digest);
+    if (located === undefined) continue;
+    const target =
+      decision.provenance.evidenceClass === "synthetic"
+        ? { ...located, evidenceClass: "synthetic" as const }
+        : located;
+    const key = JSON.stringify([decision.target.digest, target.evidenceClass]);
+    const previous = latest.get(key)?.decision;
     if (previous?.createdAt === decision.createdAt && previous.digest !== decision.digest) {
       throw new TelemetryError("decisions", "two decisions on one target have the same time");
     }
     if (previous === undefined || previous.createdAt < decision.createdAt) {
-      latest.set(decision.target.digest, decision);
+      latest.set(key, { decision, target });
     }
   }
-  const counted = [...latest.values()].flatMap((decision) => {
+  const counted = [...latest.values()].flatMap(({ decision, target }) => {
     if (decision.verdict !== "approve" && decision.verdict !== "reject") return [];
     if (decision.expiresAt !== null && decision.expiresAt <= at) return [];
-    const target = locate(decision.target.digest);
-    if (target === undefined) return [];
-    // Work counts as observed only if both the job and its review are.
-    const synthetic = decision.provenance.evidenceClass === "synthetic";
-    return [
-      {
-        target: synthetic ? { ...target, evidenceClass: "synthetic" as const } : target,
-        accepted: decision.verdict === "approve",
-      },
-    ];
+    return [{ target, accepted: decision.verdict === "approve" }];
   });
   const jobs = new Map<string, (typeof counted)[number]>();
   for (const item of counted) {
@@ -135,7 +133,10 @@ export function countReviews(
 const total = (samples: readonly Sample[], pick: (s: Sample) => number | null): Total => {
   const values = samples.map(pick).filter((value) => value !== null);
   return {
-    known: values.reduce((a, b) => a + b, 0),
+    known: exactNumber(
+      values.reduce((a, b) => a + b, 0),
+      "measurementTotal",
+    ),
     samples: values.length,
     unknown: samples.length - values.length,
   };
@@ -172,7 +173,12 @@ function checkRates(rates: readonly DeviceRate[]): Map<string, DeviceRate> {
 
 const succeeded = (job: Sample) => job.outcome === "ok";
 
-const divideUp = (a: bigint, b: bigint) => Number((a + b - 1n) / b);
+const exactNumber = (value: number, field: string) => {
+  if (!Number.isSafeInteger(value))
+    throw new TelemetryError(field, "aggregate exceeds safe integer range");
+  return value;
+};
+const divideUp = (a: bigint, b: bigint) => exactNumber(Number((a + b - 1n) / b), "cost");
 
 /**
  * Aggregates by route, device, workload and evidence class. Synthetic data stays separate.
@@ -227,11 +233,11 @@ export function report(
         percentiles(typical.map(pick).filter((value) => value !== null));
       const busy = (phase: Sample["phase"]) =>
         jobs.filter((job) => job.phase === phase).reduce((n, job) => n + job.busyUs, 0);
-      const firstRun = busy("first_run");
-      const steady = busy("steady");
+      const firstRun = exactNumber(busy("first_run"), "firstRunUs");
+      const steady = exactNumber(busy("steady"), "steadyUs");
       const memory = jobs.map((job) => job.peakMemoryBytes).filter((value) => value !== null);
       const rate = rateFor.get(key.device);
-      const spend = BigInt(firstRun + steady) * BigInt(rate?.microsPerHour ?? 0);
+      const spend = (BigInt(firstRun) + BigInt(steady)) * BigInt(rate?.microsPerHour ?? 0);
       const hour = 3_600_000_000n;
       return {
         ...key,

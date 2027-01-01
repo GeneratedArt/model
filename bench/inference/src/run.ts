@@ -12,7 +12,7 @@ import {
 import { type Percentiles, percentiles } from "@generatedart/telemetry";
 import type { MemoryProbe, MemoryReading } from "./host.ts";
 import { type BlockReason, type Cell, cellId, type PlannedCell } from "./matrix.ts";
-import { makeTask, scalesWithContext } from "./workload.ts";
+import { type BenchTask, makeTask, scalesWithContext } from "./workload.ts";
 
 export const WARMUPS = 3;
 export const MEASURED = 20;
@@ -164,6 +164,11 @@ export interface RunOptions {
   readonly clock?: Clock;
   /** Random by default, so that a runtime that stays up cannot reuse an earlier run. */
   readonly seed?: number;
+  /** An independently evaluated workload with fixed fixture and scorer identity. */
+  readonly workload?: (route: Cell["route"], seed: number, promptBytes: number) => BenchTask;
+  /** An operator-approved identity shared across all arms of a precision trial. */
+  readonly matchedPromptKey?: string;
+  readonly expectedTokenizer?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -388,13 +393,18 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
       ? evidenceClass === "synthetic"
       : model.revision === planned.pinned.revision &&
         model.weightsDigest === planned.pinned.weightsDigest &&
+        (options.expectedTokenizer === undefined ||
+          model.tokenizer === options.expectedTokenizer) &&
         (runtime === cell.runtime || evidenceClass === "synthetic");
 
   const send = async (index: number): Promise<Row> => {
-    const task = makeTask(
+    const task = (options.workload ?? makeTask)(
       cell.route,
       // Mixed with the cell, so no two cells share a prompt either.
-      Number.parseInt(sha256(`${seed}/${cellId(cell)}/${index}`).slice(7, 15), 16),
+      Number.parseInt(
+        sha256(`${seed}/${options.matchedPromptKey ?? cellId(cell)}/${index}`).slice(7, 15),
+        16,
+      ),
       Math.floor(promptTokens * session.bytesPerToken),
     );
     const usesTools = task.input.operation === "propose_tool";
@@ -414,7 +424,11 @@ export async function runCell(planned: PlannedCell, options: RunOptions): Promis
     try {
       const result = await session.gateway.run(request, halt.signal);
       const { output, timing, usage } = result;
-      if (!isPlanned(result)) stop("wrong_model");
+      if (
+        !isPlanned(result) ||
+        (options.matchedPromptKey !== undefined && result.evidenceClass !== evidenceClass)
+      )
+        stop("wrong_model");
       const short = usage.inputTokens !== null && usage.inputTokens < promptTokens * MIN_FILL;
       if (short && scalesWithContext(cell.route)) stop("misconfigured");
       state.model = result.model;

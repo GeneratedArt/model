@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from cases import Harness, control_for, job
-from media_port import MockTensor, Refused, wire
+from media_port import MockTensor, Refused, digest, wire
 from video_study import CANDIDATE, Sample, Shot, assess, compare, video_request
 
 
@@ -64,11 +64,27 @@ class VideoCases(unittest.TestCase):
         self.assertEqual(intentional_cut["largest_inside_shot_delta"],0)
         self.assertEqual(compare(intentional_cut,still)["recommendation"],"real_candidate_blocked")
         missing=Sample(high,(),0,False,b"bg",("wrong-colour",))
-        anomalous=assess(shot,(a,b,missing,b),evidence="synthetic")
+        anomalous=assess(shot,(a,b,missing,a),evidence="synthetic")
         self.assertFalse(anomalous["frozen_motion"])
         self.assertEqual(anomalous["lost_subject_observations"],1)
         self.assertEqual(anomalous["constraint_failures"],("wrong-colour",))
         self.assertIsNone(anomalous["camera_landmark_error"])
+
+    def test_motion_and_direction_are_evaluated_on_each_side_of_a_cut(self):
+        shot=Shot(2,2,4,(2,),True,False,1,(),("kite",))
+        def capture(value, x):
+            return Sample(bytes([value])*12,("kite",),x,True,b"bg",())
+        a,b,c,d=(capture(40,5),capture(60,7),capture(140,0),capture(160,2))
+        self.assertFalse(assess(shot,(a,b,c,d),evidence="synthetic")["wrong_camera_direction"])
+        still=assess(shot,(a,b,c,c),evidence="synthetic")
+        self.assertTrue(still["frozen_motion"])
+        self.assertEqual(still["frozen_segments"],(2,))
+
+        key=digest(b"same brief, seed, fps and edit scope")
+        left=assess(shot,(a,b,c,d),evidence="observed",match_digest=key)
+        wrong=assess(shot,(a,b,c,d),evidence="observed",match_digest=digest(b"different seed"))
+        self.assertFalse(compare(left,wrong)["comparable_observations"])
+        self.assertTrue(compare(left,left)["comparable_observations"])
 
 
 if __name__=="__main__":
