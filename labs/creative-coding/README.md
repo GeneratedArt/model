@@ -5,6 +5,8 @@ Issue #256. Each graph starts from an original primitive or recurrence, applies 
 ```bash
 node scripts/test.mjs labs/creative-coding
 node labs/creative-coding/src/contact-sheet.ts > /tmp/creative-studies.png
+node labs/creative-coding/src/lesson-cli.ts rain-currents
+node labs/creative-coding/src/lesson-cli.ts rain-currents --source
 ```
 
 The contact sheet uses actual decoded CPU rasters. Rows follow the list below. The first column is the neutral image. Each pair that follows changes just one control to its lower and upper bounds. The frame and pointer sample stay fixed.
@@ -23,3 +25,5 @@ The contact sheet uses actual decoded CPU rasters. Rows follow the list below. T
 12. Gesture thread — a wave with explicit pointer input.
 
 The tests exercise the independent packing and seed invariants, changed decoded pixels for every control, fixed-time replay and refusal of a broken control link. Use the neutral preset or the prior graph to roll back. Browser profiles and independent artistic review are separate evidence.
+
+The lesson command prints the seed, operation trace, editable controls and affected nodes, measured invariant and deliberate fault. Add `--source` to see the editable Canvas files and node-to-line mapping. The rain study checks that its mark count equals tracers multiplied by integration steps. Its one-frame fault is valid graph data and fails the motion check. Other lessons exercise invalid domains, missing random streams, insufficient packing separation, empty rasters and lost pointer response. The neutral study is the rollback point.

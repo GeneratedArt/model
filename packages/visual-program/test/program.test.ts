@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyEdit, diffControls } from "../src/edit.ts";
-import { type VisualProgram, inspectProgram, programDigest } from "../src/program.ts";
+import {
+  type VisualProgram,
+  inspectProgram,
+  parseProgram,
+  programDigest,
+  serializeProgram,
+} from "../src/program.ts";
 import { frameGeometry } from "../src/reference.ts";
 
 const base: VisualProgram = {
@@ -33,6 +39,21 @@ const base: VisualProgram = {
   output: "output",
 };
 
+test("the editable interchange round-trips and validates dense data lists without reading accessors", () => {
+  const serialized = serializeProgram(base);
+  assert.equal(serializeProgram(parseProgram(serialized)), serialized);
+  assert.equal(programDigest(parseProgram(serialized)), programDigest(base));
+  const palette = [...base.palette];
+  Object.defineProperty(palette, 0, { enumerable: true, get: () => assert.fail("accessor read") });
+  assert.throws(() => inspectProgram({ ...base, palette }), /invalid_program/u);
+  const args = Object.assign([...base.nodes[0]!.args], { annotation: "custom property" });
+  assert.throws(
+    () => inspectProgram({ ...base, nodes: [{ ...base.nodes[0], args }, ...base.nodes.slice(1)] }),
+    /wrong_arity/u,
+  );
+  assert.throws(() => parseProgram(" ".repeat(128_001)), /program_document_too_large/u);
+});
+
 test("independent parameter edits commute, identify affected outputs and undo exactly", () => {
   const change = (program: VisualProgram, control: string, from: number, to: number) =>
     applyEdit(program, { base: programDigest(program), changes: [{ control, from, to }] });
@@ -53,6 +74,45 @@ test("independent parameter edits commute, identify affected outputs and undo ex
   );
   const parsed: unknown = JSON.parse(JSON.stringify(base));
   assert.equal(programDigest(inspectProgram(parsed).program), programDigest(base));
+});
+
+test("a two-layer mask edits the seed-driven field while the locked focal layer remains fixed", () => {
+  const mask = {
+    id: "field-mask",
+    op: "mask",
+    inputs: ["field"],
+    args: [0, 0, { control: "mask-radius" }],
+    stream: null,
+  } as const;
+  const program: VisualProgram = {
+    ...base,
+    controls: [
+      ...base.controls,
+      { name: "mask-radius", unit: "px", minimum: 8, maximum: 96, value: 32, locked: false },
+    ],
+    nodes: base.nodes.flatMap((node) =>
+      node.id === "layers" ? [mask, { ...node, inputs: [mask.id, "center"] }] : [node],
+    ),
+  };
+  const before = frameGeometry(program, 0);
+  const edit = applyEdit(program, {
+    base: programDigest(program),
+    changes: [{ control: "mask-radius", from: 32, to: 8 }],
+  });
+  const after = frameGeometry(edit.program, 0);
+  assert.deepEqual(edit.affected, ["field-mask", "layers", "output"]);
+  assert.ok(after.marks.length < before.marks.length);
+  for (const id of ["field", "center"])
+    assert.deepEqual(after.layers.get(id), before.layers.get(id));
+  assert.deepEqual(
+    frameGeometry({ ...edit.program, seed: program.seed + 1 }, 0).layers.get("center"),
+    before.layers.get("center"),
+  );
+  assert.throws(
+    () => diffControls(program, { ...program, palette: ["#000000"] }),
+    /structural_difference/u,
+  );
+  assert.equal(applyEdit(edit.program, edit.inverse).digest, programDigest(program));
 });
 
 const malformed: readonly [

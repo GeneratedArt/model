@@ -9,3 +9,7 @@ node scripts/test.mjs packages/creative-compiler
 ```
 
 Two original graphs per target run through the source emitter and syntax check. The tests verify a p5/Processing profile mismatch, stale vendor bytes and a three-way merge. An unrelated artist comment survives recompilation. An overlapping edit returns its file as a conflict. Restore the prior source snapshot to roll back. Execution and browser comparison require an approved profile.
+
+The emitter uses fixed field order, so compiling the same graph after JSON interchange produces the same files and source spans. The dependency review callback receives the digest of the bytes that will be emitted. Re-entrant changes cannot substitute a different vendor file or graph. The three-way merge preserves insertions when a changed generated line has an unambiguous base match. It reports ambiguous alignment and overlapping edits as conflicts.
+
+`verifyCompiledRecipe` recompiles the graph and checks file bytes, entrypoint, timing, seed, parameters and random streams against an existing ArtworkManifest v1. A re-sealed manifest with a changed parameter value fails despite identical source bytes. The result verifies reproducibility metadata. Artist judgment and runtime qualification remain separate.

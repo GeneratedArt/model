@@ -54,14 +54,14 @@ function graphSource(program: VisualProgram) {
     lines.push(`  ${key}: ${JSON.stringify(value)},`);
   const spans: SourceSpan[] = [];
   lines.push("  controls: [");
-  for (const control of program.controls) {
-    spans.push({ id: control.name, kind: "control", file: "program.mjs", line: lines.length + 1 });
-    lines.push(`    ${JSON.stringify(control)},`);
+  for (const { name, unit, minimum, maximum, value, locked } of program.controls) {
+    spans.push({ id: name, kind: "control", file: "program.mjs", line: lines.length + 1 });
+    lines.push(`    ${JSON.stringify({ name, unit, minimum, maximum, value, locked })},`);
   }
   lines.push("  ],", "  nodes: [");
-  for (const node of program.nodes) {
-    spans.push({ id: node.id, kind: "node", file: "program.mjs", line: lines.length + 1 });
-    lines.push(`    ${JSON.stringify(node)},`);
+  for (const { id, op, inputs, args, stream } of program.nodes) {
+    spans.push({ id, kind: "node", file: "program.mjs", line: lines.length + 1 });
+    lines.push(`    ${JSON.stringify({ id, op, inputs, args, stream })},`);
   }
   lines.push("  ],", `  output: ${JSON.stringify(program.output)},`, "};");
   return { source: lines.join("\n") + "\n", spans };
@@ -179,37 +179,42 @@ ${p5 ? '<script src="./vendor/p5.js"></script>\n' : ""}<script type="module" src
 `;
 
 export function compileProject(
-  program: VisualProgram,
+  input: VisualProgram,
   profile: TargetProfile,
   allowLibrary?: (target: Target, revision: string, digest: string) => boolean,
 ) {
-  const { estimate } = inspectProgram(program);
-  const target = profile.target;
+  const { program: inspected, estimate } = inspectProgram(input);
+  const { target, revision, frame, library } = profile;
+  const vendorSource = library?.source;
+  const vendorDigest = library?.digest;
   const block = (reason: string) => ({ status: "blocked" as const, reason, target });
-  if (!Object.hasOwn(TARGETS, target) || TARGETS[target] !== profile.revision)
+  if (!Object.hasOwn(TARGETS, target) || TARGETS[target] !== revision)
     return block("unsupported_target_profile");
   if (
-    profile.frame !== undefined &&
-    (!Number.isSafeInteger(profile.frame) || profile.frame < 0 || profile.frame >= program.frames)
+    frame !== undefined &&
+    (!Number.isSafeInteger(frame) || frame < 0 || frame >= inspected.frames)
   ) {
     return block("invalid_frame");
   }
-  const moving = program.nodes.some(({ op }) =>
+  const moving = inspected.nodes.some(({ op }) =>
     ["animate", "flow", "cells", "feedback", "pointer"].includes(op),
   );
-  if (target === "svg" && moving && profile.frame === undefined)
-    return block("choose_static_svg_frame");
+  if (target === "svg" && moving && frame === undefined) return block("choose_static_svg_frame");
   const needsLibrary = target === "p5" || target === "three";
-  if (!needsLibrary && profile.library !== undefined) return block("unexpected_dependency");
+  if (!needsLibrary && library !== undefined) return block("unexpected_dependency");
   if (
-    profile.library !== undefined &&
-    (profile.library.source.length > 2_500_000 ||
-      sha256(profile.library.source) !== profile.library.digest)
+    library !== undefined &&
+    (typeof vendorSource !== "string" ||
+      typeof vendorDigest !== "string" ||
+      Buffer.byteLength(vendorSource) > 2_500_000 ||
+      sha256(vendorSource) !== vendorDigest)
   )
     return block("dependency_digest_mismatch");
+  // The host may re-enter through its review callback. Keep emitted graph and vendor bytes fixed.
+  const program = structuredClone(inspected);
   if (
-    profile.library !== undefined &&
-    (allowLibrary?.(target, profile.revision, profile.library.digest) as unknown) !== true
+    vendorDigest !== undefined &&
+    (allowLibrary?.(target, revision, vendorDigest) as unknown) !== true
   ) {
     return block("dependency_not_reviewed");
   }
@@ -220,7 +225,7 @@ export function compileProject(
   let entrypoint: string;
   if (target === "svg") {
     entrypoint = "art.svg";
-    const { marks } = frameGeometry(program, profile.frame ?? 0);
+    const { marks } = frameGeometry(program, frame ?? 0);
     if (moving) losses.push("static_frame_only");
     const decimal = (n: number) => Number(n.toFixed(5));
     files[entrypoint] = [
@@ -245,7 +250,7 @@ export function compileProject(
           : 'import * as THREE from "./vendor/three.mjs";\n' + PLAYER + THREE;
   }
   const vendor = target === "p5" ? "vendor/p5.js" : "vendor/three.mjs";
-  if (profile.library !== undefined) files[vendor] = profile.library.source;
+  if (vendorSource !== undefined) files[vendor] = vendorSource;
   files["README.md"] = [
     "# Editable visual program",
     "",
@@ -269,13 +274,43 @@ export function compileProject(
     spans,
     losses,
     dependency:
-      needsLibrary && !profile.library
-        ? ("missing_offline_library" as const)
-        : ("complete" as const),
+      needsLibrary && !library ? ("missing_offline_library" as const) : ("complete" as const),
   };
 }
 
 export type Compiled = Extract<ReturnType<typeof compileProject>, { status: "compiled" }>;
+
+/** Match unchanged base lines uniquely before applying new generated lines across artist insertions. */
+function mergeInsertions(
+  base: readonly string[],
+  local: readonly string[],
+  generated: readonly string[],
+) {
+  if (local.length <= base.length || generated.length !== base.length) return null;
+  const left: number[] = [];
+  let cursor = 0;
+  for (const line of base) {
+    const found = local.indexOf(line, cursor);
+    if (found < 0) return null;
+    left.push(found);
+    cursor = found + 1;
+  }
+  const merged = [...local];
+  cursor = local.length - 1;
+  for (let i = base.length - 1; i >= 0; i--) {
+    const line = base[i];
+    if (line === undefined) return null;
+    const found = local.lastIndexOf(line, cursor);
+    const replacement = generated[i];
+    if (found < 0 || replacement === undefined) return null;
+    if (line !== replacement) {
+      if (found !== left[i]) return null;
+      merged[found] = replacement;
+    }
+    cursor = found - 1;
+  }
+  return merged.join("\n");
+}
 
 /** Keep disjoint manual source changes. Ambiguous line movement reports a conflict. */
 export function reconcileSource(
@@ -301,8 +336,13 @@ export function reconcileSource(
     const ancestor = before.split("\n"),
       ours = local.split("\n"),
       theirs = generated.split("\n");
+    if (ancestor.length !== ours.length) {
+      const withInsertions = mergeInsertions(ancestor, ours, theirs);
+      if (withInsertions === null) conflicts.push(path);
+      else merged.set(path, withInsertions);
+      continue;
+    }
     if (
-      ancestor.length !== ours.length ||
       ancestor.length !== theirs.length ||
       ancestor.some((line, i) => line !== ours[i] && line !== theirs[i] && ours[i] !== theirs[i])
     ) {

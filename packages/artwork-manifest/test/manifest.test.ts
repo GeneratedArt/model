@@ -20,6 +20,7 @@ import {
   serializeManifest,
   tokenIdentity,
   validateManifest,
+  verifyBundle,
 } from "../src/index.ts";
 import type { ArtworkManifest, ReplayObservation } from "../src/index.ts";
 import type { RightsGraph } from "@generatedart/rights";
@@ -72,6 +73,23 @@ describe("fixtures", () => {
       assert.equal(serializeManifest(m), file(`../fixtures/valid/${name}.json`));
       assert.deepEqual(m, built[name]);
     }
+  });
+
+  it("refuses a downgrade and refuses placeholder fixture hashes as file evidence", () => {
+    const manifest = load("frozen");
+    assert.throws(() => serializeManifest(manifest, 0), /only version 1/u);
+    assert.deepEqual(verifyBundle(manifest, new Map()), {
+      status: "refused",
+      reason: "file_set_differs",
+    });
+    const files = new Map(
+      manifest.bundle.files.map(({ path, byteLength }) => [path, new Uint8Array(byteLength)]),
+    );
+    assert.deepEqual(verifyBundle(manifest, files), {
+      status: "refused",
+      reason: "file_bytes_differ",
+    });
+    assert.equal(serializeManifest(manifest), file("../fixtures/valid/frozen.json"));
   });
 
   const cases = JSON.parse(file("../fixtures/invalid.json")) as {

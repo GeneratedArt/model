@@ -4,6 +4,7 @@ import { rasterReference } from "../../../packages/visual-program/src/reference.
 import { applyEdit } from "../../../packages/visual-program/src/edit.ts";
 import { programDigest } from "../../../packages/visual-program/src/program.ts";
 import { type ProgramIntent, repairFrozenMotion, synthesize } from "../src/synthesis.ts";
+import { reviewProgram, reviewRevision } from "../src/review.ts";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const intent = {
@@ -89,4 +90,26 @@ test("optional proposals are gated and cannot change artist constraints", () => 
     /artist_control_locked/u,
   );
   assert.throws(() => synthesize({ ...intent, target: "svg" }), /motion_target_incompatible/u);
+});
+
+test("public frame review rejects a forged moving score and checks the repair with fresh evidence", () => {
+  const still = synthesize({ ...intent, motion: false }).candidates[0]!;
+  const claimed = { ...still, metrics: { ...still.metrics, moving: true } };
+  const readback = reviewProgram(intent, claimed.program);
+  assert.equal(readback.status, "observed");
+  assert.deepEqual(readback.evidence.problems, ["frozen_motion"]);
+  const revised = reviewRevision(intent, claimed);
+  assert.equal(revised.status, "refined");
+  assert.equal(revised.after.evidence.frames.length, 3);
+  assert.deepEqual(revised.after.evidence.problems, []);
+  assert.equal(revised.after.artistReview, "pending");
+  assert.equal(programDigest(revised.rollback), still.digest);
+  assert.equal(
+    reviewRevision(intent, { ...claimed, program: revised.program }).status,
+    "unchanged",
+  );
+  assert.deepEqual(reviewProgram(intent, { ...claimed.program, seed: intent.seed + 1 }), {
+    status: "refused",
+    reason: "artist_constraints_differ",
+  });
 });

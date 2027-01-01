@@ -11,3 +11,5 @@ node scripts/test.mjs packages/visual-program
 ```
 
 A fixture CPU rasterization uses a further pixel-work ceiling. Browser output must be verified in the target profile. To roll back, restore the validated prior graph or apply the recorded inverse.
+
+`serializeProgram` and `parseProgram` provide a JSON interchange with stable graph identity. The graph reader requires dense data arrays and plain data records. The two-layer mask fixture narrows the visible field while leaving the source stream and locked focal mark unchanged, including after a seed change. The diff reports the mask, blend and output. A palette substitution needs a structural revision outside the parameter edit.

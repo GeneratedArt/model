@@ -1,4 +1,4 @@
-import { isPlainObject, structuredDigest } from "../../contracts/src/index.ts";
+import { canonicalize, isPlainObject, structuredDigest } from "../../contracts/src/index.ts";
 
 export type Unit = "count" | "px" | "ratio" | "deg" | "index" | "step";
 export type Binding = number | { readonly control: string };
@@ -149,10 +149,28 @@ const colour = (value: unknown) =>
 
 function closed(value: unknown, names: readonly string[]): value is Record<string, unknown> {
   if (!isPlainObject(value) || Reflect.ownKeys(value).length !== names.length) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return false;
   return names.every((name) => {
     const property = Object.getOwnPropertyDescriptor(value, name);
     return property?.enumerable === true && Object.hasOwn(property, "value");
   });
+}
+
+function denseList(value: unknown, min: number, max: number): value is readonly unknown[] {
+  if (
+    !Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Array.prototype ||
+    value.length < min ||
+    value.length > max ||
+    Reflect.ownKeys(value).length !== value.length + 1
+  )
+    return false;
+  for (let index = 0; index < value.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")) return false;
+  }
+  return true;
 }
 
 function fail(code: string): never {
@@ -265,22 +283,17 @@ export function inspectProgram(value: unknown): { program: VisualProgram; estima
     !whole(value["fps"], 1, 120) ||
     !whole(value["seed"], 0, 0xffffffff) ||
     !colour(value["background"]) ||
-    !Array.isArray(value["palette"]) ||
-    value["palette"].length === 0 ||
-    value["palette"].length > 8 ||
-    !Array.from(value["palette"]).every(colour) ||
-    !Array.isArray(value["nodes"]) ||
-    value["nodes"].length === 0 ||
-    value["nodes"].length > 64 ||
-    !Array.isArray(value["controls"]) ||
-    value["controls"].length > 48 ||
+    !denseList(value["palette"], 1, 8) ||
+    !value["palette"].every(colour) ||
+    !denseList(value["nodes"], 1, 64) ||
+    !denseList(value["controls"], 0, 48) ||
     !id(value["output"])
   ) {
     return fail("invalid_program");
   }
   const size = { width: value["width"], height: value["height"] };
   const controls = new Map<string, Control>();
-  for (const raw of value["controls"] as unknown[]) {
+  for (const raw of value["controls"]) {
     const control = parseControl(raw);
     if (controls.has(control.name)) return fail("duplicate_control");
     controls.set(control.name, control);
@@ -290,27 +303,24 @@ export function inspectProgram(value: unknown): { program: VisualProgram; estima
   const usedControls = new Set<string>();
   let work = 0;
   let workingBytes = size.width * size.height * 4;
-  for (const raw of value["nodes"] as unknown[]) {
+  for (const raw of value["nodes"]) {
     if (
       !closed(raw, ["id", "op", "inputs", "args", "stream"]) ||
       !id(raw["id"]) ||
       known.has(raw["id"]) ||
       typeof raw["op"] !== "string" ||
-      !Object.hasOwn(OPERATORS, raw["op"]) ||
-      !Array.isArray(raw["inputs"]) ||
-      !Array.isArray(raw["args"])
+      !Object.hasOwn(OPERATORS, raw["op"])
     )
       return fail("invalid_node");
     const op = raw["op"] as Operator;
     const spec = OPERATORS[op];
     const [min, max] = spec.inputs;
-    const refs = raw["inputs"] as unknown[];
-    const args = raw["args"] as unknown[];
+    const refs = raw["inputs"];
+    const args = raw["args"];
     if (
-      refs.length < min ||
-      refs.length > max ||
-      new Set(refs).size !== refs.length ||
-      args.length !== spec.args.length
+      !denseList(refs, min, max) ||
+      !denseList(args, spec.args.length, spec.args.length) ||
+      new Set(refs).size !== refs.length
     )
       return fail("wrong_arity");
     const dependencies = refs.map((ref) => {
@@ -363,3 +373,13 @@ export function inspectProgram(value: unknown): { program: VisualProgram; estima
 
 export const programDigest = (program: VisualProgram) =>
   structuredDigest("visual-program/v1", inspectProgram(program).program);
+
+/** UTF-8 interchange form for editable graph data. Whitespace and key order carry no meaning. */
+export function serializeProgram(program: VisualProgram) {
+  return `${canonicalize(inspectProgram(program).program)}\n`;
+}
+
+export function parseProgram(text: string) {
+  if (text.length > 128_000) throw new Error("program_document_too_large");
+  return inspectProgram(JSON.parse(text) as unknown).program;
+}

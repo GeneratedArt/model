@@ -1,5 +1,4 @@
 import { isPlainObject, structuredDigest } from "../../../packages/contracts/src/index.ts";
-import { rasterDigest } from "../../../packages/artwork-manifest/src/index.ts";
 import { loadLibrary } from "../../../knowledge/creative/src/index.ts";
 import { type Target } from "../../../packages/creative-compiler/src/compiler.ts";
 import {
@@ -9,7 +8,7 @@ import {
   type VisualNode,
   type VisualProgram,
 } from "../../../packages/visual-program/src/program.ts";
-import { rasterReference } from "../../../packages/visual-program/src/reference.ts";
+import { observeComposition } from "./observations.ts";
 
 export interface ProgramIntent {
   readonly version: 1;
@@ -263,36 +262,19 @@ function construct(
     nodes,
     output: "output",
   };
-  const { estimate } = inspectProgram(program);
   return {
     program,
     structure,
     method,
     rationale,
-    metrics: diagnose(program, estimate.work),
+    metrics: diagnose(program),
     digest: programDigest(program),
   };
 }
 
-function diagnose(program: VisualProgram, work: number) {
-  const times = [
-    ...new Set([0, Math.floor(program.frames / 3), Math.floor((program.frames * 2) / 3)]),
-  ];
-  const bg = Number.parseInt(program.background.slice(1), 16);
-  const frames = times.map((frame) => {
-    const { width, height, rgba } = rasterReference(program, frame);
-    let visible = 0;
-    for (let i = 0; i < rgba.length; i += 4) {
-      if (rgba[i] !== bg >>> 16 || rgba[i + 1] !== ((bg >>> 8) & 255) || rgba[i + 2] !== (bg & 255))
-        visible++;
-    }
-    return { visible, digest: rasterDigest(width, height, rgba) };
-  });
-  return {
-    visiblePixels: frames.map((frame) => frame.visible),
-    moving: new Set(frames.map(({ digest }) => digest)).size > 1,
-    work,
-  };
+function diagnose(program: VisualProgram) {
+  const { frames, moving, work } = observeComposition(program);
+  return { visiblePixels: frames.map(({ visible }) => visible), moving, work };
 }
 
 const compatible = (intent: ProgramIntent, structure: Structure) =>
@@ -405,7 +387,7 @@ export function synthesize(
 /** One reversible structural repair for an otherwise valid composition with frozen outer motion. */
 export function repairFrozenMotion(source: ProgramIntent, proposal: Candidate) {
   const intent = readIntent(source);
-  const { program, estimate } = inspectProgram(proposal.program);
+  const { program } = inspectProgram(proposal.program);
   const controls = program.controls.find(({ name }) => name === "density");
   if (
     programDigest(program) !== proposal.digest ||
@@ -418,7 +400,7 @@ export function repairFrozenMotion(source: ProgramIntent, proposal: Candidate) {
     JSON.stringify(program.palette) !== JSON.stringify(intent.palette)
   )
     throw new Error("repair_scope_mismatch");
-  const original = diagnose(program, estimate.work);
+  const original = diagnose(program);
   if (!intent.motion || original.moving || program.nodes.some(({ id }) => id === "repair-motion")) {
     return { status: "unchanged" as const, original };
   }
@@ -439,7 +421,7 @@ export function repairFrozenMotion(source: ProgramIntent, proposal: Candidate) {
         ],
   );
   const repaired = { ...program, nodes };
-  const metrics = diagnose(repaired, inspectProgram(repaired).estimate.work);
+  const metrics = diagnose(repaired);
   if (!metrics.moving || metrics.visiblePixels.some((pixels) => pixels === 0))
     return { status: "refused" as const, original };
   return { status: "repaired" as const, original, metrics, repaired, rollback: program };

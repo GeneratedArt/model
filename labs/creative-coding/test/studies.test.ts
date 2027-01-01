@@ -9,8 +9,23 @@ import {
   rasterReference,
 } from "../../../packages/visual-program/src/reference.ts";
 import { STUDIES, studyProgram } from "../src/studies.ts";
+import { describeStudy } from "../src/lesson.ts";
 
 for (const study of STUDIES) {
+  test(`${study.id} teaches a checked invariant and exposes a fault`, () => {
+    const lesson = describeStudy(study);
+    assert.equal(lesson.neutral.status, "observed");
+    assert.ok(Object.values(lesson.neutral.checks).every(Boolean), study.id);
+    assert.ok(lesson.neutral.motionMatches);
+    assert.ok(lesson.controls.every(({ affected }) => affected.includes("output")));
+    const fault = lesson.deliberateFault;
+    assert.ok(
+      fault.status === "refused" ||
+        !fault.motionMatches ||
+        Object.values(fault.checks).some((passed) => !passed),
+      study.id,
+    );
+  });
   test(`${study.id} renders and responds to every declared knob`, () => {
     const program = studyProgram(study);
     assert.ok(study.trace && study.fault);
