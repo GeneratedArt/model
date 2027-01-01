@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 
-VERSION = "creative-rights/1"
+VERSION = "creative-rights/2"
 BPS = 10_000
 U256 = (1 << 256) - 1
 PRINT_MAX = (1 << 63) - 1
@@ -76,6 +76,57 @@ class RightsRequest:
     artwork: tuple[str, str]
     assets: tuple[tuple[str, str], ...]
     commercial: bool = False
+
+
+def dependency_digest(subject, revision, purpose):
+    """Opaque exact dependency reference used for historical withdrawal review."""
+    if not all(isinstance(part, str) and TOKEN.fullmatch(part) for part in (subject, revision, purpose)):
+        raise Refusal("input_identity")
+    return _seal(["creative-rights-dependency/1", subject, revision, purpose])
+
+
+def withdrawal_impact(receipts, withdrawn, verify_receipt):
+    """Classify sealed historical receipts without granting new use or changing them."""
+    if len(receipts) > 1024 or len(withdrawn) > 1024 or any(
+        not isinstance(value, str) or not DIGEST.fullmatch(value) for value in withdrawn
+    ):
+        raise Refusal("withdrawal_scope")
+    affected, unavailable, seen = [], 0, set()
+    for receipt in receipts:
+        if not isinstance(receipt, dict):
+            unavailable += 1
+            continue
+        claimed = receipt.get("digest")
+        body = {key: value for key, value in receipt.items() if key != "digest"}
+        inputs = body.get("inputBindings")
+        if (
+            body.get("version") != VERSION
+            or not isinstance(claimed, str)
+            or not DIGEST.fullmatch(claimed)
+            or not isinstance(inputs, list)
+            or len(inputs) > 256
+            or not all(isinstance(value, str) and DIGEST.fullmatch(value) for value in inputs)
+        ):
+            unavailable += 1
+            continue
+        try:
+            verified = _seal(body) == claimed and verify_receipt(receipt) is True
+        except (ValueError, TypeError, RecursionError, OSError):
+            verified = False
+        if not verified:
+            unavailable += 1
+            continue
+        if claimed in seen:
+            continue
+        seen.add(claimed)
+        if set(inputs).intersection(withdrawn):
+            affected.append(claimed)
+    return {
+        "version": "creative-rights-impact/1",
+        "affected": sorted(affected),
+        "revalidationRequired": unavailable,
+        "newUseAuthorized": False,
+    }
 
 
 def assess(
@@ -170,6 +221,7 @@ def assess(
         "policyBasis": expected_policy,
         "rightsGraph": expected_graph,
         "decisions": sorted(set(observed)),
+        "inputBindings": sorted(dependency_digest(*key) for key in required),
         "outcome": "withhold" if blocked else "eligible-for-simulation",
         "reasons": sorted(blocked),
     }

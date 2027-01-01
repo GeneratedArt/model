@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Synthetic creative dataset export card",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "datasetVersion",
+    "evidenceClass",
+    "partition",
+    "purpose",
+    "privateHoldout",
+    "training",
+    "labelAccess",
+    "recordCount",
+    "domains",
+    "licenses",
+    "languages",
+    "renderEvidence",
+    "splitDigest",
+    "authorityEpoch",
+    "projectionDigest",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "creative-dataset-card/1" },
+    "datasetVersion": { "const": "creative-corpus/2" },
+    "evidenceClass": { "const": "synthetic" },
+    "partition": { "enum": ["development", "validation", "evaluation"] },
+    "purpose": { "enum": ["index", "evaluate"] },
+    "privateHoldout": { "const": false },
+    "training": { "const": "disabled" },
+    "labelAccess": { "enum": ["omitted", "independent-review-required"] },
+    "recordCount": { "type": "integer", "minimum": 0, "maximum": 160 },
+    "domains": { "$ref": "#/$defs/counts" },
+    "licenses": { "$ref": "#/$defs/counts" },
+    "languages": { "$ref": "#/$defs/counts" },
+    "renderEvidence": { "const": "synthetic-cpu-pixel-oracle" },
+    "splitDigest": { "$ref": "#/$defs/digest" },
+    "authorityEpoch": { "type": "integer", "minimum": 0 },
+    "projectionDigest": { "$ref": "#/$defs/digest" },
+    "digest": { "$ref": "#/$defs/digest" }
+  },
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9./:-]{0,80}$" },
+      "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 160 }
+    },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  },
+  "if": { "properties": { "partition": { "const": "development" } } },
+  "then": {
+    "properties": { "purpose": { "const": "index" }, "labelAccess": { "const": "omitted" } }
+  },
+  "else": {
+    "properties": {
+      "purpose": { "const": "evaluate" },
+      "labelAccess": { "const": "independent-review-required" }
+    }
+  }
+}

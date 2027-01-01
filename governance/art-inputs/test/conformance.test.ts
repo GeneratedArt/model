@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RIGHTS_PURPOSES, type Purpose } from "../../rights/src/index.ts";
 import type { GrantRef } from "../../revocation-replay/src/journal.ts";
-import { conformance, type Input } from "../src/conformance.ts";
+import { conformance, contextReceiptDigest, type Input } from "../src/conformance.ts";
 import { AT, fixtureAuthority, graph, grant } from "./support.ts";
 
 const SOURCE = "fixture-input-item";
 const PARTICIPANT = "fixture-participant-one";
 const OTHER = "fixture-participant-two";
-const REVISION = "fixture-item-revision";
+const REVISION = `sha256:${"a".repeat(64)}`;
 const ref = (subject: string, purpose: Purpose): GrantRef => ({
   subject,
   revision: REVISION,
@@ -30,6 +30,8 @@ const request = (action: Purpose, extra: Partial<Input> = {}): Input => ({
   ...extra,
 });
 const consent = {
+  subject: SOURCE,
+  expiresAt: "2026-03-02T00:00:00.000Z",
   approvedBy: "context-reviewer",
   verifiedBy: "independent-context-verifier",
   revision: REVISION,
@@ -228,7 +230,7 @@ for (const scenario of cases) {
     const source = grant(SOURCE, scenario.permits);
     if (scenario.expired) source.expiresAt = AT;
     const rights = graph(
-      ids.map((id) => ({ id, kind: "artist-source", material: "synthetic" })),
+      ids.map((id) => ({ id, kind: "artist-source", material: "synthetic", digest: REVISION })),
       [source, grant(PARTICIPANT, [...RIGHTS_PURPOSES]), grant(OTHER, [...RIGHTS_PURPOSES])],
     );
     const result = conformance(
@@ -240,6 +242,8 @@ for (const scenario of cases) {
       },
       rights,
       fixtureAuthority((grant) => grant.subject !== scenario.veto),
+      () => AT,
+      (digest) => digest === contextReceiptDigest("community-specific", consent),
     );
     if (scenario.expect === "allow") assert.equal(result.outcome, "permitted");
     else {
@@ -257,7 +261,7 @@ for (const scenario of cases) {
 
 test("missing journal cannot turn a private reference into an empty success", () => {
   const rights = graph(
-    [{ id: SOURCE, kind: "artist-source", material: "synthetic" }],
+    [{ id: SOURCE, kind: "artist-source", material: "synthetic", digest: REVISION }],
     [grant(SOURCE, ["display"])],
   );
   const decision = conformance(
@@ -317,4 +321,72 @@ test("an older scoped grant does not authorize a newer graph revision by subject
   );
   assert.equal(result.outcome, "withhold");
   assert.deepEqual(result.reasons, ["source_ineligible"]);
+});
+
+test("self-supplied context reviews and late revocation cannot authorize output", () => {
+  const rights = graph(
+    [{ id: SOURCE, kind: "artist-source", material: "synthetic", digest: REVISION }],
+    [grant(SOURCE, ["transform"])],
+  );
+  const input = {
+    action: "transform" as const,
+    at: AT,
+    inputs: [request("transform", { context: "community-specific", contextReceipt: consent })],
+    originalFallback: true,
+  };
+  const authorized = fixtureAuthority(() => true);
+  assert.deepEqual(conformance(input, rights, authorized).reasons, ["context_review_required"]);
+  const digest = contextReceiptDigest("community-specific", consent);
+  let calls = 0;
+  const stale = conformance(
+    input,
+    rights,
+    authorized,
+    () => AT,
+    (received) => {
+      calls++;
+      return received === digest && calls === 1;
+    },
+  );
+  assert.equal(stale.outcome, "withhold");
+  assert.deepEqual(stale.reasons, ["current_authority_unavailable"]);
+  const wrongSubject = {
+    ...input,
+    inputs: [
+      request("transform", {
+        context: "community-specific",
+        contextReceipt: { ...consent, subject: OTHER },
+      }),
+    ],
+  };
+  assert.deepEqual(
+    conformance(
+      wrongSubject,
+      rights,
+      authorized,
+      () => AT,
+      () => true,
+    ).reasons,
+    ["context_review_required"],
+  );
+});
+
+test("undigested source nodes cannot vouch for a supplied media revision", () => {
+  const policy = graph(
+    [{ id: SOURCE, kind: "artist-source", material: "synthetic" }],
+    [grant(SOURCE, ["evaluate"])],
+  );
+  assert.equal(
+    conformance(
+      {
+        action: "evaluate",
+        at: AT,
+        inputs: [request("evaluate")],
+        originalFallback: false,
+      },
+      policy,
+      fixtureAuthority(() => true),
+    ).outcome,
+    "withhold",
+  );
 });

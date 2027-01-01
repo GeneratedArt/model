@@ -6,10 +6,13 @@ import hashlib
 import itertools
 import json
 import math
+import re
 from typing import Callable
 
 Image = tuple[tuple[int, ...], ...]
 METHOD = "synthetic-structure-pixels/1"
+TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}")
+DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
 class Refusal(ValueError):
@@ -55,7 +58,10 @@ def code_fingerprint(source: str) -> str:
             node.arg = name(node.arg)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             node.name = name(node.name)
-    structure = ast.dump(tree, include_attributes=False)
+    try:
+        structure = ast.dump(tree, include_attributes=False)
+    except RecursionError:
+        raise Refusal("code_bounds") from None
     return hashlib.sha256(structure.encode()).hexdigest()
 
 
@@ -223,6 +229,23 @@ class Reference:
     load: Callable[[], Descriptor]
 
 
+def _valid_descriptor(value):
+    if not isinstance(value, Descriptor) or not isinstance(value.image, str) or not DIGEST.fullmatch(value.image):
+        return False
+    if any(item is not None and (not isinstance(item, str) or not DIGEST.fullmatch(item))
+           for item in (value.code, value.geometry)):
+        return False
+    if type(value.visual) is not tuple or len(value.visual) not in (0, 4, 8):
+        return False
+    return all(
+        type(row) is tuple and len(row) == 2
+        and type(row[0]) is tuple and len(row[0]) in (0, 256)
+        and all(type(cell) in (float, int) and math.isfinite(cell) and abs(cell) <= 3 for cell in row[0])
+        and type(row[1]) is int and 0 <= row[1] < (1 << 240)
+        for row in value.visual
+    )
+
+
 def screen(subject: Descriptor, refs, authorize, current_epoch, purpose: str):
     """Private candidates stay behind the authorization port, including their descriptor loaders."""
     if purpose not in THRESHOLDS:
@@ -231,11 +254,18 @@ def screen(subject: Descriptor, refs, authorize, current_epoch, purpose: str):
     if len(refs) > 2_000:
         raise Refusal("comparison_limit")
     epoch = current_epoch()
-    if epoch is None:
-        return {"method": METHOD, "status": "inconclusive", "matches": []}
+    inconclusive = {"method": METHOD, "status": "inconclusive", "matches": []}
+    if type(epoch) is not int or epoch < 0 or not _valid_descriptor(subject):
+        return inconclusive
     allowed = []
     seen = set()
     for ref in refs:
+        if current_epoch() != epoch:
+            return inconclusive
+        if not isinstance(ref, Reference) or not all(
+            isinstance(part, str) and TOKEN.fullmatch(part) for part in (ref.id, ref.revision)
+        ):
+            raise Refusal("invalid_similarity_reference")
         if authorize(ref.id, ref.revision, purpose) is not True:
             continue
         identity = (ref.id, ref.revision)
@@ -245,14 +275,22 @@ def screen(subject: Descriptor, refs, authorize, current_epoch, purpose: str):
         # Stop before loading another descriptor if the pinned private candidate set is stale.
         if current_epoch() != epoch:
             return {"method": METHOD, "status": "inconclusive", "matches": []}
-        reasons = compare(subject, ref.load(), purpose)
+        try:
+            descriptor = ref.load()
+        except (ValueError, TypeError, OSError, RecursionError):
+            return inconclusive
+        if current_epoch() != epoch or authorize(ref.id, ref.revision, purpose) is not True:
+            return inconclusive
+        if not _valid_descriptor(descriptor):
+            return inconclusive
+        reasons = compare(subject, descriptor, purpose)
         if reasons:
             allowed.append((ref, reasons))
     # A new withdrawal can arrive while a descriptor is loaded. Drop the whole stale receipt.
     if current_epoch() != epoch or any(
         authorize(ref.id, ref.revision, purpose) is not True for ref, _ in allowed
-    ):
-        return {"method": METHOD, "status": "inconclusive", "matches": []}
+    ) or current_epoch() != epoch:
+        return inconclusive
     return {
         "method": METHOD,
         "status": "review-required" if allowed else "inconclusive",

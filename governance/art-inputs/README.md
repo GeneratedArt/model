@@ -23,3 +23,9 @@ pnpm test governance/art-inputs governance/revocation-replay
 
 Rollback changes the fixture or adapter version and reapplies the current authority before
 serving an earlier snapshot.
+
+A context receipt must bind the input subject, revision, review category, purposes and
+expiry. Supply a trusted digest verifier to `conformance`. Caller-provided reviewer names
+alone carry no authority. The adapter checks the receipt at dispatch and again before
+returning. It also requires an exact source digest on the rights graph, including for
+evaluation and metadata.
