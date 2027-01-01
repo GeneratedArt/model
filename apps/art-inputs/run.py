@@ -11,9 +11,11 @@ connect()
 
 from art_inputs import InputError
 from bioart import Grant
-from picker import DOMAINS, Picker, built_in, demo_graph, describe, load_local
+from picker import DOMAINS, SELF_DESCRIBING, Picker, built_in, demo_graph, describe, load_local
 from sonify import write_cues
-from gallery import artwork, spectrogram
+from gallery import artwork, radial_recurrence, spectral_frames, spectrogram
+from signal_views import spectral_cues
+from art_mapping import Point
 
 
 def main():
@@ -27,6 +29,8 @@ def main():
     parser.add_argument("--filename", help="Fixture file name within --directory.")
     parser.add_argument("--approve-synthetic-file", action="store_true")
     parser.add_argument("--channel", type=int, default=0)
+    parser.add_argument("--bind", action="append", default=[], metavar="CONTROL=CHANNEL",
+                        help="Override the zero-based channel for a specific control.")
     parser.add_argument("--range", nargs=2, type=float, default=[0, 1], dest="limits")
     parser.add_argument("--muted", action="store_true")
     parser.add_argument(
@@ -35,6 +39,9 @@ def main():
         help="Render the source channel as a time-frequency SVG.",
     )
     parser.add_argument("--static", action="store_true")
+    parser.add_argument("--recurrence", type=float, metavar="THRESHOLD", help="Render a radial recurrence SVG.")
+    parser.add_argument("--spectral-octaves", type=int, help="Map STFT peaks into original sound cues with an explicit octave shift.")
+    parser.add_argument("--spectral-ceiling", type=float, help="Fixed display power ceiling for edit-local spectral views.")
     parser.add_argument(
         "--output",
         type=Path,
@@ -47,6 +54,12 @@ def main():
         "--time-scale", nargs=2, type=int, default=[1, 1], metavar=("NUM", "DEN")
     )
     opts = parser.parse_args()
+    if opts.recurrence is not None and opts.spectrum:
+        parser.error("--recurrence excludes --spectrum")
+    if opts.spectral_octaves is not None and (not opts.sound_output or not opts.spectrum):
+        parser.error("--spectral-octaves requires --spectrum and --sound-output")
+    if opts.spectral_ceiling is not None and not opts.spectrum:
+        parser.error("--spectral-ceiling requires --spectrum")
     if opts.muted and opts.sound_output:
         parser.error("--muted excludes --sound-output")
     if opts.catalogue:
@@ -66,7 +79,7 @@ def main():
             if opts.directory is None:
                 parser.error("--filename requires --directory")
             metadata = None
-            if not opts.filename.endswith(".jsonl"):
+            if opts.filename.rsplit(".", 1)[-1] not in SELF_DESCRIBING:
                 template = DOMAINS[opts.domain]()[opts.fixture]
                 metadata = {k: v for k, v in template.items() if k != "data"}
             data = load_local(
@@ -88,35 +101,61 @@ def main():
             ),
         )
         picker.select(data, grant, "local-study", 0)
+        graph = demo_graph(*opts.limits)
+        bindings = None
+        if opts.bind:
+            bindings = {control.key: opts.channel for control in graph}
+            assigned = set()
+            for spec in opts.bind:
+                key, _, ordinal = spec.partition("=")
+                if key not in bindings or key in assigned or not ordinal.isascii() or not ordinal.isdecimal() or len(ordinal) > 2:
+                    raise InputError("invalid_control_binding")
+                bindings[key] = int(ordinal)
+                assigned.add(key)
         legend, controls = picker.preview(
             opts.channel,
-            demo_graph(*opts.limits),
+            graph,
             0,
             muted=opts.muted,
             static=opts.static,
+            bindings=bindings,
         )
         sound = None
+        spectrum = spectral_frames(data, opts.channel) if opts.spectrum else None
+        analysis_cues = None if opts.spectral_octaves is None else tuple(
+            spectral_cues(spectrum, opts.spectral_octaves)
+        )
         if opts.output or opts.sound_output:
             picker.allow_export("save", 0)
+        picture = None
+        if opts.output:
+            picture = (
+                spectrogram(spectrum, ceiling=opts.spectral_ceiling)
+                if opts.spectrum
+                else radial_recurrence(data, opts.channel, opts.recurrence)
+                if opts.recurrence is not None
+                else artwork(data, controls["mark-height"],
+                             static=opts.static, use_mapping=bindings is not None)
+            )
         # Build the bounded WAV before saving artifacts.
         if opts.sound_output:
             from io import BytesIO
 
             wav = BytesIO()
+            sound_points = controls["resonance"] if analysis_cues is None else tuple(
+                Point(cue.available_us, cue.mapped_hz, cue.status, (index,), None)
+                for index, cue in enumerate(analysis_cues)
+            )
             sound = write_cues(
                 wav,
-                controls["resonance"],
+                sound_points,
                 scale_num=opts.time_scale[0],
                 scale_den=opts.time_scale[1],
             )
+            sound["timeOriginUs"] = sound_points[0].at_us
             with opts.sound_output.open("xb") as file:
                 file.write(wav.getvalue())
-        if opts.output:
-            picture = (
-                spectrogram(data, opts.channel)
-                if opts.spectrum
-                else artwork(data, opts.channel, opts.limits, controls["mark-height"])
-            )
+        if picture is not None:
             with opts.output.open("x", encoding="utf-8") as file:
                 file.write(picture)
         print(
@@ -125,6 +164,11 @@ def main():
                     "source": picker.inspect(0),
                     "legend": legend,
                     "sound": sound,
+                    "spectralCues": None if analysis_cues is None else {
+                        "octaves": opts.spectral_octaves,
+                        "cues": [asdict(cue) for cue in analysis_cues],
+                    },
+                    "visualTrace": {"basis": "spectral-window", "globalScale": opts.spectral_ceiling is None, "ceiling": opts.spectral_ceiling, "channel": opts.channel + 1} if opts.spectrum else None,
                     "controls": {
                         k: [asdict(point) for point in v] for k, v in controls.items()
                     },

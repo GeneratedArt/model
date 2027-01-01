@@ -54,6 +54,8 @@ pub struct Losses {
 struct Source {
     last_sequence: Option<u64>,
     epoch: u32,
+    epoch_start: u64,
+    latest_event: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -112,7 +114,11 @@ impl Replay {
         }
         let reset = event.value == Value::Reset;
         if reset != (event.epoch != source.epoch)
-            || reset && (source.epoch.checked_add(1) != Some(event.epoch) || event.sequence != 0)
+            || reset
+                && (source.epoch.checked_add(1) != Some(event.epoch)
+                    || event.sequence != 0
+                    || event.event_us <= source.latest_event)
+            || !reset && event.event_us < source.epoch_start
         {
             return Err(Refusal::InvalidReset);
         }
@@ -131,6 +137,10 @@ impl Replay {
         }
         source.last_sequence = Some(event.sequence);
         source.epoch = event.epoch;
+        source.latest_event = source.latest_event.max(event.event_us);
+        if reset {
+            source.epoch_start = event.event_us;
+        }
         self.pending.insert(
             (event.event_us, event.source, event.epoch, event.sequence),
             event,
@@ -157,6 +167,10 @@ impl Replay {
             }
         }
         Ok(events)
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
     }
 
     pub fn cancel(&mut self) {
@@ -348,6 +362,43 @@ mod tests {
         let observed = replay.drain_through(hour).unwrap();
         assert_eq!(observed.len(), 13);
         assert_eq!(observed.last(), Some(&reset));
+    }
+
+    #[test]
+    fn reset_keeps_committed_epoch_boundary_in_event_order() {
+        let mut replay = Replay::new(8, 1_000).unwrap();
+        assert_eq!(replay.push(event(0, 0, 100, 100)), Ok(Enqueue::Accepted));
+        let reset = Event {
+            epoch: 1,
+            value: Value::Reset,
+            ..event(0, 0, 99, 110)
+        };
+        assert_eq!(replay.push(reset), Err(Refusal::InvalidReset));
+        assert_eq!(
+            replay.push(Event {
+                event_us: 110,
+                ..reset
+            }),
+            Ok(Enqueue::Accepted)
+        );
+        let new_epoch = Event {
+            epoch: 1,
+            ..event(0, 1, 105, 120)
+        };
+        assert_eq!(replay.push(new_epoch), Err(Refusal::InvalidReset));
+        assert_eq!(
+            replay.push(event(0, 2, 115, 120)),
+            Ok(Enqueue::OldOrDuplicate)
+        );
+        assert_eq!(
+            replay
+                .drain_through(120)
+                .unwrap()
+                .iter()
+                .map(|event| event.epoch)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
     }
 
     #[test]

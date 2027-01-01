@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -12,13 +13,17 @@ from art_inputs import (
     Dataset,
     InputError,
     decode,
+    integer,
+    number,
+    token,
     read_binary,
     read_csv,
     read_jsonl,
 )
 from art_mapping import Feature, parse_graph, present
 from bioart import Grant, Session, public_status
-from fixture_inputs import feature_series
+from fixture_inputs import feature_series, series
+from file_adapters import read_geojson, read_table
 from earth_space_study import scan
 import abstract_study
 import atmospheric_study
@@ -27,9 +32,10 @@ import earth_space_study
 import movement_study
 from recorded import read_observations, read_osc
 
+SELF_DESCRIBING = {"jsonl": read_jsonl, "geojson": read_geojson, "table": read_table}
 READERS = {
     "csv": read_csv,
-    "jsonl": read_jsonl,
+    **SELF_DESCRIBING,
     "asv": read_binary,
     "osc": read_osc,
     "observations": read_observations,
@@ -39,6 +45,8 @@ CATALOGUE = {
     "csv": "local-import",
     "jsonl": "local-import",
     "asv": "local-import",
+    "geojson": "local-import",
+    "table": "local-import",
     "osc": "offline-replay",
     "observations": "local-import",
     "wearable": "unavailable",
@@ -48,7 +56,18 @@ CATALOGUE = {
     "seismic-fetch": "unavailable",
     "earth-observation-fetch": "unavailable",
 }
+def analytic_fixtures():
+    from signal_views import chirp
+
+    samples = list(chirp(count=256, hz=256))
+    samples[130] = None
+    return {"chirp-gap": series(
+        "analytic-chirp", "1", samples, times=[i * 1_000_000 // 256 for i in range(len(samples))]
+    ) | {"rateHz": 256}}
+
+
 DOMAINS = {
+    "signal": analytic_fixtures,
     "abstract": abstract_study.fixtures,
     "atmospheric": atmospheric_study.fixtures,
     "biosignal": biosignal_study.fixtures,
@@ -70,15 +89,19 @@ def load_local(root: Path, filename: str, *, approved_synthetic: bool, metadata=
     if (
         type(filename) is not str
         or re.fullmatch(
-            r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}\.(csv|jsonl|asv|osc|observations)",
+            r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}\.[a-z]+",
             filename,
         )
         is None
     ):
         raise InputError("unsupported_filename")
     adapter = filename.rsplit(".", 1)[1]
-    if adapter == "jsonl" and metadata is not None:
+    if adapter not in READERS:
+        raise InputError("unsupported_filename")
+    if adapter in SELF_DESCRIBING and metadata is not None:
         raise InputError("unexpected_metadata")
+    if adapter not in SELF_DESCRIBING and type(metadata) is not dict:
+        raise InputError("adapter_metadata_required")
     directory = file = None
     try:
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -102,8 +125,8 @@ def load_local(root: Path, filename: str, *, approved_synthetic: bool, metadata=
             os.close(file)
         if directory is not None:
             os.close(directory)
-    if adapter == "jsonl":
-        return read_jsonl(raw)
+    if adapter in SELF_DESCRIBING:
+        return SELF_DESCRIBING[adapter](raw)
     return READERS[adapter](raw, metadata)
 
 
@@ -141,6 +164,52 @@ def features(dataset, channel):
             raise InputError("categorical_numeric_mapping_requires_declaration")
 
 
+def bind_columns(dataset, graph, bindings):
+    """Use one explicitly chosen normalized channel or category codebook per control."""
+    if type(bindings) is not dict or set(bindings) != {control.key for control in graph}:
+        raise InputError("control_bindings")
+    traces = {}
+    origins = {}
+    channels = {}
+    for key, binding in bindings.items():
+        if dataset.kind == "categories":
+            if type(binding) is not dict or not 1 <= len(binding) <= 128:
+                raise InputError("category_codebook_required")
+            codebook = {token(label): number(value) for label, value in binding.items()}
+            if not set(dataset.payload) <= codebook.keys():
+                raise InputError("unmapped_category")
+            traces[key] = tuple(
+                Feature(index, index * 100_000, "value", codebook[label])
+                for index, label in enumerate(dataset.payload)
+            )
+            origins[key] = {"basis": "declared-category-codebook"}
+        else:
+            if type(binding) is not int or not 0 <= binding < len(dataset.channels):
+                raise InputError("channel_binding")
+            if binding not in channels:
+                channels[binding] = features(dataset, binding)
+            traces[key] = channels[binding]
+            origins[key] = {"channel": binding + 1, "unit": dataset.channels[binding].normalized_unit}
+    return traces, origins
+
+
+def quality(dataset):
+    if dataset.kind == "categories":
+        return {"count": len(dataset.payload), "states": {"categorical": len(dataset.payload)}}
+    if dataset.kind == "graph":
+        return {"count": len(dataset.payload[1]), "states": {"value": len(dataset.payload[1])}}
+    if dataset.kind in {"series", "events"}:
+        samples = (row.sample for row in dataset.payload)
+    elif dataset.kind in {"raster", "matrix", "volume"}:
+        samples = iter(dataset.payload[2])
+    elif dataset.kind in {"path", "points"}:
+        samples = (row[-1] for row in dataset.payload)
+    else:
+        samples = iter(dataset.payload)
+    states = Counter(sample.status for sample in samples)
+    return {"count": sum(states.values()), "states": dict(sorted(states.items()))}
+
+
 def sample_features(samples, channel):
     return tuple(
         Feature(
@@ -159,14 +228,14 @@ class Picker:
         self._session = Session(account)
         self._dataset: Dataset | None = None
         self._lineage = None
-        self._playing = False
+        self._replay = None
 
     def select(self, dataset, grant: Grant, artwork, now_us):
         lineage = self._session.admit(dataset, grant, artwork, now_us)
         if self._dataset is not None and self._dataset.source.id != dataset.source.id:
             self.forget()
         self._lineage, self._dataset = lineage, dataset
-        self._playing = False
+        self._replay = None
 
     def inspect(self, now_us):
         self._verify("preview", now_us)
@@ -189,7 +258,9 @@ class Picker:
             "timeBasis": "observed-microseconds"
             if timed
             else "synthetic-presentation-microseconds",
-            "presentationOrder": order,
+            "presentationOrder": "stable-feature-id" if ds.presentation == "local-east-north-metres" else ds.presentation or order,
+            "spatialFrame": ds.presentation if ds.presentation == "local-east-north-metres" else ds.frame,
+            "quality": quality(ds),
             "presentationIntervalUs": interval,
             "retention": "memory-only",
             "channels": [
@@ -205,23 +276,41 @@ class Picker:
             ],
         }
 
-    def preview(self, channel, graph, now_us, *, muted=False, static=False, solo=None):
+    def preview(self, channel, graph, now_us, *, muted=False, static=False, solo=None, bindings=None):
         self._verify("derive", now_us)
+        if bindings is None:
+            if self._dataset.kind == "categories":
+                raise InputError("categorical_numeric_mapping_requires_declaration")
+            bindings = {control.key: channel for control in graph}
+        traces, origins = bind_columns(self._dataset, graph, bindings)
         return present(
-            graph,
-            features(self._dataset, channel),
-            muted=muted,
-            static=static,
-            solo=solo,
+            graph, traces, muted=muted, static=static, solo=solo, origins=origins
         )
 
-    def start_replay(self, now_us):
+    def start_replay(self, now_us, *, channel=0, graph=None, bindings=None):
         self._verify("preview", now_us)
-        self._playing = True
+        if graph is not None:
+            _, controls = self.preview(channel, graph, now_us, bindings=bindings)
+            self._replay = (0, controls)
         return {"status": "offline-replay", "live": False}
 
+    def replay_next(self, count, now_us):
+        try:
+            self._verify("preview", now_us)
+            self._verify("derive", now_us)
+        except InputError:
+            self.stop()
+            raise
+        if self._replay is None:
+            raise InputError("replay_not_started")
+        count = integer(count, 1, 1024)
+        start, controls = self._replay
+        end = min(start + count, max(map(len, controls.values()), default=0))
+        self._replay = (end, controls)
+        return {key: points[start:end] for key, points in controls.items()}
+
     def stop(self):
-        self._playing = False
+        self._replay = None
 
     def forget(self):
         self.stop()

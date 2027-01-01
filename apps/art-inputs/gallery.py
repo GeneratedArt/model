@@ -15,27 +15,27 @@ def _frame(body, width=640, height=360):
     )
 
 
-def _field(dataset, channel, low, high):
-    shape, _, samples = dataset.payload
+def _field(dataset, controls):
+    shape, _, _ = dataset.payload
     rows, cols = shape
     step = min(36, 590 / cols, 300 / rows)
     x0, y0 = (640 - cols * step) / 2, (360 - rows * step) / 2
     body = []
-    for i, pixel in enumerate(samples):
+    for i, pixel in enumerate(controls):
         row, col = divmod(i, cols)
         x, y = x0 + col * step, y0 + row * step
         if pixel.value is None:
             body.append(
-                f'<path d="M{x + 3:.2f} {y + step - 3:.2f}l{max(0, step - 6):.2f} {-max(0, step - 6):.2f}" stroke="#586b75"/>'
+                f'<path data-cue-index="{i}" d="M{x + 3:.2f} {y + step - 3:.2f}l{max(0, step - 6):.2f} {-max(0, step - 6):.2f}" stroke="#586b75"/>'
             )
         else:
-            ratio = min(1, max(0, (pixel.value[channel] - low) / (high - low)))
+            ratio = min(1, max(0, pixel.value))
             color = "#" + "".join(
                 f"{round(a + (b - a) * ratio):02x}"
                 for a, b in [(28, 236), (68, 177), (95, 104)]
             )
             body.append(
-                f'<rect x="{x:.2f}" y="{y:.2f}" width="{step * 0.95:.2f}" height="{step * 0.95:.2f}" fill="{color}"/>'
+                f'<rect data-cue-index="{i}" x="{x:.2f}" y="{y:.2f}" width="{step * 0.95:.2f}" height="{step * 0.95:.2f}" fill="{color}"/>'
             )
     return _frame(body)
 
@@ -82,9 +82,27 @@ def _network(dataset):
     return _frame(body)
 
 
-def artwork(dataset, channel, limits, controls):
+def _geo(dataset, controls):
+    from file_adapters import LOCAL_EXTENT_M
+
+    body = []
+    for i, ((_, (x, y, _), _), point) in enumerate(zip(dataset.payload, controls)):
+        cx = 320 + x * 280 / LOCAL_EXTENT_M
+        cy = 180 - y * 140 / LOCAL_EXTENT_M
+        if point.value is None:
+            body.append(f'<path data-cue-index="{i}" d="M{cx - 3:.2f} {cy:.2f}h6" stroke="#718890"/>')
+        else:
+            body.append(f'<circle data-cue-index="{i}" cx="{cx:.2f}" cy="{cy:.2f}" r="{2 + 8 * point.value:.2f}" fill="#70ddc9"/>')
+    return _frame(body)
+
+
+def artwork(dataset, controls, *, static=False, use_mapping=False):
     if dataset.kind == "raster":
-        return _field(dataset, channel, *limits)
+        return _field(dataset, controls)
+    if dataset.presentation == "local-east-north-metres":
+        return _geo(dataset, controls)
+    if static or use_mapping:
+        return mark_svg(controls)
     if dataset.source.source_class == "motion" and all(
         c.dimension == "length" for c in dataset.channels
     ):
@@ -96,7 +114,7 @@ def artwork(dataset, channel, limits, controls):
     return mark_svg(controls)
 
 
-def spectrogram(dataset, channel):
+def spectral_frames(dataset, channel):
     import signal_views
 
     if dataset.kind != "series" or dataset.rate_hz is None or len(dataset.payload) < 16:
@@ -109,31 +127,71 @@ def spectrogram(dataset, channel):
     ]
     times = [row.at_us for row in dataset.payload]
     window_size = 64 if len(samples) >= 64 else 16
-    frames = list(
-        signal_views.stft(
+    return tuple(
+        frame for batch in signal_views.stft_batches(
             samples, times, dataset.rate_hz, window_size, window_size // 4
+        ) for frame in batch
+    )
+
+
+def spectrogram(frames, *, ceiling=None):
+    from art_inputs import InputError, number
+
+    if ceiling is None:
+        power_ceiling = max(
+            (max(frame.power) for frame in frames if frame.power is not None), default=0.0
         )
-    )
-    power_ceiling = max(
-        (max(frame.power) for frame in frames if frame.power is not None), default=0.0
-    )
-    bins = window_size // 2 + 1
+    else:
+        power_ceiling = number(ceiling)
+        if power_ceiling <= 0:
+            raise InputError("spectral_ceiling")
+    bins = max((len(frame.power) for frame in frames if frame.power is not None), default=1)
     dx, dy = 560 / len(frames), 290 / bins
     cells = []
     for i, frame in enumerate(frames):
         x = 40 + i * dx
+        trace = f'data-window-index="{i}" data-start-us="{frame.start_us}" data-end-us="{frame.end_us}"'
         if frame.power is None:
             cells.append(
-                f'<path d="M{x:.3f} 30v290" stroke="#748493" stroke-dasharray="2 5"/>'
+                f'<path {trace} d="M{x:.3f} 30v290" stroke="#748493" stroke-dasharray="2 5"/>'
             )
             continue
         for j, power in enumerate(frame.power):
-            strength = (power / power_ceiling) ** 0.25 if power_ceiling else 0
+            strength = min(1.0, power / power_ceiling) ** 0.25 if power_ceiling else 0
             color = "#" + "".join(
                 f"{round(a + (b - a) * strength):02x}"
                 for a, b in [(25, 240), (46, 170), (59, 99)]
             )
             cells.append(
-                f'<rect x="{x:.3f}" y="{320 - (j + 1) * dy:.3f}" width="{dx * 0.95:.3f}" height="{dy * 0.94:.3f}" fill="{color}"/>'
+                f'<rect {trace} data-bin="{j}" x="{x:.3f}" y="{320 - (j + 1) * dy:.3f}" width="{dx * 0.95:.3f}" height="{dy * 0.94:.3f}" fill="{color}"/>'
             )
     return _frame(cells)
+
+
+def radial_recurrence(dataset, channel, threshold):
+    """Draw matching sample pairs on a fixed radial/ordinal layout."""
+    from art_inputs import InputError
+    import signal_views
+
+    if dataset.kind != "series" or not 1 <= len(dataset.payload) <= 256:
+        raise InputError("recurrence_view_bounds")
+    values = [None if row.sample.value is None else row.sample.value[channel] for row in dataset.payload]
+    similarities = signal_views.recurrence(values, threshold)
+    count = len(values)
+    body = []
+    for i, row in enumerate(similarities):
+        a = i * tau / count
+        for j in range(i):
+            if row[j]:
+                r = 30 + 128 * j / count
+                body.append(
+                    f'<circle data-source-a="{i}" data-source-b="{j}" '
+                    f'cx="{320 + r * cos(a):.2f}" cy="{180 + r * sin(a):.2f}" '
+                    'r="1.25" fill="#70ddc9"/>'
+                )
+        if row[i] is None:
+            body.append(
+                f'<circle data-source-a="{i}" cx="{320 + 160 * cos(a):.2f}" '
+                f'cy="{180 + 160 * sin(a):.2f}" r="2" fill="#ee9463"/>'
+            )
+    return _frame(body)

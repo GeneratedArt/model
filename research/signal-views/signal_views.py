@@ -1,5 +1,6 @@
 """Reproducible, bounded time-frequency features for synthetic observations."""
 
+from bisect import bisect_left
 import cmath
 import math
 from dataclasses import dataclass
@@ -62,31 +63,29 @@ def fft(values):
     return tuple(data)
 
 
-def stft(values, times_us, hz, window, stride, *, taper="hann"):
+def _spectral_setup(values, times_us, hz, window, stride, taper):
     hz, samples = _series(values, times_us, hz)
     window = integer(window, 4, 2048)
     stride = integer(stride, 1, window)
-    if (
-        window & (window - 1)
-        or window > len(samples)
-        or taper not in {"hann", "rectangular"}
-    ):
+    if window & (window - 1) or window > len(samples) or taper not in {"hann", "rectangular"}:
         raise InputError("spectral_window")
     weights = tuple(
         0.5 - 0.5 * math.cos(2 * math.pi * i / window) if taper == "hann" else 1.0
         for i in range(window)
     )
+    return hz, samples, weights, range(0, len(samples) - window + 1, stride)
+
+
+def _spectral_frames(samples, times_us, hz, weights, frames):
+    window = len(weights)
     normalizer = sum(weights) ** 2
-    frames = range(0, len(samples) - window + 1, stride)
-    if len(frames) * window * (window.bit_length() - 1) > MAX_WORK:
-        raise InputError("spectral_work_limit")
     for start in frames:
         end = start + window - 1
-        segment = samples[start : end + 1]
+        segment = samples[start:end + 1]
         power = None
         if None not in segment:
             bins = fft(tuple(s * w for s, w in zip(segment, weights)))
-            power = tuple(abs(v) ** 2 / normalizer for v in bins[: window // 2 + 1])
+            power = tuple(abs(v) ** 2 / normalizer for v in bins[:window // 2 + 1])
         yield Spectrum(
             (times_us[start] + times_us[end]) // 2,
             times_us[start],
@@ -96,6 +95,113 @@ def stft(values, times_us, hz, window, stride, *, taper="hann"):
             "missing-window" if power is None else "measured-fixture",
         )
 
+
+def stft(values, times_us, hz, window, stride, *, taper="hann"):
+    hz, samples, weights, frames = _spectral_setup(values, times_us, hz, window, stride, taper)
+    if len(frames) * window * (window.bit_length() - 1) > MAX_WORK:
+        raise InputError("spectral_work_limit")
+    yield from _spectral_frames(samples, times_us, hz, weights, frames)
+
+
+def stft_batches(values, times_us, hz, window, stride, *, frames_per_batch=64, taper="hann"):
+    """Yield bounded result batches on the same global frame lattice as stft."""
+    count = integer(frames_per_batch, 1, 128)
+    hz, samples, weights, frames = _spectral_setup(values, times_us, hz, window, stride, taper)
+    frame_work = window * (window.bit_length() - 1)
+    if count * frame_work > MAX_WORK or len(frames) * frame_work > 8 * MAX_WORK:
+        raise InputError("spectral_work_limit")
+    for start in range(0, len(frames), count):
+        yield tuple(_spectral_frames(samples, times_us, hz, weights, frames[start:start + count]))
+
+
+@dataclass(frozen=True)
+class Resampled:
+    at_us: int
+    value: float | None
+    uncertainty: float | None
+    support: tuple[int, ...]
+    status: str
+
+
+def interpolate_regular(values, errors, times_us, start_us, step_us, count, *, max_gap_us, mode="linear"):
+    """Interpolate to a denser grid. Decimation must use a separate anti-aliasing stage."""
+    if not 2 <= len(values) <= MAX_SIGNAL or len(values) != len(errors) or len(values) != len(times_us):
+        raise InputError("signal_count")
+    times = tuple(integer(t) for t in times_us)
+    if any(a >= b for a, b in zip(times, times[1:])):
+        raise InputError("time_order")
+    start = integer(start_us)
+    step = integer(step_us, 1)
+    stop_count = integer(count, 1, MAX_SIGNAL)
+    integer(start + step * (stop_count - 1))
+    max_gap = integer(max_gap_us, 1)
+    if step > min(b - a for a, b in zip(times, times[1:])):
+        raise InputError("downsample_requires_filter")
+    if mode not in {"linear", "direction"}:
+        raise InputError("resample_mode")
+    clean = tuple(None if v is None else number(v, 1e6) for v in values)
+    uncertainty = tuple(None if u is None else number(u, 1e6) for u in errors)
+    if any((v is None and u is not None) or (u is not None and u < 0) for v, u in zip(clean, uncertainty)):
+        raise InputError("invalid_resample_uncertainty")
+    for i in range(stop_count):
+        at = start + i * step
+        right = bisect_left(times, at)
+        if right < len(times) and times[right] == at:
+            value = clean[right]
+            yield Resampled(at, value, uncertainty[right], (right,), "missing" if value is None else "observed")
+            continue
+        if not 0 < right < len(times):
+            yield Resampled(at, None, None, (), "outside-valid-region")
+            continue
+        left = right - 1
+        span = times[right] - times[left]
+        support = (left, right)
+        if span > max_gap or clean[left] is None or clean[right] is None:
+            yield Resampled(at, None, None, support, "missing")
+            continue
+        fraction = (at - times[left]) / span
+        if mode == "direction":
+            from art_mapping import direction
+
+            value = direction(clean[left], clean[right], fraction)
+            # Direction error near cancellation needs a circular uncertainty model.
+            error = None
+        else:
+            value = (1 - fraction) * clean[left] + fraction * clean[right]
+            error = (
+                None if uncertainty[left] is None or uncertainty[right] is None
+                else (1 - fraction) * uncertainty[left] + fraction * uncertainty[right]
+            )
+        yield Resampled(at, value, error, support, "ambiguous-direction" if value is None else "estimated")
+
+
+
+@dataclass(frozen=True)
+class SpectralCue:
+    start_us: int
+    center_us: int
+    available_us: int
+    source_peak_hz: float | None
+    resolution_hz: float
+    mapped_hz: float | None
+    status: str
+
+
+def spectral_cues(frames, octaves):
+    """Use the dominant positive-frequency bin, with disclosed octave scaling."""
+    shift = integer(octaves, 0, 5)
+    for frame in frames:
+        last = 0 if frame.power is None else len(frame.power) - 1
+        # The Nyquist bin and DC don't describe an independently resolvable peak.
+        peak = max(range(1, last), key=lambda k: frame.power[k], default=0)
+        if peak and (frame.power[peak] <= 1e-14 or frame.power[peak] <= frame.power[0] * 1e-6):
+            peak = 0
+        hz = peak * frame.bin_hz if peak else None
+        yield SpectralCue(
+            frame.start_us, frame.center_us, frame.end_us,
+            hz, frame.bin_hz, None if hz is None else hz * (2 ** shift),
+            frame.status if frame.power is None else "no-peak" if hz is None else "derived-peak",
+        )
 
 def window_summary(values, window, stride):
     window = integer(window, 1, 2048)

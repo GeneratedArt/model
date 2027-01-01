@@ -28,3 +28,19 @@ replay and `Picker.forget()` revokes the grant and clears the active selection.
 
 Run `python3 -B apps/art-inputs/test_studies.py`. To roll back, stop the picker and return to the
 previous fixture adapter and graph.
+
+Use the same explicit approval to load `.table` and `.geojson` fixtures. The report lists counts of
+measured and missing states along with the source units and clock or presentation basis. Table
+columns and point ordering are described in the [input contract](../../native/contracts/art-inputs/README.md).
+Use `--bind resonance=1` to assign a different zero-based channel to sound. The legend reports its
+one-based channel ordinal. `Picker.preview(..., bindings=...)` accepts one channel ordinal or an
+explicit category codebook per control. The local programmatic replay API takes a graph in
+`start_replay`, then returns bounded chunks of derived controls via `replay_next(count, now_us)`.
+Every chunk checks active authorization. Stop discards the cursor, and forget revokes the grant.
+
+The synthetic `signal/chirp-gap` fixture can render a time-frequency SVG with `--spectrum` and a
+fixed scale with `--spectral-ceiling 0.3`. With `--sound-output` and `--spectral-octaves 4`, the
+sound cues use the strongest observed positive-frequency bin, four octaves higher. Cues are
+available at the end of their analysis window. The receipt contains each window's start, center
+and availability, frequency resolution and mapped frequency. `--recurrence 0.15` draws a separate
+radial view of the same samples. Missing windows remain visible and generate no new sound cue.
