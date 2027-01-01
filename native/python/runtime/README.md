@@ -11,3 +11,15 @@ python3 -B native/python/runtime/benchmark.py --supervisor "$GART_FIXTURE_SUPERV
 The engine probe reads distribution metadata without importing the engines. An installed package is only a prerequisite. MLX on Apple Silicon, PyTorch on supported CPU or CUDA, ONNX Runtime for a compatible ONNX graph, and llama.cpp for a compatible GGUF model may use the v1 worker boundary once approved. The adapter must supply version, license, model and tokenizer identity, device, memory budget and supported operations from verified local configuration. The loader must accept approved local artifacts only and operate under host-enforced offline restrictions. All four engine paths remain unavailable in this profile.
 
 The benchmark compares direct Python stdio with the Rust-supervised path. It records a first launch, three warmups and twenty measured exchanges per path. Every exchange starts a fresh worker. The warmups allow host caches to settle. Measurements include a tested output, process lifetime, time to the first wire chunk, peak process RSS and fixture token throughput. The benchmark separately verifies the private Linux network namespace, the address-space limit and process reap after cancellation and wall timeout. See the [studio runbook](../../../apps/local-studio/README.md).
+
+## Host-authorized GGUF
+
+The optional Linux CPU pilot uses the same v1 request frames. It refuses to
+load a model unless the worker is in a separate network namespace. The
+approved distribution version and package file digest are checked before
+importing the optional engine. The GGUF is verified on the descriptor the
+engine opens. Text-only raw prompting uses the engine's exact tokenizer before
+generation and handles UTF-8 fragments across generated tokens. Runtime
+package inventory alone records no model execution. See the [operator
+runbook](../../../apps/local-studio/README.md) for private approval and
+installation bindings.
