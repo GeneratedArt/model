@@ -38,3 +38,22 @@ For held-out evaluation, keep a JSON array of at least 32 seeds outside the repo
 - [`results/`](results) holds CPU timings from one machine. They are context, not thresholds.
 
 To roll back, revert the commit that added this package.
+
+## Mathematical art studies
+
+The version 1 [method catalogue](reference/study_catalog.py) exposes fourteen offline Python methods by stable ID. A caller can use `catalog()` for metadata and `study(id)` to select the built-in function. Unknown IDs fail closed. Add `bench/algorithms/reference` to the Python module path and use the owning study's typed parameters. The catalogue only dispatches trusted local functions.
+
+```bash
+python3 -B -m unittest discover -s bench/algorithms/reference -p test_art_studies.py
+python3 -B bench/algorithms/reference/render_art_studies.py /tmp/mathematical-art
+python3 -B bench/algorithms/reference/render_art_studies.py /tmp/mathematical-art-edit \
+  --recipe /tmp/mathematical-art/recipe.json
+```
+
+The output path must be new. Edit the saved version 1 recipe to change the seed, palette, zoom, slice phase, exposure, camera, scale, ornament, checkpoint or feed. The same recipe and runtime reproduce the figures and pre-display field data. Timing and memory observations can vary. The receipt records the revision, data and figure digests, method versions and synthetic evidence status. Existing assertions and candidate benchmarks under #22 remain in place.
+
+- [Fractal space](../fractal-space/README.md)
+- [Attractor drawing](../attractor-drawing/README.md)
+- [Nonperiodic design](../nonperiodic-design/README.md)
+- [Living patterns](../living-patterns/README.md)
+- [Progress and verification](math-art-progress.md)
