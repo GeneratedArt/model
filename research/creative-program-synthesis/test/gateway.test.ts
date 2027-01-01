@@ -29,8 +29,12 @@ function setup(text: string, onCall = () => {}) {
       yield { type: "text", text };
       yield { type: "done", finish: "stop" };
     },
-    embed: async () => [],
-    rerank: async () => [],
+    async embed() {
+      throw new Error("not used");
+    },
+    async rerank() {
+      throw new Error("not used");
+    },
   };
   return new Gateway({
     adapters: [adapter],
