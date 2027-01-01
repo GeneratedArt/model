@@ -15,3 +15,11 @@ per-frame meshes if exported to a fixed-topology target.
 toolchain, build it using `rustc --edition 2021 --test bench/four-space/native/section.rs -o <scratch>/section-test`
 and run the resulting fixture test binary. Source, compiled kernel and rendered proof have separate
 evidence. Restore the earlier angle tracks, plane and recipe digest to replay or roll back.
+
+**Fourth Light** supplies a paired SVG atlas, a four-second twelve-pose loop and a static frame. Use a tesseract or simplex, choose the order of the rotation tracks, and edit each phase and integer revolution count. The projection and moving section are separate controls and can be changed independently. Standard reduced-motion settings select the still pose. For a versioned study with the display recipe, Hopf bundle and volume controls, run:
+
+```bash
+node bench/four-space/src/study.ts /tmp/dimensional-studies
+```
+
+The study writes the companion bindings and artifact digests in `studies.json`. See [the progress record](progress.md) for reproduction and outstanding qualification.

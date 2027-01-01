@@ -14,3 +14,12 @@ A constant field is reported separately from interpolation errors. Invalid coord
 and disconnected state inputs are refused. Restore the analytic baseline and frozen domain to roll back.
 
 [SIREN](https://www.vincentsitzmann.com/siren/) · [D-NeRF](https://arxiv.org/abs/2011.13961) · [Growing Neural Cellular Automata](https://distill.pub/2020/growing-ca/)
+
+**Continuity Plate** and its receipt compare authored analytic, Fourier and fixed periodic fields. The control audit queries held-out views, compares the response to a spatial edit against a closed-form target, and measures a local sampling residual. It also checks replay and the unaffected side of a disconnected state mask. It rejects view leakage, an ignored edit, aliased samples and constant or nonfinite output.
+
+```bash
+pnpm test research/neural-fields
+python3 -B research/neural-fields/src/study.py /tmp/continuity-plate
+```
+
+The inference admission record checks artifact identity, usage rights, runtime, reservation and independent review as separate inputs. A valid declaration remains insufficient evidence for promotion until an actual model is independently measured. The study loads no weights and runs no training.

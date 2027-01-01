@@ -147,3 +147,47 @@ test("swapped axes, wrong recipe, excessive lattice and unknown recurrence refus
     /invalid_recipe_companion/u,
   );
 });
+
+test("refuses ambiguous port basis and malformed companion containers", () => {
+  assert.throws(
+    () =>
+      inspectDimensionalRecipe(
+        {
+          ...base,
+          ports: [{ id: "mesh", type: "geometry", axes: ["x", "z", "y"], channels: 3, limit: 32 }],
+        },
+        recipe,
+      ),
+    /invalid_port/u,
+  );
+  for (const [gap, code] of [
+    [{ axes: null }, /invalid_recipe_companion/u],
+    [{ streams: null }, /invalid_seed_streams/u],
+    [{ clock: { ...base.clock, duration: null } }, /invalid_rational/u],
+    [{ ports: [null] }, /invalid_port/u],
+    [{ view: { method: "section", normal: [0, NaN, 1], offset: 0 } }, /invalid_section/u],
+  ] as const) {
+    assert.throws(
+      () => inspectDimensionalRecipe({ ...base, ...gap } as DimensionalRecipe, recipe),
+      code,
+    );
+  }
+});
+
+test("stereographic poles are explicit and cannot be represented by the old manifest", () => {
+  const shape = cases.find((fixture) => fixture.kind === "polytope");
+  assert.ok(shape);
+  const view = {
+    method: "stereographic",
+    axes: ["x", "y", "z"],
+    depth: "w",
+    pole: "negative-w",
+    near: 0.08,
+  } as const;
+  const report = inspectDimensionalRecipe({ ...shape, view }, recipe);
+  assert.ok(report.lossesForManifestV1.includes("stereographic-pole"));
+  assert.throws(
+    () => inspectDimensionalRecipe({ ...shape, view: { ...view, near: 0 } }, recipe),
+    /invalid_stereographic_projection/u,
+  );
+});
