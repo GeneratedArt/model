@@ -19,7 +19,7 @@ interface Options {
   readonly lookup: GrantLookup;
   readonly now: () => string;
   readonly encoder: LocalEncoder;
-  readonly verifyLocal: (model: string, receipt: string, at: string) => boolean;
+  readonly verifyLocal: (model: string, receipt: string, at: string) => unknown;
 }
 
 interface Entry {
@@ -29,17 +29,17 @@ interface Entry {
   readonly vector: readonly number[];
 }
 
-function unit(values: readonly number[], dimensions: number): number[] {
-  if (
-    !Array.isArray(values) ||
-    values.length !== dimensions ||
-    values.some((value, i) => !Object.hasOwn(values, i) || !Number.isFinite(value)) ||
-    Object.keys(values).length !== dimensions
-  )
+function unit(values: unknown, dimensions: number): number[] {
+  if (!Array.isArray(values) || values.length !== dimensions)
     throw new Error("semantic_vector_invalid");
-  const norm = Math.hypot(...values);
+  const vector = Array.from(values as unknown[], (value) => {
+    if (typeof value !== "number" || !Number.isFinite(value))
+      throw new Error("semantic_vector_invalid");
+    return value;
+  });
+  const norm = Math.hypot(...vector);
   if (!Number.isFinite(norm) || norm === 0) throw new Error("semantic_vector_invalid");
-  return values.map((value) => value / norm);
+  return vector.map((value) => value / norm);
 }
 
 /**

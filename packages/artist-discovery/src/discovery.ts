@@ -146,7 +146,7 @@ export function discover(
       grant.purpose === purpose &&
       scope.permission(grant) === "eligible" &&
       policy.decide({ subject: asset.subject, purpose, at: query.at }).outcome === "eligible";
-    if (allowed && grant !== null) used.push({ asset: { ...asset }, purpose, grant: { ...grant } });
+    if (allowed) used.push({ asset: { ...asset }, purpose, grant: { ...grant } });
     evaluated.set(key, allowed);
     return allowed;
   }

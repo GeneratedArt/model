@@ -74,7 +74,7 @@ async function setup(t: TestContext) {
   });
   const encoded: string[] = [];
   let admit = true;
-  let onEncode = (_text: string) => {};
+  let onEncode: (text: string) => void = () => {};
   const build = () =>
     buildSemanticIndex({
       index,
@@ -133,11 +133,12 @@ test("semantic lookup retrieves a synthetic synonym without feeding restricted t
     [],
   );
   assert.deepEqual(f.encoded, ["Stationary triangular lattice."]);
-  const hits = await semantic.search("pattern");
-  assert.equal(hits[0]?.fileId, "public");
-  assert.equal(hits[0]?.revision, "1");
-  assert.equal(hits[0]?.tab, "Main");
-  assert.equal(hits[0]?.text, "Stationary triangular lattice.");
+  const [hit] = await semantic.search("pattern");
+  assert.ok(hit);
+  assert.equal(hit.fileId, "public");
+  assert.equal(hit.revision, "1");
+  assert.equal(hit.tab, "Main");
+  assert.equal(hit.text, "Stationary triangular lattice.");
   f.disallowEncoder();
   await assert.rejects(semantic.search("pattern"), /semantic_index_unavailable/u);
   await assert.rejects(f.build(), /semantic_index_unavailable/u);

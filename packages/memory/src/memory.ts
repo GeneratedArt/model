@@ -1452,7 +1452,7 @@ export class Memory {
     current?: () => boolean,
   ): Memory {
     const requireCurrent = () => {
-      if (current !== undefined && current() !== true)
+      if (current !== undefined && (current() as unknown) !== true)
         throw new ContractError(
           "semantic_violation",
           "restore authority is unavailable or changed",
