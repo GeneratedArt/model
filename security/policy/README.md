@@ -174,3 +174,19 @@ policy decision. Runner and artwork probe receipts are audit data. The
 boundary packages verify their own local capability before launching.
 Patch review accepts observations only from an independently controlled
 evaluator and stage changes require recorded owner authorization.
+
+## Exact-material execution approval
+
+The operator selects a project, job, input snapshot, policy revision and toolchain
+closure, then records them as an expiring `generatedart.execution-approval/v1`.
+The host provides the current record to the runner at each crossing. The policy
+validator returns an approval digest only when that record matches the expected
+material. A substituted input yields `EXECUTION_APPROVAL_SCOPE`. A withdrawal
+is represented by the host returning no current record. The original authority,
+including the execution policy and kill switch, still applies.
+
+The operator owns revocation. The runner owner is responsible for terminating the
+workload and withholding artifacts. The reviewer checks the final receipt against
+independent reference output. To recover, withhold the current approval, abort
+the task lease and run cleanup. Review fresh bindings before restarting. Run
+`pnpm test security/policy packages/runner` for the denial and recovery regressions.

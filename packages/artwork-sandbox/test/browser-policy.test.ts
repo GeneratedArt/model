@@ -19,13 +19,13 @@ import {
   probeSandbox,
   requestArtworkPreview,
   runFixture,
+  verifiesFixture,
 } from "../src/index.ts";
 import { makeZip } from "../../ci-receipts/test/helpers.ts";
 
 const capability = await probeSandbox();
 const required = process.env["GART_REQUIRE_RUNNER"] === "1";
-const skip =
-  capability.fixtures === "AVAILABLE" || required ? false : `BLOCKED: ${capability.blockedBy}`;
+const skip = capability.fixtures === "AVAILABLE" ? false : `BLOCKED: ${capability.blockedBy}`;
 
 const NOW = Date.parse("2026-01-01T00:00:00Z");
 const context = {
@@ -142,6 +142,7 @@ test("a missing or partial canary report never counts as isolation", () => {
   };
   assert.equal(judge("embed", run)["embed.fetchHost"], false);
   assert.equal(judge("embed", { ...run, report: "{" })["embed.eval"], false);
+  assert.equal(judge("embed", { ...run, report: "null" })["embed.eval"], false);
   assert.equal(judge("embed", { ...run, report: '{"eval":"no answer"}' })["embed.eval"], false);
   assert.equal(judge("embed", { ...run, separateProcess: false })["embed.separateProcess"], false);
   assert.equal("direct.separateProcess" in judge("direct", run), false, "it could not fail there");
@@ -247,7 +248,7 @@ test("a refused limit leaves no cgroup behind", { skip }, async () => {
   assert.deepEqual(groups(), before);
 });
 
-test("the canary passes in embedded and direct mode", { skip }, () => {
+test("the canary passes in embedded and direct mode", { skip: required ? false : skip }, () => {
   const failed = Object.entries(capability.checks).filter(([, ok]) => !ok);
   assert.deepEqual(failed, []);
   assert.equal(capability.fixtures, "AVAILABLE", browserPath());
@@ -284,6 +285,11 @@ test("a finished fixture gives one stable image and leaves nothing behind", { sk
   for (const { receipt } of [a, b])
     assert.deepEqual([receipt.outcome, receipt.clean, receipt.survivors], ["RENDERED", true, 0]);
   assert.equal(a.receipt.screenshotDigest, b.receipt.screenshotDigest);
+  assert.ok(verifiesFixture(a, capability));
+  assert.equal(verifiesFixture({ ...a }, capability), false);
+  assert.ok(a.run?.screenshot);
+  a.run.screenshot.fill(0);
+  assert.equal(verifiesFixture(a, capability), false);
   assert.equal(a.receipt.evidenceClass, "synthetic");
 });
 
@@ -324,14 +330,33 @@ test("a missing asset fails inside the page and is counted", { skip }, async () 
   assert.equal(receipt.events?.refusedRequests, 1);
 });
 
-test("a browser that cannot start is a failure, not a render", { skip }, async () => {
+test("a replaced launcher is refused before a fixture starts", { skip }, async () => {
   const before = process.env["GART_CHROMIUM"];
   process.env["GART_CHROMIUM"] = "/bin/false";
   try {
-    const { receipt } = await runFixture("still", capability);
-    assert.deepEqual([receipt.outcome, receipt.clean], ["BROWSER_FAILED", true]);
+    const { receipt, run } = await runFixture("still", capability);
+    assert.deepEqual(
+      [receipt.outcome, receipt.reason, receipt.clean, run],
+      ["BLOCKED", "BROWSER_LAUNCHER_CHANGED", true, null],
+    );
   } finally {
     if (before === undefined) delete process.env["GART_CHROMIUM"];
     else process.env["GART_CHROMIUM"] = before;
   }
+});
+
+test("a disposable browser that fails to start cannot produce a render", { skip }, async () => {
+  const run = await runBrowser(
+    fixtureFiles("still"),
+    "direct",
+    BROWSER_LIMITS,
+    undefined,
+    undefined,
+    undefined,
+    "/bin/false",
+  );
+  assert.deepEqual(
+    [run.outcome, run.screenshot, run.clean, run.survivors],
+    ["BROWSER_FAILED", null, true, 0],
+  );
 });

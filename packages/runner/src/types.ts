@@ -46,6 +46,14 @@ export type RunOutcome =
   | "RUNNER_ERROR"
   | "CLEANUP_FAILED";
 
+export interface ResourceReadback {
+  readonly memoryBytes: number;
+  readonly memoryWithSwapBytes: number;
+  readonly cpus: number;
+  readonly pids: number;
+  readonly peakMemoryBytes: number | null;
+}
+
 export interface RunReceipt {
   schema: "generatedart.runner-receipt/v1";
   outcome: RunOutcome;
@@ -60,6 +68,8 @@ export interface RunReceipt {
   jobDigest: string | null;
   inputDigest: string | null;
   toolchainDigest: string | null;
+  approvalDigest: string | null;
+  resourceReadback: ResourceReadback | null;
   limits: Limits | null;
   wallMs: number;
   stdout: { bytes: number; sha256: string } | null;

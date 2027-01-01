@@ -1,3 +1,5 @@
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 import {
   digestOf,
   evaluate,
@@ -11,6 +13,7 @@ import {
 import { bundleDigest, type AdmissionRegister, type Rights } from "./admission.ts";
 import {
   BROWSER_LIMITS,
+  browserPath,
   PRODUCT_HEADER_RULES,
   missingRequirement,
   runBrowser,
@@ -34,6 +37,7 @@ export interface SandboxCapability {
   level: "none" | "container";
   checks: Record<string, boolean>;
   browserVersion: string | null;
+  browserDigest?: string | null;
   digest: string;
 }
 
@@ -87,7 +91,9 @@ const EMBED_ONLY = ["parentDocument", "topNavigation", "separateProcess"];
 export function judge(mode: Mode, run: BrowserRun): Record<string, boolean> {
   let page: Record<string, unknown> = {};
   try {
-    page = JSON.parse(run.report ?? "{}") as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(run.report ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      page = parsed as Record<string, unknown>;
   } catch {
     // Every page check below fails.
   }
@@ -112,17 +118,71 @@ export function judge(mode: Mode, run: BrowserRun): Record<string, boolean> {
 }
 
 // Probe receipts are descriptive. A serialized result or claimed VM cannot grant launch.
-const measured = new WeakSet<SandboxCapability>();
+interface Launcher {
+  path: string;
+  digest: string;
+}
+
+const measured = new WeakMap<SandboxCapability, Launcher | null>();
+
+function inspectLauncher(path: string): Launcher {
+  const resolved = realpathSync(path);
+  const fd = openSync(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    if (!before.isFile() || before.size <= 0n || before.size > 512n * 1024n * 1024n)
+      throw new Error("invalid browser launcher");
+    const buffer = Buffer.alloc(64 * 1024);
+    const hash = createHash("sha256");
+    for (let remaining = Number(before.size); remaining > 0;) {
+      const n = readSync(fd, buffer, 0, Math.min(remaining, buffer.length), null);
+      if (n === 0) throw new Error("browser launcher changed");
+      hash.update(buffer.subarray(0, n));
+      remaining -= n;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (
+      after.size !== before.size ||
+      after.ctimeNs !== before.ctimeNs ||
+      after.mtimeNs !== before.mtimeNs
+    )
+      throw new Error("browser launcher changed");
+    return { path: resolved, digest: `sha256:${hash.digest("hex")}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function sameLauncher(launcher: Launcher): boolean {
+  try {
+    const current = inspectLauncher(browserPath());
+    return current.path === launcher.path && current.digest === launcher.digest;
+  } catch {
+    return false;
+  }
+}
 
 export async function probeSandbox(): Promise<SandboxCapability> {
   const checks: Record<string, boolean> = {};
   let blockedBy = missingRequirement();
   let browserVersion: string | null = null;
+  let launcher: Launcher | null = null;
   if (blockedBy === null) {
     try {
+      launcher = inspectLauncher(browserPath());
       sweepCgroups();
       for (const mode of ["embed", "direct"] as const) {
-        const run = await runBrowser(fixtureFiles("capabilities"), mode, BROWSER_LIMITS);
+        if (!sameLauncher(launcher)) throw new Error("browser launcher changed");
+        const run = await runBrowser(
+          fixtureFiles("capabilities"),
+          mode,
+          BROWSER_LIMITS,
+          undefined,
+          undefined,
+          undefined,
+          launcher.path,
+        );
+        if (!sameLauncher(launcher)) throw new Error("browser launcher changed");
         browserVersion = run.browserVersion;
         Object.assign(checks, judge(mode, run));
       }
@@ -141,13 +201,14 @@ export async function probeSandbox(): Promise<SandboxCapability> {
     level: blockedBy === null ? ("container" as const) : ("none" as const),
     checks,
     browserVersion,
+    browserDigest: launcher?.digest ?? null,
   };
   const capability = Object.freeze({
     ...body,
     checks: Object.freeze(checks),
     digest: digestOf(body),
   });
-  measured.add(capability);
+  measured.set(capability, launcher);
   return capability;
 }
 
@@ -169,6 +230,35 @@ const empty = (capability: SandboxCapability): PreviewReceipt => ({
   wallMs: 0,
 });
 
+export interface FixtureResult {
+  receipt: PreviewReceipt;
+  run: BrowserRun | null;
+}
+
+const completedFixtures = new WeakMap<
+  FixtureResult,
+  { capability: SandboxCapability; digest: string }
+>();
+
+function fixtureDigest(result: FixtureResult): string {
+  const { receipt, run } = result;
+  return digestOf({
+    receipt,
+    run: run && { ...run, screenshot: run.screenshot ? sha256(run.screenshot) : null },
+  });
+}
+
+/** Verifies the returned bytes and receipt of a successful fixture run in this process. */
+export function verifiesFixture(result: FixtureResult, capability: SandboxCapability): boolean {
+  const record = completedFixtures.get(result);
+  if (record?.capability !== capability) return false;
+  try {
+    return record.digest === fixtureDigest(result);
+  } catch {
+    return false;
+  }
+}
+
 /** Runs one built-in fixture. There is no parameter for other content. */
 export async function runFixture(
   name: FixtureName,
@@ -181,7 +271,7 @@ export async function runFixture(
     headers?: "strict" | "product";
     tokenHash?: string;
   } = {},
-): Promise<{ receipt: PreviewReceipt; run: BrowserRun | null }> {
+): Promise<FixtureResult> {
   const files = fixtureFiles(name);
   const receipt = { ...empty(capability), bundleDigest: bundleDigest(files) };
   if (opts.tokenHash !== undefined && !/^0x[0-9a-f]{64}$/.test(opts.tokenHash))
@@ -198,6 +288,10 @@ export async function runFixture(
     return { receipt: { ...receipt, reason: "UNVERIFIED_CAPABILITY" }, run: null };
   if (capability.fixtures !== "AVAILABLE")
     return { receipt: { ...receipt, reason: capability.blockedBy }, run: null };
+  const launcher = measured.get(capability);
+  if (!launcher || !sameLauncher(launcher))
+    return { receipt: { ...receipt, reason: "BROWSER_LAUNCHER_CHANGED" }, run: null };
+  if (opts.cancel?.aborted) return { receipt: { ...receipt, outcome: "CANCELLED" }, run: null };
   const mode = opts.mode ?? "embed";
   const run = await runBrowser(
     files,
@@ -206,8 +300,20 @@ export async function runFixture(
     opts.cancel,
     opts.headers === "product" ? PRODUCT_HEADER_RULES : undefined,
     opts.tokenHash,
+    launcher.path,
   );
-  return {
+  if (!sameLauncher(launcher))
+    return {
+      receipt: {
+        ...receipt,
+        reason: "BROWSER_LAUNCHER_CHANGED",
+        clean: run.clean,
+        survivors: run.survivors,
+        wallMs: run.wallMs,
+      },
+      run: null,
+    };
+  const result: FixtureResult = {
     receipt: {
       ...receipt,
       outcome: run.outcome,
@@ -222,6 +328,9 @@ export async function runFixture(
     },
     run,
   };
+  if (run.outcome === "RENDERED" && run.clean && run.survivors === 0 && run.screenshot)
+    completedFixtures.set(result, { capability, digest: fixtureDigest(result) });
+  return result;
 }
 
 /**

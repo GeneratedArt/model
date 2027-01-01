@@ -28,6 +28,22 @@ export interface Toolchain {
   filesDigest: string;
 }
 
+function toolchainFilesDigest(pin: string, libraries: readonly string[]): string {
+  return digestOf([pin, ...libraries.map((path) => [path, sha256(readFileSync(path))])]);
+}
+
+/** Rechecks the same executable and dependency bytes observed by the capability probe. */
+export function matchesToolchain(toolchain: Toolchain): boolean {
+  try {
+    return (
+      sha256(readFileSync(toolchain.path)) === toolchain.digest &&
+      toolchainFilesDigest(toolchain.digest, toolchain.libraries) === toolchain.filesDigest
+    );
+  } catch {
+    return false;
+  }
+}
+
 function tool(name: string, args: string[]): { ok: boolean; out: string } {
   const r = spawnSync(name, args, {
     env: HOST_ENV,
@@ -51,6 +67,8 @@ export interface ContainerResult {
   swapLimit: number;
   /** CPUs, read back from the kernel. */
   cpuLimit: number;
+  pidsLimit: number;
+  peakMemoryBytes: number | null;
   stdout: Buffer;
   stderr: Buffer;
   wallMs: number;
@@ -100,7 +118,7 @@ export class Engine {
       path,
       digest: pin,
       libraries,
-      filesDigest: digestOf([pin, ...libraries.map((l) => [l, sha256(readFileSync(l))])]),
+      filesDigest: toolchainFilesDigest(pin, libraries),
     };
   }
 
@@ -289,7 +307,16 @@ export class Engine {
 
   #pressure(
     id: string,
-  ): Pick<ContainerResult, "oomKills" | "pidLimitHits" | "memoryLimit" | "swapLimit" | "cpuLimit"> {
+  ): Pick<
+    ContainerResult,
+    | "oomKills"
+    | "pidLimitHits"
+    | "memoryLimit"
+    | "swapLimit"
+    | "cpuLimit"
+    | "pidsLimit"
+    | "peakMemoryBytes"
+  > {
     // An unreadable counter is NaN, and the runner treats NaN as a fault.
     const read = (path: string | undefined, key = ""): number => {
       if (!path) return NaN;
@@ -311,7 +338,12 @@ export class Engine {
       // On a hybrid host the unified path exists but the controllers are v1.
       const v2 = paths[""];
       const pids = paths["pids"] ?? v2;
+      const peak = paths["memory"]
+        ? read(join(paths["memory"], "memory.max_usage_in_bytes"))
+        : read(v2 && join(v2, "memory.peak"));
       return {
+        peakMemoryBytes: Number.isSafeInteger(peak) && peak >= 0 ? peak : null,
+        pidsLimit: read(pids && join(pids, "pids.max")),
         oomKills: paths["memory"]
           ? read(join(paths["memory"], "memory.oom_control"), "oom_kill")
           : read(v2 && join(v2, "memory.events"), "oom_kill"),
@@ -326,7 +358,15 @@ export class Engine {
         pidLimitHits: read(pids && join(pids, "pids.events"), "max"),
       };
     } catch {
-      return { oomKills: NaN, pidLimitHits: NaN, memoryLimit: NaN, swapLimit: NaN, cpuLimit: NaN };
+      return {
+        oomKills: NaN,
+        pidLimitHits: NaN,
+        memoryLimit: NaN,
+        swapLimit: NaN,
+        cpuLimit: NaN,
+        pidsLimit: NaN,
+        peakMemoryBytes: null,
+      };
     }
   }
 

@@ -185,7 +185,7 @@ export async function probe(
       `const cp=require("child_process");let failed=0;for(let i=0;i<40;i++){const c=cp.spawn(process.execPath,["-e","setTimeout(()=>{},8000)"],{stdio:"ignore"});c.on("error",()=>failed++)}setTimeout(()=>process.exit(0),500)`,
       [],
     );
-    checks["pidsLimited"] = forks.pidLimitHits > 0;
+    checks["pidsLimited"] = forks.pidLimitHits > 0 && forks.pidsLimit === CANARY_LIMITS.pids;
     const spin = await attempt(
       `require("child_process").spawn(process.execPath,["-e","for(;;);"],{detached:true,stdio:"ignore"}).unref();for(;;);`,
       [],

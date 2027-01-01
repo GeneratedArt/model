@@ -15,10 +15,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { parseTap, Redactor } from "@generatedart/ci-receipts";
-import { loadPolicy, ReceiptLog } from "@generatedart/security-policy";
+import { digestOf, loadPolicy, ReceiptLog, sha256 } from "@generatedart/security-policy";
 import { InputRejected, readRegular, snapshotInput } from "../src/input.ts";
 import {
   Runner,
+  PROFILES,
+  verifyResourceReadback,
   testExecutor,
   type Job,
   type RunContext,
@@ -691,3 +693,101 @@ test(
     assert.equal(runner.verifies(result), false);
   },
 );
+
+test("bound jobs require a current approval before inspecting an input directory", async () => {
+  const dir = "/nonexistent";
+  for (const current of [
+    () => null,
+    () => {
+      throw new Error("private");
+    },
+  ]) {
+    const result = await runner.runBound(job(), dir, ctx, current);
+    assert.deepEqual(
+      [result.receipt.outcome, result.receipt.reason, result.evidence],
+      ["DENIED", "EXECUTION_APPROVAL_UNAVAILABLE", null],
+    );
+    assert.equal(result.receipt.inputDigest, null);
+  }
+  const expired = await runner.runBound(job(), dir, ctx, () => ({
+    approval: {
+      schema: "generatedart.execution-approval/v1",
+      project: ctx.project,
+      jobDigest: digestOf(job()),
+      inputDigest: sha256("input"),
+      toolchainDigest: sha256("toolchain"),
+      policyDigest: runner.identity.policyDigest,
+      expiresAt: ctx.now + 1,
+    },
+    now: ctx.now + 1,
+  }));
+  assert.equal(expired.receipt.reason, "EXECUTION_APPROVAL_EXPIRED");
+  assert.equal(expired.evidence, null);
+});
+
+test(
+  "a withdrawn approval prevents artifact release after real teardown",
+  needsBoundary,
+  async () => {
+    const source = 'require("node:fs").writeFileSync("/output/fixture.txt", "original fixture");';
+    const requested = job({ artifacts: [{ path: "fixture.txt", maxBytes: 64, format: "utf8" }] });
+    const dir = input({ "main.js": source });
+    const { policyDigest, toolchainDigest } = runner.identity;
+    assert.ok(toolchainDigest);
+    const authorization = {
+      approval: {
+        schema: "generatedart.execution-approval/v1" as const,
+        project: ctx.project,
+        jobDigest: digestOf(requested),
+        inputDigest: digestOf([["main.js", sha256(source)]]),
+        toolchainDigest,
+        policyDigest,
+        expiresAt: ctx.now + 100,
+      },
+      now: ctx.now,
+    };
+    let reads = 0;
+    const revoked = await runner.runBound(requested, dir, ctx, () =>
+      ++reads < 3 ? authorization : null,
+    );
+    assert.equal(reads, 3);
+    assert.equal(revoked.receipt.clean, true);
+    assert.ok(revoked.receipt.resourceReadback);
+    assert.deepEqual(
+      [
+        revoked.receipt.outcome,
+        revoked.receipt.reason,
+        revoked.receipt.artifacts,
+        revoked.evidence,
+      ],
+      ["DENIED", "EXECUTION_APPROVAL_UNAVAILABLE", [], null],
+    );
+    const rerun = await runner.runBound(requested, dir, ctx, () => authorization);
+    assert.equal(runner.verifies(rerun), true);
+    assert.equal(rerun.evidence?.artifacts.get("fixture.txt")?.toString(), "original fixture");
+  },
+);
+
+test("kernel readback must confirm memory, swap, CPU and process caps", () => {
+  const profile = PROFILES.profiles["node-script"];
+  assert.ok(profile);
+  const limits = profile.limits;
+  const result = {
+    memoryLimit: limits.memoryBytes,
+    swapLimit: limits.memoryBytes,
+    cpuLimit: limits.cpus,
+    pidsLimit: limits.pids,
+    peakMemoryBytes: null,
+  };
+  assert.deepEqual(verifyResourceReadback(result, limits), {
+    memoryBytes: limits.memoryBytes,
+    memoryWithSwapBytes: limits.memoryBytes,
+    cpus: limits.cpus,
+    pids: limits.pids,
+    peakMemoryBytes: null,
+  });
+  assert.ok(verifyResourceReadback(result, { ...limits, memoryBytes: limits.memoryBytes + 1 }));
+  for (const name of ["memoryLimit", "swapLimit", "cpuLimit", "pidsLimit"] as const)
+    assert.equal(verifyResourceReadback({ ...result, [name]: NaN }, limits), null);
+  assert.equal(verifyResourceReadback({ ...result, pidsLimit: limits.pids + 1 }, limits), null);
+});

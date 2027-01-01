@@ -55,3 +55,15 @@ test("a tool pin mismatch or a descriptive positive probe grants no run", () => 
     ["NOT_RUN", "AWAITING_INDEPENDENT_EXECUTION"],
   );
 });
+
+test("system tools stay unregistered when no approved execution boundary exists", () => {
+  for (const name of [
+    "python-script",
+    "rust-native",
+    "browser-webgl",
+    "browser-webgpu",
+    "media-offline",
+    "shader-validator",
+  ])
+    assert.equal(inspectProfile(name, unavailable).reason, "PROFILE_NOT_REGISTERED");
+});
