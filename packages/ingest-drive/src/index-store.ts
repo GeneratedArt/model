@@ -431,14 +431,16 @@ export class DriveIndex {
   }
 
   /** Rights are asked again here, so a withdrawn grant takes effect before the next answer. */
-  #allowed(rights: RightsPort, purpose: string, asked: string): string[] {
+  #allowed(rights: RightsPort, purpose: string, asked: string, fileId?: string): string[] {
     // An old time from the caller must not bring back a grant that has lapsed since.
     const now = this.#clock().toISOString();
     const at = Date.parse(asked) > Date.parse(now) ? asked : now;
     return this.#all(
       // Text of an older revision waits until the new one was read, however long that takes.
       `SELECT fileId, contentDigest, indexedRevision FROM files WHERE presence = 'present'
-         AND content = 'indexed' AND indexedRevision = revision ORDER BY fileId`,
+         AND content = 'indexed' AND indexedRevision = revision
+         ${fileId === undefined ? "" : "AND fileId = ?"} ORDER BY fileId`,
+      ...(fileId === undefined ? [] : [fileId]),
     )
       .filter((r) => {
         const id = String(r["fileId"]);
@@ -487,19 +489,23 @@ export class DriveIndex {
       Number(size?.["mean"]),
     );
     return rows
-      .map((r, i) => ({
-        handle: handleOf(r),
-        fileId: String(r["fileId"]),
-        revision: String(r["indexedRevision"]),
-        tab: r["tab"] as string | null,
-        range: r["range"] as string | null,
-        start: Number(r["start"]),
-        end: Number(r["end"]),
-        text: String(r["text"]),
-        score: scores[i] ?? 0,
-      }))
+      .map((row, i) => hitOf(row, scores[i] ?? 0))
       .sort((a, b) => b.score - a.score)
       .slice(0, options.limit ?? 10);
+  }
+
+  /** Enumerate bounded, currently authorized placements for a local derived index. */
+  passages(options: { rights: RightsPort; purpose: string; at: string }): Hit[] {
+    const ids = this.#allowed(options.rights, options.purpose, options.at);
+    const rows = this.#all(
+      `SELECT l.fileId, l.ord, l.tab, l.range, l.start, l."end", p.text, f.indexedRevision
+       FROM placements l JOIN passages p ON p.id = l.passage JOIN files f ON f.fileId = l.fileId
+       WHERE l.fileId IN (SELECT value FROM json_each(?))
+       ORDER BY l.fileId, l.ord LIMIT 4097`,
+      JSON.stringify(ids),
+    );
+    if (rows.length > 4096) throw new Error("derived_index_passage_limit");
+    return rows.map((row) => hitOf(row));
   }
 
   /** The text behind a handle, or null when it changed, moved out or lost permission. */
@@ -512,7 +518,13 @@ export class DriveIndex {
       binding?: { fileId: string; revision: string };
     },
   ): string | null {
-    const allowed = this.#allowed(options.rights, options.purpose, options.at);
+    const allowed = this.#allowed(
+      options.rights,
+      options.purpose,
+      options.at,
+      options.binding?.fileId,
+    );
+    if (allowed.length === 0) return null;
     const rows = this.#all(
       `SELECT l.fileId, l.ord, f.indexedRevision, p.text FROM placements l
        JOIN passages p ON p.id = l.passage JOIN files f ON f.fileId = l.fileId
@@ -636,6 +648,20 @@ function bm25(terms: readonly string[], texts: string[], total: number, mean: nu
 
 const handleOf = (r: Record<string, unknown>): string =>
   sha256([r["fileId"], r["indexedRevision"], r["ord"]].join("\n")).slice(7, 39);
+
+function hitOf(row: Record<string, unknown>, score = 0): Hit {
+  return {
+    handle: handleOf(row),
+    fileId: String(row["fileId"]),
+    revision: String(row["indexedRevision"]),
+    tab: row["tab"] as string | null,
+    range: row["range"] as string | null,
+    start: Number(row["start"]),
+    end: Number(row["end"]),
+    text: String(row["text"]),
+    score,
+  };
+}
 
 /** Covers tabs and exact text. The revision is left out so copies can be recognised. */
 export const extractDigest = (extract: Extract): string =>

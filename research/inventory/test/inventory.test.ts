@@ -118,7 +118,11 @@ describe("reconciliation", () => {
       revision: "13",
       cells: ["Perlin noise", "Value noise", "Rule 30", null, "value  noise", "L-system"],
     };
-    const { inventory, changes } = reconcile(first, later(withCells(load(), read)));
+    const input = withCells(load(), read);
+    const files = input.listing.files.map((file) =>
+      file.fileId === read.fileId ? { ...file, revision: read.revision } : file,
+    );
+    const { inventory, changes } = reconcile(first, later(input, files));
     const names = changes.added.map((id) => inventory.records.find((r) => r.id === id)?.title);
     assert.deepEqual(
       names.filter((n) => n !== ""),
@@ -394,7 +398,15 @@ describe("page reconciliation and source versions", () => {
     assert.equal(read.state, "read");
     const newer = reconcile(
       original,
-      withCells(later(input), { ...read, revision: "next" }),
+      withCells(
+        later(
+          input,
+          input.listing.files.map((file) =>
+            file.fileId === read.fileId ? { ...file, revision: "next" } : file,
+          ),
+        ),
+        { ...read, revision: "next" },
+      ),
     ).inventory;
     assert.deepEqual(
       rows(original).map((row) => row.id),
@@ -406,4 +418,28 @@ describe("page reconciliation and source versions", () => {
       ),
     );
   });
+});
+
+it("keeps stale worksheet bytes and observations from a denied ancestor outside current inventory", () => {
+  const input = load();
+  const first = reconcile(null, input).inventory;
+  const read = input.ranges[0]!.read;
+  assert.equal(read.state, "read");
+  const stale = reconcile(first, withCells(later(input), { ...read, revision: "stale" })).inventory;
+  assert.equal(stale.counts.find((count) => count.name === "techniques")?.observed, null);
+  assert.ok(rows(stale).every((row) => row.access === "unreadable"));
+  const denied = reconcile(first, {
+    ...input,
+    listing: {
+      ...input.listing,
+      inaccessible: [{ fileId: "synthetic-intelligence", reason: "access_denied" }],
+    },
+  }).inventory;
+  assert.equal(denied.counts.find((count) => count.name === "techniques")?.reason, "access_denied");
+  assert.ok(rows(denied).every((row) => row.access === "unreadable"));
+  const narrow = withCells(later(input), { ...read, cells: ["Value noise"] }, "B6:B6");
+  assert.equal(
+    rows(reconcile(first, narrow).inventory).filter((row) => row.access === "gone").length,
+    0,
+  );
 });

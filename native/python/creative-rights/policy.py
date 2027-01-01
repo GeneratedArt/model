@@ -87,6 +87,7 @@ def assess(
     expected_graph,
     verify,
     chain_available=False,
+    verify_model=None,
 ):
     """Verify exact rights receipts through an injected independent decision reader."""
     _instant(request.at)
@@ -125,10 +126,13 @@ def assess(
         if model.release != request.release:
             blocked.add("release_mismatch")
         if (
-            model.license_revision is None
+            not isinstance(model.license_revision, str)
+            or not TOKEN.fullmatch(model.license_revision)
             or model.training_source_provenance != "independently-reviewed"
             or model.artist_approval is None
             or not DIGEST.fullmatch(model.artist_approval)
+            or verify_model is None
+            or verify_model(model, request.territory, request.at) is not True
         ):
             blocked.add("model_terms_pending")
     observed = []

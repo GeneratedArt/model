@@ -390,3 +390,32 @@ test("the persisted checkpoint blocks a cut-short append, then a witnessed retry
   assert.equal(current(AT).permission(original), "withdrawn");
   assert.throws(() => restartedWitness.initialize(next), /initialization_refused/);
 });
+
+test("a longer journal cannot replace an already witnessed history with a fork", (t) => {
+  const s = setup(t);
+  const old = event(1, original);
+  s.apply(old);
+  s.apply(event(2, original, "withdrawn"));
+  const observed = authority(s.journal(), () => s.journal().inspect().head);
+  assert.equal(observed(AT).permission(original), "withdrawn");
+  const alternate = Journal.initialize(join(s.dir, "fork.sqlite"), "synthetic-project");
+  let fork: Head;
+  try {
+    alternate.append(old);
+    alternate.append(event(2, unrelated));
+    fork = alternate.append(event(3, { ...unrelated, revision: "another-revision" }));
+  } finally {
+    alternate.close();
+  }
+  const database = new DatabaseSync(s.file);
+  try {
+    database.exec("DELETE FROM journal_events WHERE epoch > 1");
+    const insert = database.prepare("INSERT INTO journal_events VALUES (?, ?)");
+    insert.run(2, JSON.stringify(event(2, unrelated)));
+    insert.run(3, JSON.stringify(event(3, { ...unrelated, revision: "another-revision" })));
+  } finally {
+    database.close();
+  }
+  assert.equal(replay(s.journal(), fork, AT).permission(original), "eligible");
+  assert.throws(() => observed(AT), /revocation_checkpoint_regression/u);
+});

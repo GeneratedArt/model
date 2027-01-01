@@ -34,3 +34,19 @@ backups need separate handling.
 
 Rollback restores disposable index versions through the same authority forward. Preserve the
 current journal, trusted head and effective withdrawals during recovery.
+
+## Local semantic retrieval
+
+`buildSemanticIndex` builds an in-memory projection with a caller-provided local encoder and
+a separate verifier for its exact qualification receipt. The host supplies the trusted journal,
+the current rights decision port and a clock. Index and transform permissions are distinct.
+Each candidate retains the source revision, scoped grants, content digest and private citation.
+A query resolves its excerpts through the current index after ranking. Withdrawal, a new index
+revision or loss of the encoder qualification invalidates the generation. Restart rebuilds
+from the current authority. No vector or rendered explanation is serialized.
+
+The synthetic port demonstrates a synonym lookup, rejects an encoder without current
+qualification, and exercises withdrawal during an awaited encode, expiry, provider revisions
+and two restores from old Drive bytes. This fixture uses authored two-dimensional vectors.
+Hosted encoders and persistent vector backups are outside this interface. The application's
+#176 integration and a measured comparison on an approved local model remain pending.

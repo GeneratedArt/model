@@ -128,6 +128,27 @@ class SimilarityTests(unittest.TestCase):
         self.assertEqual(result["families"]["unrelated-family"]["pairs"], 6)
         self.assertEqual(result["qualification"], "review-only")
 
+    def test_late_epoch_change_stops_before_reading_another_private_descriptor(self):
+        epoch = 1
+
+        def withdrawn():
+            nonlocal epoch
+            epoch = 2
+            return self.reference
+
+        def must_not_load():
+            self.fail("loaded another descriptor from the stale candidate set")
+
+        result = screen(
+            self.reference,
+            (Reference("one", "r1", withdrawn), Reference("two", "r1", must_not_load)),
+            lambda *_: True,
+            lambda: epoch,
+            "output-review",
+        )
+        self.assertEqual(result["matches"], [])
+        self.assertEqual(result["status"], "inconclusive")
+
 
 if __name__ == "__main__":
     unittest.main()

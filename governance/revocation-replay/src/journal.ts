@@ -218,10 +218,20 @@ export interface Replay {
 
 export type Authority = (at: string) => Replay;
 
-export function replay(journal: Journal, trusted: Head | null, at: string): Replay {
-  const { head, latest } = journal.inspect();
+function verifiedReplay(
+  journal: Journal,
+  trusted: Head | null,
+  at: string,
+  previous: Head | null,
+): Replay {
+  const { head, latest, checkpoints } = journal.inspect();
   if (trusted === null || !sameHead(head, trusted)) refuse("revocation_checkpoint_unavailable");
   if (!instant(at) || at < head.effectiveAt) refuse("revocation_clock_regression");
+  if (previous !== null) {
+    const ancestor = checkpoints[previous.epoch];
+    if (ancestor === undefined || !sameHead(ancestor, previous))
+      refuse("revocation_checkpoint_regression");
+  }
   return {
     head,
     at,
@@ -235,19 +245,16 @@ export function replay(journal: Journal, trusted: Head | null, at: string): Repl
   };
 }
 
+export function replay(journal: Journal, trusted: Head | null, at: string): Replay {
+  return verifiedReplay(journal, trusted, at, null);
+}
+
 export function authority(journal: Journal, latest: () => Head | null): Authority {
   let lastRead = ZERO_TIME;
   let previous: Head | null = null;
   return (at) => {
     if (!instant(at) || at < lastRead) refuse("revocation_clock_regression");
-    const view = replay(journal, latest(), at);
-    if (
-      previous !== null &&
-      (view.head.epoch < previous.epoch ||
-        (view.head.epoch === previous.epoch && !sameHead(view.head, previous)))
-    ) {
-      refuse("revocation_checkpoint_regression");
-    }
+    const view = verifiedReplay(journal, latest(), at, previous);
     previous = view.head;
     lastRead = at;
     return view;

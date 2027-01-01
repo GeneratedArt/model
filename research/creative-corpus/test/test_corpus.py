@@ -12,6 +12,7 @@ from corpus import (
     export,
     manifest,
     materialize,
+    read_materialized_preview,
     Refusal,
     records,
     Review,
@@ -207,6 +208,31 @@ class CorpusTests(unittest.TestCase):
                 )
             self.assertFalse(folder.exists())
             self.assertEqual(list(Path(work).iterdir()), [])
+
+    def test_old_materialized_preview_stays_inaccessible_after_withdrawal(self):
+        record = self.records[0]
+        split = manifest((record,))
+        allowed = True
+
+        def current():
+            return Access(1 if allowed else 2, split["digest"], lambda *_: allowed)
+
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "old-export"
+            materialize((record,), split, current, folder)
+            self.assertIn(
+                b"<svg", read_materialized_preview(folder, record, split, current)
+            )
+            preview = folder / record.id / "preview.svg"
+            preview.write_bytes(b"synthetic stale bytes")
+            with self.assertRaisesRegex(Refusal, "materialized_preview_integrity"):
+                read_materialized_preview(folder, record, split, current)
+            allowed = False
+            preview.unlink()  # A denied request has no reason to open the old artifact.
+            for _ in range(2):
+                self.assertIsNone(
+                    read_materialized_preview(folder, record, split, current)
+                )
 
     def test_late_writeback_does_not_publish_a_stale_epoch(self):
         selected = self.records[:3]

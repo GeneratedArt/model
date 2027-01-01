@@ -1415,3 +1415,25 @@ describe("backup", () => {
     );
   });
 });
+
+it("rolls back a restore if the external witness changes before publication", () => {
+  const { memory } = filled(["a"]);
+  const snapshot = memory.snapshot();
+  const directory = mkdtempSync(join(tmpdir(), "memory-witness-"));
+  const path = join(directory, "memory.sqlite");
+  let polls = 0;
+  try {
+    assert.throws(
+      () => Memory.restoreTrusted(path, options(), snapshot, [], at(310), () => ++polls === 1),
+      /restore authority is unavailable or changed/u,
+    );
+    const retried = Memory.restoreTrusted(path, options(), snapshot, [], at(310), () => true);
+    try {
+      assert.deepEqual(ids(retried), []);
+    } finally {
+      retried.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

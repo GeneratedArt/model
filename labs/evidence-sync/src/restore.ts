@@ -99,7 +99,11 @@ export function restoreTrusted(
   target: string,
   options: RestoreOptions & { readonly current: () => boolean },
 ): Restored {
-  if (options.trusted === null || options.revocations === null) {
+  if (
+    options.trusted === null ||
+    options.revocations === null ||
+    typeof options.current !== "function"
+  ) {
     throw new SyncError(
       "stale_restore_authority",
       "restore needs the trusted checkpoint and current withdrawals",
@@ -184,16 +188,20 @@ export function restore(backup: Backup, target: string, options: RestoreOptions)
  * decisions are restored does not matter. Only a review or an admission approves, while any
  * kind of decision can reject. Principals are compared by name, not authenticated.
  */
-export function activeClaims(records: readonly EvidenceRecord[], now: string): Claim[] {
+export function activeClaims(
+  records: readonly EvidenceRecord[],
+  now: string,
+  withdrawn: ReadonlySet<Sha256> = new Set(),
+): Claim[] {
   const current = new Map<string, EvidenceRecord>();
   const verdicts = new Map<string, Decision>();
-  const revoked = new Set<Sha256>();
+  const revoked = new Set<string>();
   for (const record of records) {
     current.set(`${record.project}/${record.id}`, record);
     if (record.schema !== "Decision" || record.verdict === "abstain") continue;
     const { digest } = record.target;
     const key = `${record.project}/${digest}`;
-    if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(digest);
+    if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(key);
     if (record.verdict === "approve") {
       // Promoting a patch or opening a gate is no judgement of a claim.
       if (record.kind !== "review" && record.kind !== "admission") continue;
@@ -206,11 +214,36 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
       (record.createdAt === before.createdAt && record.verdict !== "approve");
     if (wins) verdicts.set(key, record);
   }
+  const byDigest = new Map(
+    [...current.values()].map((record) => [`${record.project}/${record.digest}`, record]),
+  );
+  const verifiedLineage = new Map<string, boolean>();
+  function sourceIsCurrent(source: EvidenceRecord, path = new Set<string>()): boolean {
+    const key = `${source.project}/${source.digest}`;
+    if (revoked.has(key) || path.has(key) || path.size >= 64) return false;
+    const cached = verifiedLineage.get(key);
+    if (cached !== undefined) return cached;
+    if (
+      source.schema === "SourceRef" &&
+      (withdrawn.has(source.content.digest) ||
+        revoked.has(`${source.project}/${source.content.digest}`))
+    )
+      return false;
+    path.add(key);
+    const valid = source.provenance.derivedFrom.every((digest) => {
+      const parent = byDigest.get(`${source.project}/${digest}`);
+      return parent !== undefined && sourceIsCurrent(parent, path);
+    });
+    path.delete(key);
+    if (valid) verifiedLineage.set(key, true);
+    return valid;
+  }
+
   const isSupported = (claim: Claim) => {
     try {
       resolveEvidence(claim, (id) => {
         const source = current.get(`${claim.project}/${id}`);
-        return source?.schema === "SourceRef" ? source : undefined;
+        return source?.schema === "SourceRef" && sourceIsCurrent(source) ? source : undefined;
       });
       return true;
     } catch (error) {
@@ -224,7 +257,7 @@ export function activeClaims(records: readonly EvidenceRecord[], now: string): C
     const decision = verdicts.get(`${record.project}/${record.digest}`);
     return (
       live(record.expiresAt) &&
-      !revoked.has(record.digest) &&
+      !revoked.has(`${record.project}/${record.digest}`) &&
       decision?.verdict === "approve" &&
       // The decision says who the author is. The claim's own producer must not be the approver.
       decision.decidedBy.id !== record.provenance.producer &&

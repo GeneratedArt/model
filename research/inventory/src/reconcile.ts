@@ -51,6 +51,31 @@ export function reconcile(
   }
   const unresolved: Unresolved[] = [];
   input = deduplicateListing(input, unresolved);
+  const { listing } = input;
+  input = {
+    ...input,
+    ranges: input.ranges.map((range): RangeInput => {
+      const { read } = range;
+      if (read.state !== "read") return range;
+      const file = listing.files.find((candidate) => candidate.fileId === read.fileId);
+      const denied = listing.inaccessible.some(
+        ({ fileId }) => fileId === read.fileId || file?.ancestry.includes(fileId),
+      );
+      if (
+        !denied &&
+        file?.kind === "spreadsheet" &&
+        file.ancestry[0] === listing.rootId &&
+        file.revision === read.revision
+      )
+        return range;
+      unresolved.push({
+        code: "sheet_scope_unverified",
+        subject: range.name,
+        detail: denied ? "access_denied" : "listing_revision_or_ancestry_mismatch",
+      });
+      return { ...range, read: { state: denied ? "access_denied" : "interrupted" } };
+    }),
+  };
   const before = new Map((previous?.records ?? []).map((r) => [r.id, r]));
   const records = new Map<string, InventoryRecord>();
 
@@ -175,6 +200,7 @@ function fileRecords(
     if (
       f.ancestry[0] === listing.rootId &&
       !denied.has(f.fileId) &&
+      !f.ancestry.some((id) => denied.has(id)) &&
       f.kind !== "other" &&
       f.digest !== null &&
       !canonical.has(f.digest)
@@ -192,7 +218,7 @@ function fileRecords(
     const old = before.get(id);
     const first = f.digest === null ? undefined : canonical.get(f.digest);
     const historicalIds = [...new Set(names.get(f.fileId) ?? [])].sort();
-    const blocked = denied.get(f.fileId);
+    const blocked = denied.get(f.fileId) ?? f.ancestry.map((id) => denied.get(id)).find(Boolean);
     const [disposition, reason, related] = ((): [Disposition, string, string | null] => {
       if (f.ancestry[0] !== listing.rootId) return ["excluded", "outside_approved_tree", null];
       if (f.kind === "other") return ["excluded", "unsupported_kind", null];
@@ -305,13 +331,18 @@ function former(old: InventoryRecord | undefined, title: string): readonly strin
 function unseen(old: InventoryRecord, input: InventoryInput): InventoryRecord {
   const { listing } = input;
   if (old.kind === "row") {
-    const reread = input.ranges.some(
-      (r) =>
-        r.read.state === "read" &&
-        r.read.fileId === old.provenance.fileId &&
-        r.tab === old.provenance.tab &&
-        parseColumnRange(r.range).column === old.provenance.cell?.replace(/\d+$/, ""),
-    );
+    const cell = old.provenance.cell ?? "";
+    const row = Number(cell.match(/\d+$/u)?.[0]);
+    const reread = input.ranges.some((range) => {
+      if (
+        range.read.state !== "read" ||
+        range.read.fileId !== old.provenance.fileId ||
+        range.tab !== old.provenance.tab
+      )
+        return false;
+      const { column, first, last } = parseColumnRange(range.range);
+      return column === cell.replace(/\d+$/u, "") && row >= first && row <= last;
+    });
     // An unread sheet says nothing about its rows.
     return reread
       ? { ...old, disposition: "superseded", reason: "absent_in_newer_revision", access: "gone" }
