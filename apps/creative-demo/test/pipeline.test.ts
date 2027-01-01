@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseManifest, recipeDigest } from "../../../packages/artwork-manifest/src/index.ts";
 import { rasterReference } from "../../../packages/visual-program/src/reference.ts";
-import { runDemo } from "../src/pipeline.ts";
+import { runDemo, verifyDemo } from "../src/pipeline.ts";
 
 const fixture = { fixture: "gradient-grid", seed: 17, preset: "lagoon" } as const;
 
 test("compiles, renders, replays twice and undoes a scoped edit", () => {
   const result = runDemo(fixture);
+  assert.equal(verifyDemo(result), true);
+  assert.equal(verifyDemo({ ...result, recipe: "substituted" }), false);
   assert.deepEqual(result.replays, [
     { outcome: "pass", reasons: [] },
     { outcome: "pass", reasons: [] },

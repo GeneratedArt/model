@@ -59,4 +59,25 @@ test("reports a feasible localized change and refuses contradictory constraints"
     () => refineSpace(program, { ...options, base: "old", lockedRegion: null }),
     /stale_edit/u,
   );
+  const acrossTime = refineSpace(program, { ...options, lockedRegion: null, checkpoints: [1, 15] });
+  assert.ok(acrossTime.variants.length);
+  for (const { coverage } of acrossTime.variants) {
+    assert.deepEqual(
+      coverage.map(({ frame }) => frame),
+      [0, 1, 15],
+    );
+    assert.ok(
+      coverage.every(
+        ({ gain, locked, changedOutside }) => gain >= 1 && locked === 0 && changedOutside === 0,
+      ),
+    );
+  }
+  assert.throws(
+    () => refineSpace(program, { ...options, lockedRegion: null, checkpoints: [0] }),
+    /invalid_edit_request/u,
+  );
+  assert.throws(
+    () => refineSpace(program, { ...options, lockedRegion: null }, { deadlineMs: 1, now: () => 1 }),
+    /edit_deadline/u,
+  );
 });

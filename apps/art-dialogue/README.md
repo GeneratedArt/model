@@ -8,3 +8,5 @@ node scripts/test.mjs apps/art-dialogue
 ```
 
 The fixture demo prints distinct alternatives, the proposed diff, one video plan and the restored controls. Branch comparison and selective merging detect overlapping edits and hand-edited source. “Second” is resolved against a current visible revision. A stale selection or late preview cannot replace the current one. The application stores no raw audio. Higher-level rendering and source mutation remain behind their existing permissions. Drop the in-memory session to discard its editing history.
+
+`history()` exposes versioned revision and parent IDs, hashed branch IDs, selection and source-region digests and seeds for replay by a trusted caller. Starting a new preview clears the prior display token. Switching branches or forgetting the session cancels pending work. A late cancellation can only affect the attempt that issued it.

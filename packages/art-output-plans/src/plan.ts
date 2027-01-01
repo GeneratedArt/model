@@ -1,4 +1,4 @@
-import { structuredDigest } from "../../contracts/src/index.ts";
+import { isPlainObject, structuredDigest } from "../../contracts/src/index.ts";
 import { type Medium, semanticControls } from "../../../native/contracts/src/artist-brief/brief.ts";
 import { type Selection, requireSelection } from "../../../research/art-direction/src/direction.ts";
 
@@ -48,11 +48,32 @@ export interface PlanRequest {
   readonly width: number;
   readonly height: number;
   readonly frameAtMs: number | null;
+  readonly framesPerSecond?: number;
+  readonly seed?: number;
   readonly requestedBudgetMs: number;
   readonly rightsDigest: string;
 }
 
+const PLAN_KEYS: readonly (keyof PlanRequest)[] = [
+  "medium",
+  "method",
+  "targetVersion",
+  "camera",
+  "width",
+  "height",
+  "frameAtMs",
+  "framesPerSecond",
+  "seed",
+  "requestedBudgetMs",
+  "rightsDigest",
+];
+
 export function buildPlan(selection: Selection, request: PlanRequest) {
+  if (
+    !isPlainObject(request) ||
+    Object.keys(request).some((key) => !(PLAN_KEYS as readonly string[]).includes(key))
+  )
+    throw new Error("invalid_plan_input");
   const current = requireSelection(selection);
   const controls = semanticControls(current.approved.brief);
   const { medium, method, width, height, camera, frameAtMs, requestedBudgetMs } = request;
@@ -65,8 +86,10 @@ export function buildPlan(selection: Selection, request: PlanRequest) {
     !Number.isSafeInteger(requestedBudgetMs) ||
     requestedBudgetMs < 1 ||
     requestedBudgetMs > 1_800_000 ||
+    (request.seed !== undefined &&
+      (!Number.isSafeInteger(request.seed) || request.seed < 0 || request.seed > 0xffffffff)) ||
     !["top", "front", "orbit"].includes(camera) ||
-    request.rightsDigest.length !== 71 ||
+    typeof (request.rightsDigest as unknown) !== "string" ||
     !/^sha256:[a-f0-9]{64}$/u.test(request.rightsDigest)
   ) {
     throw new Error("invalid_plan_input");
@@ -84,7 +107,16 @@ export function buildPlan(selection: Selection, request: PlanRequest) {
     throw new Error("budget_exceeded");
 
   const durationMs = typeof controls.durationMs === "number" ? controls.durationMs : null;
-  const framesPerSecond = typeof controls.frameRate === "number" ? controls.frameRate : 30;
+  const framesPerSecond =
+    request.framesPerSecond ?? (typeof controls.frameRate === "number" ? controls.frameRate : 30);
+  if (
+    !Number.isSafeInteger(framesPerSecond) ||
+    framesPerSecond < 1 ||
+    framesPerSecond > 120 ||
+    (typeof controls.frameRate === "number" && controls.frameRate !== framesPerSecond)
+  ) {
+    throw new Error("locked_or_invalid_frame_rate");
+  }
   if (
     frameAtMs !== null &&
     (!Number.isSafeInteger(frameAtMs) ||
@@ -154,7 +186,13 @@ export function buildPlan(selection: Selection, request: PlanRequest) {
     centreEmpty: controls.centreEmpty ?? null,
     dimension: controls.dimensions ?? (medium === "scene3d" ? 3 : 2),
     camera,
-    seedDomain: current.approved.semanticDigest,
+    seedDomain:
+      request.seed === undefined
+        ? current.approved.semanticDigest
+        : structuredDigest("art-plan/v1/seed", {
+            subjects: subjects.map(({ id }) => id),
+            seed: request.seed,
+          }),
     material: controls.material ?? null,
     controls,
     sourceToControl: current.approved.brief.features.map(({ field, sourceSpan, origin }) => ({
@@ -180,6 +218,8 @@ export function buildPlan(selection: Selection, request: PlanRequest) {
     {
       subjects: subjects.map(({ id, geometry }) => ({ id, geometry })),
       material: anchors.material,
+      roughness: controls.roughnessPercent ?? null,
+      opacity: controls.opacityPercent ?? null,
       dimension: anchors.dimension,
     },
     [],
@@ -192,28 +232,52 @@ export function buildPlan(selection: Selection, request: PlanRequest) {
       height,
       frameAtMs,
       composition: anchors.composition,
-      controls,
-      direction: current.direction.structure,
+      palette: anchors.palette,
+      excludedColours: anchors.excludedColours,
+      centreFixed: anchors.centreFixed,
+      centreEmpty: anchors.centreEmpty,
+      aspect: controls.aspect ?? null,
+      direction: current.direction.structure.id,
       transforms: subjects.map(({ id, transform }) => ({ id, transform })),
       seedDomain: anchors.seedDomain,
     },
     [mesh],
   );
+  const timeline = {
+    startStill: controls.startStill ?? null,
+    motion: controls.motion ?? null,
+    outerSpeed: controls.outerSpeed ?? null,
+    loop: controls.loop ?? null,
+    flashing: controls.flashing ?? null,
+  };
   switch (medium) {
     case "code":
-      stage("source", { method, target: controls.target ?? null }, [projection]);
+      stage(
+        "source",
+        {
+          method,
+          timeline,
+          durationMs,
+          framesPerSecond,
+          target: controls.target ?? null,
+          interaction: controls.interaction ?? null,
+        },
+        [projection],
+      );
       break;
     case "scene3d":
       stage("layout", { method }, [projection]);
       break;
     case "svg":
-      stage("source", { method }, [projection]);
+      stage("source", { method, timeline, durationMs }, [projection]);
       break;
     case "raster":
-      stage("render", { method }, [projection]);
+      stage("render", { method, timeline, durationMs }, [projection]);
       break;
     case "video": {
-      const frames = stage("render", { frameCount, framesPerSecond, durationMs }, [projection]);
+      const frames = stage("render", { frameCount, framesPerSecond, durationMs, timeline }, [
+        projection,
+      ]);
       stage("encode", { method, framesPerSecond }, [frames]);
       break;
     }
@@ -233,14 +297,9 @@ export function buildPlan(selection: Selection, request: PlanRequest) {
     height,
     fit: "contain" as const,
     frameCount,
+    framesPerSecond,
     durationMs,
-    timeline: {
-      startStill: controls.startStill ?? null,
-      motion: controls.motion ?? null,
-      outerSpeed: controls.outerSpeed ?? null,
-      loop: controls.loop ?? null,
-      flashing: controls.flashing ?? null,
-    },
+    timeline,
     unresolved,
     losses,
     jobs,
@@ -265,5 +324,7 @@ export async function dispatchPlan<T>(
   signal.throwIfAborted();
   if ((authorize(structuredClone(plan)) as unknown) !== true) throw new Error("dispatch_denied");
   signal.throwIfAborted();
-  return enqueue(plan, signal);
+  const result = await enqueue(plan, signal);
+  signal.throwIfAborted();
+  return result;
 }
