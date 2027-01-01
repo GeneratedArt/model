@@ -177,16 +177,18 @@ class LineageCases(unittest.TestCase):
         data = built_in("signal", "chirp-gap")
         original = spectral_frames(data, 0)
         self.assertEqual(len(original), 13)
+        dc = tuple(stft([7.5] * 64, [i * 1_000_000 // 256 for i in range(64)], 256, 64, 16, remove_dc=True))
+        self.assertEqual(tuple(spectral_cues(dc, 4))[0].status, "no-peak")
         self.assertEqual(sum(f.power is None for f in original), 4)
         values = [row.sample.value[0] if row.sample.value is not None else None for row in data.payload]
         times = [row.at_us for row in data.payload]
-        full = tuple(stft(values, times, 256, 64, 16))
+        full = tuple(stft(values, times, 256, 64, 16, remove_dc=True))
         self.assertEqual(original, full)
         for size in (1, 3, 8):
-            split = tuple(frame for batch in stft_batches(values, times, 256, 64, 16, frames_per_batch=size) for frame in batch)
+            split = tuple(frame for batch in stft_batches(values, times, 256, 64, 16, frames_per_batch=size, remove_dc=True) for frame in batch)
             self.assertEqual(split, full)
         values[90] += 0.6
-        revised = tuple(stft(values, times, 256, 64, 16))
+        revised = tuple(stft(values, times, 256, 64, 16, remove_dc=True))
         windows = [i for i, (a, b) in enumerate(zip(full, revised)) if a != b]
         self.assertEqual(windows, [i for i, f in enumerate(full) if f.start_us <= times[90] <= f.end_us and f.power is not None])
         self.assertIn("data-start-us=", spectrogram(revised, ceiling=0.1))

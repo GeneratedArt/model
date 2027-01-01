@@ -129,7 +129,7 @@ def spectral_frames(dataset, channel):
     window_size = 64 if len(samples) >= 64 else 16
     return tuple(
         frame for batch in signal_views.stft_batches(
-            samples, times, dataset.rate_hz, window_size, window_size // 4
+            samples, times, dataset.rate_hz, window_size, window_size // 4, remove_dc=True
         ) for frame in batch
     )
 

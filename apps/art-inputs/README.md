@@ -40,7 +40,7 @@ Every chunk checks active authorization. Stop discards the cursor, and forget re
 
 The synthetic `signal/chirp-gap` fixture can render a time-frequency SVG with `--spectrum` and a
 fixed scale with `--spectral-ceiling 0.3`. With `--sound-output` and `--spectral-octaves 4`, the
-sound cues use the strongest observed positive-frequency bin, four octaves higher. Cues are
+sound cues use the strongest observed positive-frequency bin after window mean removal, four octaves higher. Cues are
 available at the end of their analysis window. The receipt contains each window's start, center
 and availability, frequency resolution and mapped frequency. `--recurrence 0.15` draws a separate
 radial view of the same samples. Missing windows remain visible and generate no new sound cue.

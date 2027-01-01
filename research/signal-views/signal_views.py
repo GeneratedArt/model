@@ -40,7 +40,7 @@ def fft(values):
     n = len(values)
     if not 2 <= n <= 2048 or n & (n - 1):
         raise InputError("fft_size")
-    data = [complex(number(x, 1e6)) for x in values]
+    data = [complex(number(x, 2e6)) for x in values]
     j = 0
     for i in range(1, n):
         bit = n // 2
@@ -76,7 +76,7 @@ def _spectral_setup(values, times_us, hz, window, stride, taper):
     return hz, samples, weights, range(0, len(samples) - window + 1, stride)
 
 
-def _spectral_frames(samples, times_us, hz, weights, frames):
+def _spectral_frames(samples, times_us, hz, weights, frames, remove_dc):
     window = len(weights)
     normalizer = sum(weights) ** 2
     for start in frames:
@@ -84,7 +84,8 @@ def _spectral_frames(samples, times_us, hz, weights, frames):
         segment = samples[start:end + 1]
         power = None
         if None not in segment:
-            bins = fft(tuple(s * w for s, w in zip(segment, weights)))
+            dc = math.fsum(segment) / window if remove_dc else 0.0
+            bins = fft(tuple((s - dc) * w for s, w in zip(segment, weights)))
             power = tuple(abs(v) ** 2 / normalizer for v in bins[:window // 2 + 1])
         yield Spectrum(
             (times_us[start] + times_us[end]) // 2,
@@ -96,14 +97,14 @@ def _spectral_frames(samples, times_us, hz, weights, frames):
         )
 
 
-def stft(values, times_us, hz, window, stride, *, taper="hann"):
+def stft(values, times_us, hz, window, stride, *, taper="hann", remove_dc=False):
     hz, samples, weights, frames = _spectral_setup(values, times_us, hz, window, stride, taper)
     if len(frames) * window * (window.bit_length() - 1) > MAX_WORK:
         raise InputError("spectral_work_limit")
-    yield from _spectral_frames(samples, times_us, hz, weights, frames)
+    yield from _spectral_frames(samples, times_us, hz, weights, frames, remove_dc)
 
 
-def stft_batches(values, times_us, hz, window, stride, *, frames_per_batch=64, taper="hann"):
+def stft_batches(values, times_us, hz, window, stride, *, frames_per_batch=64, taper="hann", remove_dc=False):
     """Yield bounded result batches on the same global frame lattice as stft."""
     count = integer(frames_per_batch, 1, 128)
     hz, samples, weights, frames = _spectral_setup(values, times_us, hz, window, stride, taper)
@@ -111,7 +112,7 @@ def stft_batches(values, times_us, hz, window, stride, *, frames_per_batch=64, t
     if count * frame_work > MAX_WORK or len(frames) * frame_work > 8 * MAX_WORK:
         raise InputError("spectral_work_limit")
     for start in range(0, len(frames), count):
-        yield tuple(_spectral_frames(samples, times_us, hz, weights, frames[start:start + count]))
+        yield tuple(_spectral_frames(samples, times_us, hz, weights, frames[start:start + count], remove_dc))
 
 
 @dataclass(frozen=True)
@@ -188,13 +189,13 @@ class SpectralCue:
 
 
 def spectral_cues(frames, octaves):
-    """Use the dominant positive-frequency bin, with disclosed octave scaling."""
+    """Map peaks from a mean-removed spectrum with disclosed octave scaling."""
     shift = integer(octaves, 0, 5)
     for frame in frames:
         last = 0 if frame.power is None else len(frame.power) - 1
         # The Nyquist bin and DC don't describe an independently resolvable peak.
         peak = max(range(1, last), key=lambda k: frame.power[k], default=0)
-        if peak and (frame.power[peak] <= 1e-14 or frame.power[peak] <= frame.power[0] * 1e-6):
+        if peak and frame.power[peak] <= 1e-14:
             peak = 0
         hz = peak * frame.bin_hz if peak else None
         yield SpectralCue(
