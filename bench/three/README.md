@@ -61,3 +61,19 @@ The instancing fixture uses three measured landmarks and one draw call. A displa
 fails its own geometry probe. The compatibility calculation preserves both compositing transfer
 predictions and indicates when switching backend requires an artist decision. The opt-in fixture
 command is `GART_RUN_RENDER_MATRIX=1 pnpm test bench/gpu-pipelines`.
+
+### Material stages
+
+`inspectMaterialStages` uses Three.js WebGL2 and reads linear-sRGB render targets. A directional
+occlusion control darkens one ground sample and leaves the matching lit sample unchanged.
+A generated red/blue texture distinguishes nearest sampling from its averaged mip level.
+A second rendering pass exercises explicit linear arithmetic. A constant-radiance environment
+illuminates a metallic roughness probe. The BC1 case decodes one original RGB565 block if the
+extension is present and emits an explicit unsupported outcome otherwise.
+The proof reports the browser, Three revision, adapter and available compressed texture extensions.
+
+The [composition matrix](../visual/README.md) measures these stages alongside a separate
+Display P3 Canvas probe. Canvas readback verifies conversion in the browser implementation.
+Physical display output and a Three.js wide-gamut presentation pipeline require separate
+evidence. The existing ten-cycle lifecycle test and classic/new renderer compositing
+comparison remain the authoritative tests for those paths.

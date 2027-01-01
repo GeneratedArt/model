@@ -11,3 +11,19 @@ linear light. Missing and zero inputs have explicit diagnostics, and out-of-gamu
 The output includes contrast measurements, with print ICC qualification left to the proofing owner.
 Palette edits preserve the supplied input and geometry identities. Restore the earlier palette and
 swatch digest to roll back.
+
+### Studies and layer controls
+
+`studyPalette` creates analogous, opposed or cyclic OKLCH stops with optional swatch locks.
+`fieldStudy` supports gradient, woven texture and interference patterns at an integer phase.
+An independent reading controls lightness, and missing values retain their own state and
+non-colour outline. `layerStudies` combines registered fields with premultiplied samples
+in one display's linear primaries. It refuses incompatible grids and display spaces.
+`pigmentPreview` provides a geometric RGB reflectance study with opaque swatches.
+It is an approximation for editable art and carries no spectral measurements or print profile.
+
+The linear Display P3 conversion uses D65 primaries with the sRGB transfer curve.
+Run `node packages/field-colour/src/benchmark.ts` for repeated 64 × 48 field layering
+with an exact output digest. The [composition matrix](../../bench/visual/README.md)
+measures a fixed P3 patch and its conversion to sRGB in Canvas. Physical print and
+device appearance depend on their measured profiles.

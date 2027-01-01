@@ -61,3 +61,19 @@ The original pixel-tile suite compares Canvas, p5 pixels and SVG screenshots at 
 recording the independent random and noise seed observations. A generated alpha image, synthetic
 touch cancellation and WebGL orientation have their own measured checks. The retained browser suite
 can run from `GART_RUN_RENDER_MATRIX=1 pnpm test bench/gpu-pipelines`.
+
+### Timed cross-renderer replay
+
+`inspectCheckpoints` renders the same original study with Canvas 2D, pinned p5 1.11.13 and
+SVG. Five checkpoints capture the state before that frame's input is delivered. A trusted
+pointer move, press, drag and release alter the accent while held. The independent reference
+pins the accent position and every decoded pixel. Canvas and p5 use backing-buffer readback.
+SVG reports DOM bounds separately and rasterizes its serialized markup through the browser.
+Each format uses logical dimensions of 24 × 16 at DPR 1 and 2, and the matrix uses three new pages
+per format and DPR. The existing pixel suite continues to check random/noise, alpha images,
+WebGL orientation and synthetic touch.
+
+Run the shared [composition matrix](../visual/README.md) for proof and replay.
+At frame four a missing release keeps the accent at its drag position. A doubled scale
+breaks the frame-zero comparison at DPR 2. Roll back by using the existing individual
+replays and manifest paths.

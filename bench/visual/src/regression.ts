@@ -1,7 +1,10 @@
 import { sha256, structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { rasterDigest } from "../../../packages/artwork-manifest/src/index.ts";
 import { decodePng, type Raster } from "../../browser/src/png.ts";
-import { compareAppearance } from "../../../packages/field-colour/src/palette.ts";
+import { compareAppearance, toWorkingRgb } from "../../../packages/field-colour/src/palette.ts";
+
+import { oklab, type Triple } from "../../../knowledge/creative/src/examples/graphics.ts";
+import { pngProfile } from "./png-profile.ts";
 
 export interface Surface {
   readonly width: number;
@@ -23,6 +26,7 @@ export interface Policy {
   readonly changedShare: number;
   readonly maxOklab: number;
   readonly minSsim: number;
+  readonly matte?: "black" | "white";
 }
 export interface Review {
   readonly reviewer: string;
@@ -56,6 +60,13 @@ export function fingerprint(encoded: Uint8Array, surface: Surface) {
     dimensions.getUint32(20) !== surface.height
   )
     throw new Error("render_size_mismatch");
+  const tagged = pngProfile(encoded);
+  if (
+    (tagged.kind === "icc" && tagged.digest !== surface.iccDigest) ||
+    (tagged.kind !== "icc" && surface.iccDigest !== null) ||
+    ((tagged.kind === "srgb" || tagged.kind === "display-p3") && tagged.kind !== surface.profile)
+  )
+    throw new Error("visual_profile_mismatch");
   const image = decodePng(encoded);
   if (image.width !== surface.width || image.height !== surface.height)
     throw new Error("render_size_mismatch");
@@ -65,7 +76,8 @@ export function fingerprint(encoded: Uint8Array, surface: Surface) {
     image,
     encoded: sha256(encoded),
     pixels: rasterDigest(image.width, image.height, image.rgba),
-    surface,
+    surface: { ...surface },
+    tagged,
   };
 }
 
@@ -91,7 +103,8 @@ export function compareVisual(
     !finite(policy.channelDelta, 0, 255) ||
     !finite(policy.changedShare, 0, 1) ||
     !finite(policy.maxOklab, 0, 2) ||
-    !finite(policy.minSsim, 0, 1)
+    !finite(policy.minSsim, 0, 1) ||
+    (policy.matte !== undefined && !["black", "white"].includes(policy.matte))
   )
     throw new Error("invalid_visual_policy");
   const frozen = structuredDigest("visual/v1/tolerance", policy);
@@ -102,7 +115,20 @@ export function compareVisual(
     return { outcome: "incompatible_profile" as const, policy: frozen };
   const { width, height } = reference.image;
   const total = width * height,
-    compat = reference.surface.profile === "srgb";
+    profile = reference.surface.profile;
+  const usable = (record: ReturnType<typeof fingerprint>) =>
+    record.tagged.kind === record.surface.profile ||
+    (record.tagged.kind === "untagged" && record.surface.profile === "srgb");
+  const perceptualSupported =
+    usable(reference) &&
+    usable(sample) &&
+    (reference.surface.alpha === "opaque" || policy.matte !== undefined);
+  const background = policy.matte === "white" ? 1 : 0;
+  const onMatte = ([r, g, b, a]: ReturnType<typeof color>) => {
+    const rgb = toWorkingRgb([r, g, b], profile);
+    const blend = (v: number) => v * a + background * (1 - a);
+    return oklab([blend(rgb[0]), blend(rgb[1]), blend(rgb[2])] satisfies Triple);
+  };
   let changed = 0,
     exactChanged = 0,
     maxDelta = 0,
@@ -149,8 +175,17 @@ export function compareVisual(
     }
     if (delta > policy.channelDelta) changed++;
     maxDelta = Math.max(maxDelta, delta);
-    if (compat && a[3] === 1 && b[3] === 1 && delta > 0)
-      maxOklab = Math.max(maxOklab, compareAppearance(a, b));
+    if (perceptualSupported && delta > 0) {
+      if (a[3] === 1 && b[3] === 1) maxOklab = Math.max(maxOklab, compareAppearance(a, b, profile));
+      else {
+        const one = onMatte(a),
+          two = onMatte(b);
+        maxOklab = Math.max(
+          maxOklab,
+          Math.hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]),
+        );
+      }
+    }
   }
   const a = sumA / total,
     b = sumB / total,
@@ -159,7 +194,7 @@ export function compareVisual(
     cov = products / total - a * b;
   const ssim =
     ((2 * a * b + 0.0001) * (2 * cov + 0.0009)) / ((a * a + b * b + 0.0001) * (v1 + v2 + 0.0009));
-  const perceptual = compat && reference.surface.alpha === "opaque" ? maxOklab : null;
+  const perceptual = perceptualSupported ? maxOklab : null;
   const pass =
     changed / total <= policy.changedShare &&
     ssim + 1e-12 >= policy.minSsim &&
@@ -176,6 +211,7 @@ export function compareVisual(
     maxDelta,
     ssim: Math.min(1, ssim),
     oklab: perceptual,
+    perceptualBasis: perceptual === null ? null : { profile, matte: policy.matte ?? null },
     metric: "global-alpha-weighted-ssim",
     frame: reference.surface.frame,
   };

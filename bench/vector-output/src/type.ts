@@ -23,6 +23,16 @@ const outlines: Readonly<Record<string, string>> = {
   ב: "M.09 -.60H.61V-.11H.69V0H.04V-.11H.49V-.49H.09Z",
   " ": "",
 };
+interface GlyphPlacement {
+  character: string;
+  x: number;
+  baseline: number;
+  advance: number;
+  combining: boolean;
+}
+const glyphOutline = (glyph: GlyphPlacement, size: number) =>
+  `<path fill-rule="evenodd" transform="translate(${glyph.x} ${glyph.baseline}) scale(${size})" d="${outlines[glyph.character] ?? ""}${glyph.combining ? "M.26 -.78L.40 -.91L.47 -.85L.31 -.74Z" : ""}"/>`;
+
 export type TextRun = { readonly direction: "ltr" | "rtl"; readonly text: string };
 export function typeProof(
   runs: readonly TextRun[],
@@ -36,6 +46,7 @@ export function typeProof(
   if (!options.licensed) throw new Error("font_rights_missing");
   if (
     options.revision !== FIXTURE_FONT.revision ||
+    !["layout", "outline", "embed"].includes(options.mode) ||
     !Number.isFinite(options.size) ||
     options.size < 1 ||
     options.size > 72 ||
@@ -44,7 +55,7 @@ export function typeProof(
     throw new Error("font_or_type_budget");
   if (options.mode === "embed") throw new Error("font_embedding_unsupported");
   let x = 0;
-  const placements = [];
+  const placements: GlyphPlacement[] = [];
   for (const run of runs) {
     if (!["ltr", "rtl"].includes(run.direction) || run.text.length > 64 || !run.text.isWellFormed())
       throw new Error("unresolved_text_direction");
@@ -84,19 +95,85 @@ export function typeProof(
   }
   const outlineSvg =
     options.mode === "outline"
-      ? `<svg xmlns="http://www.w3.org/2000/svg" width="${x + 0.2}" height="${1.1 * options.size}" viewBox="0 0 ${x + 0.2} ${1.1 * options.size}">${placements
-          .map(
-            (glyph) =>
-              `<path fill-rule="evenodd" transform="translate(${glyph.x} ${glyph.baseline}) scale(${options.size})" d="${outlines[glyph.character] ?? ""}${glyph.combining ? "M.26 -.78L.40 -.91L.47 -.85L.31 -.74Z" : ""}"/>`,
-          )
-          .join("")}</svg>\n`
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="${x + 0.2}" height="${1.25 * options.size}" viewBox="0 ${-0.15 * options.size} ${x + 0.2} ${1.25 * options.size}">${placements.map((glyph) => glyphOutline(glyph, options.size)).join("")}</svg>\n`
       : null;
   return {
     placements,
     outlineSvg,
     advance: x,
     id: structuredDigest("vector-output/v1/synthetic-font", FIXTURE_FONT),
+    outlineDigest:
+      outlineSvg === null ? null : structuredDigest("vector-output/v1/outline", outlineSvg),
     representation: "explicit-direction-box-metrics",
+    printReady: false,
+  };
+}
+
+interface TypeLine {
+  readonly runs: readonly TextRun[];
+  readonly size: number;
+  readonly align: "start" | "center" | "end";
+}
+
+/** Compose independently editable outlined lines with a fixed page measure and explicit leading. */
+export function composeType(
+  lines: readonly TypeLine[],
+  options: {
+    readonly width: number;
+    readonly margin: number;
+    readonly gap: number;
+    readonly licensed: boolean;
+  },
+) {
+  const { width, margin, gap, licensed } = options;
+  if (
+    lines.length < 1 ||
+    lines.length > 12 ||
+    ![width, margin, gap].every(Number.isFinite) ||
+    width < 24 ||
+    width > 1000 ||
+    margin < 0 ||
+    margin >= width / 2 ||
+    gap < 0 ||
+    gap > 72
+  )
+    throw new Error("invalid_type_composition");
+  const measure = width - 2 * margin;
+  let y = margin;
+  const placements = lines.map((line) => {
+    if (!["start", "center", "end"].includes(line.align)) throw new Error("invalid_type_alignment");
+    const proof = typeProof(line.runs, {
+      size: line.size,
+      revision: FIXTURE_FONT.revision,
+      mode: "layout",
+      licensed,
+    });
+    if (proof.advance <= 0 || proof.advance > measure) throw new Error("type_line_overflow");
+    const free = measure - proof.advance;
+    const inset = margin + (line.align === "center" ? free / 2 : line.align === "end" ? free : 0);
+    const baseline = y + 0.95 * line.size;
+    y += 1.25 * line.size + gap;
+    return {
+      size: line.size,
+      align: line.align,
+      advance: proof.advance,
+      baseline,
+      glyphs: proof.placements.map((glyph) => ({ ...glyph, x: glyph.x + inset, baseline })),
+    };
+  });
+  const height = y - gap + margin;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${placements
+    .map(
+      (line, i) =>
+        `<g id="line-${i + 1}">${line.glyphs.map((glyph) => glyphOutline(glyph, line.size)).join("")}</g>`,
+    )
+    .join("")}</svg>\n`;
+  return {
+    svg,
+    width,
+    height,
+    lines: placements,
+    source: structuredDigest("vector-output/v1/type-composition", placements),
     printReady: false,
   };
 }
