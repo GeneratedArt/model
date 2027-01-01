@@ -19,7 +19,7 @@ export class DriveError extends Error {
   }
 }
 
-export type FileKind = "folder" | "document" | "spreadsheet" | "shortcut" | "other";
+export type FileKind = "folder" | "document" | "spreadsheet" | "pdf" | "shortcut" | "other";
 
 export interface DriveFile {
   readonly fileId: string;

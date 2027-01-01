@@ -63,6 +63,7 @@ function workspace(url: URL): Reply {
     };
   }
   if (p.endsWith("/files/root")) return { body: meta("root", folder, []) };
+  if (p.endsWith("/files/pdf1")) return { body: meta("pdf1", "application/pdf", ["root"]) };
   if (p.endsWith("/files/doc1")) {
     return { body: meta("doc1", `${native}.document`, ["root"]) };
   }
@@ -118,8 +119,9 @@ describe("GoogleDriveProvider", () => {
     const at = "2026-03-01T00:00:00.000Z";
     const index = new DriveIndex(":memory:", () => new Date(at));
     const r = await sync(index, drive, { rootId: "root", rights, now: () => at });
-    assert.equal(r.outcome, "complete");
-    assert.equal(r.evidenceClass, "observed");
+    assert.equal(r.outcome, "partial");
+    assert.equal(r.evidenceClass, "synthetic");
+    assert.equal(r.counts.unreadable, 1);
     assert.equal(r.counts.fetched, 2);
     // A file with two parents is not provably inside the tree.
     assert.equal(index.file("both"), null);
@@ -193,4 +195,79 @@ describe("GoogleDriveProvider", () => {
       (e: Error) => e.message === "drive provider: unavailable",
     );
   });
+});
+
+it("binds a range result to the permitted revision and pads only trailing blank rows", async () => {
+  const sheet: DriveFile = { ...doc, fileId: "sheet1", kind: "spreadsheet" };
+  const { drive, seen } = provider((url) =>
+    url.pathname.endsWith("/values:batchGet")
+      ? { body: { valueRanges: [{ range: "'Catalogue'!B6:B8", values: [["first"], []] }] } }
+      : workspace(url),
+  );
+  const result = await drive.readInventoryColumn(sheet, "Catalogue", "B6:B8", async () => true);
+  assert.deepEqual(result, { fileId: "sheet1", revision: "7", cells: ["first", null, null] });
+  assert.equal(
+    seen.find(({ url }) => url.pathname.endsWith("batchGet"))?.url.searchParams.get("ranges"),
+    "'Catalogue'!B6:B8",
+  );
+  let grant = 0;
+  await assert.rejects(
+    drive.readInventoryColumn(sheet, "Catalogue", "B6:B8", async () => ++grant < 2),
+    code("access_denied"),
+  );
+  const count = seen.length;
+  await assert.rejects(
+    drive.readInventoryColumn(sheet, "Catalogue", "B6:C8", async () => true),
+    code("unexpected_response"),
+  );
+  assert.equal(seen.length, count);
+});
+
+it("rejects stale metadata before asking for source bytes", async () => {
+  const { drive, seen } = provider(workspace);
+  await assert.rejects(drive.export({ ...doc, revision: "6" }), code("unavailable"));
+  assert.equal(seen.length, 1);
+});
+
+it("admits verified PDF text only through the injected extractor", async () => {
+  const evidence = Buffer.from("%PDF-synthetic-fixture");
+  const pdf: DriveFile = { ...doc, fileId: "pdf1", kind: "pdf" };
+  let fetched = 0;
+  let decoded = 0;
+  const fetchPdf = (input: string | URL | Request): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.searchParams.has("alt")) {
+      fetched++;
+      return Promise.resolve(
+        new Response(evidence, { headers: { "content-type": "application/pdf" } }),
+      );
+    }
+    const { body, status = 200 } = workspace(url);
+    return Promise.resolve(new Response(JSON.stringify(body), { status }));
+  };
+  const token = () => Promise.resolve("fixture-token");
+  await assert.rejects(
+    new GoogleDriveProvider({ token, fetch: fetchPdf }).export(pdf),
+    code("unavailable"),
+  );
+  assert.equal(fetched, 0);
+  const drive = new GoogleDriveProvider({
+    token,
+    fetch: fetchPdf,
+    pdf: {
+      async extract(bytes) {
+        decoded++;
+        assert.deepEqual(Buffer.from(bytes), evidence);
+        return ["Visible abstract pattern", "Revision-pinned second page"];
+      },
+    },
+  });
+  assert.deepEqual(await drive.export(pdf), {
+    revision: "7",
+    sections: [
+      { kind: "text", tab: "page 1", text: "Visible abstract pattern" },
+      { kind: "text", tab: "page 2", text: "Revision-pinned second page" },
+    ],
+  });
+  assert.equal(decoded, 1);
 });
