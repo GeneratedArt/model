@@ -38,7 +38,7 @@
     },
     "features": {
       "type": "array",
-      "maxItems": 29,
+      "maxItems": 31,
       "items": {
         "type": "object",
         "properties": {
@@ -47,12 +47,14 @@
               "intention",
               "composition",
               "geometry",
+              "subject",
               "subjectCount",
               "centreFixed",
               "centreEmpty",
               "palette",
               "excludedColours",
               "atmosphere",
+              "emotionalIntent",
               "dimensions",
               "motion",
               "outerSpeed",
@@ -170,6 +172,22 @@
               "if": {
                 "properties": {
                   "field": {
+                    "const": "subject"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "enum": ["bird", "tree", "ribbon", "sphere"]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
                     "const": "subjectCount"
                   }
                 }
@@ -272,6 +290,22 @@
                 "properties": {
                   "value": {
                     "enum": ["quiet", "tense", "playful", "solemn"]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "emotionalIntent"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "enum": ["hope", "unease", "wonder", "calm"]
                   }
                 }
               }

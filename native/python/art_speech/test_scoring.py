@@ -17,3 +17,14 @@ class ScoringTests(unittest.TestCase):
         self.assertIsNone(rows["es"]["error_rate"])
         self.assertEqual(rows["ja"]["error_rate"], 1 / 2)
         self.assertNotIn("Use red", str(rows))
+
+    def test_partial_measurements_keep_unavailable_values_unknown(self):
+        rows = score((Case("fr", "trois", "trois", duration_ms=500, decoding_ms=250, peak_memory_bytes=2048),
+                      Case("fr", "sans rouge", "sans rouge", correction_ms=30),
+                      Case("en", "silent", "silent")))
+        fr = rows["fr"]
+        self.assertEqual(fr["real_time_factor"], 0.5)
+        self.assertEqual(fr["mean_correction_ms"], 30)
+        self.assertEqual(fr["peak_memory_bytes"], 2048)
+        self.assertEqual(fr["measured_cases"], {"decoding": 1, "correction": 1, "memory": 1})
+        self.assertIsNone(rows["en"]["real_time_factor"])

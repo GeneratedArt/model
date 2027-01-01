@@ -49,3 +49,29 @@ test("can borrow a hierarchy but leaves a locked composition alone", () => {
   const locked = approveBrief(parseBrief("left of the centre", "en"), 1);
   assert.throws(() => selectDirection(locked, "flow-lines", "point-field"), /composition_locked/u);
 });
+
+test("metaphor explanations are distinct without changing explicit palette or motion locks", () => {
+  const quiet = approveBrief(parseBrief("quiet storm; tres pájaros; use blue; calm", "es"), 1);
+  const after = approveBrief(
+    parseBrief("the silence after a storm; tres pájaros; use blue; calm", "en"),
+    1,
+  );
+  const early = alternatives(quiet).directions;
+  const late = alternatives(after).directions;
+  assert.equal(early.length, 3);
+  assert.equal(new Set(early.map((choice) => choice.structure.concept)).size, 3);
+  assert.notDeepEqual(
+    early.map(({ structure }) => structure.concept),
+    late.map(({ structure }) => structure.concept),
+  );
+  for (const choice of early) {
+    assert.equal(choice.colourRelation, "shared_palette");
+    assert.ok(choice.rationale.some(({ field, span }) => field === "intention" && span !== null));
+    assert.ok(!choice.proposals.includes("tonal_relation"));
+  }
+  const motion = alternatives(approveBrief(parseBrief("quiet storm; slowly unfold", "en"), 1));
+  assert.equal(motion.directions.length, 3);
+  assert.ok(motion.directions.every(({ structure }) => structure.motionLaw === "hinged_easing"));
+  const still = alternatives(approveBrief(parseBrief("quiet storm; still", "en"), 1));
+  assert.ok(still.directions.every((choice) => choice.structure.motionLaw === "stationary"));
+});
