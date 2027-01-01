@@ -11,6 +11,19 @@ export function extractShader(
   const braces = braceSpans(code);
   const line = lineCounter(source);
   const number = (offset: number) => line(offset) + (options.lineOffset ?? 0);
+  const conditionalLines = new Set<number>();
+  let branchDepth = 0;
+  if (dialect === "glsl") {
+    for (const [index, raw] of code.split("\n").entries()) {
+      if (/^[ \t]*#[ \t]*if(?:def|ndef)?\b/u.test(raw)) branchDepth++;
+      if (branchDepth > 0) conditionalLines.add(index + 1);
+      if (/^[ \t]*#[ \t]*endif\b/u.test(raw)) {
+        if (branchDepth === 0) throw new Error("unmatched shader conditional");
+        branchDepth--;
+      }
+    }
+    if (branchDepth !== 0) throw new Error("unclosed shader conditional");
+  }
   const details = {
     language: dialect,
     dialect,
@@ -38,6 +51,7 @@ export function extractShader(
       {
         ...details,
         shortName: name,
+        conditional: conditionalLines.has(start - (options.lineOffset ?? 0)),
         ...more,
       },
     );

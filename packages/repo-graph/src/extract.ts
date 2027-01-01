@@ -15,7 +15,7 @@ import { extractRust, pythonFacts } from "./extract-native.ts";
 import { extractShader } from "./extract-shader.ts";
 
 /** Bump when any extractor changes. Cached facts from another version are never reused. */
-export const EXTRACTOR_VERSION = "repo-graph/4";
+export const EXTRACTOR_VERSION = "repo-graph/5";
 
 export const MAX_BYTES = 400_000;
 

@@ -82,6 +82,42 @@ export function parseFactQuery(input: unknown): FactQuery {
   return input as unknown as FactQuery;
 }
 
+/** Recognize explicit source questions. A recognized but unsupported value must abstain. */
+export function engineeringFactQuery(question: string): FactQuery | null {
+  const subject = question.trim().replace(/\?$/u, "").trim();
+  const qualified = /^(.*?) in `([^`]+)`$/iu.exec(subject);
+  const scope = qualified?.[2];
+  const text = qualified?.[1] ?? subject;
+  const patterns: readonly (readonly [Kind, RegExp])[] = [
+    ["constant", /^(?:what is the value of|value of) `?([A-Z_][A-Z_0-9]*)`?$/iu],
+    ["column", /^(?:what is the type of|column type of) `?([\w]+\.[\w]+)`?$/iu],
+    ["workflow", /^(?:what does (?:workflow )?job )`?([\w-]+)`? depend on$/iu],
+    ["symbol", /^(?:where is|where is the symbol) `([\w.:]+)` defined$/iu],
+    ["binding", /^(?:what is the |show )binding `([\w]+)`$/iu],
+  ];
+  try {
+    const route =
+      /^(?:what guards|show the declaration of) `?(GET|POST|DELETE|PUT|PATCH|HEAD|OPTIONS) (\/[\w/:.-]*)`?$/iu.exec(
+        text,
+      );
+    if (route?.[1] && route[2])
+      return parseFactQuery({
+        kind: "route",
+        method: route[1].toUpperCase(),
+        name: route[2],
+        ...(scope ? { path: scope } : {}),
+      });
+    for (const [kind, pattern] of patterns) {
+      const name = pattern.exec(text)?.[1];
+      if (name !== undefined)
+        return parseFactQuery({ kind, name, ...(scope ? { path: scope } : {}) });
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function factRows(query: FactQuery, files: ReturnType<GraphStore["files"]>): Row[] {
   const match = new Set(query.operands ?? [query.name]);
   const rows: Row[] = [];
@@ -139,7 +175,7 @@ export function factRows(query: FactQuery, files: ReturnType<GraphStore["files"]
           const value = text(fact, key);
           if (value !== "") values.push(`${key}=${value}`);
         }
-        add(fact.name, values);
+        add(fact.name, fact.data["conditional"] === true ? null : values);
       } else if (query.kind === "route" && fact.kind === "route") {
         const method = text(fact, "method");
         add(fact.name, [method, ...list(fact, "middleware")], fact.start, fact.end, method);
@@ -190,7 +226,12 @@ export function extractFact(query: FactQuery, rows: readonly Row[]) {
     maxBuffer: 128_000,
   });
   if (child.error !== undefined || child.status !== 0) return no("fact_worker_unavailable");
-  const response: unknown = JSON.parse(child.stdout);
+  let response: unknown;
+  try {
+    response = JSON.parse(child.stdout);
+  } catch {
+    return no("unverified_response");
+  }
   if (!isPlainObject(response) || response["version"] !== "repository-facts/1")
     return no("unverified_response");
   if (response["outcome"] === "abstain") return no("unsupported_fact");

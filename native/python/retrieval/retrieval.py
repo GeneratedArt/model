@@ -191,7 +191,7 @@ def ranked(scores):
     )
 
 
-def semantic(query, sources, texts, embed):
+def semantic(query, sources, texts, embed, require):
     def vector(value):
         result = embed(value)
         if (
@@ -209,6 +209,7 @@ def semantic(query, sources, texts, embed):
     wanted = vector(query)
     values = {}
     for source, data in zip(sources, texts):
+        require(source)
         candidate = vector(data)
         if len(candidate) != len(wanted):
             raise Refusal("local_vector_dimension")
@@ -233,10 +234,20 @@ def search(
     if len(candidates) > LIMIT:
         raise Refusal("corpus_budget")
     start = get_view()
-    if start.epoch is None or not TOKEN.fullmatch(start.epoch):
+    if type(start.epoch) is not str or not TOKEN.fullmatch(start.epoch):
         raise Refusal("authority_unavailable")
+
+    def require(source=None):
+        current = get_view()
+        if current.epoch != start.epoch or (
+            source is not None and not relevant(source, scope, current)
+        ):
+            raise Refusal("permissions_changed")
+        return current
+
     rows = []
     known = set()
+    total_bytes = 0
     for candidate in candidates:
         source = candidate.source
         validate(source)
@@ -245,13 +256,17 @@ def search(
         if source.id in known:
             raise Refusal("duplicate_source")
         known.add(source.id)
+        require(source)
         text = candidate.load()
-        if (
-            type(text) is not str
-            or len(text.encode()) > 60_000
-            or digest(text.encode()) != source.digest
-        ):
+        require(source)
+        if type(text) is not str:
             raise Refusal("inconsistent_source_bytes")
+        encoded = text.encode()
+        total_bytes += len(encoded)
+        if len(encoded) > 60_000 or digest(encoded) != source.digest:
+            raise Refusal("inconsistent_source_bytes")
+        if total_bytes > 24 * 1024 * 1024:
+            raise Refusal("corpus_byte_budget")
         rows.append((source, text))
     sources = [source for source, _ in rows]
     texts = [data for _, data in rows]
@@ -269,8 +284,14 @@ def search(
     lists = [ranked(lex), ranked(symbols)]
     if mode in {"dense", "fusion", "rerank-10", "rerank-25"} and local is not None:
         try:
-            values = semantic(query, sources, texts, local)
-        except (Refusal, OSError, RuntimeError):
+            require()
+            values = semantic(query, sources, texts, local, require)
+        except Refusal as error:
+            if str(error) == "permissions_changed":
+                raise
+            if mode == "dense":
+                raise Refusal("local_semantic_unavailable") from None
+        except (OSError, RuntimeError):
             if mode == "dense":
                 raise Refusal("local_semantic_unavailable") from None
         else:
@@ -288,9 +309,12 @@ def search(
         if rerank is not None and mode.startswith("rerank-"):
             top = int(mode.split("-")[1])
             try:
-                reweighted = {
-                    key: rerank(query, ranged[key][1]) for key in ordered[:top]
-                }
+                reweighted = {}
+                for key in ordered[:top]:
+                    source, text = ranged[key]
+                    require(source)
+                    reweighted[key] = rerank(query, text)
+                    require(source)
                 if any(
                     type(n) not in (float, int) or not math.isfinite(n)
                     for n in reweighted.values()
@@ -299,11 +323,12 @@ def search(
                 ordered[:top] = sorted(
                     ordered[:top], key=lambda k: (-reweighted[k], -fused[k], k)
                 )
-            except (Refusal, OSError, RuntimeError):
+            except Refusal as error:
+                if str(error) == "permissions_changed":
+                    raise
+            except (OSError, RuntimeError):
                 pass
-    end = get_view()
-    if end.epoch != start.epoch:
-        raise Refusal("permissions_changed")
+    end = require()
     hits = []
     for key in ordered:
         source, _ = ranged[key]
@@ -317,6 +342,7 @@ def search(
         hits.append(source)
         if len(hits) >= limit:
             break
+    require()
     return {
         "version": VERSION,
         "mode": mode,
@@ -341,8 +367,9 @@ class FeatureCache:
     def replace(self, identity, vectors):
         if len(vectors) > LIMIT or any(
             not TOKEN.fullmatch(key)
+            or not isinstance(vector, (list, tuple))
             or not 1 <= len(vector) <= 512
-            or any(type(x) not in (int, float) or not math.isfinite(x) for x in vector)
+            or any(type(x) not in (int, float) or not -1e6 <= x <= 1e6 for x in vector)
             for key, vector in vectors.items()
         ):
             raise Refusal("invalid_feature_cache")
@@ -369,7 +396,13 @@ class FeatureCache:
     def read(self, identity, eligible):
         if not self.path.exists():
             return {}
-        with self.path.open("rb") as file:
+        try:
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            raise Refusal("private_cache_path_required") from None
+        with os.fdopen(fd, "rb") as file:
             body = file.read(32_000_001)
         try:
             data = json.loads(body) if len(body) <= 32_000_000 else {}
@@ -386,6 +419,20 @@ class FeatureCache:
         vectors = {
             key: value for key, value in data["vectors"].items() if key in eligible
         }
-        if len(vectors) != len(data["vectors"]):
-            self.replace(identity, vectors)
+        try:
+            if len(vectors) != len(data["vectors"]):
+                self.replace(identity, vectors)
+            elif any(
+                type(vector) is not list
+                or not 1 <= len(vector) <= 512
+                or any(
+                    type(value) not in (int, float) or not -1e6 <= value <= 1e6
+                    for value in vector
+                )
+                for vector in vectors.values()
+            ):
+                raise Refusal("invalid_feature_cache")
+        except Refusal:
+            self.path.unlink(missing_ok=True)
+            return {}
         return vectors

@@ -62,6 +62,30 @@ class RetrievalTests(unittest.TestCase):
         )
         self.assertEqual(hit["hits"][0]["id"], "truth-0")
 
+    def test_candidate_revocation_stops_later_loader_and_embedding(self):
+        rows = corpus(7)
+        epoch = "old"
+
+        def withdraw():
+            nonlocal epoch
+            epoch = "new"
+            return rows[0].load()
+
+        with self.assertRaisesRegex(Refusal, "permissions_changed"):
+            search(
+                "axis",
+                [
+                    Candidate(rows[0].source, withdraw),
+                    Candidate(
+                        rows[1].source, lambda: self.fail("loaded after withdrawal")
+                    ),
+                ],
+                SCOPE,
+                lambda: View(epoch, lambda _: True),
+                mode="fusion",
+                local=lambda _: self.fail("encoded after withdrawal"),
+            )
+
     def test_citation_readback_and_corrupt_bytes(self):
         rows = corpus(10)
         state = lambda: View("scope", lambda _: True)

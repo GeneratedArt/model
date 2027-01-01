@@ -35,8 +35,8 @@ const implementation = new Set<FactKind>([
 /** Scoped views of the authoritative repository graph. No execution or deployed-state inference. */
 export function architecture(store: GraphStore, project: Project, revision: string) {
   store.assertProject(project);
-  if (store.report(project.namespace, revision) === null)
-    throw new Error("architecture revision unavailable");
+  const report = store.report(project.namespace, revision);
+  if (report === null) throw new Error("architecture revision unavailable");
   const selected = store.revisions(project.namespace).find((row) => row.revision === revision);
   if (selected === undefined) throw new Error("architecture revision unavailable");
   const current = store.files(project.namespace, revision);
@@ -171,18 +171,84 @@ export function architecture(store: GraphStore, project: Project, revision: stri
           }));
       }),
     );
+  const graph = store.graph(project.namespace, revision);
+  const knownConnections = new Set([
+    "mounts",
+    "guards",
+    "produces",
+    "consumes",
+    "reads",
+    "writes",
+    "indexes",
+    "emits",
+    "listens",
+    "loads",
+    "requests",
+    "runs",
+  ]);
+  let unlocatedConnections = 0;
+  const topology = graph.edges.flatMap((edge) => {
+    if (!knownConnections.has(edge.kind)) return [];
+    const from = graph.nodes.get(edge.from);
+    const to = graph.nodes.get(edge.to);
+    const location = (
+      { path, start, end }: { path: string; start: number; end: number },
+      fileLevel = false,
+    ) => {
+      const file = files.get(path);
+      if (file === undefined || file.bytes.length === 0) return null;
+      const lines = file.bytes.toString().split("\n").length - (file.bytes.at(-1) === 10 ? 1 : 0);
+      if (start > lines) return null;
+      return store.cite(
+        project,
+        revision,
+        { path, start, end: fileLevel ? start : Math.min(end, lines) },
+        {
+          policyVersion: "architecture-1",
+          createdAt: selected.committedAt,
+          producer: "product-map",
+          evidenceClass: project.repository.startsWith("synthetic/") ? "synthetic" : "observed",
+        },
+      );
+    };
+    const reference = location(edge);
+    const fromCitation = from === undefined ? null : location(from, from.kind === "file");
+    const toCitation = to === undefined ? null : location(to, to.kind === "file");
+    if (reference === null || from === undefined || fromCitation === null) {
+      unlocatedConnections += 1;
+      return [];
+    }
+    const resolved = edge.resolution === "resolved" && toCitation !== null && to !== undefined;
+    return [
+      {
+        kind: edge.kind,
+        resolution: resolved
+          ? ("resolved" as const)
+          : edge.resolution === "external"
+            ? ("external" as const)
+            : ("unresolved" as const),
+        from: { kind: from.kind, citation: fromCitation },
+        to: resolved ? { kind: to.kind, citation: toCitation } : null,
+        reference,
+      },
+    ];
+  });
   const manifest = {
-    version: 1,
+    version: 2,
     repositoryId: project.repositoryId,
     repository: project.repository,
     revision,
     production: "unknown" as const,
     registryVerification: "unverified" as const,
+    coverage: report.coverage,
+    selectionDigest: report.selectionDigest,
+    topology,
+    unlocatedConnections,
     items,
     buildPaths,
     documented,
   };
-  return { ...manifest, digest: structuredDigest("architecture-view/1", manifest) };
+  return { ...manifest, digest: structuredDigest("architecture-view/2", manifest) };
 }
 
 export function compareArchitecture(

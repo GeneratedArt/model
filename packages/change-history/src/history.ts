@@ -162,40 +162,121 @@ export function importHistory(
   return { repositoryId, rows, digest: structuredDigest("change-history/1", [repositoryId, rows]) };
 }
 
-export function timeline(rows: readonly Observation[], repositoryId: number, path: string) {
-  if (!isSafeRelativePath(path)) throw new Error("history_path");
+function latestRows(rows: readonly Observation[], repositoryId: number) {
   const latest = new Map<number, Observation>();
   for (const raw of rows) {
-    const row = observation(raw, repositoryId);
+    const row = clean(observation(raw, repositoryId));
     const previous = latest.get(row.number);
+    if (
+      previous?.at === row.at &&
+      structuredDigest("history-row/1", previous) !== structuredDigest("history-row/1", row)
+    )
+      throw new Error("conflicting_history_observation");
     if (previous === undefined || previous.at < row.at) latest.set(row.number, row);
   }
-  return [...latest.values()]
-    .flatMap((row) => {
-      const change = row.changes.find((item) => item.path === path);
-      if (change === undefined) return [];
-      const moves =
-        change.after === null
-          ? row.changes.filter((c) => c.before === null && c.after === change.before)
-          : [];
-      return [
-        {
-          repositoryId,
-          number: row.number,
-          at: row.at,
-          base: row.base,
-          head: row.head,
-          revision: row.merged ?? row.head,
-          beforeRevision: row.parents[0] ?? row.base,
-          disposition: row.disposition,
-          path,
-          before: change.before,
-          after: change.after,
-          rename: moves.length === 1 ? (moves[0]?.path ?? null) : null,
-        },
-      ];
-    })
+  return [...latest.values()];
+}
+
+function additions(row: Observation): Map<string, string | null> {
+  const paths = new Map<string, string | null>();
+  for (const change of row.changes) {
+    if (change.before === null && change.after !== null)
+      paths.set(change.after, paths.has(change.after) ? null : change.path);
+  }
+  return paths;
+}
+
+function locate(row: Observation, change: Change, added: ReadonlyMap<string, string | null>) {
+  return {
+    repositoryId: row.repositoryId,
+    number: row.number,
+    at: row.at,
+    base: row.base,
+    head: row.head,
+    revision: row.merged ?? row.head,
+    beforeRevision: row.parents[0] ?? row.base,
+    disposition: row.disposition,
+    path: change.path,
+    before: change.before,
+    after: change.after,
+    rename:
+      change.after === null && change.before !== null ? (added.get(change.before) ?? null) : null,
+  };
+}
+
+export type TimelineChange = ReturnType<typeof locate>;
+
+export function timeline(rows: readonly Observation[], repositoryId: number, path: string) {
+  if (!isSafeRelativePath(path)) throw new Error("history_path");
+  return latestRows(rows, repositoryId)
+    .flatMap((row) =>
+      row.changes
+        .filter((change) => change.path === path)
+        .map((change) => locate(row, change, additions(row))),
+    )
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.number - b.number));
+}
+
+/** Match approved observations by exact issue/PR reference, changed path or path terms. */
+export function historySearch(
+  rows: readonly Observation[],
+  repositoryId: number,
+  query: string,
+  permits: (change: TimelineChange) => boolean,
+) {
+  if (rows.length > 10_000 || query.length > 512 || query.trim() === "")
+    throw new Error("history_query_bounds");
+  const reference = /^(issue|pr|pull request)\s+#?(\d+)\??$/iu.exec(query.trim());
+  const wanted = new Set(query.toLowerCase().match(/[a-z0-9_]+/gu));
+  const result = [];
+  let inspected = 0;
+  for (const row of latestRows(
+    rows.filter((item) => item.repositoryId === repositoryId),
+    repositoryId,
+  )) {
+    if (reference !== null) {
+      const number = Number(reference[2]);
+      if (
+        reference[1]?.toLowerCase() === "issue"
+          ? !row.issues.includes(number)
+          : row.number !== number
+      )
+        continue;
+    }
+    const matches = [];
+    const added = additions(row);
+    for (const item of row.changes) {
+      if (++inspected > 50_000) throw new Error("history_query_bounds");
+      const change = locate(row, item, added);
+      const path = `${change.path} ${change.rename ?? ""}`;
+      const tokens = new Set(path.toLowerCase().match(/[a-z0-9_]+/gu));
+      const score =
+        reference !== null
+          ? 1
+          : path.includes(query.trim())
+            ? 100
+            : [...wanted].filter((word) => tokens.has(word)).length;
+      if (score > 0 && permits(change)) matches.push({ change, score });
+    }
+    const best = matches.sort(
+      (a, b) => b.score - a.score || a.change.path.localeCompare(b.change.path, "en"),
+    )[0];
+    if (best !== undefined)
+      result.push({
+        ...best,
+        issues: row.issues,
+        observationDigest: structuredDigest("history-row/1", row),
+      });
+  }
+  return result
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.change.at.localeCompare(a.change.at, "en") ||
+        a.change.number - b.change.number,
+    )
+    .slice(0, 10)
+    .map(({ score: _score, ...hit }) => hit);
 }
 
 export interface RevisionGraph {

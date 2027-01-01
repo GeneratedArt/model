@@ -62,3 +62,8 @@ Its results carry exact blob and line citations for declared routes, bindings, h
 workflow jobs, SQL and contract declarations, and build paths. Production is unknown.
 The comparison fails closed when passed different repositories. Switching back to an
 earlier map requires reopening that exact commit and rebuilding its source receipts.
+
+Architecture view version 2 includes the coverage and selection digest, and a topology mapped
+from the repository graph. It identifies configured and implemented source connections and
+seals separate endpoint and reference citations. An unresolved target stays empty. Full source
+bytes remain outside the repository. The map does not establish a deployed service state.

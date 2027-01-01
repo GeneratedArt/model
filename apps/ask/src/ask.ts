@@ -18,8 +18,13 @@ import {
   type Project,
 } from "@generatedart/repo-graph";
 import { outside } from "./live.ts";
-import { extractFact, factRows, parseFactQuery } from "./fact-service.ts";
-import { timeline, type Observation } from "../../../packages/change-history/src/history.ts";
+import { engineeringFactQuery, extractFact, factRows, parseFactQuery } from "./fact-service.ts";
+import {
+  historySearch,
+  timeline,
+  type Observation,
+  type TimelineChange,
+} from "../../../packages/change-history/src/history.ts";
 import { rankNative, type NativeMode } from "./native-retrieval.ts";
 import { DEFAULT_VARIANT, Retriever, type Embed, type Ranked, type Variant } from "./retrieve.ts";
 import { PROBLEM, terms, words, type Term } from "./words.ts";
@@ -63,6 +68,7 @@ export interface Answer {
   readonly project: string;
   readonly revision: string;
   readonly variant: Variant;
+  readonly issuedFor: { readonly purpose: string; readonly at: string };
   /** `partial` gives related evidence for a question the repository cannot settle. */
   readonly status: "answered" | "partial" | "abstained";
   readonly reason: string | null;
@@ -174,7 +180,9 @@ export class Ask {
       this.#cache.clear();
       throw new Error("revision is not indexed");
     }
-    if (sources === undefined) return { key: report.graphDigest, paths: undefined };
+    const indexedRevision = [q.revision, report.graphDigest, report.selectionDigest];
+    if (sources === undefined)
+      return { key: structuredDigest("ask-index-scope/1", indexedRevision), paths: undefined };
     try {
       const current = sources.view(request);
       if (current === null || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(current.epoch)) throw new Error();
@@ -182,10 +190,12 @@ export class Ask {
         .identities(project.namespace, q.revision)
         .filter((file) => (current.permits(file) as unknown) === true);
       return {
-        key: structuredDigest("ask-source-scope/1", [report.graphDigest, current.epoch, allowed]),
+        key: structuredDigest("ask-source-scope/1", [indexedRevision, current.epoch, allowed]),
         paths: new Set(allowed.map(({ path }) => path)),
       };
     } catch {
+      this.#cache.clear();
+      this.#clearLoaded();
       throw new NotPermitted("source permission unavailable");
     }
   }
@@ -243,11 +253,62 @@ export class Ask {
 
   ask(q: Question): Answer {
     const scope = this.#scope(q);
+    const structured = outside(q.text) === null ? engineeringFactQuery(q.text) : null;
+    if (structured !== null) {
+      const result = this.fact(q, structured);
+      const measured = result.citations.reduce(
+        (sum, item) => sum + item.source.content.byteLength,
+        0,
+      );
+      const budget = q.budget ?? 12_000;
+      const answered = result.status === "answered" && measured <= budget;
+      const body: Omit<Answer, "digest"> = {
+        schema: "answer/1",
+        question: q.text,
+        project: this.#options.project.namespace,
+        revision: q.revision,
+        variant: q.variant ?? DEFAULT_VARIANT,
+        issuedFor: { purpose: q.purpose, at: q.at },
+        status: answered ? "answered" : "abstained",
+        reason: answered
+          ? null
+          : measured > budget
+            ? "The exact citations exceed the requested budget."
+            : result.reason === "conflict"
+              ? "Multiple permitted declarations match this question."
+              : "No unique supported declaration answers this question.",
+        statements: answered
+          ? [
+              {
+                text: `${structured.name}: ${JSON.stringify(result.value)}`,
+                kind: "fact",
+                basis: "analysis",
+                confidence: "high",
+                citations: result.citations,
+                lesson: null,
+              },
+            ]
+          : [],
+        uncertainty: ["Source was read, not run."],
+        unresolved: [],
+        retrieved: answered
+          ? result.citations.map(({ path, start, end }) => ({ path, start, end }))
+          : [],
+        context: {
+          budget,
+          used: answered ? measured : 0,
+          dropped: answered ? 0 : result.citations.length,
+        },
+      };
+      this.#recheck(q, scope);
+      return freeze({ ...body, digest: structuredDigest("answer/1", body) });
+    }
     const lessons = scope.paths === undefined ? this.#lessons(q) : [];
     const key = structuredDigest("answer-key/2", [
       q.text,
       q.revision,
       q.purpose,
+      q.at,
       q.variant ?? DEFAULT_VARIANT,
       q.budget ?? null,
       scope.key,
@@ -326,6 +387,25 @@ export class Ask {
     return { ...body, digest: structuredDigest("grounded-fact/1", body) };
   }
 
+  factDifference(q: Question, before: string, input: unknown) {
+    const earlier = { ...q, revision: before };
+    const priorScope = this.#scope(earlier);
+    const nextScope = this.#scope(q);
+    const old = this.fact(earlier, input);
+    const next = this.fact(q, input);
+    this.#recheck(earlier, priorScope);
+    this.#recheck(q, nextScope);
+    const status =
+      old.status !== "answered" || next.status !== "answered"
+        ? "unresolved"
+        : structuredDigest("fact-value/1", old.value) ===
+            structuredDigest("fact-value/1", next.value)
+          ? "unchanged"
+          : "changed";
+    const body = { version: 1, status, before: old, after: next };
+    return { ...body, digest: structuredDigest("grounded-difference/1", body) };
+  }
+
   verifyFact(q: Question, input: unknown, answer: unknown): boolean {
     try {
       return (
@@ -337,32 +417,63 @@ export class Ask {
     }
   }
 
+  #historyScope(q: Question, change: TimelineChange): boolean {
+    const { project, store } = this.#options;
+    const checks = [
+      { revision: change.beforeRevision, path: change.path, blob: change.before },
+      {
+        revision: change.revision,
+        path: change.rename ?? change.path,
+        blob: change.rename === null ? change.after : change.before,
+      },
+    ];
+    try {
+      return checks.every((check) => {
+        const scope = this.#scope({ ...q, revision: check.revision });
+        if (check.blob === null)
+          return (
+            store.report(project.namespace, check.revision)?.coverage === "complete" &&
+            store.file(project.namespace, check.revision, check.path) === null &&
+            !store
+              .exclusions(project.namespace, check.revision)
+              .some(({ path }) => path === check.path)
+          );
+        return (
+          (scope.paths === undefined || scope.paths.has(check.path)) &&
+          store.file(project.namespace, check.revision, check.path)?.blob === check.blob
+        );
+      });
+    } catch {
+      return false;
+    }
+  }
+
   changes(q: Question, path: string, observations: readonly Observation[]) {
     const active = this.#scope(q);
-    const { project, store } = this.#options;
-    const changes = timeline(observations, project.repositoryId, path).filter((change) => {
-      // Cite each side in its own immutable graph and require the current policy on both reads.
-      const checks = [
-        { revision: change.beforeRevision, path: change.path, blob: change.before },
-        {
-          revision: change.revision,
-          path: change.rename ?? change.path,
-          blob: change.rename === null ? change.after : change.before,
-        },
-      ];
-      return checks.every((check) => {
-        if (check.blob === null) return true;
-        try {
-          const scope = this.#scope({ ...q, revision: check.revision });
-          if (scope.paths !== undefined && !scope.paths.has(check.path)) return false;
-          return store.file(project.namespace, check.revision, check.path)?.blob === check.blob;
-        } catch {
-          return false;
-        }
-      });
-    });
+    const changes = timeline(observations, this.#options.project.repositoryId, path).filter(
+      (change) => this.#historyScope(q, change),
+    );
     this.#recheck(q, active);
-    return changes;
+    return changes.filter((change) => this.#historyScope(q, change));
+  }
+
+  /** Only approved local history observations are accepted by this surface. */
+  searchHistory(q: Question, observations: readonly Observation[]) {
+    const active = this.#scope(q);
+    const { project } = this.#options;
+    const hits = historySearch(observations, project.repositoryId, q.text, (change) =>
+      this.#historyScope(q, change),
+    );
+    this.#recheck(q, active);
+    return hits
+      .filter(({ change }) => this.#historyScope(q, change))
+      .map((hit) => ({
+        ...hit,
+        pullRequest: `https://github.com/${project.repository}/pull/${hit.change.number}`,
+        issueReferences: hit.issues.map(
+          (number) => `https://github.com/${project.repository}/issues/${number}`,
+        ),
+      }));
   }
 
   #lessons(q: Question): Claim[] {
@@ -491,6 +602,7 @@ export class Ask {
       project: this.#options.project.namespace,
       revision: q.revision,
       variant,
+      issuedFor: { purpose: q.purpose, at: q.at },
       status,
       reason,
       statements,
@@ -651,8 +763,8 @@ export class Ask {
   }
 
   /**
-   * Recomputes the digest, reads every cited line again and compares quotes with those lines.
-   * Lessons are looked up in memory, which needs to know what they are used for.
+   * Replays the answer against the pinned source, then checks current authorization and bytes.
+   * Permission-scoped answers and lessons require an explicit current use.
    */
   verify(answer: Answer, use?: { readonly purpose: string; readonly at: string }): boolean {
     const { store, project, memory } = this.#options;
@@ -663,7 +775,11 @@ export class Ask {
     )
       return false;
     let paths: ReadonlySet<string> | undefined;
-    if (this.#options.sources !== undefined || use !== undefined) {
+    if (
+      this.#options.sources !== undefined ||
+      project.classification !== "public" ||
+      use !== undefined
+    ) {
       if (use === undefined) return false;
       try {
         paths = this.#scope({ ...use, revision: answer.revision }).paths;
@@ -672,6 +788,25 @@ export class Ask {
       }
     }
     if (structuredDigest("answer/1", JSON.parse(JSON.stringify(body))) !== digest) return false;
+    try {
+      if (
+        use !== undefined &&
+        (use.purpose !== answer.issuedFor.purpose ||
+          Date.parse(use.at) < Date.parse(answer.issuedFor.at))
+      )
+        return false;
+      const fresh = this.ask({
+        ...answer.issuedFor,
+        ...(use ?? {}),
+        revision: answer.revision,
+        text: answer.question,
+        variant: answer.variant,
+        budget: answer.context.budget,
+      });
+      if (answerContentDigest(fresh) !== answerContentDigest(answer)) return false;
+    } catch {
+      return false;
+    }
     const used = answer.statements.filter((s) => s.kind === "lesson" || s.lesson !== null);
     if (used.length > 0) {
       const inForce = new Map(
@@ -727,6 +862,20 @@ export class Ask {
         }
       });
   }
+}
+
+function answerContentDigest(answer: Answer): string {
+  const { digest: _digest, issuedFor: _issuedFor, statements, ...body } = answer;
+  return structuredDigest("answer-grounding/1", {
+    ...body,
+    statements: statements.map(({ citations, ...statement }) => ({
+      ...statement,
+      citations: citations.map(({ source, ...location }) => {
+        const { digest: _digest, createdAt: _createdAt, ...proof } = source;
+        return { ...location, source: proof };
+      }),
+    })),
+  });
 }
 
 function freeze<T>(value: T): T {

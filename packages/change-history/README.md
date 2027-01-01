@@ -22,3 +22,9 @@ node packages/change-history/test/measure.ts
 
 Rollback reopens an earlier observation set, retaining revoked access and latest source
 decisions. A partial page can be retried from its last trusted cursor.
+
+The issue and pull request query surface matches approved observations by exact reference or
+by changed path terms. It deduplicates updates to each pull request, preserves a distinct
+merge disposition, and exposes immutable observation digests. The ask integration uses the
+same graph store for both sides of the change. A selected archive cannot prove that a
+missing path was deleted. Issue references are links to recorded associations.

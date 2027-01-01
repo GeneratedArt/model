@@ -101,3 +101,22 @@ The native retrieval experiment is opt-in. The existing lexical and rerank defau
 available. No approved embedding model or independent 45-of-50 cohort was available for
 this revision. Use the same permissions when replaying earlier results or rebuilding a
 snapshot.
+
+Explicit source questions about named values, symbols, SQL columns, workflow jobs, route guards
+and shader bindings use the deterministic fact service. Ask about the value of WIDTH in an
+exact filename. A recognized question with ambiguous or missing evidence abstains. The answer
+verifier reruns the question under the permitted revision and compares each complete claim
+before validating the cited bytes. For scoped or private answers, provide the current purpose
+and time to verification.
+
+Run `--fact '<fact query JSON>' --compare-fact <earlier-commit>` for a revision difference.
+Both sides need their own permission and citation. A missing side leaves the change unresolved.
+Use `--history <approved-observations.json> 'issue #12'`, `'PR #4'` or a path term to
+find linked observations in the local index. This surface returns the recorded issue references
+and PR dispositions. It checks indexed source blobs for the cited sides of a change and
+preserves the distinction between an approved PR observation and code at an exact revision.
+
+`node apps/ask/test/measure-grounding.ts` measures a 20-question public authored synthetic
+suite, including exact fact, refusal, symbol-path and byte-digest checks. Pass a pinned local
+Model checkout as its first argument to run the same suite against the earlier implementation.
+The independently held-out threshold remains 45/50.
