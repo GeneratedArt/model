@@ -16,3 +16,12 @@ Run `cargo test --locked --offline --manifest-path native/rust/art-streams/Cargo
 reordering, overflow, cancellation, alignment, impulse center and high-frequency rejection.
 The Model source picker owns recorded OSC bytes. This crate opens no sockets. Restore the earlier
 clock and replay version to roll back.
+
+Run `cargo run --release --example hour --locked --offline --manifest-path
+native/rust/art-streams/Cargo.toml` for full simulated-hour queue coverage. It processes 360,000
+100 Hz ticks, a synthetic reset, 360,000 480-sample audio block markers, 107,893 rational video
+ticks, and irregular weather reports. Audio markers cover the complete sample clock. The example
+does not generate 172.8 million waveform samples. Injected late messages remain excluded from
+canonical replay. At an epoch reset, backwards event-time boundaries are refused. The error
+comparison uses known synthetic UTC-independent time and the larger source/marker uncertainty
+continues to govern the reported alignment.

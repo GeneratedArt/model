@@ -21,3 +21,15 @@ picker for authorization and static observation readers.
 Run `python3 -B apps/art-inputs/test_studies.py`. The suite covers every kind, stable graph ordering,
 unit equivalence, malformed metadata, duplicate keys, overflow, and separate missing and measured zero.
 To roll back, retain the original input and decode it with its prior adapter revision.
+
+Two local-only adapters normalize additional files into the existing envelope. `.table` is JSON with
+`version: 1`, declared fixture `rights`, ordered `columns` entries with `name` and `unit`, and `rows`
+containing `id`, `status`, and keyed `values` and `uncertainties`. Normalize each column independently.
+Missing rows use null measurements. Row IDs establish stable local order and stay within the picker.
+
+The `.geojson` profile accepts only Point entries in a FeatureCollection with a declared lon/lat
+`reference`, measurement `unit` and fixture `rights`. Feature `properties` contain `status`, scalar
+`value` and `uncertainty`. Longitude precedes latitude. The fixed local frame uses equirectangular
+east/north offsets in metres, within 5 km per axis and away from the poles. A non-point geometry,
+oversize region, remote member, unknown unit or duplicate ID is refused. This projection serves
+editable artwork. Preserve the declared reference for replay and undo.

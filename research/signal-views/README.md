@@ -10,3 +10,17 @@ Numerical fixtures cover an independent DFT bin, sine, DC, silence, impulse, gap
 window-length tradeoff. Use overlapping chunks that retain whole analysis windows when a request exceeds
 the work limit. A waveform playback path and independent physical measurement validation remain
 separate. Roll back by restoring the analysis version, sample rate and window.
+
+`interpolate_regular` places irregular samples on a denser integer clock. Exact observations and
+gaps remain explicit. Estimated samples carry their input index pair and interpolated error bound.
+Circular interpolation can report an ambiguous direction. Downsampling requires a separate
+anti-aliasing stage. `stft_batches` preserves global stride and overlapping windows while bounding
+result batches and total computation.
+
+Try `python3 -B apps/art-inputs/run.py --domain signal --fixture chirp-gap --spectrum
+--spectral-ceiling 0.3 --spectral-octaves 4 --output /path/to/field.svg --sound-output /path/to/cues.wav`.
+At 256 Hz, the 64-sample, 16-stride study yields 13 spectral windows, with four masked by the
+explicit gap. Fixed display gain localizes edits to overlapping windows. With automatic gain, a
+changed peak can affect the whole view. The optional octave shift maps measured bins to original
+damped cues and timestamps them at window availability. Use `--recurrence 0.15` for the
+paired-sample radial drawing. Restore the earlier ceiling, window settings and source to replay.

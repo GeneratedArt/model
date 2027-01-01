@@ -174,6 +174,7 @@ class Dataset:
     frame: str | None
     payload: tuple
     evidence_class: Literal["synthetic"] = "synthetic"
+    presentation: str | None = None
 
 
 def _sample(status, value, uncertainty, channels):

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import degrees, radians, sin, cos, atan2, hypot
 
 from art_inputs import (
+    MAX_ROWS,
+    NUMERIC,
+    STATES,
     InputError,
     bounded,
     choice,
@@ -23,6 +26,8 @@ TARGETS = {
     "motion",
     "density",
     "material",
+    "texture",
+    "dimension",
     "sound",
 }
 GAPS = {"mask", "silence", "static"}
@@ -169,6 +174,7 @@ def _scalar(point, step):
         point.status,
         point.influence,
         None if u is None else number(u),
+        point.interpolant,
     )
 
 
@@ -218,31 +224,34 @@ def _interpolate(points, maximum):
             a.value + (b.value - a.value) * progress,
             "estimated",
             tuple(sorted(set(a.influence + point.influence + b.influence))),
-            None,
+            None if a.uncertainty is None or b.uncertainty is None else (
+                (1 - progress) * a.uncertainty + progress * b.uncertainty
+            ),
             progress,
         )
 
 
 def route(features: tuple[Feature, ...], control: Control) -> tuple[Point, ...]:
-    if len(features) > 16_384 or any(
+    if len(features) > MAX_ROWS or any(
         a.at_us > b.at_us for a, b in zip(features, features[1:])
     ):
         raise InputError("feature_order")
+    unique([integer(f.index, 0, MAX_ROWS - 1) for f in features], "duplicate_feature_index")
+    points = []
+    for f in features:
+        if f.status not in STATES:
+            raise InputError("invalid_feature_state")
+        if f.value is None and (f.uncertainty is not None or f.status in NUMERIC - {"estimated"}):
+            raise InputError("invalid_feature_value")
+        if f.value is not None and f.status not in NUMERIC:
+            raise InputError("invalid_feature_value")
+        u = None if f.uncertainty is None else number(f.uncertainty)
+        if u is not None and u < 0:
+            raise InputError("negative_uncertainty")
+        v = None if f.value is None else number(f.value)
+        points.append(Point(integer(f.at_us), v, f.status, (f.index,), u))
     if control.locked is not None:
-        return tuple(
-            Point(integer(f.at_us), control.locked, "locked", (), None)
-            for f in features
-        )
-    points = tuple(
-        Point(
-            integer(f.at_us),
-            None if f.value is None else number(f.value),
-            f.status,
-            (integer(f.index, 0, 16_383),),
-            None if f.uncertainty is None else number(f.uncertainty),
-        )
-        for f in features
-    )
+        return tuple(Point(p.at_us, control.locked, "locked", (), None) for p in points)
     for step in control.steps:
         if step.op == "mean":
             points = tuple(_mean(points, step.settings[0]))
@@ -251,7 +260,7 @@ def route(features: tuple[Feature, ...], control: Control) -> tuple[Point, ...]:
         elif step.op == "scale-time":
             a, b = step.settings
             points = tuple(
-                Point(p.at_us * a // b, p.value, p.status, p.influence, p.uncertainty)
+                replace(p, at_us=integer(p.at_us * a // b))
                 for p in points
             )
         else:
@@ -278,7 +287,7 @@ def direction(a: float, b: float, progress: float) -> float | None:
     return None if hypot(x, y) < 1e-12 else degrees(atan2(y, x)) % 360
 
 
-def present(graph, features, *, muted=False, static=False, solo=None):
+def present(graph, features, *, muted=False, static=False, solo=None, origins=None):
     if solo is not None and solo not in {control.key for control in graph}:
         raise InputError("unknown_solo")
     results = {}
@@ -299,9 +308,11 @@ def present(graph, features, *, muted=False, static=False, solo=None):
                 "locked": control.locked is not None,
             }
         )
+        if origins is not None:
+            legend[-1]["source"] = origins[control.key]
         if muted and control.target == "sound":
             continue
-        points = route(features, control)
+        points = route(features if origins is None else features[control.key], control)
         if static:
             points = points[:1]
         results[control.key] = points

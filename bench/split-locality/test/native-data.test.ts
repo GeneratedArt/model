@@ -14,6 +14,15 @@ test("the offline Python fixture lane validates source, consent, numerical and r
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("local file adapters and decoded artworks retain independent source provenance", () => {
+  const result = spawnSync("python3", ["-B", "apps/art-inputs/test_lineage.py"], {
+    encoding: "utf8",
+    timeout: 45_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test(
   "the offline Rust fixture lane verifies ordered replay, resets and anti-aliasing",
   { skip: process.env["GART_RUN_DATA_RUST"] === "1" ? false : "opt-in Rust fixture toolchain" },
@@ -24,6 +33,7 @@ test(
       "cargo",
       [
         "test",
+        "--all-targets",
         "--locked",
         "--offline",
         "--manifest-path",
