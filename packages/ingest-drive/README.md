@@ -81,3 +81,24 @@ The #204 `driveRights` adapter checks current decisions and the authoritative jo
 revision and content digest. An older handle cannot serve under a different grant, including
 after separately reauthorizing the same bytes. Retain the authoritative checkpoint outside
 any backup of the index database.
+
+## Approved inventory ranges and PDF extracts
+
+On a host with read-only Drive access to the authorized folder, supply the
+provider with the host's read-only token callback and native fetch. Use the
+verified inventory listing to locate the file and revision. A
+`readInventoryColumn` call binds a single-column range and tab to that file.
+Its host callback must verify current folder ancestry and the inventory-read
+grant at both checks. Pass the returned file ID, revision and cells privately
+to the existing inventory reconciler. Missing access remains an unresolved
+lookup. Injected test transports yield synthetic receipts.
+
+A PDF is eligible for indexing only from the scoped walk and its current
+revision. For PDF media, supply a separately approved offline text extractor
+through the `PdfExtractor` port. The connector bounds the HTTPS response,
+checks the media type and signature, and records each decoded page as a
+citable section. Missing extractor access leaves the file unreadable.
+Document, sheet and PDF exports compare the exact requested file and parent
+before and after extraction. The index rejects a mismatched returned revision
+before storing text. Use `pnpm test research/inventory packages/ingest-drive`
+to reproduce the synthetic checks.

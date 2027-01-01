@@ -406,6 +406,23 @@ describe("rights", () => {
     assert.equal(index.read(hit.handle, { rights, purpose: "index", at: AT }), null);
   });
 
+  it("quarantines bytes that differ from the revision admitted for import", async () => {
+    const { index, options, find } = setup();
+    class OutOfDate extends SyntheticDrive {
+      override async export(...args: Parameters<SyntheticDrive["export"]>) {
+        const out = await super.export(...args);
+        return { ...out, revision: "different-version" };
+      }
+    }
+    const provider = new OutOfDate();
+    provider.put("root", null, "folder");
+    provider.put("notes", "root", "document", { sections: text("Quasar dithering.") });
+    const receipt = await sync(index, provider, options);
+    assert.deepEqual([receipt.outcome, receipt.counts.unreadable], ["partial", 1]);
+    assert.deepEqual(find("quasar"), []);
+    assert.equal(index.file("notes")?.contentDigest, null);
+  });
+
   it("checks permission again after a download", async () => {
     const { index, options, rights, find } = setup();
     class Slow extends SyntheticDrive {

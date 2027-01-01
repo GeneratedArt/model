@@ -2,7 +2,7 @@ export * from "./provider.ts";
 export { permits } from "./rights.ts";
 export type { Decision, RightsPort } from "./rights.ts";
 export { SyntheticDrive } from "./synthetic.ts";
-export { GoogleDriveProvider } from "./google.ts";
+export { GoogleDriveProvider, type PdfExtractor } from "./google.ts";
 export { DriveIndex, extractDigest } from "./index-store.ts";
 export type { ContentState, FileRow, Hit, Presence, Withdrawal } from "./index-store.ts";
 export { freshSearch, sync } from "./sync.ts";

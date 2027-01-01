@@ -379,7 +379,7 @@ class Sync {
     const { index } = this;
     for (const f of index.files()) {
       if (f.presence !== "present") continue;
-      if (f.kind !== "document" && f.kind !== "spreadsheet") continue;
+      if (f.kind !== "document" && f.kind !== "spreadsheet" && f.kind !== "pdf") continue;
       await this.content(f);
     }
   }
@@ -429,6 +429,15 @@ class Sync {
         index.setContent(f.fileId, "unreadable", code);
       });
       this.counts.unreadable += 1;
+      return;
+    }
+    if (extract.revision !== f.revision) {
+      // The listing and rights check approved f.revision, not whatever was newest at export.
+      this.unavailable += 1;
+      this.counts.unreadable += 1;
+      index.transaction(() => {
+        index.setContent(f.fileId, "unreadable", "export_revision_changed");
+      });
       return;
     }
     this.counts.fetched += 1;
