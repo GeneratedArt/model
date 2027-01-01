@@ -22,6 +22,7 @@ export interface Art {
   readonly iccDigest: string | null;
 }
 const finite = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
+const STROKE_WIDTH = 0.2;
 const ident = /^[a-z][a-z0-9-]{0,47}$/u;
 const point = (p: Point) =>
   Array.isArray(p) && (p.length as number) === 2 && p.every((n) => finite(n, -10000, 10000));
@@ -206,8 +207,15 @@ export function plotter(art: Art) {
   };
 }
 const format = (n: number) => Number(n.toFixed(5));
-function native(path: Path) {
-  const p = (a: Point) => `${format(a[0])} ${format(a[1])}`;
+const isArray = (value: unknown): boolean => Array.isArray(value);
+export function pathData(path: Path) {
+  if (!isArray(path.segments) || path.segments.length < 1 || path.segments.length > 192)
+    throw new Error("invalid_vector_path");
+
+  const p = (a: Point) => {
+    if (!point(a)) throw new Error("invalid_path_point");
+    return `${format(a[0])} ${format(a[1])}`;
+  };
   return [
     `M${p(path.start)}`,
     ...path.segments.map((seg) =>
@@ -227,7 +235,7 @@ export function editableSvg(art: Art) {
   const m = art.transform.map(format).join(" ");
   const fills = art.paths.filter(({ closed }) => closed),
     lines = art.paths.filter(({ closed }) => !closed);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w + 2 * bleed}mm" height="${h + 2 * bleed}mm" viewBox="${-bleed} ${-bleed} ${w + 2 * bleed} ${h + 2 * bleed}"><defs><clipPath id="crop"><rect width="${w}" height="${h}"/></clipPath></defs><g clip-path="url(#crop)"><g transform="matrix(${m})"><path id="compound" d="${fills.map(native).join(" ")}" fill="${art.ink}" fill-rule="${art.fill}"/>${lines.map((path) => `<path id="path-${path.id}" d="${native(path)}" fill="none" stroke="${art.ink}" stroke-width="0.2"/>`).join("")}</g></g></svg>\n`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w + 2 * bleed}mm" height="${h + 2 * bleed}mm" viewBox="${-bleed} ${-bleed} ${w + 2 * bleed} ${h + 2 * bleed}"><defs><clipPath id="crop"><rect width="${w}" height="${h}"/></clipPath></defs><g clip-path="url(#crop)"><g transform="matrix(${m})"><path id="compound" d="${fills.map(pathData).join(" ")}" fill="${art.ink}" fill-rule="${art.fill}"/>${lines.map((path) => `<path id="path-${path.id}" d="${pathData(path)}" fill="none" stroke="${art.ink}" stroke-width="${STROKE_WIDTH}"/>`).join("")}</g></g></svg>\n`;
   return {
     svg,
     artifact: sha256(svg),
@@ -240,6 +248,58 @@ export function editableSvg(art: Art) {
     plotter: plotter(art),
   };
 }
+/** Expand the default SVG butt-cap/miter-join stroke in local space, then transform it. */
+function strokePolygons(contours: Contours, [a, b, c, d, e, f]: Art["transform"]): Contours {
+  const determinant = a * d - b * c;
+  const toLocal = ([x, y]: Point): Point => [
+    (d * (x - e) - c * (y - f)) / determinant,
+    (-b * (x - e) + a * (y - f)) / determinant,
+  ];
+  const toPage = ([x, y]: Point): Point => [a * x + c * y + e, b * x + d * y + f];
+  const output: Contours = [];
+  for (const curve of contours) {
+    if (curve.closed) continue;
+    const points = curve.points.map(toLocal);
+    const add = (polygon: readonly Point[]) => {
+      const first = polygon[0];
+      if (first === undefined) throw new Error("empty_stroke_polygon");
+      output.push({ id: curve.id, closed: true, points: [...polygon, first].map(toPage) });
+    };
+    let previous: Point | undefined;
+    for (let i = 1; i < points.length; i++) {
+      const start = points[i - 1],
+        end = points[i];
+      if (start === undefined || end === undefined) throw new Error("invalid_stroke_points");
+      const length = dist(start, end);
+      if (length < 1e-9) continue;
+      const normal: Point = [(start[1] - end[1]) / length, (end[0] - start[0]) / length];
+      const half = STROKE_WIDTH / 2;
+      if (previous !== undefined) {
+        const turn = previous[0] * normal[1] - previous[1] * normal[0];
+        const denominator = 1 + previous[0] * normal[0] + previous[1] * normal[1];
+        if (Math.abs(turn) > 1e-9) {
+          const side = turn > 0 ? -half : half;
+          const p: Point = [start[0] + side * previous[0], start[1] + side * previous[1]];
+          const q: Point = [start[0] + side * normal[0], start[1] + side * normal[1]];
+          if (denominator < 0.125) add([start, p, q]);
+          else
+            add([
+              start,
+              p,
+              [
+                start[0] + (side * (previous[0] + normal[0])) / denominator,
+                start[1] + (side * (previous[1] + normal[1])) / denominator,
+              ],
+              q,
+            ]);
+        }
+      }
+      add(expandStroke(start, end, STROKE_WIDTH));
+      previous = normal;
+    }
+  }
+  return output;
+}
 export function proofTile(
   art: Art,
   dpi: number,
@@ -251,7 +311,6 @@ export function proofTile(
   },
   overlap: number,
 ) {
-  const checked = normalize(art);
   if (
     !Number.isInteger(dpi) ||
     !finite(dpi, 36, 600) ||
@@ -262,9 +321,12 @@ export function proofTile(
     region.height < 1
   )
     throw new Error("invalid_raster_tile");
+  const checked = normalize(art, Math.min(0.025, 25.4 / (dpi * 4)));
+  const strokes = strokePolygons(checked.contours, art.transform);
+  const fills = checked.contours.filter(({ closed }) => closed);
   const width = region.width + 2 * overlap,
     height = region.height + 2 * overlap;
-  const work = width * height * checked.contours.reduce((n, x) => n + x.points.length, 0);
+  const work = width * height * [...fills, ...strokes].reduce((n, x) => n + x.points.length, 0);
   if (work > 8_000_000) throw new Error("vector_tile_budget");
   const mask = new Uint8Array(width * height),
     mm = 25.4 / dpi;
@@ -277,7 +339,8 @@ export function proofTile(
         v >= 0 &&
         u < art.page[0] &&
         v < art.page[1] &&
-        contains(checked.contours, [u, v], art.fill)
+        (contains(fills, [u, v], art.fill) ||
+          strokes.some((stroke) => contains([stroke], [u, v], "nonzero")))
       )
         mask[y * width + x] = 255;
     }

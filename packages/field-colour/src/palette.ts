@@ -144,7 +144,11 @@ export function composite(
   ground: Rgba,
   mode: "linear-light" | "encoded-compatibility",
 ) {
-  if (![...source, ...ground].every((v) => finite(v, 0, 1))) throw new Error("invalid_composite");
+  if (
+    !["linear-light", "encoded-compatibility"].includes(mode) ||
+    ![...source, ...ground].every((v) => finite(v, 0, 1))
+  )
+    throw new Error("invalid_composite");
   const convert = ([r, g, b, a]: Rgba): Rgba =>
     mode === "linear-light"
       ? [srgbToLinear(r) * a, srgbToLinear(g) * a, srgbToLinear(b) * a, a]
@@ -156,8 +160,21 @@ export function composite(
     Math.round(a * 255),
   ];
 }
-export function compareAppearance(a: Rgba, b: Rgba) {
-  const rgb = ([r, g, b]: Rgba): Triple => [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
+/** Convert an encoded sRGB or Display P3 sample to linear sRGB primaries for Oklab. */
+export function toWorkingRgb([r, g, b]: Triple, display: Display): Triple {
+  if (!["srgb", "display-p3"].includes(display) || ![r, g, b].every((v) => finite(v, 0, 1)))
+    throw new Error("invalid_display_sample");
+  const [x, y, z] = [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)] as const;
+  if (display === "srgb") return [x, y, z];
+  return [
+    1.2249401763 * x - 0.2249401763 * y,
+    -0.0420569547 * x + 1.0420569547 * y,
+    -0.0196375546 * x - 0.0786360456 * y + 1.0982736001 * z,
+  ];
+}
+
+export function compareAppearance(a: Rgba, b: Rgba, display: Display = "srgb") {
+  const rgb = ([r, g, b]: Rgba): Triple => toWorkingRgb([r, g, b], display);
   const p = oklab(rgb(a)),
     q = oklab(rgb(b));
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
@@ -176,6 +193,7 @@ export function fieldColour(
 ) {
   if (
     values.length > 16384 ||
+    !["srgb", "display-p3"].includes(display) ||
     p.kind !== "cyclic" ||
     ![ids.geometry, ids.inputs].every((s) => /^sha256:[a-f0-9]{64}$/u.test(s))
   )
