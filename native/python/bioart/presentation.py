@@ -57,13 +57,13 @@ def access_portrait(session, score, purpose, now_us):
     """Revalidate the selected purpose at the disclosure boundary."""
     if purpose not in {"preview", "save", "share"}:
         raise InputError("purpose_denied")
-    session.verify(score._lineage, purpose, now_us)
+    session._verify(score._lineage, purpose, now_us, scoped=True)
     return score.levels, score.receipt()
 
 
 def preview_events(session, lineage, dataset, now_us):
     """Local-only comparison of admitted event times. Never serialized by the renderer."""
-    session.verify(lineage, "preview", now_us)
+    session._verify(lineage, "preview", now_us, scoped=True)
     if dataset.kind != "series" or dataset.source.source_class != "biological":
         raise InputError("biological_fixture_required")
     return tuple(

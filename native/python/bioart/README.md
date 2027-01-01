@@ -18,7 +18,8 @@ purposes fail before preview export. Stop a local session and forget the selecti
 
 The synthetic admission path binds derived lineage to the session instance as well as artwork,
 active grant version and purpose. An optional half-open window limits the original observations
-available to the local feature extractor. The session holds a weak source reference. Revoking a
+available to the local feature extractor. Whole-source consumers such as the general picker
+refuse a window-limited grant. The session holds a weak source reference. Revoking a
 modality invalidates mixtures, while grants for other modalities remain available. Source rights
 are checked alongside each save or share request. Re-admission requires a newer consent version.
 

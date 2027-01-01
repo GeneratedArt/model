@@ -66,6 +66,10 @@ class Session:
         self._sources.pop(source, None)
 
     def verify(self, lineage: Derivation, purpose: str, now_us: int) -> None:
+        """Check whole-source workflows that cannot enforce a window themselves."""
+        self._verify(lineage, purpose, now_us, scoped=False)
+
+    def _verify(self, lineage: Derivation, purpose: str, now_us: int, *, scoped: bool) -> None:
         integer(now_us)
         if not isinstance(lineage, Derivation) or lineage._issuer is not self._issuer:
             raise InputError("lineage_mismatch")
@@ -86,12 +90,14 @@ class Session:
                 or purpose not in grant.purposes
             ):
                 raise InputError("consent_denied")
+            if grant.window_us is not None and not scoped:
+                raise InputError("source_window_required")
             if purpose in {"save", "share"} and self._sources[source][1] != "fixture-export":
                 raise InputError("source_rights")
 
     def selection(self, lineage: Derivation, source: Dataset, now_us: int):
         """Return the permitted observation window to the local feature extractor."""
-        self.verify(lineage, "derive", now_us)
+        self._verify(lineage, "derive", now_us, scoped=True)
         if (len(lineage.receipts) != 1 or lineage.receipts[0][0] != source.source.id
             or self._sources[source.source.id][0]() is not source):
             raise InputError("lineage_mismatch")
@@ -105,7 +111,7 @@ class Session:
         if not parts or len({part.artwork for part in parts}) != 1:
             raise InputError("lineage_mismatch")
         for part in parts:
-            self.verify(part, "derive", now_us)
+            self._verify(part, "derive", now_us, scoped=True)
         return Derivation(
             parts[0].artwork,
             tuple(sorted({r for part in parts for r in part.receipts})),

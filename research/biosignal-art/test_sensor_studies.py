@@ -80,7 +80,9 @@ class ConsentCases(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "source_window_empty"):
             self.session.admit(self.raw, replace(self.grant, version=2, window_us=(3_000_000, 4_000_000)), self.grant.artwork, 0)
         other = decode(series("other-channel", "ratio", [0.5] * 16, domain="biological"))
-        other_handle = self.session.admit(other, replace(self.grant, source=other.source.id), self.grant.artwork, 0)
+        other_handle = self.session.admit(
+            other, replace(self.grant, source=other.source.id, window_us=None), self.grant.artwork, 0
+        )
         mixture = self.session.combine((self.handle, other_handle), 0)
         self.session.revoke(self.raw.source.id)
         self.session.verify(other_handle, "save", 0)
@@ -88,6 +90,17 @@ class ConsentCases(unittest.TestCase):
             self.session.verify(mixture, "preview", 0)
         with self.assertRaisesRegex(InputError, "consent_denied"):
             self.session.admit(self.raw, self.grant, self.grant.artwork, 0)
+
+    def test_whole_source_picker_cannot_bypass_a_limited_window(self):
+        from picker import Picker, demo_graph
+
+        picker = Picker(self.grant.subject)
+        picker.select(self.raw, self.grant, self.grant.artwork, 0)
+        with self.assertRaisesRegex(InputError, "source_window_required"):
+            picker.preview(0, demo_graph(), 0)
+        with self.assertRaisesRegex(InputError, "source_window_required"):
+            picker.allow_export("save", 0)
+        self.assertEqual(picker.forget()["status"], "unavailable")
 
     def test_preview_rights_and_distinct_raw_sequences_have_same_release(self):
         def release(name, values, spacing, allowed_rights):
