@@ -112,3 +112,26 @@ test("display and evaluation scopes alone cannot admit a release to discovery", 
     target.id,
   );
 });
+
+test("losing a grant lookup during ranking withholds its explanation and preview", () => {
+  const f = fixture(12);
+  const remove = f.candidates[1]!.artwork.subject;
+  let entered = false;
+  const authority = {
+    ...f.authority,
+    grant: (
+      asset: Parameters<typeof f.authority.grant>[0],
+      purpose: Parameters<typeof f.authority.grant>[1],
+    ) => {
+      if (asset.subject === remove && purpose === "index") {
+        if (entered) return null;
+        entered = true;
+      }
+      return f.authority.grant(asset, purpose);
+    },
+  };
+  assert.throws(
+    () => discover(f.candidates, { ...f.usage, text: "recursion" }, authority),
+    /artist_discovery_authority_changed/u,
+  );
+});

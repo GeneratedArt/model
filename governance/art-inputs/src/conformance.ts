@@ -72,6 +72,7 @@ export function conformance(
   try {
     const before = authority(now());
     const seal = graphDigest(graph);
+    const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
     const used: GrantRef[] = [];
     const deadlines: string[] = [];
     const permits = (grant: GrantRef, subject: string, revision: string) => {
@@ -109,7 +110,11 @@ export function conformance(
       ) {
         problems.add("missing_scope");
       }
-      if (!permits(input.sourceGrant, input.subject, input.revision))
+      const revision = nodes.get(input.subject)?.digest;
+      if (
+        (revision !== undefined && revision !== input.revision) ||
+        !permits(input.sourceGrant, input.subject, input.revision)
+      )
         problems.add("source_ineligible");
       if (input.context !== "ordinary") {
         const receipt = input.contextReceipt;

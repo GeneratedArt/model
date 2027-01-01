@@ -117,3 +117,9 @@ private memory file, because nothing else holds that list.
 `memoryGrants` adapter can map an engineering purpose to its explicit rights purpose and check
 the independent withdrawal journal. Use the effective revocation list during restore, then
 reconfirm sources and recheck scoped access before reading claims or derived values.
+
+Use `Memory.restoreTrusted` for a recovery workflow with an external witness. Supply the current
+withdrawals and a callback that checks the same witness before import and before the SQLite
+transaction commits. If the witness changes, the import rolls back and can be retried on the
+same empty store. Continue serving with a current purpose grant and a new observation of each
+restored source revision.

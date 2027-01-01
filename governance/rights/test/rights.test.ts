@@ -745,3 +745,25 @@ test("agrees with the separately written Python policy on 3000 random graphs", (
   for (const o of ["eligible", "denied", "pending_review"])
     assert.ok((tally[o] ?? 0) > 1000, `${o}: ${tally[o] ?? 0}`);
 });
+
+test("cached rights expire when independently verified evidence changes the controlling grant", () => {
+  const g = gallery();
+  const original = g.grants.find(
+    (grant) => grant.subject === DISPLAY.subject && grant.permits.includes("display"),
+  );
+  assert.ok(original);
+  const scheduled: Grant = {
+    ...original,
+    id: "a-scheduled-display",
+    evidence: original.evidence.map((entry) => ({ ...entry, verifiedAt: APRIL })),
+    attribution: { required: true, text: "Credit from later reviewed scope" },
+  };
+  g.grants.push(scheduled);
+  const first = decide(g, DISPLAY);
+  assert.equal(first.outcome, "eligible");
+  assert.equal(first.validUntil, APRIL);
+  assert.ok(!isCurrent(first, g, { ...DISPLAY, at: APRIL }));
+  const later = decide(g, { ...DISPLAY, at: APRIL });
+  assert.equal(later.outcome, "eligible");
+  assert.ok(later.obligations.some(({ text }) => text === scheduled.attribution.text));
+});

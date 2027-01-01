@@ -20,3 +20,7 @@ pnpm test governance/art-inputs
 
 Rollback restores the earlier policy version and its exact historical receipts. Rerun rights
 against the current decision set before considering new candidates.
+
+A model-backed candidate needs a live `verify_model(model, territory, at)` result from the caller's
+independent authority. The model record's approval digest and provenance label alone cannot
+verify the license or artist approval.

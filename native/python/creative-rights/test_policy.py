@@ -64,6 +64,7 @@ class RightsTests(unittest.TestCase):
         decisions=None,
         verify=lambda _e: True,
         chain=False,
+        verify_model=lambda _model, _territory, _at: True,
     ):
         return assess(
             request or self.request,
@@ -73,6 +74,7 @@ class RightsTests(unittest.TestCase):
             expected_graph=GRAPH,
             verify=verify,
             chain_available=chain,
+            verify_model=verify_model,
         )
 
     def test_rights_engine_projection_checks_exact_purpose_when_provided(self):
@@ -102,6 +104,12 @@ class RightsTests(unittest.TestCase):
         )
         self.assertEqual(result["outcome"], "eligible-for-simulation")
         self.assertIn(evidence.digest, result["decisions"])
+
+    def test_model_approval_shape_does_not_authorize_model_use(self):
+        for verifier in (None, lambda _model, _territory, _at: False):
+            receipt = self.assess(verify_model=verifier)
+            self.assertEqual(receipt["outcome"], "withhold")
+            self.assertIn("model_terms_pending", receipt["reasons"])
 
     def test_exact_purpose_and_immutable_receipt(self):
         result = self.assess()

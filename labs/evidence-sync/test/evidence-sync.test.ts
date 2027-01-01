@@ -1125,3 +1125,57 @@ describe("trusted restore for serving", () => {
     );
   });
 });
+
+it("suppresses restored claims whose source record or retained source artifact was withdrawn", () => {
+  const { remote } = setup();
+  const head = sync(source(), remote);
+  const target = fresh();
+  const revokedSource = decide(kept, "revoke", {
+    id: "dec_source-withdrawal",
+    target: { digest: origin.digest, authoredBy: "writer-1" },
+    createdAt: day(3),
+  });
+  assert.deepEqual(
+    active([
+      ...records,
+      decide(kept, "revoke", {
+        project: "other-project",
+        target: revokedSource.target,
+      }),
+    ]),
+    [kept.id, later.id],
+  );
+  restoreTrusted(remoteBackup(remote), target, {
+    authenticator,
+    trusted: head,
+    revocations: { decisions: [revokedSource], withdrawn: new Set() },
+    current: () => true,
+  });
+  const restored = parseJsonl(readFileSync(join(target, "records.jsonl")));
+  assert.deepEqual(active(restored), []);
+  assert.deepEqual(activeClaims(records, NOW, new Set([origin.content.digest])), []);
+});
+
+it("requires the current upstream source for a restored derivative", () => {
+  const { digest: _, ...draft } = origin;
+  const derived = sealRecord<"SourceRef">({
+    ...draft,
+    id: "src_synthetic-derived",
+    provenance: { ...draft.provenance, derivedFrom: [origin.digest] },
+  });
+  const lesson = claim("downstream", {
+    evidence: [{ sourceId: derived.id, sourceDigest: derived.digest }],
+  });
+  const approved = [origin, derived, lesson, decide(lesson)];
+  assert.deepEqual(active(approved), [lesson.id]);
+  assert.deepEqual(active(approved.slice(1)), []);
+  assert.deepEqual(
+    active([
+      ...approved,
+      decide(lesson, "revoke", {
+        target: { digest: origin.digest, authoredBy: "writer-1" },
+      }),
+    ]),
+    [],
+  );
+});

@@ -4,10 +4,12 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 import hashlib
 from itertools import combinations
+import os
 import json
 from pathlib import Path
 import re
 import sys
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from typing import Callable
 
@@ -143,9 +145,9 @@ def records() -> tuple[Record, ...]:
                         approved_brief_revision=brief_revision,
                         intent_origin="explicit-synthetic",
                         language=language,
-                        target="node-js"
-                        if language == "javascript"
-                        else "python-stdlib",
+                        target=(
+                            "node-js" if language == "javascript" else "python-stdlib"
+                        ),
                         seed=seed,
                         program=source,
                         program_digest=seal(source),
@@ -163,13 +165,15 @@ def records() -> tuple[Record, ...]:
                             "oracle": "fixed-first-primitive/1",
                             "expected_first": stable[0],
                             "observed_defect": variant == "defect",
-                            "patch": {
-                                "primitive": 0,
-                                "from": geometry(family, seed, True)[0],
-                                "to": stable[0],
-                            }
-                            if variant == "repair"
-                            else None,
+                            "patch": (
+                                {
+                                    "primitive": 0,
+                                    "from": geometry(family, seed, True)[0],
+                                    "to": stable[0],
+                                }
+                                if variant == "repair"
+                                else None
+                            ),
                             "preserved": ["geometry[1:]", "clock", "palette", "brief"],
                             "source_note": "The method card is contextual. This study implements its own bounded geometry.",
                             "declared_losses": [
@@ -374,10 +378,16 @@ def export(records, split, use, role, get_access, reviews=()):
     if split.get("version") != SCHEMA or seal(body) != split.get("digest"):
         raise Refusal("split_integrity")
     access = get_access()
-    if access.epoch is None:
+    if type(access.epoch) is not int or access.epoch < 0:
         raise Refusal("authority_unavailable")
     if access.split_digest != split["digest"]:
         raise Refusal("split_not_current")
+    records = tuple(records)
+    if len({record.id for record in records}) != len(records):
+        raise Refusal("duplicate_record")
+    reviews = tuple(reviews)
+    if len({review.record for review in reviews}) != len(reviews):
+        raise Refusal("conflicting_review")
 
     reviewed = {review.record: review for review in reviews}
     rows = []
@@ -444,6 +454,19 @@ def export(records, split, use, role, get_access, reviews=()):
     }
 
 
+RENDER_PURPOSES = frozenset({"index", "transform", "display", "store"})
+
+
+def _may_render(access, fixture):
+    return {
+        grant.purpose
+        for grant in fixture.permissions
+        if grant.purpose in RENDER_PURPOSES
+        and grant.allowed
+        and access.authorized(fixture, grant) is True
+    } == RENDER_PURPOSES
+
+
 def materialize(fixtures, split, get_access, output: Path):
     """Render a fresh writer projection with separate transform, display and storage permission."""
     fixtures = tuple(fixtures)
@@ -451,7 +474,6 @@ def materialize(fixtures, split, get_access, output: Path):
     exported = export(fixtures, split, "index", "writer", get_access)
     lookup = {fixture.id: fixture for fixture in fixtures}
     rows = exported["records"]
-    required = {"index", "transform", "display", "store"}
 
     def may_render(current):
         if (
@@ -463,18 +485,7 @@ def materialize(fixtures, split, get_access, output: Path):
             )
         ):
             return False
-        for row in rows:
-            fixture = lookup[row["id"]]
-            allowed = {
-                grant.purpose
-                for grant in fixture.permissions
-                if grant.purpose in required
-                and grant.allowed
-                and current.authorized(fixture, grant) is True
-            }
-            if allowed != required:
-                return False
-        return True
+        return all(_may_render(current, lookup[row["id"]]) for row in rows)
 
     if not may_render(access):
         raise Refusal("materialization_scope")
@@ -504,3 +515,44 @@ def materialize(fixtures, split, get_access, output: Path):
         if output.exists() or output.is_symlink():
             raise FileExistsError("materialization target already exists")
         staging.rename(output)
+
+
+def read_materialized_preview(directory: Path, fixture: Record, split, get_access):
+    """Serve a bounded, integrity-checked SVG from a private export under current rights."""
+    before = get_access()
+    projection = export((fixture,), split, "index", "writer", get_access)
+
+    def authorized(access):
+        return (
+            type(access.epoch) is int
+            and access.epoch >= 0
+            and access.epoch == before.epoch
+            and access.split_digest == before.split_digest == split["digest"]
+            and _may_render(access, fixture)
+        )
+
+    if (
+        not projection["records"]
+        or not authorized(before)
+        or not authorized(get_access())
+    ):
+        return None
+    if not ID.fullmatch(fixture.id):
+        raise Refusal("record_identity")
+    path = directory / fixture.id / "preview.svg"
+    expected = svg(fixture.geometry).encode()
+    # Check the final component without following a swapped symlink.
+    try:
+        with os.fdopen(
+            os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+        ) as file:
+            if not S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise Refusal("materialized_preview_unavailable")
+            data = file.read(len(expected) + 1)
+    except OSError:
+        raise Refusal("materialized_preview_unavailable") from None
+    if data != expected:
+        raise Refusal("materialized_preview_integrity")
+    if not authorized(get_access()):
+        return None
+    return data

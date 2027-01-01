@@ -129,6 +129,7 @@ export function discover(
   const graphSeal = policy.digest;
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const evaluated = new Map<string, boolean>();
+  const used: { asset: Asset; purpose: Purpose; grant: GrantRef }[] = [];
   function permits(asset: Asset, purpose: Purpose, kinds: readonly string[]): boolean {
     const key = JSON.stringify([asset.subject, asset.digest, purpose, kinds]);
     const prior = evaluated.get(key);
@@ -145,6 +146,7 @@ export function discover(
       grant.purpose === purpose &&
       scope.permission(grant) === "eligible" &&
       policy.decide({ subject: asset.subject, purpose, at: query.at }).outcome === "eligible";
+    if (allowed && grant !== null) used.push({ asset: { ...asset }, purpose, grant: { ...grant } });
     evaluated.set(key, allowed);
     return allowed;
   }
@@ -203,9 +205,24 @@ export function discover(
     });
   }
 
+  const current = authority.journal(query.at);
   if (
-    scope.head.digest !== authority.journal(query.at).head.digest ||
-    graphSeal !== graphDigest(authority.graph())
+    scope.head.digest !== current.head.digest ||
+    graphSeal !== graphDigest(authority.graph()) ||
+    (ranker !== undefined && authority.confirmRanker?.(ranker.qualification.receipt) !== true) ||
+    used.some(({ asset, purpose, grant }) => {
+      const active = authority.grant(asset, purpose);
+      return (
+        active === null ||
+        active.subject !== grant.subject ||
+        active.revision !== grant.revision ||
+        active.purpose !== grant.purpose ||
+        active.scope !== grant.scope ||
+        active.decision !== grant.decision ||
+        current.permission(grant) !== "eligible"
+      );
+    }) ||
+    scope.head.digest !== authority.journal(query.at).head.digest
   )
     throw new Error("artist_discovery_authority_changed");
   const ordered = hits.sort((a, b) => b.rank - a.rank || (a.release < b.release ? -1 : 1));
@@ -219,16 +236,17 @@ export function discover(
     first.push(...ordered.filter((hit) => !first.includes(hit)));
     ordered.splice(0, ordered.length, ...first);
   }
+  const results = ordered.slice(0, 5).map(({ artist: _artist, rank: _rank, ...result }) => result);
   return {
     version: 1,
     outcome: eligible === 0 ? "no_eligible_releases" : ordered.length === 0 ? "no_match" : "found",
-    results: ordered.slice(0, 5).map(({ artist: _artist, rank: _rank, ...result }) => result),
+    results,
     receipt: structuredDigest("artist-discovery-result/1", {
       graphSeal,
       epoch: scope.head.epoch,
       at: query.at,
       purpose: query.purpose,
-      releases: ordered.slice(0, 5).map(({ release, version }) => ({ release, version })),
+      results,
     }),
   };
 }

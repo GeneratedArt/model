@@ -32,3 +32,9 @@ pnpm test research/creative-corpus evaluation/art-similarity
 The fixture oracle executes only these authored programs. Treat imported programs as data and
 route execution through the repository sandbox. Rollback restores the earlier corpus version
 under the current authority and recomputes exports and comparisons.
+
+Serve an existing private SVG export through `read_materialized_preview`. It checks current
+retrieval, transformation, display and storage rights before opening preview bytes and again
+before returning. It compares the bytes with the frozen recipe. Copies exported outside this
+API require their own retention and withdrawal process. The test restores a frozen split and
+checks repeated denial after withdrawal, even when the preview path no longer exists.

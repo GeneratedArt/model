@@ -299,3 +299,22 @@ test("authored leak probes catch normalized source markers without echoing their
     [],
   );
 });
+
+test("an older scoped grant does not authorize a newer graph revision by subject alone", () => {
+  const rights = graph(
+    [{ id: SOURCE, kind: "asset", digest: "sha256:" + "ab".repeat(32), material: "synthetic" }],
+    [grant(SOURCE, ["display"])],
+  );
+  const result = conformance(
+    {
+      action: "display",
+      at: AT,
+      originalFallback: true,
+      inputs: [request("display")],
+    },
+    rights,
+    fixtureAuthority(() => true),
+  );
+  assert.equal(result.outcome, "withhold");
+  assert.deepEqual(result.reasons, ["source_ineligible"]);
+});

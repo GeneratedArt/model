@@ -1430,14 +1430,36 @@ export class Memory {
    * cannot know what was withdrawn after it was made. An older list is refused. Sources may have
    * changed too, so a claim is served only after `observeSource` confirmed each one beneath it.
    */
+  static restoreTrusted(
+    location: string,
+    options: MemoryOptions,
+    snapshot: Snapshot,
+    revocations: readonly Revocation[],
+    at: string,
+    current: () => boolean,
+  ): Memory {
+    if (typeof current !== "function")
+      throw new ContractError("semantic_violation", "restore authority is unavailable");
+    return Memory.restore(location, options, snapshot, revocations, at, current);
+  }
+
   static restore(
     location: string,
     options: MemoryOptions,
     snapshot: Snapshot,
     revocations: readonly Revocation[],
     at: string,
+    current?: () => boolean,
   ): Memory {
+    const requireCurrent = () => {
+      if (current !== undefined && current() !== true)
+        throw new ContractError(
+          "semantic_violation",
+          "restore authority is unavailable or changed",
+        );
+    };
     checkTime(at);
+    requireCurrent();
     const { digest, ...body } = snapshot;
     if ((snapshot.schema as string) !== "memory-snapshot/2") {
       throw new ContractError("unsupported_version", "backup has another format");
@@ -1457,37 +1479,46 @@ export class Memory {
       memory.close();
       throw new Error("restore needs an empty memory");
     }
-    memory.#transaction(() => {
-      for (const table of TABLES) {
-        memory.#run(`DELETE FROM ${table}`);
-        for (const row of snapshot.tables[table] ?? []) {
-          const columns = Object.keys(row);
-          if (!columns.every((c) => /^[A-Za-z]+$/.test(c))) throw new Error("bad column");
-          memory.#run(
-            `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")})
+    try {
+      memory.#transaction(() => {
+        for (const table of TABLES) {
+          memory.#run(`DELETE FROM ${table}`);
+          for (const row of snapshot.tables[table] ?? []) {
+            const columns = Object.keys(row);
+            if (!columns.every((c) => /^[A-Za-z]+$/.test(c))) throw new Error("bad column");
+            memory.#run(
+              `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")})
              VALUES (${columns.map(() => "?").join(", ")})`,
-            ...Object.values(row),
-          );
-        }
-      }
-      const problems = memory.verify();
-      if (problems.length > 0) throw new ContractError("digest_mismatch", "snapshot is damaged");
-      for (const r of revocations) {
-        const { digest: d, identity, name } = r;
-        // The list can know what a digest is when the backup does not.
-        if (identity !== null && name !== null) {
-          memory.#learn(d, identity, name, at);
-          const held = memory.#get("SELECT identity, name FROM identities WHERE digest = ?", d);
-          if (held?.["identity"] !== identity || held["name"] !== name) {
-            throw new ContractError("digest_mismatch", "revocation list contradicts the snapshot");
+              ...Object.values(row),
+            );
           }
         }
-        memory.#revoke(d, r.reason, "restore", at);
-      }
-      const g = memory.active();
-      if (g !== null) memory.#activate(g, "restored", "restore", at);
-      memory.#run("UPDATE sources SET digest = NULL");
-    });
-    return memory;
+        const problems = memory.verify();
+        if (problems.length > 0) throw new ContractError("digest_mismatch", "snapshot is damaged");
+        for (const r of revocations) {
+          const { digest: d, identity, name } = r;
+          // The list can know what a digest is when the backup does not.
+          if (identity !== null && name !== null) {
+            memory.#learn(d, identity, name, at);
+            const held = memory.#get("SELECT identity, name FROM identities WHERE digest = ?", d);
+            if (held?.["identity"] !== identity || held["name"] !== name) {
+              throw new ContractError(
+                "digest_mismatch",
+                "revocation list contradicts the snapshot",
+              );
+            }
+          }
+          memory.#revoke(d, r.reason, "restore", at);
+        }
+        const g = memory.active();
+        if (g !== null) memory.#activate(g, "restored", "restore", at);
+        memory.#run("UPDATE sources SET digest = NULL");
+        requireCurrent();
+      });
+      return memory;
+    } catch (error) {
+      memory.close();
+      throw error;
+    }
   }
 }

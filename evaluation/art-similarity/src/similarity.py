@@ -234,9 +234,17 @@ def screen(subject: Descriptor, refs, authorize, current_epoch, purpose: str):
     if epoch is None:
         return {"method": METHOD, "status": "inconclusive", "matches": []}
     allowed = []
+    seen = set()
     for ref in refs:
         if authorize(ref.id, ref.revision, purpose) is not True:
             continue
+        identity = (ref.id, ref.revision)
+        if identity in seen:
+            raise Refusal("duplicate_similarity_reference")
+        seen.add(identity)
+        # Stop before loading another descriptor if the pinned private candidate set is stale.
+        if current_epoch() != epoch:
+            return {"method": METHOD, "status": "inconclusive", "matches": []}
         reasons = compare(subject, ref.load(), purpose)
         if reasons:
             allowed.append((ref, reasons))

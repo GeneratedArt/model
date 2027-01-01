@@ -74,3 +74,9 @@ a live guard. It checks the guard before staging and before publishing the local
 If authority changes, the record log stays unpublished. Retry with current evidence or use a
 fresh directory if leftover objects are no longer covered. The existing offline restore path
 remains available to reproduce the counterexample above.
+
+For serving, use `restoreTrusted` with the independently retained checkpoint, current revocation
+list and publication guard. `activeClaims(records, at, withdrawnArtifacts)` rechecks the exact
+source and current derived provenance. Keep the current artifact withdrawal set independent of
+the backup and pass it to the active read. A restored approval cannot make a revoked source or
+its derived material active.

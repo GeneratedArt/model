@@ -23,7 +23,7 @@ import type {
   StatedContext,
 } from "./types.ts";
 
-export const POLICY_VERSION = "rights-policy/1.8.0";
+export const POLICY_VERSION = "rights-policy/1.8.1";
 
 /** Bases that record what somebody assumed, not what a rights holder agreed to. */
 const WEAK_BASES = new Set(["platform-default", "public-url", "unknown"]);
@@ -260,9 +260,20 @@ export function evaluateValidGraph(
       if (grant.aiDisclosure.required) owe("ai-disclosure", grant.aiDisclosure.text);
       for (const text of grant.conditions ?? []) owe("condition", text);
     }
-    // Scheduled events and later-starting grants can also change the answer.
+    // A scheduled verification can change the selected grant and its obligations.
     ends.push(...g.events.map((e) => e.at).filter((t) => t > req.at));
-    ends.push(...g.grants.map((x) => x.validFrom).filter((t) => t > req.at));
+    for (const grant of g.grants) {
+      if (grant.validFrom > req.at) ends.push(grant.validFrom);
+      for (const evidence of grant.evidence) {
+        if (
+          evidence.verification === "verified" &&
+          evidence.verifiedBy !== grant.recordedBy &&
+          evidence.verifiedAt !== undefined &&
+          evidence.verifiedAt > req.at
+        )
+          ends.push(evidence.verifiedAt);
+      }
+    }
   }
   return {
     schemaVersion: "eligibility-decision/2",

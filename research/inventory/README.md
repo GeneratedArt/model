@@ -70,3 +70,7 @@ even when the cell text stays the same.
 Run `pnpm test research/inventory packages/ingest-drive` for pagination and revision checks.
 The current cloud session has no authorized Drive connector or mounted export. The canonical
 register and live counts retain their pending status.
+
+A range read is counted only when its revision and file ancestry match the listing and the
+file and its ancestors are readable. Stale or denied range bytes cannot become current rows.
+A narrow reread only supersedes previously staged rows inside its exact column and row bounds.
