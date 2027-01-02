@@ -47,3 +47,12 @@ test(
     assert.equal(result.status, 0, result.stderr);
   },
 );
+
+test("the synchronized fixture timeline protects gaps, normalized locality and consent", () => {
+  const result = spawnSync("python3", ["-B", "apps/art-inputs/test_timeline.py"], {
+    encoding: "utf8",
+    timeout: 45_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});

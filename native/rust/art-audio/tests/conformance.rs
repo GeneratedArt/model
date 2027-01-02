@@ -232,3 +232,38 @@ fn bounded_cancellation_is_faded_and_header_matches_decoded_length() {
         &all[short.len() - 48..short.len() - 4]
     );
 }
+
+#[test]
+fn arrival_is_ceiled_once_on_the_canonical_audio_clock() {
+    use generatedart_art_audio::{sample_at_observation, Refusal};
+    assert_eq!(sample_at_observation(1, 48_000, 1, 1), Ok(1));
+    assert_eq!(sample_at_observation(125, 48_000, 1, 1), Ok(6));
+    assert_eq!(sample_at_observation(125, 48_000, 1, 7), Ok(1));
+    assert_eq!(sample_at_observation(126, 48_000, 1, 1), Ok(7));
+    assert_eq!(
+        sample_at_observation(3_600_000_000, 48_000, 1, 1),
+        Ok(172_800_000)
+    );
+    assert_eq!(
+        sample_at_observation(125, 48_000, 1, 0),
+        Err(Refusal::InvalidClock)
+    );
+    assert_eq!(
+        sample_at_observation(u64::MAX, u32::MAX, u32::MAX, 1),
+        Err(Refusal::InvalidClock)
+    );
+}
+
+#[test]
+fn clock_command_reports_exact_fractional_boundaries() {
+    let binary = env!("CARGO_BIN_EXE_generatedart-art-audio");
+    let result = std::process::Command::new(binary)
+        .args(["--clock", "48000", "30000", "1001", "5"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap().trim(),
+        r#"{"version":1,"sampleRate":48000,"fps":[30000,1001],"boundaries":[0, 1601, 3203, 4804, 6406, 8008]}"#
+    );
+}

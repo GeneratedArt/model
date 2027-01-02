@@ -20,3 +20,9 @@ change fails. The receipt identifies the reference recipe digests and keeps the 
 qualification unmeasured. At the pinned platform revision, the v1 initializer derives
 variation and palettes from recipe-dependent seeds. See the [v1 initializer](https://github.com/GeneratedArt/platform/blob/bf35b1cf53a734911f3187a6ccd0306240cf657c/workers/api/client/engine/v1/index.ts)
 and [painter setup](https://github.com/GeneratedArt/platform/blob/bf35b1cf53a734911f3187a6ccd0306240cf657c/workers/api/client/engine/v1/painters.ts).
+
+Run `python3 -B bench/split-locality/sensor_movie.py before.mov after.mov --tile 0` to compare
+two synchronized synthetic performances at 384 × 216. The checker decodes RGB independently
+and requires at least one changed frame in the selected tile and zero changed rows outside it.
+Tile numbering starts at zero and follows row order. Use the same recipe when the experiment
+changes a single source observation.

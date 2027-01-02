@@ -24,3 +24,9 @@ explicit gap. Fixed display gain localizes edits to overlapping windows. With au
 changed peak can affect the whole view. The optional octave shift maps measured bins to original
 damped cues and timestamps them at window availability. Use `--recurrence 0.15` for the
 paired-sample radial drawing. Restore the earlier ceiling, window settings and source to replay.
+
+The picker also exposes `short-spectrum` and `long-spectrum` fixtures from the original chirp.
+Their adapters use 16- and 64-observation windows respectively. Peak frequency and a fixed-scale
+strength estimate cross into the mapping path. The observation timestamp is the window centre.
+Availability is the later of the final supporting observation and the last supporting arrival.
+Missing, stale or invalid input masks the window. No interpolation creates a fabricated peak.

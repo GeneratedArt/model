@@ -85,8 +85,46 @@ fn graph(args: &[std::ffi::OsString]) -> Result<(), String> {
     Ok(())
 }
 
+fn clock(args: &[std::ffi::OsString]) -> Result<(), String> {
+    use generatedart_art_audio::sample_at_frame;
+
+    let [_, rate, numerator, denominator, count] = args else {
+        return Err("usage: art-audio --clock RATE NUMERATOR DENOMINATOR COUNT".into());
+    };
+    let uint = |token: &std::ffi::OsString| parse::<u32>(token.to_str().ok_or("invalid_argument")?);
+    let (rate, numerator, denominator, count) = (
+        uint(rate)?,
+        uint(numerator)?,
+        uint(denominator)?,
+        uint(count)?,
+    );
+    if !matches!(rate, 44_100 | 48_000)
+        || numerator == 0
+        || denominator == 0
+        || !(1..=600).contains(&count)
+    {
+        return Err("invalid_clock_query".into());
+    }
+    let end = sample_at_frame(u64::from(count), rate, numerator, denominator)
+        .map_err(|_| "invalid_clock_query")?;
+    if end > u64::from(rate) * 20 || end < u64::from(count) {
+        return Err("invalid_clock_query".into());
+    }
+    let starts = (0..=u64::from(count))
+        .map(|frame| sample_at_frame(frame, rate, numerator, denominator))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid_clock_query")?;
+    println!(
+        "{{\"version\":1,\"sampleRate\":{rate},\"fps\":[{numerator},{denominator}],\"boundaries\":{starts:?}}}"
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).take(10).collect();
+    if args.first().is_some_and(|arg| arg == "--clock") {
+        return clock(&args);
+    }
     if args.first().is_some_and(|arg| arg == "--graph") {
         return graph(&args);
     }
