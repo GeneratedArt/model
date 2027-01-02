@@ -2,9 +2,11 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { renderStudy, verifyStudy } from "../../../labs/dimensional-studies/src/index.ts";
 import { isPlainObject, structuredDigest } from "../../../packages/contracts/src/index.ts";
-import { SYNTHETIC_SENSOR } from "./index.ts";
+import { type SyntheticInputBinding } from "../../../packages/art-output-plans/src/workflow.ts";
 
-export function mappedSensorStudy() {
+export const SYNTHETIC_SENSOR = Object.freeze([1, 3, 5, 3, 1, 2, 4, 2]);
+
+export function readSensorBinding() {
   const script = fileURLToPath(new URL("./sensor_fixture.py", import.meta.url));
   const result = spawnSync("python3", ["-I", "-B", script], {
     input: JSON.stringify(SYNTHETIC_SENSOR),
@@ -44,13 +46,25 @@ export function mappedSensorStudy() {
     return invalid;
   }
   const seed = values.reduce((n, value, index) => n + Math.round(1000 * value) * (index + 1), 0);
+  const binding: SyntheticInputBinding = {
+    kind: "synthetic_sensor",
+    mappingDigest: structuredDigest("concept-studio/v1/sensor-mapping", mapping),
+    seed,
+  };
+  return { status: "mapped" as const, binding };
+}
+
+export function mappedSensorStudy() {
+  const input = readSensorBinding();
+  if (input.status !== "mapped") return input;
+  const { seed, mappingDigest } = input.binding;
   const study = renderStudy("ink", seed);
   return {
     status: "rendered" as const,
     verified: verifyStudy(study),
     evidenceClass: "synthetic",
     source: "built-in-synthetic-wave",
-    mappingDigest: structuredDigest("concept-studio/v1/sensor-mapping", mapping),
+    mappingDigest,
     seed,
     receipt: study.receipt,
   };

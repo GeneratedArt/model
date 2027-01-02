@@ -56,7 +56,7 @@ export async function renderApproved(
   if (approvedPlan.status !== "planned") throw new Error(approvedPlan.reason);
   return dispatchWorkflow(
     selection,
-    studioWorkflow(seed),
+    studioWorkflow(seed, undefined, approvedPlan.workflow.syntheticInput),
     workflowDigest,
     authorize,
     async () => {
@@ -75,6 +75,10 @@ export async function renderApproved(
           !verify(result)
         )
           throw new Error("unverified_studio_output");
+        checkView(dialogue, view);
+        if ((authorize(structuredClone(result.settings.workflow)) as unknown) !== true)
+          throw new Error("dispatch_authorization_ended");
+        active.throwIfAborted();
         if (!dialogue.finishPreview(attempt, result.receipt.digest))
           throw new Error("preview_superseded");
         return result;
@@ -135,8 +139,20 @@ export function proposeReferenceEdit(
 export function evidencePackage(bundle: Bundle, retained: RetainedSelection) {
   if (retained.selection !== bundle.receipt.digest || !verify(bundle))
     throw new Error("unapproved_evidence");
+  const recipe = {
+    schema: "generatedart.studio-recipe/v1",
+    engine: "offline-visual-program-v1",
+    direction: bundle.settings.direction,
+    subjects: bundle.settings.workflow.subjectIds,
+    palette: bundle.settings.palette,
+    camera: bundle.settings.camera,
+    graph: bundle.program,
+    workflow: bundle.settings.workflow,
+    syntheticInput: bundle.settings.workflow.syntheticInput ?? null,
+  };
   const artifacts: Readonly<Record<string, string | Uint8Array>> = {
     ...bundle.source,
+    "recipe.json": JSON.stringify(recipe, null, 2) + "\n",
     "art.svg": bundle.still,
     "art.png": Uint8Array.from(bundle.raster),
     "scene.json": bundle.scene,

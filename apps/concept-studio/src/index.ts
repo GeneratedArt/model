@@ -2,7 +2,7 @@ import { ArtDialogue } from "../../art-dialogue/src/history.ts";
 import { type VoiceInput } from "../../voice-input/src/voice.ts";
 import { decodePng, encodePng } from "../../../bench/browser/src/png.ts";
 import { decodeGlb, encodeGlb } from "../../../bench/procedural-3d/src/gltf.ts";
-import { surface, type Instance } from "../../../bench/procedural-3d/src/mesh.ts";
+import { lathe, surface, sweep, type Instance } from "../../../bench/procedural-3d/src/mesh.ts";
 import { renderStudy, verifyStudy } from "../../../labs/dimensional-studies/src/index.ts";
 import {
   approveBrief,
@@ -16,6 +16,7 @@ import {
   buildWorkflow,
   outputFor,
   type WorkflowRequest,
+  type SyntheticInputBinding,
 } from "../../../packages/art-output-plans/src/workflow.ts";
 import {
   compileProject,
@@ -35,12 +36,20 @@ import {
 } from "../../../research/art-direction/src/direction.ts";
 import { evidenceDigest } from "../../../evaluation/protocol/src/evidence.ts";
 import { encodeLoop, inspectLoop } from "./video.ts";
+import { readSensorBinding, SYNTHETIC_SENSOR } from "./sensor.ts";
+
+export { SYNTHETIC_SENSOR };
 
 export const FOLD_BRIEF =
   "three blue forms circle an empty centre; folded paper; keep the centre fixed; use no red; slowly unfold; make a six-second loop";
 export const SENSOR_BRIEF =
   "three blue forms circle an empty centre; keep the centre fixed; use no red; make a six-second loop";
-export const SYNTHETIC_SENSOR = Object.freeze([1, 3, 5, 3, 1, 2, 4, 2]);
+const syntheticSessions = new WeakMap<ArtDialogue, SyntheticInputBinding>();
+const palettes = {
+  blue: ["#6eb6f5", "#2870c0", "#a9d8fc", "#3989e2"],
+  green: ["#8cc6a0", "#43896b", "#d0ebae", "#72b876"],
+  red: ["#f29689", "#bf524e", "#ffbaaa", "#d76b61"],
+} as const;
 type Direction = Selection["direction"]["structure"]["id"];
 const programSeed = { minimum: 0, maximum: 0xffffffff };
 const CAMERA = { target: [0, 0, 0], position: [0, 2.4, 5.2], kind: "orthographic" } as const;
@@ -58,6 +67,7 @@ const media = [
 export function studioWorkflow(
   seed: number,
   audiovisual?: WorkflowRequest["audiovisual"],
+  syntheticInput?: SyntheticInputBinding,
 ): WorkflowRequest {
   const outputs: PlanRequest[] = media.map(([medium, method]) => ({
     medium,
@@ -71,7 +81,13 @@ export function studioWorkflow(
     framesPerSecond: 12,
     frameAtMs: medium === "svg" || medium === "raster" ? 0 : null,
   }));
-  return { version: 1, seed, outputs, ...(audiovisual === undefined ? {} : { audiovisual }) };
+  return {
+    version: 1,
+    seed,
+    outputs,
+    ...(audiovisual === undefined ? {} : { audiovisual }),
+    ...(syntheticInput === undefined ? {} : { syntheticInput }),
+  };
 }
 
 export function draft(text: string, language = "en") {
@@ -99,28 +115,51 @@ export function start(brief: CreativeBrief, direction: Direction, seed: number) 
   ]);
 }
 
+/** Admit only the original local synthetic mapping. The session seed is derived by #234. */
+export function startSensorCommission(brief: CreativeBrief, direction: Direction) {
+  const mapped = readSensorBinding();
+  if (mapped.status !== "mapped") return mapped;
+  const session = start(brief, direction, mapped.binding.seed);
+  syntheticSessions.set(session, mapped.binding);
+  return { status: "started" as const, session, input: structuredClone(mapped.binding) };
+}
+
 export function compare(brief: CreativeBrief) {
   return alternatives(approveBrief(brief, brief.revision));
 }
 
 export function plan(dialogue: ArtDialogue) {
-  return planSelection(dialogue.snapshot.selection, dialogue.snapshot.seed);
+  const { selection, seed } = dialogue.snapshot;
+  return planSelection(selection, seed, syntheticSessions.get(dialogue));
 }
 
-function planSelection(selection: Selection, seed: number) {
+function planSelection(selection: Selection, seed: number, syntheticInput?: SyntheticInputBinding) {
   const controls = semanticControls(selection.approved.brief);
+  const excludes = Array.isArray(controls.excludedColours) ? controls.excludedColours : [];
+  const allowedColours = Object.keys(palettes).filter((colour) => !excludes.includes(colour));
+  const colours: readonly unknown[] = Array.isArray(controls.palette)
+    ? controls.palette
+    : allowedColours.slice(0, 1);
+  const count = typeof controls.subjectCount === "number" ? controls.subjectCount : 1;
   if (
-    controls.subjectCount !== 3 ||
+    count < 1 ||
+    count > 4 ||
     controls.centreEmpty !== true ||
     controls.centreFixed !== true ||
-    !Array.isArray(controls.palette) ||
-    controls.palette.join() !== "blue" ||
+    colours.length === 0 ||
+    !colours.every((name) => typeof name === "string" && allowedColours.includes(name)) ||
     controls.durationMs !== 6000 ||
     (controls.frameRate !== undefined && controls.frameRate !== 12) ||
-    (controls.geometry !== undefined && controls.geometry !== "folded_surface") ||
-    (controls.motion !== undefined && controls.motion !== "unfold") ||
-    (controls.composition !== undefined && controls.composition !== "orbit") ||
+    (controls.geometry !== undefined &&
+      !["folded_surface", "line", "point"].includes(String(controls.geometry))) ||
+    (controls.motion !== undefined &&
+      controls.motion !== "unfold" &&
+      controls.motion !== "drift") ||
+    (controls.composition !== undefined &&
+      !["orbit", "left_of_centre"].includes(String(controls.composition))) ||
     (controls.material !== undefined && controls.material !== "paper") ||
+    controls.subject !== undefined ||
+    controls.rhythm !== undefined ||
     (controls.roughnessPercent !== undefined && controls.roughnessPercent !== 85) ||
     (controls.opacityPercent !== undefined && controls.opacityPercent !== 100) ||
     (controls.interaction !== undefined && controls.interaction !== "none") ||
@@ -133,7 +172,7 @@ function planSelection(selection: Selection, seed: number) {
     return {
       status: "refused",
       reason: "unsupported-brief",
-      next: "Use the three-form fixture at 12 fps.",
+      next: "Review the one-to-four-form profile with a fixed, empty centre and a six-second loop at 12 fps.",
     } as const;
   const speed = typeof controls.outerSpeed === "number" ? controls.outerSpeed : 100;
   if (speed !== 100 && speed !== 50)
@@ -144,7 +183,7 @@ function planSelection(selection: Selection, seed: number) {
     } as const;
   let workflow;
   try {
-    workflow = buildWorkflow(selection, studioWorkflow(seed));
+    workflow = buildWorkflow(selection, studioWorkflow(seed, undefined, syntheticInput));
   } catch {
     return {
       status: "refused",
@@ -156,8 +195,11 @@ function planSelection(selection: Selection, seed: number) {
   return {
     status: "planned",
     seed,
-    palette: ["#6eb6f5", "#2870c0", "#a9d8fc"],
-    count: 3,
+    palette: Array.from({ length: count }, (_, index) => {
+      const colour = colours[index % colours.length] as keyof typeof palettes;
+      return palettes[colour][index] ?? palettes[colour][0];
+    }),
+    count,
     direction: selection.direction.structure.id,
     camera: CAMERA,
     speed,
@@ -176,7 +218,9 @@ function placement(settings: StudioPlan, index: number) {
   if (!subject) throw new Error("missing-subject");
   const { xMilli, yMilli } = subject.transform;
   const heading = Math.atan2(yMilli, xMilli) + ((settings.seed % 12) * Math.PI) / 180;
-  return { subject, heading, x: 25 * Math.cos(heading), y: 25 * Math.sin(heading) };
+  if (outputFor(settings.workflow, "code").anchors.composition === "orbit")
+    return { subject, heading, x: 25 * Math.cos(heading), y: 25 * Math.sin(heading) };
+  return { subject, heading, x: xMilli / 12, y: yMilli / 12 };
 }
 
 function folds(settings: Extract<ReturnType<typeof plan>, { status: "planned" }>): VisualProgram {
@@ -219,7 +263,8 @@ function folds(settings: Extract<ReturnType<typeof plan>, { status: "planned" }>
     nodes.push(node(layer, "material", [movement], [i, 1, 1]));
     layers.push(layer);
   }
-  nodes.push(node("layers", "blend", layers, []), node("result", "output", ["layers"], []));
+  if (layers.length === 1) nodes.push(node("result", "output", layers, []));
+  else nodes.push(node("layers", "blend", layers, []), node("result", "output", ["layers"], []));
   return {
     version: 1,
     width: 80,
@@ -275,7 +320,28 @@ function compileArtifacts(settings: StudioPlan, program: VisualProgram) {
   if (mark !== circles.length) throw new Error("vector-layer-count");
   const still = [...lines.slice(0, 2), ...groups, "</svg>"].join("\n");
   const sheet = { size: 0.36, lift: 0.12, subdivisions: 6, seed: settings.seed };
-  const mesh = surface(sheet.size, sheet.lift, sheet.subdivisions, sheet.seed);
+  const path = [
+    [-0.18, -0.07],
+    [0, 0.12],
+    [0.18, -0.07],
+  ] as const;
+  const profile = [
+    [0.08, -0.12],
+    [0.13, 0],
+    [0.08, 0.12],
+  ] as const;
+  const spatial =
+    settings.direction === "flow-lines"
+      ? { kind: "sweep" as const, path, radius: 0.03, sides: 12 }
+      : settings.direction === "point-field"
+        ? { kind: "lathe" as const, profile, sides: 16 }
+        : { kind: "sheet" as const, ...sheet };
+  const mesh =
+    spatial.kind === "sweep"
+      ? sweep(spatial.path, spatial.radius, spatial.sides)
+      : spatial.kind === "lathe"
+        ? lathe(spatial.profile, spatial.sides)
+        : surface(spatial.size, spatial.lift, spatial.subdivisions, spatial.seed);
   const linear = (hex: string) => {
     const srgb = Number.parseInt(hex, 16) / 255;
     return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
@@ -308,7 +374,7 @@ function compileArtifacts(settings: StudioPlan, program: VisualProgram) {
     schema: "generatedart.turntable-scene-fixture/v1",
     mesh: glb.digest,
     subjects: instances.map(({ id, offset }) => ({ id, offset })),
-    sheet,
+    ...(spatial.kind === "sheet" ? { sheet } : { geometry: spatial }),
     camera: settings.camera,
     palette: settings.palette,
     keyframes: Array.from({ length: 12 }, (_, frame) => ({
@@ -348,7 +414,7 @@ function studioReceipt(
 export function render(dialogue: ArtDialogue, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const { selection, seed } = dialogue.snapshot;
-  const settings = planSelection(selection, seed);
+  const settings = planSelection(selection, seed, syntheticSessions.get(dialogue));
   if (settings.status === "refused") return settings;
   const program = folds(settings);
   const { source, still, scene, mesh } = compileArtifacts(settings, program);
@@ -392,7 +458,13 @@ export function verify(bundle: Bundle) {
     const { receipt, still, scene, mesh, raster, video, program, source, settings, approval } =
       bundle;
     const { digest, ...body } = receipt;
-    const reviewed = planSelection(approval, settings.seed);
+    const input = settings.workflow.syntheticInput;
+    if (input !== undefined) {
+      const checked = readSensorBinding();
+      if (checked.status !== "mapped" || evidenceDigest(checked.binding) !== evidenceDigest(input))
+        return false;
+    }
+    const reviewed = planSelection(approval, settings.seed, input);
     if (
       reviewed.status !== "planned" ||
       evidenceDigest(reviewed) !== evidenceDigest(settings) ||

@@ -208,6 +208,23 @@ export class ArtDialogue {
     this.#invalidate();
   }
 
+  /** Restore a reviewed ancestor as a new revision. History and newer previews remain attributable. */
+  restore(revision: number, view: View): void {
+    this.#check(view);
+    const branch = this.#branch();
+    const target = ancestors(branch.head).get(revision);
+    if (!target || target === branch.head) throw new Error("invalid_restore_point");
+    if (
+      branch.head.state.regions.some(
+        ({ id, current, generated }) =>
+          current !== generated &&
+          target.state.regions.find((region) => region.id === id)?.current !== current,
+      )
+    )
+      throw new Error("manual_code_conflict");
+    this.#write(structuredClone(target.state));
+  }
+
   fork(name: string, view: View): void {
     this.#check(view);
     if (!/^[a-z][a-z0-9-]{0,31}$/u.test(name) || this.#branches.has(name))

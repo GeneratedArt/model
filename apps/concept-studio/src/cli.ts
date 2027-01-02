@@ -6,9 +6,72 @@ import { previewPlan, renderApproved } from "./lifecycle.ts";
 import { mappedSensorStudy } from "./sensor.ts";
 import { compareStages } from "../../../packages/art-output-plans/src/workflow.ts";
 
+import { openCommission, previewCommission, renderCommission } from "./commissions.ts";
+
 const args = process.argv.slice(2);
 try {
-  if (args.length === 1 && args[0] === "--sensor") {
+  if (args[0] === "--commission-draft" && args.length === 2 && args[1] !== undefined) {
+    console.log(JSON.stringify(previewCommission(args[1]), null, 2));
+  } else if (
+    args[0] === "--commission-plan" ||
+    args[0] === "--commission-render" ||
+    args[0] === "--commission-save"
+  ) {
+    const [command, id, direction, confirmedPlan, confirmedReceipt, directory] = args;
+    const required =
+      command === "--commission-plan" ? 3 : command === "--commission-render" ? 4 : 6;
+    const slower = args.length === required + 1 && args.at(-1) === "--slower";
+    if ((!slower && args.length !== required) || !id || !direction)
+      throw new Error("invalid_commission_command");
+    const opened = openCommission(id, direction, slower);
+    if (opened.status === "blocked") {
+      console.log(JSON.stringify(opened, null, 2));
+      process.exitCode = 1;
+    } else {
+      try {
+        if (command === "--commission-plan") {
+          console.log(
+            JSON.stringify(
+              {
+                ...opened.plan.settings,
+                restorePoints: opened.session.history(),
+              },
+              null,
+              2,
+            ),
+          );
+        } else {
+          if (!confirmedPlan) throw new Error("missing_plan_approval");
+          const { bundle, diagnostics } = await renderCommission(
+            opened,
+            confirmedPlan,
+            new AbortController().signal,
+          );
+          if (command === "--commission-save") {
+            if (!confirmedReceipt || !directory) throw new Error("unapproved_evidence");
+            console.log(
+              JSON.stringify(saveStudioBundle(bundle, confirmedReceipt, directory), null, 2),
+            );
+          } else {
+            console.log(
+              JSON.stringify(
+                {
+                  receipt: bundle.receipt,
+                  diagnostics,
+                  history: opened.session.history(),
+                  artistReview: "pending",
+                },
+                null,
+                2,
+              ),
+            );
+          }
+        }
+      } finally {
+        opened.session.forget();
+      }
+    }
+  } else if (args.length === 1 && args[0] === "--sensor") {
     const evidence = mappedSensorStudy();
     console.log(JSON.stringify(evidence, null, 2));
     if (evidence.status === "blocked") process.exitCode = 1;
@@ -76,13 +139,26 @@ try {
     }
   } else {
     console.error(
-      "usage: node apps/concept-studio/src/cli.ts [--sensor | --video | --lifecycle | [--save | --save-revision] <private-root> <confirmed-receipt>]",
+      "usage: node apps/concept-studio/src/cli.ts [--sensor | --video | --lifecycle | --commission-draft <fixture> | --commission-plan <fixture> <direction> | --commission-render <fixture> <direction> <plan-digest> | --commission-save <fixture> <direction> <plan-digest> <receipt> <private-root>]",
     );
     process.exitCode = 2;
   }
 } catch (error) {
   console.error(
-    error instanceof Error && error.message === "unapproved_evidence"
+    error instanceof Error &&
+      [
+        "unapproved_evidence",
+        "unknown_commission",
+        "invalid_commission_command",
+        "direction_unavailable",
+        "missing_plan_approval",
+        "stale_workflow_approval",
+        "unsupported-brief",
+        "unsupported-output-plans",
+        "loop-rate-unsupported",
+        "dispatch_denied",
+        "dispatch_authorization_ended",
+      ].includes(error.message)
       ? error.message
       : "studio_fixture_unverified",
   );

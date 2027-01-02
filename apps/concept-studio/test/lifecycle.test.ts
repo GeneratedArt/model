@@ -185,6 +185,13 @@ test("scoped reference feedback preserves the centre, supports inverse and expos
       ),
     /reference_digest_mismatch/u,
   );
+  let checks = 0;
+  assert.throws(
+    () =>
+      proposeReferenceEdit(session, session.view(), before, reference, scope, () => ++checks === 1),
+    /reference_rights_ended/u,
+  );
+  assert.equal(checks, 2);
   const feedback = proposeReferenceEdit(
     session,
     session.view(),
