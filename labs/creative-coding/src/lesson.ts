@@ -195,6 +195,24 @@ export function observeStudy(study: Study, input: VisualProgram) {
 export function describeStudy(study: Study) {
   const program = studyProgram(study);
   const base = programDigest(program);
+  const neutral = rasterReference(program, 15, pointer);
+  const controls = program.controls.map((control) => {
+    const changed = applyEdit(program, {
+      base,
+      changes: [{ control: control.name, from: control.value, to: control.maximum }],
+    });
+    const output = rasterReference(changed.program, 15, pointer);
+    return {
+      ...control,
+      affected: changed.affected,
+      preview: {
+        value: control.maximum,
+        changedBounds: changedBounds(neutral.rgba, output.rgba, program.width, program.height),
+        rgbaDigest: rasterDigest(output.width, output.height, output.rgba),
+        undoRestored: applyEdit(changed.program, changed.inverse).digest === base,
+      },
+    };
+  });
   return {
     version: 1,
     evidenceClass: "synthetic",
@@ -206,13 +224,7 @@ export function describeStudy(study: Study) {
     pointer,
     graph: base,
     operations: program.nodes.map(({ id, op, inputs }) => ({ id, op, inputs })),
-    controls: program.controls.map((control) => ({
-      ...control,
-      affected: applyEdit(program, {
-        base,
-        changes: [{ control: control.name, from: control.value, to: control.maximum }],
-      }).affected,
-    })),
+    controls,
     neutral: observeStudy(study, program),
     deliberateFault: observeStudy(study, makeStudyFault(study)),
     alternative: study.alternative ?? null,

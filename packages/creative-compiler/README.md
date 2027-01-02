@@ -13,3 +13,12 @@ Two original graphs per target run through the source emitter and syntax check. 
 The emitter uses fixed field order, so compiling the same graph after JSON interchange produces the same files and source spans. The dependency review callback receives the digest of the bytes that will be emitted. Re-entrant changes cannot substitute a different vendor file or graph. The three-way merge preserves insertions when a changed generated line has an unambiguous base match. It reports ambiguous alignment and overlapping edits as conflicts.
 
 `verifyCompiledRecipe` recompiles the graph and checks file bytes, entrypoint, timing, seed, parameters and random streams against an existing ArtworkManifest v1. A re-sealed manifest with a changed parameter value fails despite identical source bytes. The result verifies reproducibility metadata. Artist judgment and runtime qualification remain separate.
+
+## Opt-in Three.js GLSL
+
+The host can set `shader: "flat-glsl/v1"` on the Three.js profile to emit an editable
+`flat-shader.mjs` with fixed vertex and fragment shaders. This preserves the graph digest and
+changes the target project digest. The material uses the existing typed palette and alpha, with the
+same draw order. A different target or shader identifier is refused. No model-supplied shader text
+enters the source. Reviewed Three.js bytes remain required. Shader compilation and appearance
+on a qualified device need observed runtime evidence.
