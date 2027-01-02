@@ -19,6 +19,8 @@ export interface DispatchOptions {
   readonly principals: readonly Principal[];
   /** One implementation per profile. A task whose profile has none is left pending. */
   readonly workers: Readonly<Record<string, Worker>>;
+  /** Exact subject revisions for work that was planned against a specific branch head. */
+  readonly pinnedBases?: ReadonlyMap<string, string>;
   readonly heartbeatMs: number;
   /** Calls back repeatedly until stopped. Replaceable, so tests need no real time. */
   readonly every?: (ms: number, callback: () => void) => () => void;
@@ -42,6 +44,7 @@ export async function dispatch(
   const ended: { taskId: string; outcome: string }[] = [];
   const failures: unknown[] = [];
   const denied = new Set<string>();
+  const pins = new Map(options.pinnedBases);
 
   const start = async (): Promise<boolean> => {
     if (options.signal?.aborted === true || failures.length > 0) return false;
@@ -70,11 +73,16 @@ export async function dispatch(
       busy.add(principal.id);
       let lease: Lease;
       try {
-        lease = await orchestrator.acquire(task.id, principal.id);
+        lease = await orchestrator.acquire(task.id, principal.id, pins.get(task.id));
       } catch (error) {
         busy.delete(principal.id);
         if (isRefusal(error)) {
           denied.add(task.id);
+          continue;
+        }
+        if (error instanceof OrchestratorError && error.code === "stale_base") {
+          denied.add(task.id);
+          ended.push({ taskId: task.id, outcome: "stale_base" });
           continue;
         }
         // Another coordinator call may have taken the task or its paths first.

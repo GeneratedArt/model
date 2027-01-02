@@ -23,7 +23,13 @@ closing SQLite and discarding the lab. Drop the opt-in preview column with
 violated invariant, event digest and observation digest. Tests perturb
 observations outside the Worker fixture to show that independent checks
 flag cross-owner responses, release substitution, duplicate effects and
-row/object disagreement. The foundation references are pinned in the
+row/object disagreement. The engineering fixture can vary the Worker, client, SQLite schema
+and queue configuration independently. A new preview client requires the approved SQLite column
+before it can persist a preview. Old client requests remain usable during this mismatch.
+The suite also checks 32 × 32 renderer framing using the existing composition engine and an
+independent pixel-bounds measurement.
+
+The foundation references are pinned in the
 [platform replay code](https://github.com/GeneratedArt/platform/blob/fc8063130a9e8dbf38b1486036fbd0244a997c80/workers/api/src/account/replay.ts),
 [consent contract](https://github.com/GeneratedArt/platform/blob/fc8063130a9e8dbf38b1486036fbd0244a997c80/docs/contracts/consumer-identity-consent.md)
 and [master contract](https://github.com/GeneratedArt/platform/blob/fc8063130a9e8dbf38b1486036fbd0244a997c80/docs/contracts/print-masters.md).

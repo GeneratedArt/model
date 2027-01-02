@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { evaluateFixturePatch, proposeFixturePatch } from "../src/index.ts";
 const base = "1".repeat(40);
 
-for (const feature of ["preview-field", "queue-recovery"] as const) {
+for (const feature of ["preview-field", "queue-recovery", "render-framing"] as const) {
   test(feature + " has repeatable red, green and reversed observations", async () => {
     const patch = proposeFixturePatch(base, feature);
     const result = await evaluateFixturePatch(patch, base);

@@ -50,6 +50,8 @@ export interface ReviewInputs {
   subject: PatchSubject;
   /** Resolved by the host from current checkout and reviewer-owned inputs. */
   current: { base: string; head: string; oracle: string; environment: string; policy: string };
+  /** Resolved independently from Git or the accepted scoped draft. */
+  checkout?: Pick<PatchSubject, "baseTree" | "headTree" | "patch">;
   /** Scope and checks come from the reviewed task and evaluator, respectively. */
   scope: readonly string[];
   requirements: readonly string[];
@@ -82,7 +84,15 @@ function validateSubject(subject: PatchSubject) {
   );
 }
 
-function judge({ subject, current, scope, requirements, regression, runs }: ReviewInputs) {
+function judge({
+  subject,
+  current,
+  checkout,
+  scope,
+  requirements,
+  regression,
+  runs,
+}: ReviewInputs) {
   if (!validateSubject(subject)) return "invalid-subject";
   if (
     subject.base !== current.base ||
@@ -90,6 +100,13 @@ function judge({ subject, current, scope, requirements, regression, runs }: Revi
     subject.oracle !== current.oracle ||
     subject.environment !== current.environment ||
     subject.policy !== current.policy
+  )
+    return "stale-subject";
+  if (
+    checkout &&
+    (checkout.baseTree !== subject.baseTree ||
+      checkout.headTree !== subject.headTree ||
+      checkout.patch !== subject.patch)
   )
     return "stale-subject";
   if (subject.paths.some((path) => !scope.includes(path))) return "outside-scope";

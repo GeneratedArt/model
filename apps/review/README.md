@@ -18,3 +18,7 @@ the independent human decision still applies to the current packet.
 Run `pnpm test apps/review apps/feature-builder`. Remove the packet consumer to
 roll back. The independent 40/50 cohort and qualified container or browser
 execution remain outstanding.
+
+When an independently reconstructed checkout is available, pass its base tree, candidate tree
+and patch identity through `checkout`. A substituted tree or diff blocks the packet even when the
+branch title and head revision still match.
