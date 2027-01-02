@@ -9,17 +9,26 @@ from speech import Ambiguity, DecoderProfile, Segment, SpeechError
 
 NUMBER = re.compile(r"\b(?:\d+(?:[.,]\d+)?|three|thirteen|thirty|six|trece|treinta|tres|seis|trois|treize|trente)\b", re.I)
 EXCLUSION = re.compile(r"\b(?:no|never|not|sin|sans|pas)\b", re.I)
-TERM = re.compile(r"\b(?:[234]d|wgsl|glsl|shader|shaders|nuanceur)\b", re.I)
+TERM = re.compile(
+    r"\b(?:[234]d|wgsl|glsl|shader|shaders|nuanceur|p5|quaternion|fourier|"
+    r"left|right|izquierda|derecha|gauche|droite|red|green|blue|rojo|verde|azul|"
+    r"rouge|vert|bleu)\b", re.I
+)
+COUNT_ALTERNATIVES = {
+    "thirteen": "thirty", "thirty": "thirteen",
+    "trece": "treinta", "treinta": "trece",
+    "treize": "trente", "trente": "treize",
+}
 SILENCE = {"[silence]", "(silence)", "[music]", "[noise]", "[inaudible]"}
 
 
 def ambiguity(text: str, score: float | None) -> Ambiguity | None:
     if EXCLUSION.search(text):
         return "exclusion"
-    if TERM.search(text):
-        return "term"
     if NUMBER.search(text):
         return "number"
+    if TERM.search(text):
+        return "term"
     return "low_signal" if score is not None and score < -1 else None
 
 
@@ -57,11 +66,16 @@ class PythonWhisper:
 
     def frames(self, pcm: memoryview, language: str | None, check: Callable[[], None]) -> Iterable[Segment]:
         check()
-        result = self._model.transcribe(
-            self._normalize(pcm), task="transcribe", language=language.split("-")[0] if language else None,
-            fp16=False, temperature=0.0, condition_on_previous_text=False,
-            initial_prompt=" ".join(self._hints) if self._hints else None,
-        )
+        audio = self._normalize(pcm)
+        try:
+            result = self._model.transcribe(
+                audio, task="transcribe", language=language.split("-")[0] if language else None,
+                fp16=False, temperature=0.0, condition_on_previous_text=False, verbose=None,
+                initial_prompt=" ".join(self._hints) if self._hints else None,
+            )
+        finally:
+            if self._normalize is whisper_samples:
+                audio.fill(0)
         check()
         if not isinstance(result, Mapping):
             raise SpeechError("invalid_whisper_result")
@@ -92,7 +106,18 @@ class PythonWhisper:
             score = row.get("avg_logprob")
             if score is not None and (type(score) not in (int, float) or not isfinite(score) or not -100 <= score <= 0):
                 raise SpeechError("invalid_whisper_segment")
-            yield Segment(start_ms, end_ms, detected, text, ambiguity(text, score), (), score)
+            quiet = row.get("no_speech_prob")
+            if quiet is not None and (type(quiet) not in (int, float) or not isfinite(quiet) or not 0 <= quiet <= 1):
+                raise SpeechError("invalid_whisper_segment")
+            if quiet is not None and quiet >= .6 and (score is None or score < -1):
+                continue
+            review = "clipped" if round(end * 1000) > limit else ambiguity(text, score)
+            alternatives = ()
+            if review == "number":
+                count = NUMBER.search(text)
+                if count and (substitute := COUNT_ALTERNATIVES.get(count.group().casefold())):
+                    alternatives = (text[:count.start()] + substitute + text[count.end():],)
+            yield Segment(start_ms, end_ms, detected, text, review, alternatives, score)
 
 
 class WhisperCpp:

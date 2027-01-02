@@ -60,7 +60,7 @@ interface Review extends SpeechResult {
 export interface VoicePorts {
   readonly now: () => number;
   readonly after: (ms: number, fn: () => void) => () => void;
-  readonly capture: (signal: AbortSignal) => Promise<Capture>;
+  readonly capture: (signal: AbortSignal, lost: () => void) => Promise<Capture>;
   readonly transcribe: (handle: string, signal: AbortSignal) => Promise<SpeechResult>;
   /** Trust belongs to the host, never to the decoder's declared evidence class. */
   readonly verifyLocal?: (handle: string, result: SpeechResult) => boolean;
@@ -249,17 +249,24 @@ export class VoiceInput {
     this.#session = session;
     this.#expiresAt = consent.expiresAtMs;
     this.#state = "requested";
-    this.#stopTimer = this.#ports.after(remaining, () => {
-      if (this.#session === session) this.discard();
-    });
-    return session;
+    try {
+      this.#stopTimer = this.#ports.after(remaining, () => {
+        if (this.#session === session) this.discard();
+      });
+      return session;
+    } catch {
+      this.#clear("denied");
+      return null;
+    }
   }
 
   async begin(consent: Consent): Promise<void> {
     const session = this.#request(consent);
     if (!session) return;
     try {
-      const capture = await this.#ports.capture(session.signal);
+      const capture = await this.#ports.capture(session.signal, () => {
+        if (this.#active(session)) this.#clear("denied");
+      });
       if (!this.#active(session)) {
         capture.stop();
         return;
@@ -336,6 +343,28 @@ export class VoiceInput {
     await this.#process(clip, session);
   }
 
+  async useLocalWave(
+    read: (signal: AbortSignal) => Promise<Uint8Array>,
+    importWave: (wave: Uint8Array) => Clip,
+    consent: Consent,
+  ): Promise<void> {
+    const session = this.#request(consent);
+    if (!session) return;
+    this.#state = "processing";
+    let wave: Uint8Array | undefined;
+    try {
+      wave = await read(session.signal);
+      if (!this.#active(session)) return;
+      const clip = importWave(wave);
+      wave.fill(0);
+      await this.#process(clip, session);
+    } catch {
+      if (this.#active(session)) this.#clear("denied");
+    } finally {
+      wave?.fill(0);
+    }
+  }
+
   async #process(clip: Clip, session: AbortController): Promise<void> {
     if (!this.#active(session)) {
       disposeClip(clip);
@@ -377,6 +406,7 @@ export class VoiceInput {
       ) {
         throw new Error("invalid_non_speech");
       }
+      if (!this.#active(session)) return;
       this.#clip = null;
       if (!disposeClip(clip)) throw new Error("audio_discard_failed");
       this.#review = {
@@ -431,6 +461,23 @@ export class VoiceInput {
     this.#undo.push({ review, corrected: new Set(this.#corrected) });
     this.#corrected.add(id);
     this.#review = { ...review, revision: ++this.#revision, segments };
+  }
+
+  acknowledge(revision: number, id: string): void {
+    if (this.#session === null || !this.#active(this.#session)) throw new Error("stale_transcript");
+    const review = this.#review;
+    if (!review || review.revision !== revision) throw new Error("stale_transcript");
+    if (!review.segments.some((part) => part.id === id && part.ambiguity !== null))
+      throw new Error("missing_segment_review");
+    if (this.#undo.length === 32) this.#undo.shift();
+    this.#undo.push({ review, corrected: new Set(this.#corrected) });
+    this.#review = {
+      ...review,
+      revision: ++this.#revision,
+      segments: review.segments.map((part) =>
+        part.id === id ? { ...part, ambiguity: null } : part,
+      ),
+    };
   }
 
   undoCorrection(revision: number): boolean {
