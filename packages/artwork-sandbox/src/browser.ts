@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import {
   accessSync,
   constants,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -11,6 +12,7 @@ import {
   rmdirSync,
   writeFileSync,
 } from "node:fs";
+import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mimeOf } from "./admission.ts";
@@ -90,8 +92,7 @@ export function missingRequirement(): string | null {
   if (process.platform !== "linux") return "linux";
   if (process.getuid?.() !== 0) return "namespaceSetup";
   try {
-    for (const c of ["memory", "pids", "cpu"])
-      accessSync(`${CGROUP}/${c}/cgroup.procs`, constants.W_OK);
+    for (const root of browserCgroupRoots()) accessSync(root, constants.W_OK);
   } catch {
     return "cgroups";
   }
@@ -105,13 +106,15 @@ export function missingRequirement(): string | null {
 }
 
 /** Joins the cgroups first, so every later process inherits the limits. */
-const JOIN = `for c in memory pids cpu; do echo $$ > ${CGROUP}/$c/$1/cgroup.procs; done
+const JOIN = `while [ "$1" != -- ]; do echo $$ > "$1/cgroup.procs"; shift; done
 shift; exec "$@"`;
-const HIDDEN = ["/home", "/root", "/run", "/var/tmp", "/mnt"];
+const HIDDEN = ["/home", "/root", "/run", "/var/tmp", "/mnt", "/workspace", "/media", "/srv"];
 /** Hides writable and user directories, then drops every privilege. */
 const ENTER = `mount -t tmpfs -o size=128m,mode=1777,nosuid,nodev tmpfs /tmp
 mount -t tmpfs -o size=256m,mode=1777,nosuid,nodev,noexec tmpfs /dev/shm
-for d in ${HIDDEN.join(" ")}; do mount -t tmpfs -o size=64k,mode=755,nosuid,nodev,noexec tmpfs $d; done
+for d in ${HIDDEN.join(" ")}; do
+  if [ -d "$d" ]; then mount -t tmpfs -o size=64k,mode=755,nosuid,nodev,noexec tmpfs "$d"; fi
+done
 cd /
 exec setpriv --reuid 65534 --regid 65534 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs "$@"`;
 
@@ -134,9 +137,21 @@ const FLAGS = [
   "--window-size=512,512",
 ];
 
+export function browserCgroupRoots(): string[] {
+  if (!existsSync(`${CGROUP}/cgroup.controllers`))
+    return ["memory", "pids", "cpu"].map((controller) => `${CGROUP}/${controller}`);
+  const root = resolve(process.env["GART_BROWSER_CGROUP_PARENT"] ?? CGROUP);
+  if (root !== CGROUP && !root.startsWith(`${CGROUP}/`)) throw new Error("invalid cgroup parent");
+  const controls = readFileSync(`${root}/cgroup.subtree_control`, "utf8").trim().split(/\s+/u);
+  if (!["memory", "pids", "cpu"].every((controller) => controls.includes(controller)))
+    throw new Error("cgroup controllers unavailable");
+  return [root];
+}
+
 class Cgroups {
-  readonly name = `gart-artwork-${randomBytes(6).toString("hex")}`;
-  readonly #paths = ["memory", "pids", "cpu"].map((c) => `${CGROUP}/${c}/${this.name}`);
+  readonly paths = browserCgroupRoots().map(
+    (root) => `${root}/gart-artwork-${randomBytes(6).toString("hex")}`,
+  );
 
   constructor(limits: BrowserLimits) {
     try {
@@ -146,41 +161,58 @@ class Cgroups {
       throw err;
     }
   }
+
   #apply(limits: BrowserLimits) {
-    const [memory, pids, cpu] = this.#paths as [string, string, string];
-    for (const p of this.#paths) mkdirSync(p);
-    const set = (file: string, value: number, tolerance = 0) => {
-      writeFileSync(file, String(value));
-      // The kernel may round down to a page. It must not ignore the value.
-      const actual = Number(readFileSync(file, "utf8"));
-      if (!(actual > 0 && actual <= value && value - actual <= tolerance))
-        throw new Error("limit was not applied");
+    const [memory, pids, cpu] = this.paths as [string, string?, string?];
+    for (const path of this.paths) mkdirSync(path);
+    const set = (file: string, value: string) => {
+      writeFileSync(file, value);
+      if (readFileSync(file, "utf8").trim() !== value) throw new Error("limit was not applied");
     };
-    set(`${memory}/memory.limit_in_bytes`, limits.memoryBytes, 65_535);
-    set(`${memory}/memory.memsw.limit_in_bytes`, limits.memoryBytes, 65_535);
-    set(`${pids}/pids.max`, limits.pids);
-    set(`${cpu}/cpu.cfs_period_us`, 100_000);
-    set(`${cpu}/cpu.cfs_quota_us`, limits.cpuPercent * 1000);
+    const memoryLimit = Math.floor(limits.memoryBytes / 4096) * 4096;
+    if (memoryLimit === 0) throw new Error("invalid memory limit");
+    if (pids && cpu) {
+      set(`${memory}/memory.limit_in_bytes`, String(memoryLimit));
+      set(`${memory}/memory.memsw.limit_in_bytes`, String(memoryLimit));
+      set(`${pids}/pids.max`, String(limits.pids));
+      set(`${cpu}/cpu.cfs_period_us`, "100000");
+      set(`${cpu}/cpu.cfs_quota_us`, String(limits.cpuPercent * 1000));
+    } else {
+      set(`${memory}/memory.max`, String(memoryLimit));
+      set(`${memory}/memory.swap.max`, "0");
+      set(`${memory}/pids.max`, String(limits.pids));
+      set(`${memory}/cpu.max`, `${limits.cpuPercent * 1000} 100000`);
+      accessSync(`${memory}/cgroup.kill`, constants.W_OK);
+    }
+    if (!Number.isSafeInteger(this.oomKills())) throw new Error("memory counter unavailable");
   }
+
   processes(): number[] {
-    const file = `${this.#paths[1] ?? ""}/cgroup.procs`;
-    return readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number);
+    const path = this.paths[1] ?? this.paths[0];
+    return readFileSync(`${path}/cgroup.procs`, "utf8").split("\n").filter(Boolean).map(Number);
   }
+
   oomKills(): number {
-    const text = readFileSync(`${this.#paths[0] ?? ""}/memory.oom_control`, "utf8");
+    const file = this.paths.length === 1 ? "memory.events" : "memory.oom_control";
+    const text = readFileSync(`${this.paths[0]}/${file}`, "utf8");
     return Number(/^oom_kill (\d+)$/m.exec(text)?.[1] ?? NaN);
   }
+
   peakMemoryBytes(): number | null {
     try {
-      const bytes = Number(
-        readFileSync(`${this.#paths[0] ?? ""}/memory.max_usage_in_bytes`, "utf8"),
-      );
+      const file = this.paths.length === 1 ? "memory.peak" : "memory.max_usage_in_bytes";
+      const bytes = Number(readFileSync(`${this.paths[0]}/${file}`, "utf8"));
       return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
     } catch {
       return null;
     }
   }
+
   killAll() {
+    if (this.paths.length === 1) {
+      writeFileSync(`${this.paths[0]}/cgroup.kill`, "1");
+      return;
+    }
     for (const pid of this.processes()) {
       try {
         process.kill(pid, "SIGKILL");
@@ -189,26 +221,28 @@ class Cgroups {
       }
     }
   }
+
   remove() {
-    for (const p of this.#paths) {
+    for (const path of this.paths) {
       try {
-        rmdirSync(p);
+        rmdirSync(path);
       } catch {
         // Reported by `left`.
       }
     }
   }
+
   left(): boolean {
-    return ["memory", "pids", "cpu"].some((c) => readdirSync(`${CGROUP}/${c}`).includes(this.name));
+    return this.paths.some(existsSync);
   }
 }
 
 /** Removes empty groups of a harness that was killed. New ones get time to fill. */
 export function sweepCgroups(now = Date.now(), minAgeMs = 10 * 60_000): void {
-  for (const c of ["memory", "pids", "cpu"])
-    for (const name of readdirSync(`${CGROUP}/${c}`)) {
+  for (const root of browserCgroupRoots())
+    for (const name of readdirSync(root)) {
       if (!/^gart-artwork-[0-9a-f]{12}$/.test(name)) continue;
-      const path = `${CGROUP}/${c}/${name}`;
+      const path = `${root}/${name}`;
       try {
         // The kernel refuses to remove a group that still holds a process.
         if (now - statSync(path).ctimeMs >= minAgeMs) rmdirSync(path);
@@ -234,23 +268,32 @@ function inspect(pids: number[]): BrowserRun["processes"] {
       const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").split(/[\0 ]/);
       if (!command[0]?.includes("chrome")) continue;
       const status = readFileSync(`/proc/${pid}/status`, "utf8");
-      total++;
-      if (!/^Uid:\t65534\t65534\t65534\t65534$/m.test(status)) unprivileged = false;
-      if (!/^NoNewPrivs:\t1$/m.test(status)) unprivileged = false;
-      if (!command.some((c) => c.startsWith("--type="))) {
+      const network = readlinkSync(`/proc/${pid}/ns/net`);
+      const primary = !command.some((c) => c.startsWith("--type="));
+      if (primary) {
         main++;
         // Children get a user namespace of their own, so this holds for the first process only.
         if (!/^CapBnd:\t0+$/m.test(status)) unprivileged = false;
-        if (HIDDEN.some((dir) => statSync(`/proc/${pid}/root${dir}`).dev === statSync(dir).dev))
+        if (
+          HIDDEN.some(
+            (dir) =>
+              existsSync(dir) && statSync(`/proc/${pid}/root${dir}`).dev === statSync(dir).dev,
+          )
+        )
           hostFilesHidden = false;
       }
-      if (readlinkSync(`/proc/${pid}/ns/net`) === hostNetwork) ownNetwork = false;
+      total++;
+      if (!/^Uid:\t65534\t65534\t65534\t65534$/m.test(status)) unprivileged = false;
+      if (!/^NoNewPrivs:\t1$/m.test(status)) unprivileged = false;
+      if (network === hostNetwork) ownNetwork = false;
       if (command.includes("--type=renderer")) {
         renderers++;
         if (/^Seccomp:\t2$/m.test(status) && !command.includes("--no-sandbox")) filteredRenderers++;
       }
     } catch {
-      // It ended while being read.
+      // Recheck with the next process scan. A missing observation cannot prove isolation.
+      ownNetwork = false;
+      hostFilesHidden = false;
     }
   }
   return {
@@ -317,7 +360,7 @@ export async function runBrowser(
   const child = spawn(
     "/bin/sh",
     [
-      ...["-euc", JOIN, "sh", groups.name],
+      ...["-euc", JOIN, "sh", ...groups.paths, "--"],
       ...["unshare", "--net", "--ipc", "--uts", "--mount", "--pid", "--fork", "--kill-child"],
       ...["--mount-proc", "/bin/sh", "-euc", ENTER, "sh", launcher, ...FLAGS],
     ],
@@ -479,7 +522,13 @@ export async function runBrowser(
     // moment. The last look counts, so one that stays that way still fails.
     for (let i = 0; i < 20; i++) {
       run.processes = inspect(groups.processes());
-      if (run.processes.filtered) break;
+      if (
+        run.processes.filtered &&
+        run.processes.unprivileged &&
+        run.processes.ownNetwork &&
+        run.processes.hostFilesHidden
+      )
+        break;
       await sleep(50);
     }
     const shot = await devtools.send("Page.captureScreenshot", { format: "png" }, session);
@@ -499,7 +548,9 @@ export async function runBrowser(
       }),
     ]);
     if (run.processes.total === 0) run.processes = inspect(groups.processes());
-    if (groups.oomKills() > 0) run.outcome = "MEMORY_LIMIT";
+    const kills = groups.oomKills();
+    if (!Number.isSafeInteger(kills)) run.outcome = "BROWSER_FAILED";
+    else if (kills > 0) run.outcome = "MEMORY_LIMIT";
   } finally {
     clearTimeout(timer);
     cancel?.removeEventListener("abort", onCancel);
@@ -508,21 +559,35 @@ export async function runBrowser(
     child.kill("SIGKILL");
     // The launcher may not have joined its cgroup yet, so wait for it first.
     await exited;
-    for (let i = 0; i < 100 && groups.processes().length > 0; i++) {
-      groups.killAll();
-      await sleep(20);
+    try {
+      for (let i = 0; i < 100 && groups.processes().length > 0; i++) {
+        groups.killAll();
+        await sleep(20);
+      }
+      run.survivors = groups.processes().length;
+      run.peakMemoryBytes = groups.peakMemoryBytes();
+      // The kernel can hold a cgroup briefly after its last process has gone.
+      for (let i = 0; i < 50 && groups.left(); i++) {
+        groups.remove();
+        if (groups.left()) await sleep(20);
+      }
+      run.clean = run.survivors === 0 && !groups.left();
+    } catch {
+      run.clean = false;
     }
-    run.survivors = groups.processes().length;
-    run.peakMemoryBytes = groups.peakMemoryBytes();
-    // The kernel can hold a cgroup briefly after its last process has gone.
-    for (let i = 0; i < 50 && groups.left(); i++) {
-      groups.remove();
-      if (groups.left()) await sleep(20);
-    }
-    run.clean = run.survivors === 0 && !groups.left();
     run.wallMs = Math.round(performance.now() - started);
   }
   if (!run.clean) run.outcome = "CLEANUP_FAILED";
+  if (
+    run.outcome === "RENDERED" &&
+    (!run.processes.unprivileged ||
+      !run.processes.ownNetwork ||
+      !run.processes.filtered ||
+      !run.processes.hostFilesHidden ||
+      run.topNavigated ||
+      (mode === "embed" && !run.separateProcess))
+  )
+    run.outcome = "BROWSER_FAILED";
   // A partial result must not look like a finished one.
   if (run.outcome !== "RENDERED") run.screenshot = null;
   return run;

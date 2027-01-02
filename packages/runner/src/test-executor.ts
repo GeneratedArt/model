@@ -10,8 +10,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeRelativePath } from "@generatedart/security-policy";
-import { PROFILES, type RunContext, type Runner } from "./runner.ts";
-import type { RunOutcome, RunReceipt } from "./types.ts";
+import { snapshotInput } from "./input.ts";
+import { PROFILES, type CurrentExecutionApproval, type RunContext, type Runner } from "./runner.ts";
+import type { Job, RunOutcome, RunReceipt } from "./types.ts";
 
 /** What a verifier asks for. The shape matches `Executor` of #18, which this package does not import. */
 export interface TestRunSpec {
@@ -33,6 +34,8 @@ export interface TestExecutorOptions<Report> {
   /** Reads what the reporter wrote. The text is untrusted, and an exception blocks the run. */
   parse: (text: string) => Report;
   onReceipt?: (receipt: RunReceipt) => void;
+  /** Reads a separately reviewed approval for the assembled evaluator inputs. */
+  currentApproval?: (job: Job, inputDigest: string) => CurrentExecutionApproval;
 }
 
 /** The job used up a limit. It did run, so this is a result about the job. */
@@ -117,19 +120,26 @@ export function testExecutor<Report extends { tests: unknown[]; coverage: unknow
           }),
         );
         const limit = PROFILES.profiles["node-verify"]?.limits.wallMs ?? 0;
-        const result = await runner.run(
-          {
-            schema: "generatedart.job/v1",
-            jobId: `tests-${++runs}`,
-            profile: "node-verify",
-            entries: ["launcher/run.mjs"],
-            artifacts: [],
-            limits: { wallMs: Math.min(spec.timeoutMs, limit) },
-          },
-          input,
-          options.context(),
-          spec.signal,
-        );
+        const job: Job = {
+          schema: "generatedart.job/v1",
+          jobId: `tests-${++runs}`,
+          profile: "node-verify",
+          entries: ["launcher/run.mjs"],
+          artifacts: [],
+          limits: { wallMs: Math.min(spec.timeoutMs, limit) },
+        };
+        const profile = PROFILES.profiles[job.profile];
+        const ctx = options.context();
+        const result =
+          options.currentApproval && profile
+            ? await runner.runBound(
+                job,
+                input,
+                ctx,
+                options.currentApproval(job, snapshotInput(input, null, profile.limits).digest),
+                spec.signal,
+              )
+            : await runner.run(job, input, ctx, spec.signal);
         const { receipt, evidence } = result;
         options.onReceipt?.(receipt);
         if (receipt.outcome === "CANCELLED" || spec.signal?.aborted) return none("cancelled");

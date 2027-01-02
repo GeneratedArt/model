@@ -18,3 +18,9 @@ runner as blocked on `runtimePresent` and the browser as blocked on
 `namespaceSetup`. This host did not produce sandboxed artifact digests or
 runtime peak memory. The GeneratedArt Drive folder was unavailable in the
 connected workspace.
+
+## OS and CPU lane follow-up
+
+Base `317ae0fb701d434f0772140c1d48c621409805da` includes the earlier #322 approval bindings. The follow-up adds operator-sealed profiles to #17, extends #4 approval checks across launch, running work and artifact release, and adds a cgroup v2 browser fixture path to #23. #257 adds the Python SVG replay and a fixed kernel canary.
+
+A trusted local diagnostic observed real Linux namespace, mount, scratch and process controls. The cloud agent lacks runner-level privileges and a writable, delegated cgroup with memory, CPU and PID controls. The browser fixture runner remains blocked and no KVM or graphics device is present. Python, Rust, JavaScript, shader, media and browser workload receipts remain unobserved, as do peak memory and replay artifacts from those profiles. GitHub CI and independent review apply to a pinned feature revision. Keep all four issues open through those gates.

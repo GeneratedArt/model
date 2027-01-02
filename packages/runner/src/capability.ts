@@ -106,8 +106,10 @@ const EXPECTED = [
 export async function probe(
   engine: Engine | null,
   toolchain: Toolchain | null,
+  hostChecks: Record<string, boolean> = {},
 ): Promise<Capability> {
   const checks: Record<string, boolean> = {
+    ...hostChecks,
     runtimePresent: engine !== null,
     toolchainPinned: toolchain !== null,
   };

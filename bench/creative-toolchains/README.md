@@ -61,3 +61,11 @@ VM. This study produces one Canvas 2D still per run.
 To roll back, stop invoking the qualification consumers, cancel affected jobs
 and check their cleanup receipts. Leave the inventories descriptive. The
 [progress record](progress.md) identifies the qualifying host work still open.
+
+## CPU and host qualification follow-up
+
+Approval and isolation remain in the runner. The Python SVG fixture uses `pythonFixturePlan(runner)` for the expected input, job, toolchain and output digests and `qualifyPythonFixture` to request two clean replays through its approved closure. Its original study produces the same three-circle SVG as the Node fixture. The inventory recognizes the Python, Rust, GLSL validator and WAV profiles. An installed system command alone cannot qualify one.
+
+Run the trusted namespace canary with `python3 -B bench/creative-toolchains/src/host_probe.py` on a Linux host with bubblewrap. It measures read-only mounts, hidden sentinel data, the network namespace and route table, bounded scratch, UID and capabilities, environment scrubbing, an address-space limit and namespace descendant teardown. It emits only a structured, content-free result. This diagnostic uses fixed source and executes no proposed program. It always reports workload qualification as `NOT_RUN`. Its wall time is canary time. It does not measure a project's resource use.
+
+Run `pnpm test security/policy packages/runner packages/artwork-sandbox bench/creative-toolchains` and `pnpm check`. On an approved host, require the maintained real boundary tests with `GART_REQUIRE_RUNNER=1 pnpm test packages/runner packages/artwork-sandbox`. Commission any optional bundle with the runner's exact approvals and record both runs' authentic receipts, digests and cgroup counters. If any boundary remains unavailable, retain the refusal and revoke the profile rather than switching execution methods.

@@ -80,3 +80,25 @@ stays private. It then verifies a new job on the same host. Run
 with the pinned Node, `runc`, namespaces and writable cgroups to require the
 real boundary. To roll back a failed qualification, stop supplying approvals,
 cancel outstanding jobs and retain only the redacted refusal and cleanup receipts.
+
+## Approved CPU toolchains
+
+The existing OCI boundary now runs the following fixed command profiles. Each added profile requires a current bound approval, including the native kernel launch after a separate build.
+
+| Profile            | Fixed input entry | Output                                 |
+| ------------------ | ----------------- | -------------------------------------- |
+| `python-script`    | `main.py`         | Declared files written under `/output` |
+| `rust-build`       | `main.rs`         | `kernel`                               |
+| `rust-kernel`      | `kernel`          | Declared files written under `/output` |
+| `shader-validator` | `main.frag`       | `shader.spv`                           |
+| `media-offline`    | `input.wav`       | `audio.wav`                            |
+
+Supply operator-reviewed `runtimeBundles` when creating the runner. Each key is the profile ID. Its value has an absolute `directory` and an independently approved `digest`. Assemble the minimal offline closure with the profile executable under `toolchain/bin`, its support files under `toolchain` and any necessary loader files at their exact container paths under `lib`, `lib64`, `usr/lib` or `usr/lib64`. For example, the Rust compiler closure needs the pinned compiler, sysroot, and linker and its dependencies. The media profile accepts WAV input and produces at most 30 seconds of mono PCM16 at 16 kHz. Device paths and caller-supplied FFmpeg options are outside the profile.
+
+Inspect the assembled bundle on the operator's host with `node packages/runner/src/cli.ts inspect-bundle /private/runtime`. The current toolchain identity combines the approved bytes with the fixed profile and OCI envelope. `Runner.identityFor(profileId)` supplies that identity for review. The runtime snapshot rejects links, special files, and substituted dependency bytes. It binds only the installed closure, supports up to 512 MiB and 12,000 entries, stays in the private job directory, and is destroyed with the job. The Node canary toolchain remains separately required to establish the common boundary.
+
+Pass an independently supplied current approval to `runBound`. Bind the exact job request, staged input digest, policy and the relevant `identityFor` result. Default resources are part of the profile identity, and requested reductions are part of the job digest. The runner polls approval and policy while the job runs and rechecks them before release. Artifact bytes from a revoked job stay private. Opt into `requireBoundApproval` for hosts that hand legacy Node profiles to a proposal. For a delegated engineering test executor, supply its `currentApproval` adapter so the host can match the assembled inputs and job exactly.
+
+For a positive smoke test start with the authored Python fixture in `bench/creative-toolchains`. The expected outcome is two independently verified SVG outputs containing the same three circles as the Node fixture. If a Python dependency changes or the approval digest differs, the request returns a refusal with no artifact. Rust execution requires a fresh approval for the captured kernel and its separate runtime closure. Roll back by revoking approvals, cancelling in-flight jobs, and removing the runtime pins after teardown.
+
+The container continues to require a qualified Linux x64 host with runc, root runner setup, namespaces and enforceable cgroups. `node packages/runner/src/cli.ts probe` reports these prerequisites before candidate input is read. Keep runtime setup and execution on a dedicated operator-approved host.

@@ -82,3 +82,11 @@ and retiring its capability. The operator should cancel in-flight fixtures and
 verify the cgroups were removed before reprobe. Real bundles still require a
 disposable credential-free VM and an independent external check of launch,
 egress, file exposure, resource limits and cleanup.
+
+## Browser cgroups and qualification
+
+The built-in Chromium fixture launcher can use cgroup v1 or a delegated cgroup v2 parent. For v2, the operator may supply `GART_BROWSER_CGROUP_PARENT` under `/sys/fs/cgroup`. The parent needs CPU, memory and PID controllers enabled. The launcher checks readback of memory, zero swap, CPU and PID caps and requires `cgroup.kill` for teardown. It also checks live namespace, UID and renderer observations for every rendered result and hides common workspace and user mounts. Failed isolation or cleanup withholds the screenshot.
+
+Use `node packages/artwork-sandbox/src/cli.ts probe` to check the built-in fixture boundary. Real artwork still requires a separately approved disposable VM, and WebGL and WebGPU require independently enforced device and workload budgets in that VM. The container fixture lane disables GPU APIs and software rasterization. A container fixture receipt cannot qualify any of those VM workloads.
+
+Disable the launcher by withholding access to its controlled cgroup parent, revoke any surrounding job authority, and confirm the fixture cgroups and processes have been removed.

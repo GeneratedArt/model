@@ -16,10 +16,13 @@ import {
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { digestOf, sha256 } from "@generatedart/security-policy";
-import { CONTAINER_UID, ociSpec } from "./oci.ts";
+import { CONTAINER_UID, ociSpec, type SpecInput } from "./oci.ts";
 import type { Limits } from "./types.ts";
 
-const HOST_ENV = { PATH: "/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" };
+export const HOST_ENV = {
+  PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+  LANG: "C.UTF-8",
+};
 
 export interface Toolchain {
   path: string;
@@ -178,12 +181,15 @@ export class Engine {
     argv: readonly string[],
     limits: Limits,
     cancel?: AbortSignal,
+    native?: SpecInput["native"],
   ): Promise<ContainerResult> {
-    const libraries = [...toolchain.libraries, ...this.extraFiles];
+    const libraries = native ? [] : [...toolchain.libraries, ...this.extraFiles];
     const id = `gart-${randomBytes(8).toString("hex")}`;
     for (const d of ["proc", "dev", "scratch", "input", "output", "toolchain"])
       mkdirSync(join(w.rootfs, d), { recursive: true, mode: 0o755 });
-    for (const file of ["/toolchain/node", ...libraries]) {
+    for (const root of native?.roots ?? [])
+      mkdirSync(join(w.rootfs, root), { recursive: true, mode: 0o755 });
+    for (const file of native ? [] : ["/toolchain/node", ...libraries]) {
       mkdirSync(join(w.rootfs, dirname(file)), { recursive: true, mode: 0o755 });
       closeSync(openSync(join(w.rootfs, file), "a", 0o755));
     }
@@ -197,6 +203,7 @@ export class Engine {
       limits,
       hostIdBase: w.hostIdBase,
       cgroup: `gart-runner-${id}`,
+      ...(native ? { native } : {}),
     });
     writeFileSync(join(w.dir, "config.json"), JSON.stringify(spec), { mode: 0o600 });
     writeFileSync(join(w.dir, "container"), id);
@@ -466,7 +473,14 @@ function ownerTag(pid: number): string | null {
 function isMounted(path: string): boolean {
   return readFileSync("/proc/self/mountinfo", "utf8")
     .split("\n")
-    .some((line) => line.split(" ")[4] === path);
+    .some(
+      (line) =>
+        line
+          .split(" ")[4]
+          ?.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+            String.fromCharCode(Number.parseInt(octal, 8)),
+          ) === path,
+    );
 }
 
 function processesInRange(base: number): number {
