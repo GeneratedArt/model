@@ -86,6 +86,22 @@ def audit(engine):
     }
 
 
+def fixed_growth(state, width, height, ticks, mask):
+    for _ in range(ticks):
+        neighborhood = diffuse(state, width, height, 1, mask)
+        state = tuple(
+            min(
+                1.0,
+                max(0.0, a + 0.16 * math.tanh(5 * (b - a)) + 0.05 * a * (1 - a)),
+            )
+            if keep
+            else a
+            for a, b, keep in zip(state, neighborhood, mask, strict=True)
+        )
+    return state
+
+
+
 def state_comparison():
     """Compare local analytic diffusion to an authored two-activation growth fixture."""
     width, height, ticks = 11, 9, 8
@@ -93,23 +109,9 @@ def state_comparison():
     left = tuple(0.7 if i == 46 else 0.0 for i in range(width * height))
     right = tuple(0.7 if i == 51 else 0.0 for i in range(width * height))
 
-    def fixed_growth(state):
-        for _ in range(ticks):
-            neighborhood = diffuse(state, width, height, 1, mask)
-            state = tuple(
-                min(
-                    1.0,
-                    max(0.0, a + 0.16 * math.tanh(5 * (b - a)) + 0.05 * a * (1 - a)),
-                )
-                if keep
-                else a
-                for a, b, keep in zip(state, neighborhood, mask, strict=True)
-            )
-        return state
-
     pure = diffuse(left, width, height, ticks, mask)
-    fixed = fixed_growth(left)
-    changed = fixed_growth(tuple(max(a, b) for a, b in zip(left, right, strict=True)))
+    fixed = fixed_growth(left, width, height, ticks, mask)
+    changed = fixed_growth(tuple(max(a, b) for a, b in zip(left, right, strict=True)), width, height, ticks, mask)
     return {
         "width": width,
         "height": height,

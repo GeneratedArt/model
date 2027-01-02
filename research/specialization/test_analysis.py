@@ -1,7 +1,13 @@
 from dataclasses import replace
+import json
+from pathlib import Path
 import unittest
 
-from analysis import ARMS, ExperimentProposal, Outcome, RunIdentity, Sample, Study, analyze, validate_proposal
+from analysis import (
+    ARMS, MIN_OBSERVED_GROUPS, ROLES, ExperimentProposal, Outcome, RunIdentity, Sample,
+    Study, analyze, assess_proposal, validate_proposal,
+)
+from cli import load_study
 
 IDENTITY = RunIdentity("a" * 64, seed=3, context_limit=4096, latency_budget_ms=500,
                        partition_digest="1"*64, evaluator_digest="2"*64, runtime_digest="3"*64,
@@ -9,18 +15,26 @@ IDENTITY = RunIdentity("a" * 64, seed=3, context_limit=4096, latency_budget_ms=5
 STUDY = Study(IDENTITY, "base", "retrieval_tools", min_gain=0.1, min_groups=2, evidence_class="synthetic")
 
 
-def fixture(gain=0.2):
+def fixture(gain=0.2, groups=3, identity=IDENTITY, role=None):
     samples = tuple(
         Sample(str(i), split, f"project-{i}", f"family-{i}", f"lineage-{i}", f"{i:064x}",
-               f"{100+i:064x}", i, "eligible")
-        for i, split in enumerate(("train", "validation", "test", "test", "test"))
+               f"{100+i:064x}", i, "eligible", role)
+        for i, split in enumerate(("train", "validation") + ("test",) * groups)
     )
     outcomes = tuple(
-        Outcome(sample.id, arm, IDENTITY, 0.5 + (gain if arm == "retrieval_tools" else 0),
+        Outcome(sample.id, arm, identity, 0.5 + (gain if arm == "retrieval_tools" else 0),
                 True, False, False, 100, 8_000, None)
         for sample in samples if sample.split == "test" for arm in ARMS
     )
     return samples, outcomes
+
+
+def exact_observed(role="shader-repair"):
+    identity = replace(IDENTITY, rights_digest="6"*64, similarity_digest="7"*64,
+                       peak_budget_bytes=16000, revision="7"*40)
+    study = replace(STUDY, identity=identity, role=role, evidence_class="observed", target=0.8)
+    samples, outcomes = fixture(groups=MIN_OBSERVED_GROUPS, identity=identity, role=role)
+    return study, samples, outcomes
 
 
 class Tests(unittest.TestCase):
@@ -50,16 +64,40 @@ class Tests(unittest.TestCase):
             analyze(STUDY, samples, (*outcomes[:-1], replace(outcomes[-1], run=replace(IDENTITY, base_digest="b"*64))))
 
     def test_critical_failure_and_tiny_groups_block_upgrade(self):
-        samples, outcomes = fixture()
-        observed = replace(STUDY, evidence_class="observed")
+        observed, samples, outcomes = exact_observed()
         self.assertEqual(analyze(observed, samples, outcomes)["decision"], "insufficient-evidence")
         self.assertEqual(
             analyze(observed, samples, outcomes, lambda *_: True)["decision"], "request-experiment"
         )
-        result = analyze(observed, samples, (*outcomes[:-1], replace(outcomes[-1], critical_failure=True)))
+        result = analyze(observed, samples, (*outcomes[:-1], replace(
+            outcomes[-1], critical_failure=True, accepted=False,
+        )), lambda *_: True)
         self.assertEqual(result["decision"], "keep-baseline")
-        tiny = replace(observed, min_groups=4)
+        self.assertEqual(result["experiment_basis"], "insufficient-evidence")
+        tiny = replace(observed, min_groups=MIN_OBSERVED_GROUPS + 1)
         self.assertEqual(analyze(tiny, samples, outcomes)["decision"], "insufficient-evidence")
+
+    def test_all_arms_are_compared_and_related_runs_are_one_group(self):
+        study, samples, outcomes = exact_observed()
+        related = (*samples[:-1], replace(samples[-1], project=samples[-2].project))
+        result = analyze(study, related, outcomes, lambda *_: self.fail("underpowered cohort"))
+        self.assertEqual(result["decision"], "insufficient-evidence")
+        self.assertEqual(result["groups"], MIN_OBSERVED_GROUPS - 1)
+        self.assertEqual(len(result["paired_comparisons"]), 10)
+        pair = next(pair for pair in result["paired_comparisons"]
+                    if pair["reference"] == "retrieval" and pair["comparison"] == "retrieval_tools")
+        self.assertAlmostEqual(pair["mean_paired_gain"], 0.2)
+
+    def test_acceptable_control_and_missing_measurements_preclude_experiment(self):
+        study, samples, outcomes = exact_observed()
+        met = analyze(replace(study, target=0.65), samples, outcomes, lambda *_: True)
+        self.assertEqual(met["decision"], "keep-baseline")
+        unknown = (*outcomes[:-1], replace(outcomes[-1], peak_bytes=None))
+        self.assertEqual(analyze(study, samples, unknown, lambda *_: True)["decision"],
+                         "insufficient-evidence")
+        over = (*outcomes[:-1], replace(outcomes[-1], peak_bytes=20000))
+        self.assertEqual(analyze(study, samples, over, lambda *_: True)["decision"],
+                         "keep-baseline")
 
     def test_experiment_proposal_is_a_dry_validation_of_train_data(self):
         samples, _ = fixture()
@@ -87,9 +125,40 @@ class Tests(unittest.TestCase):
             analyze(study, samples, (*rows[:-1], stale))
 
     def test_unpinned_observed_input_cannot_trigger_an_experiment(self):
-        samples, outcomes = fixture()
-        identity = replace(IDENTITY, evaluator_digest=None)
-        study = replace(STUDY, identity=identity, evidence_class="observed")
+        observed, samples, outcomes = exact_observed()
+        identity = replace(observed.identity, evaluator_digest=None)
+        study = replace(observed, identity=identity)
         rows = tuple(replace(row, run=identity) for row in outcomes)
         self.assertEqual(analyze(study, samples, rows, lambda *_: True)["decision"],
                          "insufficient-evidence")
+
+    def test_dry_estimates_for_lora_and_distillation(self):
+        study, samples, rows = exact_observed()
+        configs = json.loads((Path(__file__).parent / "fixtures/proposal-configurations.json").read_text())
+        for data in configs.values():
+            with self.subTest(data["method"]):
+                proposal = ExperimentProposal(**{**data, "role": study.role})
+                self.assertEqual(assess_proposal(proposal, study, samples, rows)["decision"],
+                                 "insufficient-evidence")
+                prepared = assess_proposal(proposal, study, samples, rows, lambda *_: True)
+                self.assertEqual(prepared["decision"], "request-experiment")
+                self.assertFalse(prepared["training_authorized"])
+                with self.assertRaisesRegex(ValueError, "underestimated"):
+                    assess_proposal(replace(proposal, peak_memory_estimate=1), study, samples, rows)
+                with self.assertRaisesRegex(ValueError, "proposal"):
+                    assess_proposal(replace(proposal, eligible_samples=("2",)), study, samples, rows)
+
+    def test_role_charter_is_complete_and_the_v1_fixture_still_loads(self):
+        folder = Path(__file__).parent / "fixtures"
+        charter = json.loads((folder / "role-charter.json").read_text())
+        self.assertEqual(set(charter["roles"]), set(ROLES))
+        self.assertEqual(charter["minimumIndependentGroups"], MIN_OBSERVED_GROUPS)
+        self.assertEqual(load_study(json.loads((folder / "synthetic.json").read_text()))["decision"],
+                         "insufficient-evidence")
+        for role, settings in charter["roles"].items():
+            study, samples, rows = exact_observed(role)
+            study = replace(study, metric=settings["metric"], min_gain=settings["minimumGain"],
+                            target=settings["target"])
+            self.assertEqual(analyze(study, samples, rows)["role"], role)
+            with self.assertRaisesRegex(ValueError, "invalid_study"):
+                analyze(study, samples[:-1] + (replace(samples[-1], role=None),), rows)
