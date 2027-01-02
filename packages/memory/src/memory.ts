@@ -124,6 +124,8 @@ export interface MemoryOptions {
   /** Who may admit and revoke. Nobody else's decision has any effect. */
   readonly admitters: ReadonlySet<string>;
   readonly grants: GrantPort;
+  /** Host-owned lookup of exact records in an independently controlled evidence ledger. */
+  readonly authority?: (record: SourceRef | Receipt | Decision, at: string) => boolean;
   /** Called between the steps of a publication. Tests throw here to simulate a crash. */
   readonly onStep?: (step: "staged") => void;
 }
@@ -266,6 +268,18 @@ export class Memory {
     const project = this.#meta("project");
     if (project === null) this.#setMeta("project", options.project);
     else if (project !== options.project) throw new Error("memory belongs to another project");
+    const authenticated = this.#meta("authenticated") === "1";
+    if (authenticated && options.authority === undefined) {
+      this.#db.close();
+      throw new Error("memory needs its evidence authority");
+    }
+    if (!authenticated && options.authority !== undefined) {
+      if (this.head() !== GENESIS) {
+        this.#db.close();
+        throw new Error("authenticated memory needs an empty ledger");
+      }
+      this.#setMeta("authenticated", "1");
+    }
     // A file that was edited from outside is not served. `verify` says what is wrong with it.
     this.#damaged = this.verify().length > 0;
   }
@@ -276,6 +290,26 @@ export class Memory {
 
   close(): void {
     this.#db.close();
+  }
+
+  get authenticated(): boolean {
+    return this.#options.authority !== undefined;
+  }
+
+  #trusted(record: SourceRef | Receipt | Decision, at: string): boolean {
+    try {
+      return (
+        this.#options.authority === undefined ||
+        (this.#options.authority(record, at) as unknown) === true
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  #record(digest: string): EvidenceRecord | undefined {
+    const body = this.#get("SELECT body FROM records WHERE digest = ?", digest)?.["body"];
+    return typeof body === "string" ? validateRecord(JSON.parse(body)) : undefined;
   }
 
   #run(sql: string, ...values: SQLInputValue[]): number {
@@ -471,7 +505,8 @@ export class Memory {
       "SELECT topic, author, participants, expiresAt FROM claims WHERE digest = ?",
       digest,
     );
-    return structuredDigest("memory-claim/1", { ...row });
+    const trust = this.#meta("authenticated") === "1" ? { authenticated: true } : {};
+    return structuredDigest("memory-claim/1", { ...row, ...trust });
   }
 
   /** Digest of everything a claim points at, kept in the history for the same reason. */
@@ -502,6 +537,7 @@ export class Memory {
     for (const record of [...new Set(cited), ...receipts]) this.#identify(record, at);
     try {
       for (const source of resolveEvidence(claim, (id) => sources.get(id))) {
+        if (!this.#trusted(source, at)) out.push("source_not_authenticated");
         if (this.#revoked(source.digest)) out.push("source_revoked");
         const current = this.#get("SELECT digest FROM sources WHERE id = ?", source.id);
         if (current !== undefined && current["digest"] !== source.digest) out.push("source_stale");
@@ -541,6 +577,7 @@ export class Memory {
         out.push("less_restricted_than_receipt");
       }
       if (receipts.some((r) => this.#revoked(r.digest))) out.push("receipt_revoked");
+      if (receipts.some((r) => !this.#trusted(r, at))) out.push("receipt_not_authenticated");
       else for (const r of receipts) this.#keep(r);
       const { failure, repair, rerun, others } = input.repair;
       this.#link(claim.digest, rerun.digest, "verified_by");
@@ -597,6 +634,7 @@ export class Memory {
         return { state, reasons: [reason], replayed: false, applied: false };
       };
       if (!this.#options.admitters.has(d.decidedBy.id)) return refuse("not_an_admitter", false);
+      if (!this.#trusted(d, at)) return refuse("decision_not_authenticated", false);
       if (this.#revoked(d.digest)) return refuse("decision_revoked");
       if (d.createdAt > at || (d.expiresAt !== null && d.expiresAt <= at)) {
         return refuse("decision_not_current", false);
@@ -654,6 +692,8 @@ export class Memory {
     const digest = String(row["digest"]);
     if (row["expiresAt"] !== null && String(row["expiresAt"]) <= at) return "claim_expired";
     if (this.#staleSources(digest)) return "evidence_changed";
+    if (this.authenticated && !this.#proofsCurrent(digest, at, d))
+      return "evidence_not_authenticated";
     if (!this.#parents(digest).every((p) => this.#stands(p, at))) return "parent_not_in_force";
     if (this.#overtaken(digest, String(row["id"]))) return "newer_claim_exists";
     // The reviewer must point at evidence this claim actually rests on.
@@ -726,6 +766,45 @@ export class Memory {
     ).map((r) => String(r["d"]));
   }
 
+  #proofsCurrent(digest: string, at: string, pending?: Decision): boolean {
+    const links = this.#all(
+      `SELECT "to" AS d, kind FROM links WHERE "from" = ?
+       AND kind IN ('evidence', 'decided_by', ${RUNS})`,
+      digest,
+    );
+    const sources = links.filter(({ kind }) => kind === "evidence");
+    const claim = this.#get("SELECT author, participants FROM claims WHERE digest = ?", digest);
+    const approval =
+      pending ?? this.#record(String(links.find(({ kind }) => kind === "decided_by")?.["d"]));
+    if (
+      sources.length === 0 ||
+      approval?.schema !== "Decision" ||
+      approval.kind !== "admission" ||
+      approval.verdict !== "approve" ||
+      approval.target.digest !== digest ||
+      approval.target.authoredBy !== claim?.["author"] ||
+      approval.createdAt > at ||
+      (approval.expiresAt !== null && approval.expiresAt <= at) ||
+      this.#revoked(approval.digest) ||
+      (JSON.parse(String(claim["participants"] ?? "[]")) as string[]).includes(
+        approval.decidedBy.id,
+      ) ||
+      !this.#options.admitters.has(approval.decidedBy.id) ||
+      !this.#trusted(approval, at)
+    )
+      return false;
+    if (!sources.every(({ d }) => approval.evidence.some(({ digest: cited }) => cited === d)))
+      return false;
+    return links.every(({ d, kind }) => {
+      if (kind === "decided_by") return true;
+      const record = this.#record(String(d));
+      return (
+        (record?.schema === "SourceRef" || record?.schema === "Receipt") &&
+        this.#trusted(record, at)
+      );
+    });
+  }
+
   /** Whether a claim or source still holds, together with everything it was derived from. */
   #stands(digest: string, at: string): boolean {
     if (this.#revoked(digest)) return false;
@@ -746,10 +825,26 @@ export class Memory {
       );
       // Nobody has seen an unknown parent, so nothing can be said to rest on it.
       if (known === undefined) return false;
-      if (known["schema"] === "Receipt") return this.#vouched(digest, at);
-      return known["schema"] !== "SourceRef" || known["digest"] === digest;
+      if (known["schema"] === "Receipt")
+        return this.#trustedRecord(digest, at) && this.#vouched(digest, at);
+      return (
+        known["schema"] !== "SourceRef" ||
+        (known["digest"] === digest && this.#trustedRecord(digest, at))
+      );
     }
-    return !this.#staleSources(digest) && this.#parents(digest).every((p) => this.#stands(p, at));
+    return (
+      !this.#staleSources(digest) &&
+      (!this.authenticated || this.#proofsCurrent(digest, at)) &&
+      this.#parents(digest).every((p) => this.#stands(p, at))
+    );
+  }
+
+  #trustedRecord(digest: string, at: string): boolean {
+    if (!this.authenticated) return true;
+    const record = this.#record(digest);
+    return (
+      (record?.schema === "SourceRef" || record?.schema === "Receipt") && this.#trusted(record, at)
+    );
   }
 
   /**
@@ -781,7 +876,13 @@ export class Memory {
       receipt,
       at,
     );
-    return rows.some((r) => at === null || !this.#staleSources(String(r["digest"])));
+    return rows.some((r) => {
+      const digest = String(r["digest"]);
+      return (
+        at === null ||
+        (!this.#staleSources(digest) && (!this.authenticated || this.#proofsCurrent(digest, at)))
+      );
+    });
   }
 
   /**
@@ -1116,14 +1217,15 @@ export class Memory {
   }
 
   /** The single test for whether a claim may be used. Everything that reads goes through it. */
-  #inForce(use: Use): Map<string, Claim> {
+  #inForce(use: Use, only: string | null = null): Map<string, Claim> {
     checkTime(use.at);
     this.#sound();
     const rows = this.#all(
       `SELECT c.digest, r.body FROM members m JOIN claims c ON c.digest = m.claim
        JOIN records r ON r.digest = c.digest
        WHERE m.generation = (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'active')
-       ORDER BY c.digest`,
+       AND (?1 IS NULL OR c.digest = ?1) ORDER BY c.digest`,
+      only,
     );
     const out = new Map<string, Claim>();
     for (const r of rows) {
@@ -1148,6 +1250,18 @@ export class Memory {
 
   lessons(use: Use): Claim[] {
     return [...this.#inForce(use).values()];
+  }
+
+  /** Exact source records for an eligible claim, with the same purpose gate as retrieval. */
+  evidenceFor(claimDigest: string, use: Use): SourceRef[] {
+    if (!this.#inForce(use, claimDigest).has(claimDigest)) return [];
+    return this.#all(
+      `SELECT "to" AS digest FROM links WHERE "from" = ? AND kind = 'evidence'`,
+      claimDigest,
+    ).flatMap(({ digest }) => {
+      const record = this.#record(String(digest));
+      return record?.schema === "SourceRef" ? [record] : [];
+    });
   }
 
   search(query: string, use: Use & { limit?: number }): Lesson[] {
@@ -1226,7 +1340,8 @@ export class Memory {
        WHERE r.digest = ? AND r.schema = 'SourceRef'`,
       digest,
     )?.["id"];
-    if (typeof source === "string") return this.#granted(source, digest, use);
+    if (typeof source === "string")
+      return this.#trustedRecord(digest, use.at) && this.#granted(source, digest, use);
     if (this.#get("SELECT 1 FROM derived WHERE digest = ?", digest) === undefined) return false;
     const uses = this.#all(`SELECT "to" FROM links WHERE "from" = ? AND kind = 'uses'`, digest);
     return (
@@ -1339,7 +1454,14 @@ export class Memory {
         digest,
       );
       const decided = records.get(String(approval?.["d"]));
-      if (decided?.schema !== "Decision" || decided.expiresAt !== c["decisionExpiresAt"]) {
+      if (
+        decided?.schema !== "Decision" ||
+        decided.expiresAt !== c["decisionExpiresAt"] ||
+        (this.authenticated &&
+          (decided.target.digest !== digest ||
+            decided.kind !== "admission" ||
+            decided.verdict !== "approve"))
+      ) {
         out.push(`approval_changed:${digest}`);
       }
     }
@@ -1470,6 +1592,19 @@ export class Memory {
     if (snapshot.project !== options.project) {
       throw new ContractError("project_mismatch", "snapshot belongs to another project");
     }
+    const authenticated = (snapshot.tables["meta"] ?? []).some(
+      (r) => r["key"] === "authenticated" && r["value"] === "1",
+    );
+    if (authenticated !== (options.authority !== undefined))
+      throw new ContractError(
+        "semantic_violation",
+        "restore needs the same evidence authority mode",
+      );
+    if (authenticated && typeof current !== "function")
+      throw new ContractError(
+        "semantic_violation",
+        "authenticated restore needs a current withdrawal witness",
+      );
     const listed = new Set(revocations.map((r) => r.digest));
     if (!(snapshot.tables["revocations"] ?? []).every((r) => listed.has(String(r["digest"])))) {
       throw new ContractError("semantic_violation", "revocation list is older than the snapshot");

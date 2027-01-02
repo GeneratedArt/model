@@ -123,3 +123,26 @@ withdrawals and a callback that checks the same witness before import and before
 transaction commits. If the witness changes, the import rolls back and can be retried on the
 same empty store. Continue serving with a current purpose grant and a new observation of each
 restored source revision.
+
+## Verified learning
+
+Open a fresh ledger with `MemoryOptions.authority` for structured learning. The authority looks up
+exact SourceRef, Receipt and Decision digests in a host-controlled ledger. It must confirm their
+origin and current standing. Review and revocation also require an admitter. Grant checks still
+apply to each use. The authenticated mode persists across reopen and restore, and refuses to
+silently convert an existing ledger of legacy claims.
+
+`learningBytes` encodes a versioned category, permitted purpose and pinned model and runtime
+revisions. Store the bytes in the private digest store and cite a SourceRef with
+`LEARNING_MEDIA_TYPE`, the exact digest and length. Use null for revisions that do not apply.
+The claim supplies its repository revision, statement, confidence, other evidence and expiration.
+The purpose grant for the metadata SourceRef must be issued for the same purpose as the artifact.
+`submitLearning` leaves the claim pending. For a verified fix, submit the failing, fixing and
+independently rerun receipts with the exact patch digest. The independent admission must cite
+every immediate source, including the metadata SourceRef.
+
+`searchLearning` checks current admission and source grants, then reads the metadata through a
+local digest lookup and verifies its bytes and purpose. A missing, corrupted or withdrawn
+artifact withholds the lesson. Reapply the independently retained withdrawals on restore and
+reconfirm sources before serving. Keep memory records and artifacts outside Git. Updating a
+lesson changes the evidence ledger and retrieval only.

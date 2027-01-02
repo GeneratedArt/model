@@ -76,7 +76,12 @@ fresh directory if leftover objects are no longer covered. The existing offline 
 remains available to reproduce the counterexample above.
 
 For serving, use `restoreTrusted` with the independently retained checkpoint, current revocation
-list and publication guard. `activeClaims(records, at, withdrawnArtifacts)` rechecks the exact
-source and current derived provenance. Keep the current artifact withdrawal set independent of
-the backup and pass it to the active read. A restored approval cannot make a revoked source or
-its derived material active.
+list and publication guard. Project the restored log through `verifiedActiveClaims` for the
+requested project, purpose and time. Its host supplies current withdrawals, approves each
+record's exact digest and checks authority again before releasing the result. Decisions must cite
+the claim's pinned sources and name the actual author. Claim and source lineage is checked
+throughout, so loss of an upstream approval or source withholds downstream knowledge.
+
+`activeClaims` remains a simulation utility for comparing backup contents. The trusted read path
+requires an independently maintained authorization and revocation source. The offline exercise
+keeps ADR 0003's local-only decision in force.
