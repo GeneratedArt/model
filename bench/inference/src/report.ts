@@ -4,12 +4,13 @@ import {
   type Receipt,
   sealRecord,
   sha256,
+  type Sha256,
   type Subject,
 } from "@generatedart/contracts";
 import type { Route } from "@generatedart/gateway";
 import { cellId } from "./matrix.ts";
 import type { describeHost } from "./host.ts";
-import type { CellResult, MemoryKind, StopReason } from "./run.ts";
+import { MEASURED, type CellResult, type MemoryKind, type StopReason } from "./run.ts";
 import { scalesWithContext } from "./workload.ts";
 
 type Complete = Extract<CellResult, { status: "complete" }>;
@@ -139,6 +140,53 @@ export function decideCapacity(
   results: readonly CellResult[],
   need: CapacityNeed,
 ): CapacityDecision {
+  return capacity(route, results, need, "throughput");
+}
+
+/**
+ * The host verifier authenticates an independent review of the exact warm trial and its
+ * concurrent render evidence. The upper tier is the largest tested qualifying concurrency,
+ * at this context and hardware, with no extrapolation.
+ */
+export function decideReviewedCapacity(
+  route: Route,
+  results: readonly CellResult[],
+  need: CapacityNeed,
+  verified: (run: Complete) => boolean,
+) {
+  const eligible = results.filter((run) => {
+    if (run.status !== "complete") return true;
+    if (
+      run.evidenceClass !== "observed" ||
+      run.cell.phase !== "warm" ||
+      !run.closed ||
+      run.processPerRequest !== undefined ||
+      run.rows.length !== MEASURED
+    )
+      return false;
+    try {
+      return (verified(run) as unknown) === true;
+    } catch {
+      return false;
+    }
+  });
+  const decision = capacity(route, eligible, need, "concurrency");
+  return decision.status === "decided"
+    ? {
+        status: decision.status,
+        minimum: decision.minimum,
+        recommended: decision.pilot,
+        maximumTested: decision.scale,
+      }
+    : decision;
+}
+
+function capacity(
+  route: Route,
+  results: readonly CellResult[],
+  need: CapacityNeed,
+  scaleBy: "throughput" | "concurrency",
+): CapacityDecision {
   const observed = results.filter(
     (r): r is Complete =>
       r.status === "complete" &&
@@ -195,7 +243,7 @@ export function decideCapacity(
     return -((discrete ? memory?.peakVramBytes : memory?.peakUsedBytes) ?? Infinity);
   });
   const perHour = (c: Complete) => c.summary.acceptedPerHour ?? -Infinity;
-  const scale = best(fit, perHour);
+  const scale = best(fit, scaleBy === "throughput" ? perHour : (c) => c.cell.concurrency);
   const pilot = best(
     fit.filter((c) => c.cell.concurrency === 1),
     perHour,
@@ -218,6 +266,7 @@ export interface ReceiptContext {
   readonly startedAt: string;
   readonly finishedAt: string;
   readonly host: Awaited<ReturnType<typeof describeHost>>;
+  readonly recipeDigest?: Sha256;
 }
 
 /**
@@ -230,11 +279,18 @@ export function toReceipt(
 ): { files: { name: string; content: string }[]; receipt: Receipt } {
   const { rows = [], ...about } = { rows: undefined, ...result };
   const files = [
-    { name: "result.json", content: `${canonicalize({ ...about, host: context.host })}\n` },
+    {
+      name: "result.json",
+      content: `${canonicalize({
+        ...about,
+        host: context.host,
+        ...(context.recipeDigest === undefined ? {} : { recipeDigest: context.recipeDigest }),
+      })}\n`,
+    },
     { name: "rows.jsonl", content: rows.map((r) => `${canonicalize(r)}\n`).join("") },
   ].filter(({ content }) => content !== "");
   const id = sha256(`${cellId(result.cell)}\n${context.startedAt}`).slice(7, 31);
-  const complete = result.status === "complete";
+  const complete = result.status === "complete" && result.closed;
   const receipt = sealRecord<"Receipt">({
     schema: "Receipt",
     schemaVersion: 1,
@@ -259,7 +315,9 @@ export function toReceipt(
       ? null
       : result.status === "blocked"
         ? (result.reasons[0] ?? "blocked")
-        : result.reason,
+        : result.status === "stopped"
+          ? result.reason
+          : "teardown_unconfirmed",
     attempt: 1,
     leaseEpoch: null,
     startedAt: context.startedAt,

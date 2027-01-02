@@ -62,6 +62,8 @@ export interface GroupReport extends GroupKey {
   readonly inputTokens: Total;
   readonly outputTokens: Total;
   readonly energyMillijoules: Total;
+  /** Metered energy per independently accepted job, including the energy of failed jobs. */
+  readonly energyMillijoulesPerAccepted: number | null;
   readonly renderUs: Total;
   readonly peakMemoryBytes: number | null;
   /** Successful steady-state jobs only, so warm-up and fast failures do not skew them. */
@@ -237,6 +239,7 @@ export function report(
       const steady = exactNumber(busy("steady"), "steadyUs");
       const memory = jobs.map((job) => job.peakMemoryBytes).filter((value) => value !== null);
       const rate = rateFor.get(key.device);
+      const energy = total(jobs, (job) => job.energyMillijoules);
       const spend = (BigInt(firstRun) + BigInt(steady)) * BigInt(rate?.microsPerHour ?? 0);
       const hour = 3_600_000_000n;
       return {
@@ -249,7 +252,14 @@ export function report(
         busyUs: { firstRun, steady },
         inputTokens: total(jobs, (job) => job.inputTokens),
         outputTokens: total(jobs, (job) => job.outputTokens),
-        energyMillijoules: total(jobs, (job) => job.energyMillijoules),
+        energyMillijoules: energy,
+        energyMillijoulesPerAccepted:
+          key.evidenceClass === "observed" &&
+          accepted > 0 &&
+          missingSamples === 0 &&
+          energy.unknown === 0
+            ? energy.known / accepted
+            : null,
         renderUs: total(jobs, (job) => job.renderUs),
         peakMemoryBytes: memory.length === 0 ? null : memory.reduce((a, b) => Math.max(a, b)),
         latencyUs: {

@@ -23,6 +23,7 @@ import {
   type CellResult,
   compare,
   decideCapacity,
+  decideReviewedCapacity,
   LOOKUP_TOOL,
   makeTask,
   type MemoryReading,
@@ -764,6 +765,39 @@ describe("comparison and capacity", () => {
     safetyBytes: 1e9,
   };
 
+  it("reports the maximum tested concurrency only from independently reviewed warm trials", async () => {
+    const base = await complete();
+    const baseline = observed(base, { concurrency: 1 });
+    const concurrent = observed(base, { concurrency: 2 }, { acceptedPerHour: 1 });
+    const unreviewed = observed(base, { concurrency: 4 });
+    assert.deepEqual(
+      decideReviewedCapacity("code", [baseline, concurrent], need, () => false),
+      {
+        status: "hardware_blocked",
+        reason: "no_observed_measurements",
+      },
+    );
+    assert.deepEqual(
+      decideReviewedCapacity(
+        "code",
+        [baseline, concurrent, unreviewed],
+        need,
+        (trial) => trial !== unreviewed,
+      ),
+      {
+        status: "decided",
+        minimum: cellId(baseline.cell),
+        recommended: cellId(baseline.cell),
+        maximumTested: cellId(concurrent.cell),
+      },
+    );
+    const cold = { ...baseline, processPerRequest: { warmups: [] } };
+    assert.equal(
+      decideReviewedCapacity("code", [cold], need, () => true).status,
+      "hardware_blocked",
+    );
+  });
+
   it("keeps machines apart", async () => {
     const base = await complete();
     const here = observed(base, {});
@@ -1069,6 +1103,12 @@ describe("receipts and host", () => {
     assert.equal(receipt.provenance.evidenceClass, "synthetic");
     assert.equal(rows.trimEnd().split("\n").length, 20);
     assert.ok(!rows.includes("sym_"));
+    const recipeDigest = sha256("reviewed trial recipe");
+    const bound = toReceipt(await complete(), { ...receiptContext, recipeDigest });
+    const resultFile = bound.files[0];
+    assert.ok(resultFile);
+    assert.ok(resultFile.content.includes(recipeDigest));
+    assert.equal(bound.receipt.artifacts[0]?.digest, sha256(resultFile.content));
   });
 
   it("does not turn blocked or stopped cells into passes", async () => {
@@ -1077,6 +1117,11 @@ describe("receipts and host", () => {
     assert.deepEqual([blocked.outcome, blocked.reasonCode], ["blocked", reasons[0]]);
     const stopped = toReceipt(await run({}, () => [{ type: "crash" }]), receiptContext).receipt;
     assert.deepEqual([stopped.outcome, stopped.reasonCode], ["incomplete", "warmup_failed"]);
+    const unclosed = toReceipt({ ...(await complete()), closed: false }, receiptContext).receipt;
+    assert.deepEqual(
+      [unclosed.outcome, unclosed.reasonCode],
+      ["incomplete", "teardown_unconfirmed"],
+    );
   });
 
   it("reads Linux memory and refuses to guess", () => {

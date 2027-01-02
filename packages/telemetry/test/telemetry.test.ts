@@ -421,6 +421,27 @@ describe("budget", () => {
 });
 
 describe("cost per accepted result", () => {
+  it("reports metered energy per accepted job only when all observed work is accounted for", () => {
+    const jobs = [
+      sample({ evidenceClass: "observed", energyMillijoules: 13 }),
+      sample({ evidenceClass: "observed", energyMillijoules: 7, outcome: "cancelled" }),
+    ];
+    const reviews = [
+      {
+        target: { ...target, job: "accepted", evidenceClass: "observed" as const },
+        accepted: true,
+      },
+    ];
+    assert.equal(report(jobs, period, reviews)[0]?.energyMillijoulesPerAccepted, 20);
+    assert.equal(report(jobs, period)[0]?.energyMillijoulesPerAccepted, null);
+    assert.equal(
+      report(jobs, { ...period, missingSamples: 1 }, reviews)[0]?.energyMillijoulesPerAccepted,
+      null,
+    );
+    const partial = [jobs[0]!, sample({ evidenceClass: "observed" })];
+    assert.equal(report(partial, period, reviews)[0]?.energyMillijoulesPerAccepted, null);
+  });
+
   it("is null with zero accepted results and without a rate", () => {
     const samples = [sample()];
     assert.equal(report(samples, period)[0]?.cost, null);
