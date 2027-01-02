@@ -31,3 +31,46 @@ renderers require separate qualification.
 samples. `compareField` normalizes bottom-origin readback once, checks the module and uniform
 digests and reports sample locations that differ. The checked examples use analytic CPU values.
 GPU compiler, adapter and runtime evidence must come from the approved execution profile.
+
+## Authoring and runtime selection
+
+`routeCreativeWork(work, request, host, options)` emits editable projects using the existing
+compilers. Inspect `generated` for the project, entry point, source spans when available, target
+version, exact bundle digest and required pieces. Use `choice` for the recommendation allowed by
+the host inventory, requested output, permissions, approved losses and evidence. Set
+`minimumStage: "generated"` for source authoring. Execution claims require a qualified host and a
+receipt for the exact bundle digest. A measurement only ranks the workload it measured.
+
+Use the original `moving-frame` fixture in `test/fixtures.ts` with `kind: "sketch"`. Request
+`outputs: ["canvas"]` and `effects: ["geometry", "animation"]` for a Canvas project with an
+editable `program.mjs`. Set `requiredLanguage: "java"` and `outputs: ["png"]` for the Processing
+source with a frame export control. An SVG snapshot requires a frame and an approved
+`static_frame_only` loss. Three.js uses a version-matched offline module and companion core. Both
+digests require review. Its polygonal edges and renderer-dependent compositing can require explicit
+approval. A request for glTF cannot use the sketch compiler as an exporter.
+
+The same entry point offers outlined typography with editable layout JSON, Blender source and
+sculpture controls, and C++ and Rust installation source with an editable replay manifest. The
+installation templates require their window or GPU host adapters. The Houdini source needs a
+licensed point-wrangle scene and an explicit per-point scope. It cannot provide a full scene.
+Keep the prior compiled base and edited files for a reversible source revision. Same-dialect edits
+merge against the generated base. Overlapping edits, cross-dialect edits and changes to runtime
+dependencies are returned for artist review. A new bundle digest requires new execution evidence.
+
+Run the additional fixed-cohort checks from this repository:
+
+```bash
+node bench/creative-portability/src/desktop-observed.ts
+node bench/creative-portability/src/browser-observed.ts
+```
+
+The desktop check builds and runs the emitted numerical bodies with Python and the JDK.
+The Processing and py5 drawing loops have their own host requirements. The browser check needs
+an approved local Chromium and Playwright installation. It replays six original sketches in Canvas
+and p5.js. It also checks the opaque curve in Three.js using software WebGL. Each route is compared
+to the independent CPU raster at three sampled frames. A channel can differ by at most four levels
+away from the one-logical-pixel boundary band. At least 80% of CPU-painted pixels must remain
+visible. These limits apply to these fixtures. Alpha compositing modes have separate Three.js
+benchmarks.
+
+Call `portPlan` or the individual source emitters directly to use the previous entry points.

@@ -31,3 +31,9 @@ The C++ app can carry a frozen pointer-event replay with its own digest. The ind
 fixture exports a shared GLB mesh with 64 instances and preserves their IDs on readback. A
 different seed changes heights. SDK hosts must still render that payload and qualify renderer
 cleanup, restart and performance. Discard the replay or restore its prior digest to undo it.
+
+The experiment also compiles the generated Rust 2024 replay module for a fixed 16-particle,
+48-tick installation. Its final state must exactly match the TypeScript reference, including
+pointer samples on ticks zero and 47. The generated `replay.rs` owns the tick boundary and
+input sequence. The graphics host owns the device, window and upload lifecycle. Rendering
+qualification still requires the installed SDK, compatible device and observed graphics output.

@@ -21,3 +21,10 @@ device. Set `requiredGpuClass` for installations where software rendering is una
 `artifactDigest` when a recommendation must apply to the exact measured build. A qualified
 observed receipt supports runtime stages. A synthetic receipt supports catalogue development
 through source generation. Timings and fidelity remain unknown outside the named workload.
+
+Use `minimumEditability` and `minimumPortability` when the artist sets a firm minimum. A latency
+or fidelity measurement is comparable only within its workload cohort. Multiple receipts for the
+same exact profile and workload are ambiguous until the caller selects which receipt to present.
+The authoring adapter in `bench/creative-portability/src/route.ts` narrows the catalogue to targets
+that can provide files and provide the requested output. It binds execution claims to the digest
+of the generated bundle.

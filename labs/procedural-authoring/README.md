@@ -33,3 +33,25 @@ The Python emitters set both preview colour and the Principled material factors.
 `research_only` and exposes no scene or GLB export. The opt-in #212 Blender test independently
 imports its own original GLB fixtures. It does not qualify execution, reopening or export of the
 generated Blender Python or Geometry Nodes projects here.
+
+## Blender 4.3 Geometry Nodes reopen
+
+Run the checked-in fixed fixture on an approved local Blender 4.3 host. Use a fresh private
+directory outside Git.
+
+```bash
+workspace=$(mktemp -d)
+blender --background --factory-startup --disable-autoexec --threads 1 --python-exit-code 17 \
+  --python labs/procedural-authoring/src/blender_reopen_probe.py -- "$workspace"
+node labs/procedural-authoring/src/reopen.ts "$workspace"
+```
+
+The probe builds the original ring from the same Python node construction used by the emitter.
+It saves and reopens the project, updates Size from 0.4 m to 0.8 m, reopens it after the edit, and
+restores the initial size to a third project. The analytic check compares all evaluated vertices,
+triangle counts, face material assignments, units and modifier socket identifiers. Count, Spacing
+and the carrier identifier must survive every reopen. The verifier reports project digests and
+bounds. A missing socket, changed carrier, wrong unit, shifted geometry or material drift fails it.
+Use the preserved `original.blend` file to return to the original project. The receipt covers this
+Geometry Nodes ring. Individual instance identities and the separate glTF interchange must be
+checked independently.
