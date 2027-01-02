@@ -52,12 +52,42 @@ attestations. `packages/ingest-drive` produces the listing.
 private documents, and replaces any status it does not know with `other`. The staged file holds titles and identifiers and must never
 be committed.
 
-## To finish #3
+## Authorized Drive workflow
 
-Someone with access must supply a complete listing, both sheet ranges, both CI lists and the
-register location, then review the private output. No code change is needed.
+The live command requires the canonical GeneratedArt folder ID supplied by the operator and a short-lived OAuth access token with `https://www.googleapis.com/auth/drive.readonly`. The token identity needs read access to that folder. Prefer a dedicated reader with access limited to the approved material. For a shared drive, also supply its approved shared-drive ID to scope the Drive listings and change feed. The host needs HTTPS access to `www.googleapis.com`, `docs.googleapis.com` and `sheets.googleapis.com`.
 
-Rollback: revert the commit that added this package and delete the private staging directory.
+Put the token, profile, graph, bindings, and optional inventory recipe in owner-only files outside Git. Keep the journal and its trusted checkpoint in independent private directories outside the disposable index directory. Open an existing journal and its existing trusted checkpoint for this project. The command creates no rights grants. Record withdrawals and reauthorizations in the authoritative journal using the existing [replay interface](../../governance/revocation-replay/README.md).
+
+```json
+{
+  "version": 1,
+  "project": "generatedart-research",
+  "rootId": "<authorized-folder-id>",
+  "credentialFile": "/private/drive/access-token",
+  "indexDirectory": "/private/drive-cache",
+  "journalFile": "/private/drive-journal/revocations.sqlite",
+  "checkpointDirectory": "/private/drive-witness",
+  "rightsGraphFile": "/private/drive/rights.json",
+  "bindingsFile": "/private/drive/bindings.json",
+  "inventoryRecipeFile": "/private/drive/inventory-recipe.json"
+}
+```
+
+Omit `inventoryRecipeFile` for the first inventory walk. It writes the private folder listing and keeps `PENDING_REGISTER_LOOKUP` until an operator identifies the existing canonical register. The optional profile fields are `sharedDriveId` and `"pdf": "poppler"`. Enable PDF only after approving the offline Poppler profile described in the [ingestion runbook](../../packages/ingest-drive/README.md).
+
+Bindings name the provider `fileId`, exact `revision`, rights graph `rightsNode`, one reviewed `topic` and a `decisions` object mapping purpose names to current journal decision IDs. Use the approved folder ID as the journal grant scope. The profile checks `store` for private retention, `index` for indexing, `evaluate` for historical inventory extraction, and `cite` for retrieval. The rights graph and journal must both authorize each use. Topics are artistic techniques, generative algorithms, mathematics, graphics, creative coding, art history, architecture, sensor data, machine learning and platform engineering. Use each topic's lowercase hyphenated label in the bindings.
+
+The recipe takes `catalogue` and `aiModels` file IDs and tabs. Their historical ranges are fixed at B6:B179 and B8:B257. Supply exactly two independent `priorities` sources. Each uses `kind: "column"` with a file ID, tab and A1 range, or `kind: "document"` with a file ID and exact tab. Set `register` to null while lookup is pending. Once the canonical spreadsheet is identified, point `register.historicalIds` to its identifier column. Optional `fileIds` and `supersededBy` columns must use the same file, tab and row bounds. The private reconciliation records the register revision, reports gaps, and compares the two CI lists independently.
+
+```bash
+node research/inventory/src/drive-cli.ts inventory "$PRIVATE_DRIVE_PROFILE"
+node research/inventory/src/drive-cli.ts sync "$PRIVATE_DRIVE_PROFILE"
+node research/inventory/src/drive-cli.ts query "$PRIVATE_DRIVE_PROFILE" "$PRIVATE_QUERY_FILE"
+```
+
+The query command reports counts of excerpts successfully resolved through the live folder and rights checks. In an embedding, call `researchWorkspace.query` to obtain private handles and `read` to resolve them. Keep one writer for the disposable index. Preserve the authoritative journal and checkpoint during rollback and restore.
+
+In this cloud workspace the approved folder ID, scoped Drive access token, and network access to the three APIs are unavailable. A read-only local export with source IDs, ancestry, revision metadata and verified usage grants can feed the existing inventory CLI. A static export does not establish current Drive access for live retrieval.
 
 ## Repeated page reconciliation
 

@@ -55,8 +55,7 @@ leaves or loses permission.
 ## Limits
 
 - One writer at a time.
-- Native documents and spreadsheets only. PDFs, slides, comments, images and suggested edits
-  are not read.
+- Native document and spreadsheet text and approved PDF text are supported. Slides, comments, images and suggested edits are outside this extractor.
 - Document headers, footers and footnotes are not extracted.
 - A query matches words. There is no stemming.
 - A folder that could not be listed stays suspended until a sync with `full: true`.
@@ -65,10 +64,7 @@ leaves or loses permission.
   copies of that template are withdrawn too.
 - Text shared by a revoked file and a different, still eligible file stays through the latter.
 
-- Withdrawals live only in the index file. **Deleting the file forgets them, and the next sync would
-  serve the text again.** Save `index.withdrawals()` first and give it to the new index with
-  `restoreWithdrawals` before the first sync. An index of an older format does this by itself: it
-  keeps its withdrawals and the approved folder, drops everything else and needs a sync.
+- The low-level index's own withdrawal table travels with its database. Use the live research workflow below to apply current journal decisions across restores. The legacy `withdrawals()` and `restoreWithdrawals` functions preserve index-local markers when replacing old database formats.
 
 Rollback: revert the commit that added this package. Save the withdrawals, then delete the private
 index file.
@@ -102,3 +98,11 @@ Document, sheet and PDF exports compare the exact requested file and parent
 before and after extraction. The index rejects a mismatched returned revision
 before storing text. Use `pnpm test research/inventory packages/ingest-drive`
 to reproduce the synthetic checks.
+
+## Live research and sandboxed PDF
+
+The [authorized Drive workflow](../../research/inventory/README.md#authorized-drive-workflow) supplies the scoped Google provider and current rights and revocation ports. Scoped Google exports re-read each parent folder through the approved root before and after the extraction. The Drive revision and file identity must match. A detected move, denied grant or cyclic page sequence prevents a successful read.
+
+Authorized retrieval handles bind the citation, indexing and storage decisions to the exact source revision and content digest. Reads recheck the source's live ancestry and the current journal before resolving bytes. Restoring a disposable index cannot reauthorize a withdrawn decision. After reauthorization issue fresh handles. Keep independently authorized identical sources available through their own current handles. An exported plaintext copy is outside this recall boundary.
+
+The opt-in Poppler port launches the installed `/usr/bin/pdftotext` with `/usr/bin/bwrap` and resource limits. A supported Linux host must enforce independent network, user, and process namespaces and expose only system runtime paths to the worker. Source bytes travel by stdin. Output is bounded and page numbering is preserved. The host must approve its installed toolchain. A namespace or extractor failure makes the PDF unavailable. This cloud host refused Bubblewrap's UID mapping. Poppler's output parser and native decoding can be tested locally with original synthetic input.

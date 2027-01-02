@@ -3,15 +3,15 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Real path of the nearest existing ancestor, plus what does not exist yet. */
-function real(path: string): string {
+export function resolvedPrivatePath(path: string): string {
   const absolute = resolve(path);
   if (existsSync(absolute)) return realpathSync(absolute);
   const parent = dirname(absolute);
-  return parent === absolute ? absolute : join(real(parent), basename(absolute));
+  return parent === absolute ? absolute : join(resolvedPrivatePath(parent), basename(absolute));
 }
 
 export function insideWorkTree(path: string): boolean {
-  for (let dir = real(path); ; dir = dirname(dir)) {
+  for (let dir = resolvedPrivatePath(path); ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return true;
     if (dirname(dir) === dir) return false;
   }
@@ -27,7 +27,7 @@ export function privateDir(path?: string): string {
     path ??
     home ??
     join(process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share"), "generatedart");
-  const target = real(base);
+  const target = resolvedPrivatePath(base);
   if (insideWorkTree(target)) throw new Error("private data cannot live inside a Git work tree");
   mkdirSync(target, { recursive: true, mode: 0o700 });
   chmodSync(target, 0o700);

@@ -200,7 +200,13 @@ class Sync {
     const { index, options } = this;
     if (!resumed) {
       // The cursor is taken first, so changes made during the walk are replayed after it.
-      const cursor = await this.call(() => this.provider.startCursor());
+      let cursor: string;
+      try {
+        cursor = await this.call(() => this.provider.startCursor());
+      } catch (error) {
+        if (!(error instanceof DriveError)) throw error;
+        throw new Interrupted(`feed_${error.code}`);
+      }
       let root: DriveFile;
       try {
         root = await this.call(() => this.provider.getFile(options.rootId));
@@ -251,8 +257,13 @@ class Sync {
   /** One page, its records and the next page token are committed together. */
   async drain(full: boolean): Promise<void> {
     const { index } = this;
+    const seen = new Set<string>();
     for (let page = index.nextPage(); page !== null; page = index.nextPage()) {
       const { folderId, pageToken } = page;
+      const key = JSON.stringify([folderId, pageToken]);
+      if (seen.has(key) || seen.size >= 10_000)
+        throw new Interrupted("folder_pagination_unconfirmed");
+      seen.add(key);
       try {
         const got = await this.call(() => this.provider.listChildren(folderId, pageToken));
         index.transaction(() => {
@@ -287,8 +298,12 @@ class Sync {
 
   async changes(): Promise<void> {
     const { index } = this;
+    const seen = new Set<string>();
     for (let token = index.meta("cursor"); token !== null;) {
       const from = token;
+      if (seen.has(from) || seen.size >= 10_000)
+        throw new Interrupted("change_pagination_unconfirmed");
+      seen.add(from);
       let page;
       try {
         page = await this.call(() => this.provider.listChanges(from));

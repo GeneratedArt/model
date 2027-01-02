@@ -1,4 +1,6 @@
 export * from "./provider.ts";
+export { witnessLocation } from "./ancestry.ts";
+export { offlinePoppler } from "./poppler.ts";
 export { permits } from "./rights.ts";
 export type { Decision, RightsPort } from "./rights.ts";
 export { SyntheticDrive } from "./synthetic.ts";

@@ -592,8 +592,7 @@ export class DriveIndex {
       }
       return out;
     };
-    const kind = (k: FileKind): ObservedFile["kind"] =>
-      k === "shortcut" || k === "pdf" ? "other" : k;
+    const kind = (k: FileKind): ObservedFile["kind"] => (k === "shortcut" ? "other" : k);
     const some = [...rows.values()].filter((f) => f.presence !== "tombstoned" && f.fileId !== root);
     return {
       rootId: root,
