@@ -6,6 +6,8 @@ import unittest
 from policy import (
     assess,
     Decision,
+    dependency_digest,
+    withdrawal_impact,
     Model,
     Order,
     PrintTerms,
@@ -146,6 +148,25 @@ class RightsTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(Refusal, "conflicting_decision"):
             self.assess(decisions=(*self.decisions, self.decisions[0]))
+
+    def test_historical_impact_tracks_exact_lineage_before_a_withdrawal(self):
+        old = self.assess()
+        changed = self.assess(model=replace(self.model, artifact="weights-r2"))
+        self.assertIn("rights_unavailable", changed["reasons"])
+        affected = withdrawal_impact(
+            [old, changed, old, {**old, "inputBindings": []}],
+            {dependency_digest(self.model.subject, self.model.artifact, "transform")},
+            lambda receipt: receipt in (old, changed),
+        )
+        self.assertEqual(affected["affected"], [old["digest"]])
+        self.assertEqual(affected["revalidationRequired"], 1)
+        self.assertFalse(affected["newUseAuthorized"])
+        self.assertEqual(old["outcome"], "eligible-for-simulation")
+        self.assertNotIn(self.model.subject, json.dumps(affected))
+        self.assertEqual(
+            withdrawal_impact([old], {dependency_digest(self.model.subject, self.model.artifact, "training")},
+                              lambda _: True)["affected"], []
+        )
 
     def test_print_terms_change_partial_refund_rounding_and_unknown_payee(self):
         terms = PrintTerms(

@@ -20,3 +20,9 @@ python3 -B evaluation/art-similarity/src/benchmark.py
 
 Rollback restores the earlier descriptor and threshold version. Reapply current permissions and
 rerun split checks before serving cached fingerprints or matches.
+
+The screening boundary also rechecks each reference after its descriptor loads. A lost
+grant stops the rest of the scan, including when the external epoch has not changed yet.
+Restored descriptor shapes and opaque reference identifiers are checked before any match
+can be reported. An unavailable or malformed candidate yields an inconclusive scan rather
+than a clean report.

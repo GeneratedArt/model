@@ -1,3 +1,4 @@
+from dataclasses import replace
 import itertools
 from pathlib import Path
 import sys
@@ -120,6 +121,29 @@ class SimilarityTests(unittest.TestCase):
         self.assertEqual(compare(empty, other, "output-review"), ())
         with self.assertRaisesRegex(Refusal, "pixel_bounds"):
             describe(((0,),), None)
+
+    def test_revocation_without_epoch_bump_and_malformed_restored_vectors(self):
+        allowed = {"original", "later"}
+
+        def withdraw_during_load():
+            allowed.remove("original")
+            return self.reference
+
+        blocked = lambda: self.fail("loaded another reference after a lost grant")
+        cases = (
+            (Reference("original", "r1", withdraw_during_load), lambda identity, *_: identity in allowed),
+            (Reference("original", "r1", lambda: replace(self.reference, visual=(((), -1),) * 4)), lambda *_: True),
+        )
+        for first, authorize in cases:
+            result = screen(
+                self.reference, (first, Reference("later", "r2", blocked)),
+                authorize, lambda: 5, "dataset-exclusion",
+            )
+            self.assertEqual(result["status"], "inconclusive")
+            self.assertEqual(result["matches"], [])
+        with self.assertRaisesRegex(Refusal, "invalid_similarity_reference"):
+            screen(self.reference, (Reference("https://private.invalid/reference", "r1", blocked),),
+                   lambda *_: True, lambda: 1, "output-review")
 
     def test_frozen_original_comparison_counts(self):
         result = evaluate()

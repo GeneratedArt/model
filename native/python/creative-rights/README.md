@@ -24,3 +24,9 @@ against the current decision set before considering new candidates.
 A model-backed candidate needs a live `verify_model(model, territory, at)` result from the caller's
 independent authority. The model record's approval digest and provenance label alone cannot
 verify the license or artist approval.
+
+Version 2 receipts add opaque exact input and purpose bindings. Use `withdrawal_impact`
+with verified historical receipts and withdrawal references from the trusted authority.
+It returns affected receipt digests and an unverifiable count. Earlier receipts without
+lineage bindings require revalidation. Impact reports are read-only and preserve the
+historical decision. New print simulations require a current version 2 rights receipt.

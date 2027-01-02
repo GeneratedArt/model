@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import asdict, dataclass
+from datetime import datetime
 import hashlib
 from itertools import combinations
 import os
@@ -17,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "evaluation/art-similarity/src"))
 
 from similarity import describe, image_digest, compare, geometry_fingerprint
-from programs import BRIEFS, METHODS, geometry, program, raster, svg
+from programs import BRIEFS, DESCRIPTIONS, METHODS, geometry, program, raster, svg
 
-SCHEMA = "creative-corpus/1"
+SCHEMA = "creative-corpus/2"
 RENDERER = "original-pixel-centres/1"
 PURPOSES = frozenset(
     {
@@ -43,6 +44,7 @@ METHOD_CONTEXT = {
     "sites": "delaunay-triangulation",
     "radial": "frame-indexed-replay",
     "distance": "signed-distance-box",
+    "shader-tiles": "clip-depth-range",
 }
 # Checked-in program structure is the oracle for this particular fixture, with contextual method citations.
 REPOSITORY_REVISION = "84bdcb243e095a9819dd40fba02459227e1e6b96"
@@ -103,11 +105,52 @@ class Record:
     method_candidate: str
     permissions: tuple[Permission, ...]
     labels: dict
+    project: str
+    captured_at: str
+    license_ref: str
+    parent_program: str | None
     evidence_class: str = "synthetic"
 
 
 def _id(*parts):
     return seal(parts)[7:39]
+
+
+def _labels(family, seed, variant, stable, result):
+    return {
+        "variant": variant,
+        "oracle": "fixed-first-primitive/1",
+        "expected_first": stable[0],
+        "observed_defect": variant == "defect",
+        "patch": (
+            {"primitive": 0, "from": geometry(family, seed, True)[0], "to": stable[0]}
+            if variant == "repair"
+            else None
+        ),
+        "preserved": ["geometry[1:]", "clock", "palette", "brief"],
+        "source_note": "The method card is contextual. This study implements its own bounded geometry.",
+        "declared_losses": [
+            "static geometry only",
+            "integer-pixel reference without antialiasing",
+            *(["no shader execution evidence"] if family == "shader-tiles" else []),
+        ],
+        "controls": {"primitive": 0, "xOffset": 5 if variant == "defect" else 0},
+        "visualFeedback": {
+            "invariant": "only the first primitive may change",
+            "changedPrimitives": int(result[0] != stable[0]),
+            "evidence": "independent-cpu-geometry",
+        },
+    }
+
+
+def _captured_at(value):
+    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", value) is None:
+        raise Refusal("invalid_capture_time")
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        raise Refusal("invalid_capture_time") from None
+    return value
 
 
 def records() -> tuple[Record, ...]:
@@ -129,7 +172,11 @@ def records() -> tuple[Record, ...]:
             )
             for variant in ("expected", "defect", "repair"):
                 result = geometry(family, seed, broken=variant == "defect")
-                language = "javascript" if variant == "expected" else "python3"
+                language = (
+                    "wgsl" if family == "shader-tiles"
+                    else "javascript" if variant == "expected"
+                    else "python3"
+                )
                 source = program(result, language)
                 original.append(
                     Record(
@@ -146,7 +193,8 @@ def records() -> tuple[Record, ...]:
                         intent_origin="explicit-synthetic",
                         language=language,
                         target=(
-                            "node-js" if language == "javascript" else "python-stdlib"
+                            "webgpu-wgsl" if language == "wgsl"
+                            else "node-js" if language == "javascript" else "python-stdlib"
                         ),
                         seed=seed,
                         program=source,
@@ -160,27 +208,12 @@ def records() -> tuple[Record, ...]:
                         source_locator=f"knowledge/creative/cards/{METHOD_CONTEXT[family]}.json@{REPOSITORY_REVISION}",
                         method_candidate=METHOD_CONTEXT[family],
                         permissions=permissions,
-                        labels={
-                            "variant": variant,
-                            "oracle": "fixed-first-primitive/1",
-                            "expected_first": stable[0],
-                            "observed_defect": variant == "defect",
-                            "patch": (
-                                {
-                                    "primitive": 0,
-                                    "from": geometry(family, seed, True)[0],
-                                    "to": stable[0],
-                                }
-                                if variant == "repair"
-                                else None
-                            ),
-                            "preserved": ["geometry[1:]", "clock", "palette", "brief"],
-                            "source_note": "The method card is contextual. This study implements its own bounded geometry.",
-                            "declared_losses": [
-                                "static geometry only",
-                                "integer-pixel reference without antialiasing",
-                            ],
-                        },
+                        labels=_labels(family, seed, variant, stable, result),
+                        project=f"synthetic-project-{family_index}",
+                        captured_at=f"2026-01-{family_index + 1:02d}T00:00:00.000Z",
+                        license_ref="original-synthetic-purpose-grants/1",
+                        parent_program=seal(program(geometry(family, seed, True), language))
+                        if variant == "repair" else None,
                     )
                 )
     return tuple(original)
@@ -193,6 +226,7 @@ def validate(record: Record, enabled=frozenset({RENDERER})) -> None:
         record.id,
         record.source_family,
         record.author,
+        record.project,
         record.program_lineage,
         record.seed_family,
         record.paraphrase_family,
@@ -209,6 +243,7 @@ def validate(record: Record, enabled=frozenset({RENDERER})) -> None:
     if (record.language, record.target) not in {
         ("python3", "python-stdlib"),
         ("javascript", "node-js"),
+        ("wgsl", "webgpu-wgsl"),
     }:
         raise Refusal("target_unavailable")
     if type(record.seed) is not int or not 0 <= record.seed <= 2**32 - 1:
@@ -232,6 +267,22 @@ def validate(record: Record, enabled=frozenset({RENDERER})) -> None:
         f"knowledge/creative/cards/{record.method_candidate}.json@{REPOSITORY_REVISION}"
     ):
         raise Refusal("source_locator")
+    _captured_at(record.captured_at)
+    if record.license_ref != "original-synthetic-purpose-grants/1":
+        raise Refusal("unrecognized_license")
+    variant = record.labels.get("variant") if type(record.labels) is dict else None
+    if variant not in ("expected", "defect", "repair"):
+        raise Refusal("fixture_variant")
+    stable = geometry(record.family, record.seed)
+    result = geometry(record.family, record.seed, broken=variant == "defect")
+    expected_parent = (
+        seal(program(geometry(record.family, record.seed, True), record.language))
+        if variant == "repair" else None
+    )
+    if record.geometry != result or record.parent_program != expected_parent or (
+        record.labels != _labels(record.family, record.seed, variant, stable, result)
+    ):
+        raise Refusal("fixture_oracle_mismatch")
     by_purpose = {grant.purpose: grant for grant in record.permissions}
     if set(by_purpose) != PURPOSES or len(by_purpose) != len(record.permissions):
         raise Refusal("purpose_contract")
@@ -254,10 +305,16 @@ def manifest(records: tuple[Record, ...], requested=None, *, near=True):
         raise Refusal("duplicate_record")
     requested = {} if requested is None else requested
     if not set(requested) <= ids or any(
-        v not in {"development", "evaluation", "future-training"}
+        v not in {"development", "validation", "evaluation", "private-evaluation", "future-training"}
         for v in requested.values()
     ):
         raise Refusal("partition_contract")
+    if "private-evaluation" in requested.values():
+        raise Refusal("private_holdout_unavailable")
+    if "future-training" in requested.values():
+        raise Refusal("training_disabled")
+    if not near and any(label != "development" for label in requested.values()):
+        raise Refusal("similarity_screening_required")
     parents = {record.id: record.id for record in ordered}
     lineage = {}
     seen = {}
@@ -265,6 +322,7 @@ def manifest(records: tuple[Record, ...], requested=None, *, near=True):
         "family",
         "source_family",
         "author",
+        "project",
         "program_lineage",
         "seed_family",
         "paraphrase_family",
@@ -300,6 +358,8 @@ def manifest(records: tuple[Record, ...], requested=None, *, near=True):
         for field in attributes:
             key = field, getattr(record, field)
             join(record.id, seen.setdefault(key, record.id))
+        if record.parent_program is not None:
+            join(record.id, seen.setdefault(("program_digest", record.parent_program), record.id))
 
     matches = set()
     if near:
@@ -332,20 +392,29 @@ def manifest(records: tuple[Record, ...], requested=None, *, near=True):
         if len(labels) > 1:
             raise Refusal("partition_leakage")
         partition = next(iter(labels), "development")
-        if partition == "future-training":
-            raise Refusal("training_disabled")
-        if group in uncertain and partition == "evaluation":
+        if group in uncertain and partition in {"validation", "evaluation"}:
             partition = "quarantine"
         for id_ in members:
             assignments[id_] = {"group": group, "partition": partition}
+    windows = {}
+    for partition in ("development", "validation", "evaluation"):
+        captures = [r.captured_at for r in ordered if assignments[r.id]["partition"] == partition]
+        if captures:
+            windows[partition] = [min(captures), max(captures)]
+    intervals = tuple(windows.values())
+    if any(left[1] >= right[0] for left, right in zip(intervals, intervals[1:])):
+        raise Refusal("chronological_leakage")
     body = {
         "version": SCHEMA,
         "evidenceClass": "synthetic",
         "privateHoldout": False,
+        "captureWindows": windows,
         "assignments": assignments,
         "potentialDuplicates": len(matches),
         "uncertainFamilies": len(uncertain),
         "domains": dict(sorted(Counter(record.family for record in ordered).items())),
+        "licenses": dict(sorted(Counter(record.license_ref for record in ordered).items())),
+        "partitionCounts": dict(sorted(Counter(row["partition"] for row in assignments.values()).items())),
         "records": {record.id: seal(asdict(record)) for record in ordered},
     }
     return {**body, "digest": seal(body)}
@@ -367,15 +436,28 @@ class Access:
     verify_review: Callable[[Review], bool] = lambda _review: False
 
 
-def export(records, split, use, role, get_access, reviews=()):
-    if use == "training" or role not in {"writer", "evaluator"}:
-        raise Refusal("export_purpose")
-    if (role == "writer" and use != "index") or (
-        role == "evaluator" and use != "evaluate"
-    ):
-        raise Refusal("export_purpose")
+def _projection(role, use, partition):
+    if role == "writer" and use == "index" and partition in (None, "development"):
+        return "development"
+    if role == "evaluator" and use == "evaluate" and partition in (None, "evaluation", "validation"):
+        return partition or "evaluation"
+    raise Refusal("export_purpose")
+
+
+def export(records, split, use, role, get_access, reviews=(), *, partition=None):
+    partition = _projection(role, use, partition)
+    if type(split) is not dict or set(split) != {
+        "version", "evidenceClass", "privateHoldout", "captureWindows", "assignments",
+        "potentialDuplicates", "uncertainFamilies", "domains", "licenses", "partitionCounts",
+        "records", "digest",
+    }:
+        raise Refusal("split_integrity")
     body = {key: value for key, value in split.items() if key != "digest"}
-    if split.get("version") != SCHEMA or seal(body) != split.get("digest"):
+    if (
+        split["version"] != SCHEMA or split["evidenceClass"] != "synthetic"
+        or split["privateHoldout"] is not False or seal(body) != split["digest"]
+        or type(split["assignments"]) is not dict or type(split["records"]) is not dict
+    ):
         raise Refusal("split_integrity")
     access = get_access()
     if type(access.epoch) is not int or access.epoch < 0:
@@ -392,11 +474,16 @@ def export(records, split, use, role, get_access, reviews=()):
     reviewed = {review.record: review for review in reviews}
     rows = []
     admitted = []
+    accepted_reviews = []
     for record in sorted(records, key=lambda item: item.id):
         if split["records"].get(record.id) != seal(asdict(record)):
             raise Refusal("split_integrity")
-        partition = split["assignments"][record.id]["partition"]
-        if partition != ("development" if role == "writer" else "evaluation"):
+        assignment = split["assignments"].get(record.id)
+        if type(assignment) is not dict or set(assignment) != {"group", "partition"} or assignment["partition"] not in (
+            "development", "validation", "evaluation", "quarantine",
+        ):
+            raise Refusal("split_integrity")
+        if assignment["partition"] != partition:
             continue
         permission = next(
             (p for p in record.permissions if p.purpose == use and p.allowed), None
@@ -410,6 +497,10 @@ def export(records, split, use, role, get_access, reviews=()):
             "briefRevision": record.approved_brief_revision,
             "language": record.language,
             "target": record.target,
+            "licenseRef": record.license_ref,
+            "method": record.method_candidate,
+            "algorithm": DESCRIPTIONS[record.family],
+            "constraints": {"keep": ["clock", "palette", "brief"], "viewport": [48, 48]},
             "program": record.program,
             "programDigest": record.program_digest,
             "renderer": record.renderer,
@@ -433,6 +524,7 @@ def export(records, split, use, role, get_access, reviews=()):
                 )
             ):
                 raise Refusal("evaluation_label_unreviewed")
+            accepted_reviews.append(review)
             row["privateLabel"] = json.loads(json.dumps(record.labels))
             row["judgeVersion"] = review.rubric
         rows.append(row)
@@ -444,115 +536,177 @@ def export(records, split, use, role, get_access, reviews=()):
             current.authorized(record, permission) is not True
             for record, permission in admitted
         )
+        or any(current.verify_review(review) is not True for review in accepted_reviews)
     ):
         raise Refusal("authority_changed")
-    return {
+    body = {
         "version": SCHEMA,
         "evidenceClass": "synthetic",
         "privateHoldout": False,
         "records": rows,
     }
+    card = {
+        "schema": "creative-dataset-card/1",
+        "datasetVersion": SCHEMA,
+        "evidenceClass": "synthetic",
+        "partition": partition,
+        "purpose": use,
+        "privateHoldout": False,
+        "training": "disabled",
+        "labelAccess": "independent-review-required" if role == "evaluator" else "omitted",
+        "recordCount": len(rows),
+        "domains": dict(sorted(Counter(record.family for record, _ in admitted).items())),
+        "licenses": dict(sorted(Counter(record.license_ref for record, _ in admitted).items())),
+        "languages": dict(sorted(Counter(row["language"] for row in rows).items())),
+        "renderEvidence": "synthetic-cpu-pixel-oracle",
+        "splitDigest": access.split_digest,
+        "authorityEpoch": access.epoch,
+        "projectionDigest": seal(body),
+    }
+    return {**body, "card": {**card, "digest": seal(card)}}
 
 
-RENDER_PURPOSES = frozenset({"index", "transform", "display", "store"})
-
-
-def _may_render(access, fixture):
+def _may_render(access, fixture, use):
+    purposes = {use, "transform", "display", "store"}
     return {
         grant.purpose
         for grant in fixture.permissions
-        if grant.purpose in RENDER_PURPOSES
+        if grant.purpose in purposes
         and grant.allowed
         and access.authorized(fixture, grant) is True
-    } == RENDER_PURPOSES
+    } == purposes
 
 
-def materialize(fixtures, split, get_access, output: Path):
-    """Render a fresh writer projection with separate transform, display and storage permission."""
+def _json_bytes(value):
+    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def _artifacts(row):
+    shapes = row["geometry"]
+    pixels = raster(shapes)
+    suffix = {"javascript": "mjs", "python3": "py", "wgsl": "wgsl"}[row["language"]]
+    return {
+        "preview.svg": svg(shapes).encode(),
+        "reference.pgm": b"P5\n48 48\n255\n" + bytes(value for line in pixels for value in line),
+        f"study.{suffix}": row["program"].encode(),
+        "record.json": _json_bytes(row),
+    }
+
+
+def _private_target(output):
+    parent = output.parent.resolve(strict=True)
+    for ancestor in (parent, *parent.parents):
+        if (ancestor / ".git").exists() or (ancestor / ".git").is_symlink():
+            raise Refusal("corpus_export_inside_git")
+
+
+def materialize(fixtures, split, get_access, output: Path, *,
+                role="writer", use="index", partition=None, reviews=()):
+    """Publish a new, owner-only directory from the current authorized projection."""
+    _private_target(output)
     fixtures = tuple(fixtures)
-    access = get_access()
-    exported = export(fixtures, split, "index", "writer", get_access)
+    reviews = tuple(reviews)
+    exported = export(fixtures, split, use, role, get_access, reviews, partition=partition)
     lookup = {fixture.id: fixture for fixture in fixtures}
     rows = exported["records"]
+    card = exported["card"]
 
     def may_render(current):
-        if (
-            current.epoch is None
-            or current.epoch != access.epoch
-            or (
-                current.split_digest != access.split_digest
-                or current.split_digest != split["digest"]
-            )
-        ):
-            return False
-        return all(_may_render(current, lookup[row["id"]]) for row in rows)
+        return (
+            current.epoch == card["authorityEpoch"]
+            and current.split_digest == card["splitDigest"]
+            and all(_may_render(current, lookup[row["id"]], use) for row in rows)
+        )
 
-    if not may_render(access):
+    if not may_render(get_access()):
         raise Refusal("materialization_scope")
     if output.exists() or output.is_symlink():
         raise FileExistsError("materialization target already exists")
     with TemporaryDirectory(prefix="creative-corpus-", dir=output.parent) as temp:
         staging = Path(temp) / "complete"
         staging.mkdir(mode=0o700)
+        (staging / "dataset-card.json").write_bytes(_json_bytes(card))
         for row in rows:
             path = staging / row["id"]
-            shapes = row["geometry"]
-            pixel_rows = raster(shapes)
             path.mkdir(mode=0o700)
-            (path / "preview.svg").write_text(svg(shapes))
-            (path / "reference.pgm").write_bytes(
-                b"P5\n48 48\n255\n"
-                + bytes(value for line in pixel_rows for value in line)
-            )
-            (
-                path / ("study.py" if row["language"] == "python3" else "study.mjs")
-            ).write_text(row["program"])
-            (path / "record.json").write_text(
-                json.dumps(row, indent=2, ensure_ascii=False) + "\n"
-            )
-        if not may_render(get_access()):
+            for name, contents in _artifacts(row).items():
+                (path / name).write_bytes(contents)
+        if not may_render(get_access()) or export(
+            fixtures, split, use, role, get_access, reviews, partition=partition,
+        ) != exported:
             raise Refusal("authority_changed")
         if output.exists() or output.is_symlink():
             raise FileExistsError("materialization target already exists")
         staging.rename(output)
 
 
-def read_materialized_preview(directory: Path, fixture: Record, split, get_access):
-    """Serve a bounded, integrity-checked SVG from a private export under current rights."""
-    before = get_access()
-    projection = export((fixture,), split, "index", "writer", get_access)
+def _read_local(directory, name, limit):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as file:
+        if not S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise Refusal("materialized_artifact_unavailable")
+        return file.read(limit + 1)
+
+
+def _matches_card(root, current):
+    try:
+        stored = json.loads(_read_local(root, "dataset-card.json", 32_000))
+        if type(stored) is not dict or set(stored) != set(current):
+            return False
+        return (
+            stored["digest"] == seal({key: value for key, value in stored.items() if key != "digest"})
+            and all(stored[key] == current[key] for key in ("schema", "datasetVersion", "purpose",
+                                                           "partition", "splitDigest", "authorityEpoch"))
+        )
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+def read_materialized_artifact(directory: Path, fixture: Record, split, get_access, name,
+                               *, role="writer", use="index", partition=None, reviews=()):
+    """Check current rights, scope and exact bytes when reopening any private corpus artifact."""
+    reviews = tuple(reviews)
+    projection = export((fixture,), split, use, role, get_access, reviews, partition=partition)
+    card = projection["card"]
 
     def authorized(access):
         return (
             type(access.epoch) is int
-            and access.epoch >= 0
-            and access.epoch == before.epoch
-            and access.split_digest == before.split_digest == split["digest"]
-            and _may_render(access, fixture)
+            and access.epoch == card["authorityEpoch"]
+            and access.split_digest == card["splitDigest"]
+            and _may_render(access, fixture, use)
         )
 
-    if (
-        not projection["records"]
-        or not authorized(before)
-        or not authorized(get_access())
-    ):
+    if not projection["records"] or not authorized(get_access()):
         return None
     if not ID.fullmatch(fixture.id):
         raise Refusal("record_identity")
-    path = directory / fixture.id / "preview.svg"
-    expected = svg(fixture.geometry).encode()
-    # Check the final component without following a swapped symlink.
+    expected = _artifacts(projection["records"][0]).get(name)
+    if expected is None:
+        raise Refusal("unknown_materialized_artifact")
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
     try:
-        with os.fdopen(
-            os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
-        ) as file:
-            if not S_ISREG(os.fstat(file.fileno()).st_mode):
-                raise Refusal("materialized_preview_unavailable")
-            data = file.read(len(expected) + 1)
+        root = os.open(directory, flags)
+        try:
+            if not _matches_card(root, card):
+                return None
+            case = os.open(fixture.id, flags, dir_fd=root)
+            try:
+                data = _read_local(case, name, len(expected))
+            finally:
+                os.close(case)
+        finally:
+            os.close(root)
     except OSError:
-        raise Refusal("materialized_preview_unavailable") from None
+        raise Refusal("materialized_artifact_unavailable") from None
     if data != expected:
-        raise Refusal("materialized_preview_integrity")
-    if not authorized(get_access()):
+        raise Refusal("materialized_artifact_integrity")
+    if not authorized(get_access()) or export(
+        (fixture,), split, use, role, get_access, reviews, partition=partition,
+    ) != projection:
         return None
     return data
+
+
+def read_materialized_preview(directory: Path, fixture: Record, split, get_access):
+    return read_materialized_artifact(directory, fixture, split, get_access, "preview.svg")

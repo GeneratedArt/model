@@ -1,3 +1,4 @@
+import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 import {
   decide,
   graphDigest,
@@ -18,15 +19,21 @@ export interface Input {
   readonly attributes: readonly Sensitivity[];
   readonly participants: readonly string[];
   readonly context: Context;
-  readonly contextReceipt: {
-    readonly revision: string;
-    readonly approvedBy: string;
-    readonly verifiedBy: string;
-    readonly purposes: readonly Purpose[];
-  } | null;
+  readonly contextReceipt: ContextReceipt | null;
   readonly sourceGrant: GrantRef;
   readonly participantGrants: readonly GrantRef[];
 }
+
+export interface ContextReceipt {
+  readonly subject: string;
+  readonly revision: string;
+  readonly approvedBy: string;
+  readonly verifiedBy: string;
+  readonly purposes: readonly Purpose[];
+  readonly expiresAt: string;
+}
+
+export type ContextVerifier = (digest: string, at: string) => boolean;
 
 export interface MediaRequest {
   readonly action: Purpose;
@@ -50,6 +57,7 @@ export function conformance(
   graph: RightsGraph,
   authority: Authority,
   now: () => string = () => request.at,
+  verifyContext?: ContextVerifier,
 ) {
   const problems = new Set<Reason>();
   const blocked = () => ({
@@ -70,11 +78,17 @@ export function conformance(
     return blocked();
   }
   try {
-    const before = authority(now());
+    const start = now();
+    const before = authority(start);
+    if (before.at !== start || start < request.at) {
+      problems.add("current_authority_unavailable");
+      return blocked();
+    }
     const seal = graphDigest(graph);
     const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
     const used: GrantRef[] = [];
     const deadlines: string[] = [];
+    const contextual: string[] = [];
     const permits = (grant: GrantRef, subject: string, revision: string) => {
       if (
         grant.subject !== subject ||
@@ -95,6 +109,8 @@ export function conformance(
         !["raw", "transformed", "inferred"].includes(input.processing) ||
         !["ordinary", "community-specific", "sacred", "unknown"].includes(input.context) ||
         input.participants.length > 32 ||
+        new Set(input.participants).size !== input.participants.length ||
+        input.participantGrants.length > 32 ||
         input.attributes.length === 0 ||
         input.attributes.some(
           (attribute) =>
@@ -111,24 +127,40 @@ export function conformance(
         problems.add("missing_scope");
       }
       const revision = nodes.get(input.subject)?.digest;
-      if (
-        (revision !== undefined && revision !== input.revision) ||
-        !permits(input.sourceGrant, input.subject, input.revision)
-      )
+      if (revision !== input.revision || !permits(input.sourceGrant, input.subject, input.revision))
         problems.add("source_ineligible");
       if (input.context !== "ordinary") {
         const receipt = input.contextReceipt;
         if (
           input.context === "unknown" ||
           receipt === null ||
+          receipt.subject !== input.subject ||
           receipt.revision !== input.revision ||
           receipt.approvedBy === receipt.verifiedBy ||
           !receipt.approvedBy ||
           !receipt.verifiedBy ||
-          !receipt.purposes.includes(request.action)
-        )
+          !receipt.purposes.includes(request.action) ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(receipt.expiresAt) ||
+          !Number.isFinite(Date.parse(receipt.expiresAt)) ||
+          new Date(receipt.expiresAt).toISOString() !== receipt.expiresAt ||
+          start >= receipt.expiresAt
+        ) {
           problems.add("context_review_required");
+        } else {
+          const digest = contextReceiptDigest(input.context, receipt);
+          if (verifyContext?.(digest, start) !== true) problems.add("context_review_required");
+          else {
+            contextual.push(digest);
+            deadlines.push(receipt.expiresAt);
+          }
+        }
       }
+      const participantSubjects = input.participantGrants.map(({ subject }) => subject);
+      if (
+        new Set(participantSubjects).size !== participantSubjects.length ||
+        participantSubjects.some((id) => !input.participants.includes(id))
+      )
+        problems.add("participant_veto");
       for (const participant of input.participants) {
         const grant = input.participantGrants.find(
           (permission) => permission.subject === participant,
@@ -146,8 +178,12 @@ export function conformance(
         problems.add("sensitive_minimization_required");
       }
     }
-    const after = authority(now());
+    const finish = now();
+    const after = authority(finish);
     if (
+      after.at !== finish ||
+      finish < start ||
+      contextual.some((digest) => verifyContext?.(digest, finish) !== true) ||
       !sameHead(before.head, after.head) ||
       seal !== graphDigest(graph) ||
       deadlines.some((deadline) => after.at >= deadline) ||
@@ -165,4 +201,8 @@ export function conformance(
         fallback: null,
         distributedEditions: "separate-review" as const,
       };
+}
+
+export function contextReceiptDigest(context: Context, receipt: ContextReceipt): string {
+  return structuredDigest("media-context-review/1", [context, receipt]);
 }

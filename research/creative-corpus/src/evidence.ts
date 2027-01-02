@@ -10,7 +10,7 @@ interface ProgramEvidence {
   readonly id: string;
   readonly revision: string;
   readonly lineage: string;
-  readonly language: "python3" | "javascript";
+  readonly language: "python3" | "javascript" | "wgsl";
   readonly program: string;
   readonly at: string;
 }
@@ -21,7 +21,7 @@ const id = (value: string) => /^[a-z0-9][a-z0-9._:-]{0,80}$/u.test(value);
 export function bindProgramEvidence(program: ProgramEvidence, artwork: string | null = null) {
   if (
     ![program.id, program.revision, program.lineage].every(id) ||
-    !["python3", "javascript"].includes(program.language) ||
+    !["python3", "javascript", "wgsl"].includes(program.language) ||
     Buffer.byteLength(program.program) === 0 ||
     Buffer.byteLength(program.program) > 32_000
   )
@@ -30,7 +30,9 @@ export function bindProgramEvidence(program: ProgramEvidence, artwork: string | 
   const content = {
     digest: sha256(program.program),
     byteLength: Buffer.byteLength(program.program),
-    mediaType: program.language === "python3" ? "text/x-python" : "text/javascript",
+    mediaType: { python3: "text/x-python", javascript: "text/javascript", wgsl: "text/wgsl" }[
+      program.language
+    ],
   };
   const manifest = artwork === null ? null : parseManifest(artwork);
   if (

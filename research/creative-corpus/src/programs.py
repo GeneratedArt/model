@@ -15,6 +15,7 @@ METHODS = (
     "sites",
     "radial",
     "distance",
+    "shader-tiles",
 )
 BRIEFS = {
     "branching": "Grow a symmetric branching structure while keeping its base fixed.",
@@ -25,6 +26,20 @@ BRIEFS = {
     "sites": "Mark corresponding sites and connect nearby pairs.",
     "radial": "Repeat rays around a locked centre at evenly spaced angles.",
     "distance": "Trace nested distance bands without changing the square bounds.",
+    "shader-tiles": "Place interior tessellated blocks on the fixed 48-pixel sampling grid.",
+}
+
+
+DESCRIPTIONS = {
+    "branching": "Grow each segment into two rotated and shortened children on a fixed depth.",
+    "field-flow": "Displace each row by a seeded sinusoid and join adjacent samples.",
+    "packing": "Jitter circular centres and vary radii inside a regular grid.",
+    "checker": "Offset alternating rows of rectangles and vary the height with the seed.",
+    "harmonics": "Connect samples of two periodic functions to form a closed contour.",
+    "sites": "Join seeded points when their Euclidean distance is below ten units.",
+    "radial": "Connect inner and outer samples along evenly spaced polar directions.",
+    "distance": "Trace nested axis-aligned contours at seed-dependent spacings.",
+    "shader-tiles": "Compare fragment position against half-open rectangle bounds to select one of two grays.",
 }
 
 
@@ -121,6 +136,12 @@ def shapes(method, seed):
                     ),
                 )
             )
+        case "shader-tiles":
+            return tuple(
+                ("rect", x + (rng.randrange(3) if row % 2 else 0), y, 4, 5)
+                for row, y in enumerate((7, 17, 27, 37))
+                for x in (4, 13, 22, 31)
+            )
         case _:
             raise ValueError("unapproved_method")
 
@@ -183,6 +204,23 @@ const scene = geometry.map(([kind, ...coords]) =>
   [kind, ...coords.map((value) => Math.floor((Math.floor(value * 10000 + 0.5) * scaleUnits + 5000) / 10000) / 10000)]);
 process.stdout.write(JSON.stringify({{ frames: frameCount, hz: 24, geometry: scene }}));
 """
+    if language == "wgsl":
+        terms = [
+            f"(pixel.x >= {x:.1f}f && pixel.x < {x + w:.1f}f && "
+            f"pixel.y >= {y:.1f}f && pixel.y < {y + h:.1f}f)"
+            for kind, x, y, w, h in shapes
+            if kind == "rect"
+        ]
+        if len(terms) != len(shapes) or scale != 1 or frames != 48:
+            raise ValueError("unsupported_shader_recipe")
+        mask = "\n    || ".join(terms)
+        return (
+            "@fragment fn tiles(@builtin(position) pixel: vec4f) -> @location(0) vec4f {\n"
+            f"  let ink = {mask};\n"
+            "  let gray = select(244.0f / 255.0f, 24.0f / 255.0f, ink);\n"
+            "  return vec4f(gray, gray, gray, 1.0f);\n"
+            "}\n"
+        )
     raise ValueError("unsupported_renderer_target")
 
 
