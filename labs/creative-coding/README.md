@@ -27,3 +27,8 @@ The contact sheet uses actual decoded CPU rasters. Rows follow the list below. T
 The tests exercise the independent packing and seed invariants, changed decoded pixels for every control, fixed-time replay and refusal of a broken control link. Use the neutral preset or the prior graph to roll back. Browser profiles and independent artistic review are separate evidence.
 
 The lesson command prints the seed, operation trace, editable controls and affected nodes, measured invariant and deliberate fault. Add `--source` to see the editable Canvas files and node-to-line mapping. The rain study checks that its mark count equals tracers multiplied by integration steps. Its one-frame fault is valid graph data and fails the motion check. Other lessons exercise invalid domains, missing random streams, insufficient packing separation, empty rasters and lost pointer response. The neutral study is the rollback point.
+
+Each lesson report includes the visible bounds of the maximum-value edit, the decoded frame digest
+at the same clock and pointer sample, and the exact undo result. A null bounds result means the
+chosen edit did not change that sampled frame. The control-variation tests also exercise the
+other endpoint, and the contact sheet shows both.

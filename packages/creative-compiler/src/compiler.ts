@@ -19,6 +19,8 @@ export interface TargetProfile {
   readonly target: Target;
   readonly revision: string;
   readonly frame?: number;
+  /** A versioned, compiler-authored Three.js shader. */
+  readonly shader?: "flat-glsl/v1";
   /** Reviewed local standalone vendor bytes. The emitter does not load a path or URL. */
   readonly library?: { readonly digest: string; readonly source: string };
 }
@@ -134,7 +136,7 @@ new window.p5((p) => {
   };
 }, surface);
 `;
-const THREE = `
+const threePlayer = (materialSource: string) => `
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(program.width, program.height);
 renderer.setPixelRatio(1);
@@ -154,9 +156,7 @@ function draw() {
     child.material.dispose();
   }
   marks().forEach(({ x, y, z, radius, alpha, ink }, index) => {
-    const material = new THREE.MeshBasicMaterial({
-      color: program.palette[ink], opacity: alpha, transparent: true, depthTest: false, depthWrite: false,
-    });
+${materialSource}
     const circle = new THREE.Mesh(geometry, material);
     circle.position.set(x - program.width / 2, program.height / 2 - y, z);
     circle.scale.setScalar(radius);
@@ -168,6 +168,34 @@ function draw() {
 attach(renderer.domElement, draw);
 draw();
 `;
+const SHADER = `// Editable flat-colour GLSL for Three.js ShaderMaterial.
+export const vertexShader = \`
+void main() {
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+\`;
+export const fragmentShader = \`
+uniform vec3 inkColor;
+uniform float markOpacity;
+void main() {
+  gl_FragColor = vec4(inkColor, markOpacity);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+\`;
+`;
+
+const SHADER_MATERIAL = `    const material = new THREE.ShaderMaterial({
+      vertexShader, fragmentShader, transparent: true, depthTest: false, depthWrite: false,
+      uniforms: {
+        inkColor: { value: new THREE.Color(program.palette[ink]) },
+        markOpacity: { value: alpha },
+      },
+    });`;
+const BASIC_MATERIAL = `    const material = new THREE.MeshBasicMaterial({
+      color: program.palette[ink], opacity: alpha, transparent: true, depthTest: false, depthWrite: false,
+    });`;
+
 const entry = (p5: boolean) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -184,12 +212,14 @@ export function compileProject(
   allowLibrary?: (target: Target, revision: string, digest: string) => boolean,
 ) {
   const { program: inspected, estimate } = inspectProgram(input);
-  const { target, revision, frame, library } = profile;
+  const { target, revision, frame, library, shader } = profile;
   const vendorSource = library?.source;
   const vendorDigest = library?.digest;
   const block = (reason: string) => ({ status: "blocked" as const, reason, target });
   if (!Object.hasOwn(TARGETS, target) || TARGETS[target] !== revision)
     return block("unsupported_target_profile");
+  if (shader !== undefined && ((shader as unknown) !== "flat-glsl/v1" || target !== "three"))
+    return block("unsupported_shader_profile");
   if (
     frame !== undefined &&
     (!Number.isSafeInteger(frame) || frame < 0 || frame >= inspected.frames)
@@ -247,7 +277,11 @@ export function compileProject(
         ? PLAYER + CANVAS
         : target === "p5"
           ? PLAYER + P5
-          : 'import * as THREE from "./vendor/three.mjs";\n' + PLAYER + THREE;
+          : 'import * as THREE from "./vendor/three.mjs";\n' +
+            (shader ? 'import { vertexShader, fragmentShader } from "./flat-shader.mjs";\n' : "") +
+            PLAYER +
+            threePlayer(shader ? SHADER_MATERIAL : BASIC_MATERIAL);
+    if (shader) files["flat-shader.mjs"] = SHADER;
   }
   const vendor = target === "p5" ? "vendor/p5.js" : "vendor/three.mjs";
   if (vendorSource !== undefined) files[vendor] = vendorSource;
@@ -267,6 +301,7 @@ export function compileProject(
     status: "compiled" as const,
     target,
     entrypoint,
+    captureFrame: target === "svg" ? (frame ?? 0) : null,
     digest,
     graph,
     estimate,

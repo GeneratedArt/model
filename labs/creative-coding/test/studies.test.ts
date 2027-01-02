@@ -17,7 +17,14 @@ for (const study of STUDIES) {
     assert.equal(lesson.neutral.status, "observed");
     assert.ok(Object.values(lesson.neutral.checks).every(Boolean), study.id);
     assert.ok(lesson.neutral.motionMatches);
-    assert.ok(lesson.controls.every(({ affected }) => affected.includes("output")));
+    assert.ok(
+      lesson.controls.every(
+        ({ affected, preview }) =>
+          affected.includes("output") &&
+          preview.undoRestored &&
+          /^sha256:[a-f0-9]{64}$/u.test(preview.rgbaDigest),
+      ),
+    );
     const fault = lesson.deliberateFault;
     assert.ok(
       fault.status === "refused" ||

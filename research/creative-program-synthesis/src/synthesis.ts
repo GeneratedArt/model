@@ -51,9 +51,13 @@ const families = {
 
 type Family = keyof typeof families;
 type Finish = "plain" | "warp" | "echo";
+type Stage =
+  | { readonly kind: "warp"; readonly strengthPx: number }
+  | { readonly kind: "echo"; readonly spacingPx: number; readonly copies: number };
 interface Structure {
   readonly family: Family;
   readonly finish: Finish;
+  readonly composition?: readonly Stage[];
 }
 type ModelPort = {
   readonly authorize: (intent: ProgramIntent) => boolean;
@@ -132,6 +136,58 @@ export function readIntent(intent: ProgramIntent): ProgramIntent {
   return structuredClone(intent);
 }
 
+function decodeProposal(value: unknown): Structure | null {
+  if (!isPlainObject(value)) return null;
+  if (
+    Object.keys(value).length === 2 &&
+    id(value["family"]) &&
+    typeof value["finish"] === "string" &&
+    finishes.includes(value["finish"])
+  )
+    return { family: value["family"] as Family, finish: value["finish"] as Finish };
+  if (
+    Object.keys(value).length !== 3 ||
+    value["version"] !== 2 ||
+    !id(value["geometry"]) ||
+    !Array.isArray(value["operators"]) ||
+    value["operators"].length > 2
+  )
+    return null;
+  const composition: Stage[] = [];
+  for (const stage of value["operators"] as unknown[]) {
+    if (!isPlainObject(stage) || composition.some(({ kind }) => kind === stage["kind"]))
+      return null;
+    if (
+      stage["kind"] === "warp" &&
+      Object.keys(stage).length === 2 &&
+      typeof stage["strengthPx"] === "number" &&
+      Number.isSafeInteger(stage["strengthPx"]) &&
+      stage["strengthPx"] >= 2 &&
+      stage["strengthPx"] <= 24
+    ) {
+      composition.push({ kind: "warp", strengthPx: stage["strengthPx"] });
+      continue;
+    }
+    if (
+      stage["kind"] === "echo" &&
+      Object.keys(stage).length === 3 &&
+      typeof stage["spacingPx"] === "number" &&
+      Number.isSafeInteger(stage["spacingPx"]) &&
+      stage["spacingPx"] >= 2 &&
+      stage["spacingPx"] <= 12 &&
+      typeof stage["copies"] === "number" &&
+      Number.isSafeInteger(stage["copies"]) &&
+      stage["copies"] >= 2 &&
+      stage["copies"] <= 4
+    ) {
+      composition.push({ kind: "echo", spacingPx: stage["spacingPx"], copies: stage["copies"] });
+      continue;
+    }
+    return null;
+  }
+  return { family: value["geometry"] as Family, finish: "plain", composition };
+}
+
 function construct(
   intent: ProgramIntent,
   structure: Structure,
@@ -146,7 +202,7 @@ function construct(
     value: intent.density,
     locked: intent.lockedDensity,
   };
-  const compound = structure.finish !== "plain";
+
   const controls: Control[] = [density];
   let marksOp: VisualNode;
   if (structure.family === "contours") {
@@ -195,32 +251,60 @@ function construct(
     });
     tip = "layered";
   }
-  if (compound && structure.finish === "warp") {
-    controls.push({
-      name: "deflection",
-      unit: "px",
-      minimum: 2,
-      maximum: 24,
-      value: 10,
-      locked: false,
-    });
-    nodes.push({
-      id: "deflect",
-      op: "warp",
-      inputs: [tip],
-      args: [{ control: "deflection" }, 1.35, 18],
-      stream: null,
-    });
-    tip = "deflect";
-    rationale.push({
-      node: tip,
-      source: "Distort the contours without consuming the sampling stream.",
-    });
-  }
-  if (compound && structure.finish === "echo") {
-    nodes.push({ id: "echo", op: "feedback", inputs: [tip], args: [3, 5, 0.6], stream: null });
-    tip = "echo";
-    rationale.push({ node: tip, source: "Use a finite sequence of fading echoes." });
+  const stages =
+    structure.composition ??
+    (structure.finish === "warp"
+      ? ([{ kind: "warp", strengthPx: 10 }] as const)
+      : structure.finish === "echo"
+        ? ([{ kind: "echo", spacingPx: 5, copies: 3 }] as const)
+        : []);
+  for (const stage of stages) {
+    if (stage.kind === "warp") {
+      controls.push({
+        name: "deflection",
+        unit: "px",
+        minimum: 2,
+        maximum: 24,
+        value: stage.strengthPx,
+        locked: false,
+      });
+      nodes.push({
+        id: "deflect",
+        op: "warp",
+        inputs: [tip],
+        args: [{ control: "deflection" }, 1.35, 18],
+        stream: null,
+      });
+      tip = "deflect";
+      rationale.push({
+        node: tip,
+        source: "Distort the contours without consuming the sampling stream.",
+      });
+    } else {
+      if (structure.composition) {
+        controls.push({
+          name: "echo-spacing",
+          unit: "px",
+          minimum: 2,
+          maximum: 12,
+          value: stage.spacingPx,
+          locked: false,
+        });
+      }
+      nodes.push({
+        id: "echo",
+        op: "feedback",
+        inputs: [tip],
+        args: [
+          stage.copies,
+          structure.composition ? { control: "echo-spacing" } : stage.spacingPx,
+          0.6,
+        ],
+        stream: null,
+      });
+      tip = "echo";
+      rationale.push({ node: tip, source: "Use a finite sequence of fading echoes." });
+    }
   }
   if (intent.motion) {
     controls.push({ name: "sway", unit: "px", minimum: 2, maximum: 28, value: 6, locked: false });
@@ -270,7 +354,13 @@ function construct(
     program,
     structure,
     method,
-    rationale,
+    rationale: nodes.map(
+      ({ id: node, op }) =>
+        rationale.find((entry) => entry.node === node) ?? {
+          node,
+          source: `Apply the ${op} operator to keep the graph editable and reproducible.`,
+        },
+    ),
     metrics: diagnose(program),
     digest: programDigest(program),
   };
@@ -283,7 +373,10 @@ function diagnose(program: VisualProgram) {
 
 const compatible = (intent: ProgramIntent, structure: Structure) =>
   // Static requests use non-temporal sources and no temporal echo.
-  intent.motion || (structure.family !== "current" && structure.finish !== "echo");
+  intent.motion ||
+  (structure.family !== "current" &&
+    structure.finish !== "echo" &&
+    !structure.composition?.some(({ kind }) => kind === "echo"));
 
 function selectStructures(intent: ProgramIntent): Structure[] {
   const preferred = intent.arrangement;
@@ -291,9 +384,20 @@ function selectStructures(intent: ProgramIntent): Structure[] {
   const finishOrder: readonly Finish[] = intent.motion
     ? ["warp", "echo", "plain"]
     : ["warp", "plain"];
-  return finishOrder
-    .flatMap((finish) => [preferred, ...fallbacks].map((family) => ({ family, finish })))
-    .filter((structure) => compatible(intent, structure));
+  const variants = finishOrder.flatMap((finish) =>
+    [preferred, ...fallbacks].map((family) => ({ family, finish })),
+  );
+  const combined: Structure = {
+    family: preferred,
+    finish: "plain",
+    composition: [
+      { kind: "warp", strengthPx: 9 },
+      { kind: "echo", spacingPx: 7, copies: 2 },
+    ],
+  };
+  return (
+    intent.motion ? [...variants.slice(0, 2), combined, ...variants.slice(2)] : variants
+  ).filter((structure) => compatible(intent, structure));
 }
 
 /** One fixed structure. The comparison uses the same graph validator and renderer as search. */
@@ -327,20 +431,8 @@ export function synthesize(
   let injected: Structure | null = null;
   if (model !== undefined && (model.authorize(structuredClone(intent)) as unknown) === true) {
     try {
-      const proposal = model.propose(structuredClone(intent));
-      if (
-        isPlainObject(proposal) &&
-        Object.keys(proposal).length === 2 &&
-        id(proposal["family"]) &&
-        typeof proposal["finish"] === "string" &&
-        finishes.includes(proposal["finish"])
-      ) {
-        const proposed = {
-          family: proposal["family"] as Family,
-          finish: proposal["finish"] as Finish,
-        };
-        if (compatible(intent, proposed)) injected = proposed;
-      }
+      const proposed = decodeProposal(model.propose(structuredClone(intent)));
+      if (proposed && compatible(intent, proposed)) injected = proposed;
     } catch {
       /* An optional model failure leaves the deterministic search available. */
     }
