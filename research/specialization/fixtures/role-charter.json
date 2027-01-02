@@ -1,0 +1,58 @@
+{
+  "version": "specialization-role-charter/1",
+  "evidenceClass": "synthetic",
+  "seed": 206229,
+  "contextLimit": 4096,
+  "minimumIndependentGroups": 8,
+  "roles": {
+    "creative-coding": {
+      "metric": "acceptance",
+      "minimumGain": 0.1,
+      "target": 0.85,
+      "workload": "Create a replayable program for an original brief and make a localized parameter edit.",
+      "evaluation": "Independent compile and replay receipt, constraint coverage, artist edit preservation."
+    },
+    "shader-repair": {
+      "metric": "acceptance",
+      "minimumGain": 0.1,
+      "target": 0.9,
+      "workload": "Repair a seeded host-binding or coordinate error in an original shader.",
+      "evaluation": "Independent target compilation, render tolerance and unchanged unrelated bindings."
+    },
+    "mathematical-art": {
+      "metric": "acceptance",
+      "minimumGain": 0.1,
+      "target": 0.9,
+      "workload": "Choose and explain an editable procedural method for a mathematical study.",
+      "evaluation": "Independent numerical invariants, parameter sensitivity and deterministic replay."
+    },
+    "neural-fields": {
+      "metric": "score",
+      "minimumGain": 0.1,
+      "target": 0.9,
+      "workload": "Compare held-out density queries, views and an artist translation against matched analytic fields.",
+      "evaluation": "Independent per-scene residuals, continuity, aliasing and translation fidelity."
+    },
+    "procedural-growth": {
+      "metric": "score",
+      "minimumGain": 0.1,
+      "target": 0.9,
+      "workload": "Recover a missing branch of an original state field at seen and withheld times.",
+      "evaluation": "Independent state error, shape change, edit localization and preservation of disconnected regions."
+    },
+    "visual-analysis": {
+      "metric": "acceptance",
+      "minimumGain": 0.1,
+      "target": 0.85,
+      "workload": "Describe visible geometry, layout and constraint violations on original rendered examples.",
+      "evaluation": "Independent image evidence and justified abstention on hidden material or intent."
+    },
+    "engineering": {
+      "metric": "acceptance",
+      "minimumGain": 0.1,
+      "target": 0.9,
+      "workload": "Answer one grounded question about a pinned model-repository implementation.",
+      "evaluation": "Independent symbol, revision and citation checks, including unsupported-claim abstention."
+    }
+  }
+}

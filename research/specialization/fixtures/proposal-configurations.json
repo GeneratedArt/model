@@ -1,0 +1,42 @@
+{
+  "lora": {
+    "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "rollback_base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "eligible_samples": [
+      "0"
+    ],
+    "objective": "Accept independently verified shader repairs",
+    "peak_memory_estimate": 708000000,
+    "checkpoint_policy": "local-ephemeral",
+    "base_resident_bytes": 512000000,
+    "activation_budget_bytes": 128000000,
+    "method": "lora",
+    "target_layers": [
+      "fixture.attention.query"
+    ],
+    "rank": 8,
+    "target_shapes": [
+      [
+        1024,
+        1024
+      ]
+    ]
+  },
+  "distillation": {
+    "base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "rollback_base_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "eligible_samples": [
+      "0"
+    ],
+    "objective": "Accept independently verified shader repairs",
+    "peak_memory_estimate": 708000000,
+    "checkpoint_policy": "local-ephemeral",
+    "base_resident_bytes": 512000000,
+    "activation_budget_bytes": 128000000,
+    "method": "distillation",
+    "target_layers": [],
+    "teacher_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "student_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "student_trainable_parameters": 4000000
+  }
+}

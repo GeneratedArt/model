@@ -4,12 +4,16 @@ import argparse
 import json
 from pathlib import Path
 
-from analysis import ExperimentProposal, Outcome, RunIdentity, Sample, Study, analyze, validate_proposal
+from analysis import (
+    ExperimentProposal, Outcome, RunIdentity, Sample, Study, analyze, assess_proposal, validate_proposal,
+)
+
+MAX_MANIFEST_BYTES = 16 * 1024**2
 
 
 def load_study(manifest: dict) -> dict:
     if set(manifest) - {"schema_version", "study", "samples", "outcomes", "proposal"} or (
-        type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1
+        type(manifest["schema_version"]) is not int or manifest["schema_version"] not in (1, 2)
     ):
         raise ValueError("invalid study version")
 
@@ -23,7 +27,11 @@ def load_study(manifest: dict) -> dict:
     )
     report = analyze(study, samples, outcomes)
     if "proposal" in manifest:
-        validate_proposal(ExperimentProposal(**manifest["proposal"]), study, samples)
+        proposal = ExperimentProposal(**manifest["proposal"])
+        if manifest["schema_version"] == 2:
+            report["proposal"] = assess_proposal(proposal, study, samples, outcomes)
+        else:
+            validate_proposal(proposal, study, samples)
         report["proposal_valid"] = True
     return report
 
@@ -33,7 +41,11 @@ def main():
     parser.add_argument("manifest", type=Path)
     args = parser.parse_args()
     try:
-        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+        with args.manifest.open("rb") as source:
+            data = source.read(MAX_MANIFEST_BYTES + 1)
+        if len(data) > MAX_MANIFEST_BYTES:
+            raise ValueError("study_manifest_budget")
+        manifest = json.loads(data.decode("utf-8"))
         report = load_study(manifest)
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         parser.exit(2, "invalid_study_manifest\n")
