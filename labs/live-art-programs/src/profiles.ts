@@ -32,15 +32,42 @@ export function generate(profile: Profile, input: unknown): string {
   switch (profile) {
     case "hydra": {
       const rate = (frequency / 120).toFixed(3);
+      const track = (control: "light" | "feedback") =>
+        JSON.stringify(
+          score.cues
+            .filter((cue) => cue.control === control)
+            .map(({ sample, value, rampSamples }) => [sample, value, rampSamples]),
+        );
       const lines = [
-        `// Original procedural visual pass. Run only in an approved offline Hydra renderer.`,
+        "// Original procedural visual pass for an approved offline Hydra renderer.",
+        "// The host calls commitArtworkSample before drawing a frame.",
+        "let artworkSample = 0",
+        "function commitArtworkSample(sample) {",
+        `  if (!Number.isSafeInteger(sample) || sample < 0 || sample >= ${score.frames}) throw new Error("artwork_sample")`,
+        "  artworkSample = sample",
+        "}",
+        "function artworkValue(initial, track) {",
+        "  let start = 0, from = initial, goal = initial, width = 0",
+        "  const at = (sample) => width ? from + (goal - from) * Math.min(1, (sample - start) / width) : goal",
+        "  for (const [sample, value, ramp] of track) {",
+        "    if (sample > artworkSample) break",
+        "    from = at(sample); start = sample; goal = value; width = ramp",
+        "  }",
+        "  return at(artworkSample) / 1000",
+        "}",
+        `const artworkLight = ${track("light")}`,
+        `const artworkFeedback = ${track("feedback")}`,
         `const phase = osc(${rate}, 0.045, 0.28).color(0.42, 0.79, 0.72)`,
       ];
-      const light = (score.initial.light / 1000).toFixed(3);
-      const feedback = (score.initial.feedback / 1000).toFixed(3);
       let graph = score.visual.includes("gratings") ? "phase" : "solid(0.08, 0.12, 0.17)";
-      if (score.visual.includes("envelope-light")) graph += `.brightness(${light})`;
-      if (score.visual.includes("feedback")) graph += `.blend(src(o0), ${feedback})`;
+      if (score.visual.includes("envelope-light"))
+        graph += `.brightness(() => artworkValue(${score.initial.light}, artworkLight))`;
+      if (score.visual.includes("feedback")) {
+        const amount = score.cues.some((cue) => cue.control === "feedback")
+          ? `() => artworkValue(${score.initial.feedback}, artworkFeedback)`
+          : (score.initial.feedback / 1000).toFixed(3);
+        graph += `.blend(src(o0), ${amount})`;
+      }
       lines.push(`${graph}.out(o0)`);
       return lines.join("\n") + "\n";
     }

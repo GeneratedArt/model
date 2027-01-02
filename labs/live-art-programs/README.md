@@ -42,3 +42,18 @@ The bundle separates authored source, host-specific cues, sample clocks and loca
 The shader proof runs an authored GLSL ES fragment shader in sandboxed WebGL2 and compares every readback pixel with an independent CPU calculation. It measures the static fallback, two feature-driven frames and a repeated presentation after frame loss. The feature data contains bounded derived energies and no full PCM or capture input. The shader test does not require Hydra. Physical GPU playback, Hydra execution, SuperCollider NRT output and Faust target rendering are separate qualifications.
 
 A delayed display frame resolves the committed audio state at its original sample. A presentation beyond the rendered cursor is explicitly unrendered. A disposed or superseded compile cannot install an edit onto a different active score. Use the original score and a cue boundary to restore a prior revision.
+
+## Data-driven offline performance
+
+The local fixture performance hands the visual program only a bounded sample-indexed control
+timeline. Perceptual field colour encodes phase and magnitude. Geometry and particles stay
+inside their own layer, with a separate uncertainty or gap treatment. The Rust audio graph
+makes one original voice per layer. Stereo position and timbre are fixture choices,
+and each response begins on the same sample as its visual update.
+
+The performance exports Hydra, SuperCollider, Faust and Web Audio profiles for the first layer
+as portable source and cue data. The Hydra source accepts the committed host sample through
+`commitArtworkSample` for its light and feedback curves. The established host probe reports
+source-only, unavailable or present-but-unmeasured status. The native movie is produced by the
+local checked renderer and Rust engine. It does not depend on Hydra, SuperCollider or Faust
+being present. Use the same score with mute for a silent alternative.

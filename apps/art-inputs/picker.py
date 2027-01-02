@@ -28,6 +28,7 @@ from earth_space_study import scan
 import abstract_study
 import atmospheric_study
 import biosignal_study
+from portraits import portrait_sources
 import earth_space_study
 import movement_study
 from recorded import read_observations, read_osc
@@ -58,19 +59,32 @@ CATALOGUE = {
 }
 def analytic_fixtures():
     from signal_views import chirp
+    from spectrum_input import spectral_track
 
     samples = list(chirp(count=256, hz=256))
     samples[130] = None
-    return {"chirp-gap": series(
+    original = series(
         "analytic-chirp", "1", samples, times=[i * 1_000_000 // 256 for i in range(len(samples))]
-    ) | {"rateHz": 256}}
+    ) | {"rateHz": 256}
+    data = decode(original)
+    return {
+        "chirp-gap": original,
+        "short-spectrum": spectral_track(data, 0, 16, 8),
+        "long-spectrum": spectral_track(data, 0, 64, 16),
+    }
+
+
+def biological_fixtures():
+    return biosignal_study.fixtures() | {
+        name: item[0] for name, item in portrait_sources().items()
+    }
 
 
 DOMAINS = {
     "signal": analytic_fixtures,
     "abstract": abstract_study.fixtures,
     "atmospheric": atmospheric_study.fixtures,
-    "biosignal": biosignal_study.fixtures,
+    "biosignal": biological_fixtures,
     "earth": earth_space_study.fixtures,
     "motion": movement_study.fixtures,
 }
@@ -319,10 +333,12 @@ class Picker:
         self._dataset, self._lineage = None, None
         return public_status(False)
 
-    def allow_export(self, purpose, now_us):
+    def allow_export(self, purpose, now_us, *, expected_dataset=None):
         if purpose not in {"save", "share"}:
             raise InputError("purpose_denied")
         self._verify(purpose, now_us)
+        if expected_dataset is not None and self._dataset is not expected_dataset:
+            raise InputError("export_source_changed")
         if self._dataset.source.rights != "fixture-export":
             raise InputError("source_rights")
 

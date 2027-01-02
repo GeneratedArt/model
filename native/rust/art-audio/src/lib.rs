@@ -288,6 +288,22 @@ pub fn sample_at_frame(
     .map_err(|_| Refusal::InvalidClock)
 }
 
+/// Earliest audio sample that must not precede the observation's availability.
+/// Use an explicit time-scale ratio so phase alignment does not round twice.
+pub fn sample_at_observation(
+    elapsed_us: u64,
+    rate: u32,
+    scale_numerator: u32,
+    scale_denominator: u32,
+) -> Result<u64, Refusal> {
+    if rate == 0 || scale_numerator == 0 || scale_denominator == 0 {
+        return Err(Refusal::InvalidClock);
+    }
+    let numerator = u128::from(elapsed_us) * u128::from(rate) * u128::from(scale_numerator);
+    let denominator = 1_000_000 * u128::from(scale_denominator);
+    u64::try_from(numerator.div_ceil(denominator)).map_err(|_| Refusal::InvalidClock)
+}
+
 pub fn pan_from_azimuth(degrees: f64) -> Result<f64, Refusal> {
     if !within(degrees, -180., 180.) {
         return Err(Refusal::ControlRange);

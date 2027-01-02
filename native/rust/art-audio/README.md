@@ -50,3 +50,9 @@ cargo run --release --locked --offline --manifest-path native/rust/art-audio/Car
 ```
 
 Use `mute` for exactly silent samples. The path must be new. A previous approved graph is sufficient to replay or roll back. Digital peaks measure the rendered waveform only.
+
+`generatedart-art-audio --clock 48000 30000 1001 90` returns the exact 91 sample
+boundaries for the offline sensor score. The final boundary is 144144. Frame starts round down.
+`sample_at_observation` rounds availability up after applying the complete rational time scale
+so an observation cannot drive an earlier sample. Both operations use integer intermediates
+and are checked before producing a score or reserving output.
