@@ -1,6 +1,7 @@
 """Audit expansion, chronology and the separation between fact, citation and asset reuse."""
 
 import copy
+import hashlib
 from pathlib import Path
 import sys
 import unittest
@@ -92,10 +93,53 @@ class TestArtHistory(unittest.TestCase):
         graph.withdraw("w3c-web-audio-automation")
         self.assertEqual(graph.request_use(claim, "cite")["citations"], [])
 
+    def test_verification_does_not_promote_byte_matched_material(self):
+        data = records()
+        identifier = "riley-blaze-material"
+        source = next(item for item in data["sources"] if item["id"] == "tate-riley-1")
+        payload = b'{"medium":"Screenprint on paper"}'
+        source["contentDigest"] = hashlib.sha256(payload).hexdigest()
+        graph = Graph(**data)
+        checked = graph.verify_sources(identifier, lambda _: payload)
+        self.assertEqual(checked["status"], "verified-bytes")
+        self.assertEqual(checked["state"], "source-checked")
+        self.assertEqual(checked["citations"][0]["locator"], "$.medium")
+        self.assertEqual(graph.request_use(identifier, "cite")["outcome"], "denied")
+        self.assertEqual(graph.verify_sources(identifier, lambda _: b"changed")["status"], "identity-mismatch")
+
+        no_field = b'{"date":1964}'
+        source["contentDigest"] = hashlib.sha256(no_field).hexdigest()
+        self.assertEqual(Graph(**data).verify_sources(identifier, lambda _: no_field)["status"], "locator-mismatch")
+
+        def withdraw(item):
+            graph.withdraw(item.id)
+            return payload
+
+        self.assertEqual(graph.verify_sources(identifier, withdraw)["citations"], [])
+        self.assertEqual(graph.verify_sources(identifier, lambda _: self.fail("revoked source read"))["state"], "withdrawn")
+
+    def test_static_optical_and_proportion_workshops_have_distinct_controls(self):
+        graph = Graph.load()
+        svg, optics = worked_case(graph, "optical-spacing", 2, 6)
+        root = ElementTree.fromstring(svg)
+        self.assertEqual(len(root.findall("./{*}g[@id='after']/{*}path")), 23)
+        self.assertEqual(optics["before"]["measurements"]["frame"], optics["after"]["measurements"]["frame"])
+        self.assertNotEqual(optics["before"]["measurements"]["alternatingLineWidth"],
+                            optics["after"]["measurements"]["alternatingLineWidth"])
+        self.assertEqual(optics["svgDigest"], "sha256:" + hashlib.sha256(svg.encode()).hexdigest())
+        svg, proportions = worked_case(graph, "roman-temple", 1, 7)
+        heads = [int(g.find("{*}rect").get("width")) for g in ElementTree.fromstring(svg).findall("./{*}g")]
+        self.assertEqual(heads, [72, 216])
+        self.assertEqual(proportions["after"]["measurements"]["height"], 84)
+        graph.withdraw("moma-kinetic")
+        with self.assertRaisesRegex(Refusal, "workshop_source_unavailable"):
+            worked_case(graph, "optical-spacing")
+
     def test_original_exercises_mesh_the_controls_without_reconstructing_assets(self):
         graph = Graph.load()
         for case in ("twelfth-century-material", "kinetic-work-and-replica",
-                     "computer-ink-method", "digital-identity-layout", "audiovisual-automation"):
+                     "computer-ink-method", "digital-identity-layout", "audiovisual-automation",
+                     "roman-temple", "optical-spacing"):
             before, evidence = worked_case(graph, case, 3, 5)
             changed, after = worked_case(graph, case, 3, 7)
             r1, r2 = ElementTree.fromstring(before), ElementTree.fromstring(changed)

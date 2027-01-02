@@ -8,6 +8,7 @@ import {
   type Query,
   type Target,
 } from "../../../knowledge/creative/src/index.ts";
+import { inspectRaster, type RasterEvidence } from "./raster.ts";
 import { ALIASES, FEATURES, INPUTS, PROFILES, type Feature, type Input } from "./profiles.ts";
 
 export interface TechniqueRequest {
@@ -142,6 +143,7 @@ export function retrieveTechniques(
   access: TechniqueAccess,
   query: Query = {},
   diagram?: Diagram,
+  raster?: RasterEvidence,
 ) {
   verifyRequest(request);
   if (query.target !== undefined && query.target !== request.target)
@@ -150,8 +152,19 @@ export function retrieveTechniques(
   const observed =
     diagram === undefined ? [] : diagramFeatures(diagram, access.graph, access.at, rights);
   if (observed === null) return refusal("diagram_rights_unavailable");
+  if (diagram !== undefined && raster !== undefined) return refusal("multiple_visual_references");
+  const frame = raster === undefined ? undefined : inspectRaster(raster, access.graph, access.at);
+  if (frame === null) return refusal("raster_evidence_unavailable");
+  if (frame?.observation === "fully-transparent")
+    return { ...refusal("fully_transparent_reference"), visualEvidence: frame };
+  const visual =
+    frame?.observation === "separated-islands"
+      ? ["spacing" as const]
+      : frame?.observation === "mixed-opacity"
+        ? ["opacity" as const]
+        : [];
   const literal = phraseText(request.text);
-  const matches = matchFeatures(literal, request.features ?? [], observed);
+  const matches = matchFeatures(literal, request.features ?? [], [...observed, ...visual]);
   if (
     ["optical-motion", "four-dimensional-section", "animated-volume"].some((feature) =>
       matches.has(feature as Feature),
@@ -210,6 +223,7 @@ export function retrieveTechniques(
           digest,
           score,
           cue: profile.cue,
+          confidence: "reviewed-method-match" as const,
           complexity: card.complexity,
           precision: profile.precision,
           workUnits: profile.work,
@@ -233,8 +247,16 @@ export function retrieveTechniques(
     })
     .sort((a, b) => b.score - a.score || a.workUnits - b.workUnits || a.card.localeCompare(b.card));
   return candidates.length === 0
-    ? refusal("eligible_evidence_missing")
-    : { outcome: "found" as const, reason: null, candidates: candidates.slice(0, 3) };
+    ? {
+        ...refusal("eligible_evidence_missing"),
+        ...(frame === undefined ? {} : { visualEvidence: frame }),
+      }
+    : {
+        outcome: "found" as const,
+        reason: null,
+        candidates: candidates.slice(0, 3),
+        ...(frame === undefined ? {} : { visualEvidence: frame }),
+      };
 }
 
 function matchFeatures(text: string, requested: readonly Feature[], observed: readonly Feature[]) {

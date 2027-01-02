@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sha256 } from "../../../packages/contracts/src/index.ts";
+import { grant } from "../../../governance/art-inputs/test/support.ts";
 import { discover } from "../src/discovery.ts";
 import { fixture, setPurpose } from "./fixtures.ts";
 
@@ -134,4 +136,63 @@ test("losing a grant lookup during ranking withholds its explanation and preview
     () => discover(f.candidates, { ...f.usage, text: "recursion" }, authority),
     /artist_discovery_authority_changed/u,
   );
+});
+
+test("revocation during a learned callback stops later metadata transfer", () => {
+  const f = fixture(8);
+  const model = { subject: "synthetic-ranker", digest: sha256("synthetic-no-weights") };
+  f.policy.nodes.push({
+    id: model.subject,
+    digest: model.digest,
+    kind: "model-weights",
+    material: "synthetic",
+  });
+  f.policy.grants.push(grant(model.subject, ["evaluate"]));
+  f.policy.nodes.push({
+    id: "original-fixture-data",
+    digest: sha256("art fixture"),
+    kind: "dataset",
+    material: "synthetic",
+  });
+  f.policy.grants.push(grant("original-fixture-data", ["evaluate", "training"]));
+  f.policy.edges.push({ from: model.subject, to: "original-fixture-data", relation: "trained-on" });
+  for (const release of f.candidates)
+    setPurpose(f.policy, release.artwork.subject, ["index", "transform"]);
+  let calls = 0;
+  const modelReceipt = sha256("synthetic-review");
+  const ranker = {
+    qualification: { mode: "verified-local", receipt: modelReceipt, model },
+    score() {
+      calls++;
+      f.revoke(f.candidates[1]!.artwork.subject);
+      return 1;
+    },
+  };
+  assert.throws(
+    () =>
+      discover(
+        f.candidates,
+        { ...f.usage, text: "recursion" },
+        {
+          ...f.authority,
+          confirmRanker: (receipt, asset) =>
+            receipt === modelReceipt && asset.digest === model.digest,
+        },
+        ranker,
+      ),
+    /artist_discovery_authority_changed/,
+  );
+  assert.equal(calls, 1);
+});
+
+test("qualified release citations seal the metadata revision and support Latin aliases", () => {
+  const f = fixture(4);
+  const release = { ...f.candidates[1]!, techniques: ["géométrie"], title: "Composition" };
+  const query = { ...f.usage, text: "geometrie" };
+  const first = discover([release], query, f.authority);
+  assert.equal(first.outcome, "found");
+  assert.ok(first.results[0]?.releaseDigest);
+  const edited = discover([{ ...release, credit: "Updated credit" }], query, f.authority);
+  assert.notEqual(edited.results[0]?.releaseDigest, first.results[0].releaseDigest);
+  assert.notEqual(edited.receipt, first.receipt);
 });

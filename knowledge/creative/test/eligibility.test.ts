@@ -165,3 +165,17 @@ test("optional target cards inherit the requested browser capability gate", () =
   assert.deepEqual(eligibleMethods(conflict, { library: { name: "p5", version: "2.0.0" } }), []);
   assert.equal(eligibleMethods(conflict, { library: { name: "p5", version: "1.5.0" } }).length, 1);
 });
+
+test("withdrawing shared browser evidence retracts every dependent method", () => {
+  const library = loadLibrary();
+  const before = library.query({}).map(({ card }) => card.id);
+  const blocked = library.revoke("mdn-bcd");
+  assert.ok(blocked.includes("canvas-density"));
+  assert.ok(blocked.includes("wgsl-struct-layout"));
+  assert.ok(!blocked.includes("koch-turtle"));
+  assert.equal(library.query({}).length, before.length - blocked.length);
+  assert.equal(
+    library.query({}).some(({ card }) => blocked.includes(card.id)),
+    false,
+  );
+});

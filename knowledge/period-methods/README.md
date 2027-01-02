@@ -30,3 +30,12 @@ and the fabric exercise uses lines with no transferred motif. A restricted, with
 or unread primary source blocks these worked runs. Independent historical approval and asset
 permissions remain separate from this original example workflow. Reuse an earlier control pair to
 undo an edit, with the current source withdrawal list applied.
+
+The original `roman-temple` study changes span against a fixed height. The original
+`optical-spacing` study changes alternate line weights on a fixed frame. Both separate a
+bounded editing decision from the source observation. The former refers to a passage on
+parts and whole; the latter refers to the catalogue classification of one work.
+
+Pass `--evidence-dir /private/source-snapshots` to require byte verification before creating
+the example. A verified receipt records the claim and SVG digests alongside the selected
+controls. Comparison sources remain contextual and retain their own access and review state.

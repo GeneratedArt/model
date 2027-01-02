@@ -46,3 +46,33 @@ benchmark compares text-only lexical matching, supplied semantic relationships a
 The authored labels are development evidence. No independent ranking labels or live model were
 used. Structured input quality and text-only recall are reported separately. Restore the earlier
 catalogue and policy snapshot for replay, keeping the latest withdrawals in effect.
+
+## Local raster references and failed renders
+
+Supply a `RasterEvidence` with an exact `RasterReference` and an already approved local
+RGBA8 reader. The caller supplies straight-alpha decoded bytes at 8–128 pixels per side.
+The existing rights graph must bind `rasterReferenceDigest(reference)` to an asset with an
+active `image-study` grant. The lab checks that grant before calling the reader, checks the
+returned byte length and digest and rechecks the graph before emitting an observation.
+A diagram or raster can supply cues for one request.
+
+Four widely separated opaque islands can suggest minimum-spacing methods. Mixed opacity
+can suggest a source-over comparison with bounded layer opacity. A fully transparent
+sample produces an abstention and an explicit pixel observation. A candidate still needs
+the same reviewed method, runtime compatibility, and exact citation and indexing grants
+as a written brief. Pixel observations describe the supplied reference. The cause of a
+failure and any reconstruction of stylistic intent require separate evidence.
+
+The existing authored benchmark measures matching techniques. The focused raster test
+also scores four predefined creative decisions under matched requests with and without
+pixel evidence. It checks correct method selection, appropriate abstention and changed
+rights. This measures a deterministic input ablation on original synthetic data. A
+foundation-model comparison requires an approved local model bundle and independent
+scoring. Run paired arms on the same brief, reference, seed, runtime and budgets, with an
+identical model revision and with retrieval either disabled or supplying only approved
+records. Judge method suitability, editable controls, evidence, and refusal separately
+from execution and visual quality. Keep analyst labels outside the retrieval context.
+The foundation-model arm is currently unmeasured.
+
+Roll back by omitting the optional raster reference and using the existing brief or diagram
+entry point with current rights.

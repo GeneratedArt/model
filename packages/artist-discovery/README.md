@@ -23,3 +23,9 @@ node packages/artist-discovery/test/measure.ts
 
 Rollback selects the earlier ranking implementation against the current rights graph and
 checkpoint. Preserve release replacements and withdrawals.
+
+Discovery now verifies the current model approval, graph and relevant grants immediately
+before and after each optional ranker callback. A revocation inside a callback stops any
+further metadata delivery. `confirmRanker` receives both the qualification receipt and
+the model's exact revision identity. Results carry a digest of the cited release metadata.
+Search folds Latin accents and retains other scripts' combining marks.

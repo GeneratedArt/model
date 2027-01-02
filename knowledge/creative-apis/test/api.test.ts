@@ -9,6 +9,7 @@ import {
   type ApiRecord,
   type Review,
 } from "../src/api.ts";
+import { retrieveVerifiedApi, verifyApiSource } from "../src/source-verification.ts";
 import { indexFixture, linkFixtureBindings } from "../src/index-fixture.ts";
 
 const decision = (record: ApiRecord): Review => ({
@@ -178,4 +179,35 @@ test("fixture citations require matching digest, complete syntax, dialect and ac
     "wgsl",
   );
   assert.deepEqual(linkFixtureBindings(coincident, []).unresolved, ["ambiguous_shader_slot"]);
+});
+
+test("release verification scans only a reviewed exact version and refuses changed source bytes", () => {
+  const card = API_RECORDS.find(({ id }) => id === "three-world");
+  assert.ok(card?.source.release);
+  assert.equal(
+    retrieveVerifiedApi(query(card), [], () => assert.fail("unreviewed")).status,
+    "withheld",
+  );
+  const changedVersion = { ...query(card), version: "0.187.0" };
+  assert.equal(
+    retrieveVerifiedApi(changedVersion, [decision(card)], () => assert.fail("stale")).status,
+    "withheld",
+  );
+  assert.deepEqual(
+    retrieveVerifiedApi(query(card), [decision(card)], (pin) => {
+      assert.equal(pin.repository, "mrdoob/three.js");
+      assert.equal(pin.start, 1014);
+      return Uint8Array.of(123);
+    }),
+    { status: "withheld", reason: "release_source_unverified" },
+  );
+  const changed = {
+    ...card,
+    source: { ...card.source, release: { ...card.source.release, start: 5 } },
+  };
+  assert.notEqual(recordDigest(changed), recordDigest(card));
+  assert.equal(
+    verifyApiSource(changed, () => assert.fail("changed locator")),
+    null,
+  );
 });

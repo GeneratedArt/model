@@ -20,3 +20,23 @@ marker or incompatible dialect withholds that citation. Duplicate WGSL group and
 withhold host links. Review applies to each exact card and revision. The index never grants
 execution authority. The Blender 4.3 Geometry Nodes card documents interface sockets separately
 from mesh authoring.
+
+## Verify release bytes before citing an API
+
+The reference catalogue includes version-specific records for p5.js, Three.js, Processing,
+Python, Blender, Rust, openFrameworks, GLSL ES and WGSL. A subset also binds the exact release
+source commit, file, line span and SHA-256 digest into the reviewed API record. Pins cover
+Three.js r188, p5.js 1.11.13, Processing 4.4.10, NumPy 2.3.0, wgpu 27.0.1, openFrameworks
+0.12.0, Blender 4.3.2 and a specific WGSL specification revision. GLSL ES and other cards
+without a byte pin retain their existing versioned documentation status.
+
+Use `retrieveVerifiedApi(query, reviews, read)` from `src/source-verification.ts`. The caller
+supplies approved local bytes via `read(pin)`. For `three` version `0.188.0`, requesting
+`getWorldPosition` succeeds only with a current review and the verified source bytes for
+that release. It returns matching commit, path, exact lines and span digest. Missing pins or
+changed bytes withhold the reference. `verifyApiSource` is available for source audits
+without issuing an approved API result. The module performs no live fetch or snippet
+execution. Older review digests for a card that acquired a pin require fresh review.
+
+Roll back by selecting the prior catalogue and its corresponding review state, keeping
+current withdrawals in force.

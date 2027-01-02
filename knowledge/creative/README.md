@@ -76,3 +76,7 @@ available for documenting unsupported variants.
 Use `pnpm test knowledge/creative apps/technique-lab` for the supported/unsupported lookups and
 case audit. The authored examples and all existing pass and fail oracles remain attached.
 Independent card approvals and primary-source review are still required to meet the 24-card target.
+
+A withdrawal also retracts method cards whose review digest depends on the withdrawn browser
+capability source. For example, withdrawing the browser compatibility snapshot retracts
+Canvas density and WGSL layout cards while a standalone Koch turtle method stays available.

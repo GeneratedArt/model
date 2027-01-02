@@ -560,6 +560,36 @@ class Graph:
             if s.source not in self._withdrawn and self.sources[s.source].permission == "cite-only"
         ]
 
+    def verify_sources(self, claim_id, read):
+        """Check local bytes and metadata locators without changing review or permission."""
+        state = self.state(claim_id)
+        if state not in {"approved", "source-checked"}:
+            return {"status": "unavailable", "state": state, "citations": []}
+        claim = self.claims[claim_id]
+        digest = self.digest(claim_id)
+        checked = {}
+        for span in claim.spans:
+            if self.state(claim_id) != state or self.digest(claim_id) != digest:
+                return {"status": "unavailable", "state": self.state(claim_id), "citations": []}
+            source = self.sources[span.source]
+            data = checked.get(source.id)
+            if data is None:
+                try:
+                    data = read(source)
+                except OSError:
+                    return {"status": "unavailable", "state": state, "citations": []}
+                if (
+                    type(data) is not bytes or not 1 <= len(data) <= 8_388_608
+                    or hashlib.sha256(data).hexdigest() != source.content_digest
+                ):
+                    return {"status": "identity-mismatch", "state": state, "citations": []}
+                checked[source.id] = data
+            if span.locator.startswith("$.") and not _json_span_present(data, span.locator):
+                return {"status": "locator-mismatch", "state": state, "citations": []}
+        if self.state(claim_id) != state or self.digest(claim_id) != digest:
+            return {"status": "unavailable", "state": self.state(claim_id), "citations": []}
+        return {"status": "verified-bytes", "state": state, "citations": self.citations(claim)}
+
     def request_use(self, claim_id, purpose):
         """A public citation supplies no permission to use a protected asset."""
         choice(purpose, {"cite", "display", "image-study", "transform", "redistribute", "training"}, "purpose")
@@ -730,3 +760,18 @@ def _script_aliases(text, entities):
         for alias in aliases
         if run.fullmatch(alias) and _normal(alias) in query
     )
+
+
+def _json_span_present(data, locator):
+    try:
+        if not re.fullmatch(r"(?:\.[A-Za-z][A-Za-z0-9_]*(?:\[\d+\])?)+", locator[1:]):
+            return False
+        value = json.loads(data, object_pairs_hook=_pairs)
+        for key in re.findall(r"\.([A-Za-z][A-Za-z0-9_]*)(?:\[(\d+)\])?", locator):
+            field, index = key
+            value = value[field]
+            if index:
+                value = value[int(index)]
+        return value is not None
+    except (ValueError, KeyError, TypeError, IndexError, RecursionError):
+        return False
