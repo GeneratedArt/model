@@ -17,3 +17,6 @@ Keep the ledger's expected head digest outside the mutable ledger.
 `verifyLedger` catches removal, duplication or replacement. Run
 `pnpm test evaluation/readiness`. Roll back by selecting the previous anchored
 snapshot. This interface generates suggestions for human review.
+
+A pull closed without a merge is blocked even if retained receipts show that its tests passed.
+Technical test evidence and independent exact-revision review remain separately recorded.

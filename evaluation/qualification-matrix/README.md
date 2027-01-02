@@ -22,3 +22,8 @@ assertion IDs from the frozen profile. `mapChecks` accepts redacted,
 normalized per-case observations from a trusted native collector. A skipped
 or absent test cannot be inferred from a green overall exit. Store original
 test reports and exit status under their independently captured digest.
+
+`assessRuntimePortfolio` lists all seven lanes for one model, runtime, toolchain and exact tree.
+An omitted lane appears as missing. A duplicated lane or mixed revision is refused. When mapping
+a capture, allocate distinct assertion IDs to each check so one observation cannot satisfy two
+required gates. Re-run the affected profile after changing a dependency or runtime.

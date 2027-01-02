@@ -68,3 +68,24 @@ promotion action. See the regression for 45/50 with fixture evidence and the
 same result blocked after substitution or revocation.
 
 Run `pnpm test evaluation/protocol`. Remove the verified consumer to roll back.
+
+## Captured attempts
+
+`scoreCapturedCohort` adds per-attempt provenance to the same thresholds. The evaluator freezes a
+capture plan before running a holdout. The plan binds the existing cohort freeze, exact identity,
+ordered case and stimulus digests, required checks, expected refusals and resource and attempt
+limits. The writer receives only the stimulus and permitted diagnostics.
+
+An evaluator-controlled capture binds each observed attempt to its case, ordinal, stimulus and
+output digest. The capture producer verifies the output bytes, completion and teardown before
+recording it. A separate observation records the judgment and measured signals. Candidate
+responses provide neither record. Cost, human work and unavailable checks remain nullable.
+Retried work stays within the case budget. A later fix cannot erase an unauthorized action or
+critical regression.
+
+Use `prepareCapturedCohort` only inside the private evaluator to assemble the submission and its
+attempt-index artifact before issuing control receipts. The provenance receipt must name that
+index. Changing an attempt requires fresh review even when the final answer is unchanged.
+`scoreCapturedCohort` returns aggregate first-attempt, repair and resource measurements. Keep the
+holdout, captures and index private. Only the original evaluator and its trusted store can
+establish observed evidence, and formal authorization is a separate decision.

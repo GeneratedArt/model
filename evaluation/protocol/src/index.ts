@@ -137,3 +137,9 @@ export function score(manifest: unknown, submission: unknown) {
 }
 
 export { scoreVerified } from "./evidence.ts";
+export {
+  prepareCapturedCohort,
+  scoreCapturedCohort,
+  ASPECTS,
+  type CapturedContext,
+} from "./captured.ts";

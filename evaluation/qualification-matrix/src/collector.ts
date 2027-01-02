@@ -27,6 +27,8 @@ export function mapChecks(
   const observations = new Map(report.assertions.map(({ id, outcome }) => [id, outcome]));
   if (observations.size !== report.assertions.length) throw new Error("duplicate-assertion");
   const planned = new Set(expected.flatMap(({ assertionIds }) => assertionIds));
+  if (planned.size !== expected.reduce((sum, { assertionIds }) => sum + assertionIds.length, 0))
+    throw new Error("overlapping-assertion-plan");
   const results: CheckRun[] = expected.map(({ id, assertionIds }) => {
     if (
       !LABEL.test(id) ||

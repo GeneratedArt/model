@@ -15,3 +15,10 @@ assumption. The observed gate is in `evaluation/protocol`.
 
 Run `pnpm test evaluation/specialist-tasks`. Rotate any compromised private
 cohort through the evaluator. Public examples stay development-only.
+
+The point-distribution control evaluates captured coordinates independently of their generator.
+It measures minimum separation and the fourth circular moment of nearest-neighbour directions.
+The development fixtures include an axis-aligned lattice, rotated jittered lattice and seeded
+Poisson-disk sample. Fixed repetition remains an explicit artistic choice. The exploratory
+concentration threshold requires false-rejection calibration before use as a qualification gate.
+Any future candidate capture requires its approved isolation and teardown receipts.
