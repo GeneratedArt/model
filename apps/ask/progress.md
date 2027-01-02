@@ -20,3 +20,24 @@ were read at immutable HEADs through GitHub with no product writes. Exact-head t
 measurement receipts are linked in the pull request. Rollback uses the previous extractor,
 same immutable revisions and current permissions. Keep captured product archives and the
 evaluation evidence outside the checkout.
+
+## Local retrieval follow-up
+
+Baseline main is `317ae0fb701d434f0772140c1d48c621409805da`, including PR #321.
+
+| Issue | Change                                                                                                    | Remaining evidence                                                                                                                  |
+| ----- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| #5    | Distinguish stale workflow references from omitted or unparsed files in pinned architecture maps.         | Product configuration is source evidence. Deployment state remains unknown.                                                         |
+| #9    | Revalidate indexed source bytes and preserve incremental graph reuse.                                     | Selected product archives provide partial tree coverage.                                                                            |
+| #14   | Add a matched ranker study and reversible opt-in grounded CLI.                                            | A fresh independently reviewed 45/50 cohort remains pending.                                                                        |
+| #47   | Filter PR observations by authorized time before taking a disposition.                                    | Full issue bodies, reviewer conversations and live job evidence remain outside the approved observation feed.                       |
+| #176  | Add a bounded CPU ONNX adapter fenced by a revision-specific approval, exact identity and host isolation. | An approved tokenizer and model bundle and a host that can run isolated workers are needed for measured dense and reranked results. |
+| #182  | Replay scoped facts and byte citations and measure unsupported claims and abstention.                     | Independent result review remains pending.                                                                                          |
+| #191  | Index typed Rust literal values and abstain for conditional or unsupported expressions.                   | Rebuild older indexes at the same SHA with extractor version 6. Restore version 5 by rebuilding from the same authorized source.    |
+
+Reproduce the nine-question public development study and the native test commands in the
+local retrieval documentation. The PR records the tested candidate revision and run results.
+The separate read-only product references are website `fe66ead270bf9e67264460c08ba24a794ff25960`
+and platform `dd5ce97aabc52e5c5da1db72b35eb53126b90e4d`. Drive research access was
+unavailable. The local library was empty and this environment supplied no Drive connector
+or folder grant. Keep research, model assets, approved profiles and hidden cohorts outside Git.

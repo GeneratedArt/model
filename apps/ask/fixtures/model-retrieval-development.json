@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "split": "development",
+  "repositoryId": 1510083655,
+  "revision": "317ae0fb701d434f0772140c1d48c621409805da",
+  "paths": [
+    ".github/workflows/ci.yml",
+    "bench/algorithms/reference/make_vectors.py",
+    "bench/shaders/fixtures/shaders/gradient.wgsl",
+    "native/rust/inference-supervisor/src/main.rs",
+    "packages/repo-graph/src/extract.ts",
+    "packages/repo-graph/src/github.ts"
+  ],
+  "cases": [
+    {
+      "id": "rust-limit",
+      "text": "What is the value of MAX_FRAME in `native/rust/inference-supervisor/src/main.rs`?",
+      "expected": "answered",
+      "value": 65536,
+      "gold": [{ "path": "native/rust/inference-supervisor/src/main.rs", "start": 15, "end": 15 }]
+    },
+    {
+      "id": "ts-size",
+      "text": "What is the value of MAX_BYTES in `packages/repo-graph/src/extract.ts`?",
+      "expected": "answered",
+      "value": 400000,
+      "gold": [{ "path": "packages/repo-graph/src/extract.ts", "start": 20, "end": 20 }]
+    },
+    {
+      "id": "archive",
+      "text": "Where is `readGitHubArchive` defined in `packages/repo-graph/src/github.ts`?",
+      "expected": "answered",
+      "value": "readGitHubArchive",
+      "gold": [{ "path": "packages/repo-graph/src/github.ts", "start": 21, "end": 25 }]
+    },
+    {
+      "id": "python-study",
+      "text": "Where is `life_populations` defined in `bench/algorithms/reference/make_vectors.py`?",
+      "expected": "answered",
+      "value": "life_populations",
+      "gold": [{ "path": "bench/algorithms/reference/make_vectors.py", "start": 69, "end": 69 }]
+    },
+    {
+      "id": "workflow",
+      "text": "What does workflow job `check` depend on in `.github/workflows/ci.yml`?",
+      "expected": "answered",
+      "value": [],
+      "gold": [{ "path": ".github/workflows/ci.yml", "start": 16, "end": 16 }]
+    },
+    {
+      "id": "wgsl-binding",
+      "text": "What is the binding `u` in `bench/shaders/fixtures/shaders/gradient.wgsl`?",
+      "expected": "answered",
+      "value": ["uniform", "type=Uniforms", "group=0", "binding=0"],
+      "gold": [{ "path": "bench/shaders/fixtures/shaders/gradient.wgsl", "start": 3, "end": 3 }]
+    },
+    {
+      "id": "paraphrased-shader",
+      "text": "Find the fragment shader that reverses the vertical pixel coordinate.",
+      "expected": "partial",
+      "gold": [{ "path": "bench/shaders/fixtures/shaders/gradient.wgsl", "start": 4, "end": 6 }]
+    },
+    {
+      "id": "absent-setting",
+      "text": "What is the value of MAX_GPU_THREADS in `native/rust/inference-supervisor/src/main.rs`?",
+      "expected": "abstained",
+      "gold": []
+    },
+    {
+      "id": "external-state",
+      "text": "What is currently deployed to production?",
+      "expected": "abstained",
+      "gold": []
+    }
+  ]
+}

@@ -1,8 +1,11 @@
 from dataclasses import replace
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
+from local_models import bounded_bytes, runtime_fingerprint
 from benchmark import corpus, evaluate, SCOPE
 from retrieval import Candidate, View, FeatureCache, Refusal, search
 
@@ -61,6 +64,37 @@ class RetrievalTests(unittest.TestCase):
             local=lambda _: (),
         )
         self.assertEqual(hit["hits"][0]["id"], "truth-0")
+
+    def test_strict_worker_refuses_to_substitute_lexical_results(self):
+        rows = corpus(7)
+        state = lambda: View("same", lambda _: True)
+        with self.assertRaisesRegex(Refusal, "local_semantic_unavailable"):
+            search("axis", rows, SCOPE, state, mode="fusion", local=lambda _: (), require_local=True)
+        with self.assertRaisesRegex(Refusal, "invalid_local_rank"):
+            search("axis", rows, SCOPE, state, mode="rerank-10",
+                   local=lambda _: [1.0, 0.0], rerank=lambda *_: float("nan"), require_local=True)
+
+    def test_package_identity_and_worker_without_isolation(self):
+        with tempfile.TemporaryDirectory() as working:
+            root = Path(working)
+            artifact = root / "dummy"
+            artifact.write_bytes(b"fixture")
+            initial = runtime_fingerprint(root)
+            artifact.write_bytes(b"changed")
+            self.assertNotEqual(initial, runtime_fingerprint(root))
+            with self.assertRaisesRegex(ValueError, "artifact_identity_mismatch"):
+                bounded_bytes(artifact, 64, "0" * 64)
+            (root / "link").symlink_to(artifact)
+            with self.assertRaisesRegex(ValueError, "symbolic_package_path"):
+                runtime_fingerprint(root)
+
+        worker = Path(__file__).with_name("worker.py")
+        run = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(worker), "--local-onnx"],
+            input="{}", env={}, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout.strip(), '{"error":"retrieval_request_refused"}')
 
     def test_candidate_revocation_stops_later_loader_and_embedding(self):
         rows = corpus(7)

@@ -380,7 +380,7 @@ export class GraphStore {
     const row = this.#db
       .prepare("SELECT source, blob FROM files WHERE namespace = ? AND revision = ? AND path = ?")
       .get(namespace, revision, path);
-    return row ? { source: String(row["source"]), blob: String(row["blob"]) } : null;
+    return row === undefined ? null : verifiedSource(row);
   }
 
   files(
@@ -404,9 +404,8 @@ export class GraphStore {
         allowed === undefined ? "[]" : JSON.stringify([...allowed]),
       )
       .map((r) => ({
+        ...verifiedSource(r),
         path: String(r["path"]),
-        source: String(r["source"]),
-        blob: String(r["blob"]),
         facts: JSON.parse(String(r["facts"])) as Fact[],
       }));
   }
@@ -429,8 +428,6 @@ export class GraphStore {
       throw new ContractError("unresolved_reference", "file is not in the indexed revision");
     }
     const source = Buffer.from(file.source);
-    if (gitBlobId(source) !== file.blob)
-      throw new ContractError("digest_mismatch", "indexed blob bytes do not match the citation");
     const bytes = sliceLines(source, at.start, at.end);
     const identity = sha256(`${project.namespace}\n${revision}\n${at.path}\n${at.start}-${at.end}`);
     return sealRecord<"SourceRef">({
@@ -466,6 +463,25 @@ export class GraphStore {
       .map((r) => ({ path: String(r["path"]), reason: String(r["reason"]) }));
   }
 
+  /** Metadata only. An omitted or rejected blob cannot prove a path disappeared. */
+  pathStatus(namespace: string, revision: string, path: string) {
+    const report = this.report(namespace, revision);
+    if (report === null) return "unknown";
+    if (
+      this.#db
+        .prepare("SELECT 1 FROM files WHERE namespace = ? AND revision = ? AND path = ?")
+        .get(namespace, revision, path) !== undefined
+    )
+      return "indexed";
+    if (
+      this.#db
+        .prepare("SELECT 1 FROM exclusions WHERE namespace = ? AND revision = ? AND path = ?")
+        .get(namespace, revision, path) !== undefined
+    )
+      return "excluded";
+    return report.coverage === "complete" ? "absent" : "unknown";
+  }
+
   graph(namespace: string, revision: string): Graph {
     if (!this.#current(namespace, revision)) return { namespace, nodes: new Map(), edges: [] };
     const nodes = this.#db
@@ -478,6 +494,14 @@ export class GraphStore {
       .map((r) => toEdge(r as Row));
     return { namespace, nodes: new Map(nodes.map((n) => [n.id, n])), edges };
   }
+}
+
+function verifiedSource(row: Record<string, unknown>) {
+  const source = String(row["source"]);
+  const blob = String(row["blob"]);
+  if (gitBlobId(Buffer.from(source)) !== blob)
+    throw new ContractError("digest_mismatch", "indexed blob bytes do not match source identity");
+  return { source, blob };
 }
 
 function toNode(r: Row): GraphNode {

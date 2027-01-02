@@ -186,7 +186,12 @@ export function factRows(query: FactQuery, files: ReturnType<GraphStore["files"]
         fact.kind === "constant_value"
       ) {
         const value = fact.data["value"];
-        if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") {
+        if (fact.data["conditional"] === true || value === null) add(fact.name, null);
+        else if (
+          typeof value === "number" ||
+          typeof value === "string" ||
+          typeof value === "boolean"
+        ) {
           add(fact.name, value);
         }
       }

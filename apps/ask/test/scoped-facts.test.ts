@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { GraphStore, openSnapshot } from "@generatedart/repo-graph";
 import { SyntheticRepo } from "../../../packages/repo-graph/test/synthetic-repo.ts";
 import { Ask, NotPermitted, type AskOptions } from "../src/index.ts";
+import { compareNativeRetrieval, retrievalCohort } from "../src/retrieval-study.ts";
 
 const PY = "class Studio:\n    def shade():\n        return 12\n";
 const SHADER = "@group(0) @binding(2) var<uniform> camera: Camera;\n@vertex fn shade() {}\n";
@@ -108,15 +109,57 @@ test("scoped native retrieval never exposes withheld paths, stale facts or forge
   const matches = f.ask.nativeSearch(f.q, "fusion");
   assert.ok(matches.citations.some(({ path }) => path === "art/path.wgsl"));
   assert.ok(matches.citations.every(({ path }) => path !== "restricted/topic.md"));
+  const shader = matches.citations.find(({ path }) => path === "art/path.wgsl");
+  assert.ok(shader);
+  assert.equal(f.ask.verifyCitation(f.q, shader), true);
+  assert.equal(f.ask.verifyCitation(f.q, { ...shader, start: shader.start + 1 }), false);
   const request = { kind: "binding", name: "camera", language: "wgsl" };
   const answer = f.ask.fact(f.q, request);
   f.revoke("art/path.wgsl");
+  assert.equal(f.ask.verifyCitation(f.q, shader), false);
   const newer = f.ask.nativeSearch(f.q);
   assert.ok(newer.citations.every(({ path }) => path !== "art/path.wgsl"));
   assert.equal(f.ask.verifyFact(f.q, request, answer), false);
   assert.equal(f.ask.fact(f.q, request).status, "abstained");
   assert.throws(() => f.ask.fact({ ...f.q, revision: "e".repeat(40) }, request), NotPermitted);
   assert.throws(() => f.ask.nativeSearch({ ...f.q, purpose: "training" }), NotPermitted);
+});
+
+test("matched retrieval separates grounded results and arms that did not execute", (t) => {
+  const { ask, q } = setup(t);
+  const input = {
+    version: 1,
+    split: "development",
+    repositoryId: project.repositoryId,
+    revision: q.revision,
+    paths: ["art/path.wgsl"],
+    cases: [
+      {
+        id: "fixture",
+        text: "What is the binding `camera` in `art/path.wgsl`?",
+        expected: "answered",
+        value: ["uniform", "type=Camera", "group=0", "binding=2"],
+        gold: [{ path: "art/path.wgsl", start: 1, end: 1 }],
+      },
+      {
+        id: "narrow-scope",
+        text: "What is the value of WIDTH in `api.ts`?",
+        expected: "abstained",
+        gold: [],
+      },
+    ],
+  };
+  assert.throws(() => retrievalCohort({ ...input, paths: ["api.ts"] }), /invalid_retrieval_cohort/);
+  const report = compareNativeRetrieval(ask, retrievalCohort(input), project, q, () => 1);
+  assert.equal(report.grounding.exact, 2);
+  assert.equal(report.grounding.unsupported, 0);
+  assert.equal(report.arms.find(({ mode }) => mode === "learned-fusion")?.status, "NOT_RUN");
+  assert.equal(report.arms.find(({ mode }) => mode === "lexical")?.status, "COMPLETE");
+  assert.throws(() => ask.nativeSearch(q, "dense"), /local_retrieval_approval_required/);
+  assert.throws(
+    () => ask.nativeSearch(q, "fusion", { paths: ["restricted/topic.md"], completeCorpus: true }),
+    NotPermitted,
+  );
 });
 
 test("a scope change during ranking suppresses the computed result", (t) => {
@@ -210,6 +253,7 @@ test("fact differences and history queries cite two exact authorized revisions",
     },
   ];
   assert.equal(ask.searchHistory(q, rows)[0]?.change.revision, after);
+  assert.deepEqual(ask.searchHistory({ ...q, at: "2026-02-28T00:00:00.000Z" }, rows), []);
   withheld = true;
   assert.deepEqual(ask.searchHistory(q, rows), []);
   const unavailable = ask.factDifference(q, before, {

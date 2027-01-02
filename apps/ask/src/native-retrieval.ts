@@ -3,11 +3,21 @@ import { fileURLToPath } from "node:url";
 import { isPlainObject, sha256, sliceLines, structuredDigest } from "@generatedart/contracts";
 import { passages, type GraphStore, type Project } from "@generatedart/repo-graph";
 import { words } from "./words.ts";
+import type { localRetrieval } from "./local-retrieval.ts";
 
 const worker = fileURLToPath(
   new URL("../../../native/python/retrieval/worker.py", import.meta.url),
 );
-export type NativeMode = "lexical" | "symbol" | "fusion";
+export const NATIVE_MODES = [
+  "lexical",
+  "symbol",
+  "fusion",
+  "dense",
+  "learned-fusion",
+  "rerank-10",
+  "rerank-25",
+] as const;
+export type NativeMode = (typeof NATIVE_MODES)[number];
 
 interface Use {
   readonly text: string;
@@ -23,9 +33,17 @@ export function rankNative(
   files: ReturnType<GraphStore["files"]>,
   epoch: string,
   mode: NativeMode,
+  local?: ReturnType<typeof localRetrieval>,
+  completeCorpus = false,
 ) {
-  if (!["lexical", "symbol", "fusion"].includes(mode) || query.text.length > 800)
+  if (!NATIVE_MODES.includes(mode) || query.text.length > 800)
     throw new Error("invalid_native_query");
+  if (
+    (mode === "dense" || mode === "learned-fusion" || mode.startsWith("rerank-")) &&
+    local === undefined
+  )
+    throw new Error("local_retrieval_approval_required");
+  const algorithm = mode === "learned-fusion" ? "fusion" : mode;
   const queryWords = new Set(words(query.text));
   const options = files
     .flatMap((file) =>
@@ -42,6 +60,8 @@ export function rankNative(
         }),
     )
     .sort((a, b) => b.priority - a.priority || (a.passage.id < b.passage.id ? -1 : 1));
+  const boundedCorpus = completeCorpus || local !== undefined;
+  if (boundedCorpus && options.length > 512) throw new Error("native_complete_corpus_budget");
   const chunks = [];
   let total = 0;
   for (const { file, passage } of options.slice(0, 512)) {
@@ -77,9 +97,14 @@ export function rankNative(
     if (total > 3_000_000) break;
     chunks.push(chunk);
   }
-  const payload = JSON.stringify({
+  if (
+    (boundedCorpus && chunks.length !== options.length) ||
+    (local !== undefined && chunks.length === 0)
+  )
+    throw new Error("native_complete_corpus_budget");
+  const request = {
     query: query.text,
-    mode,
+    mode: algorithm,
     limit: 5,
     epoch,
     scope: {
@@ -91,21 +116,30 @@ export function rankNative(
       classification: project.classification,
     },
     chunks,
-  });
-  if (Buffer.byteLength(payload) > 4_000_000) throw new Error("native_context_budget");
-  const child = spawnSync("python3", ["-I", "-S", "-B", worker], {
-    input: payload,
-    encoding: "utf8",
-    timeout: 8000,
-    maxBuffer: 128_000,
-  });
-  if (child.error !== undefined || child.status !== 0)
-    throw new Error("native_retrieval_unavailable");
-  const parsed: unknown = JSON.parse(child.stdout);
+  };
+  const learned = local?.run(request);
+  let parsed: unknown;
+  if (learned === undefined) {
+    const payload = JSON.stringify(request);
+    if (Buffer.byteLength(payload) > 4_000_000) throw new Error("native_context_budget");
+    const child = spawnSync("python3", ["-I", "-S", "-B", worker], {
+      input: payload,
+      encoding: "utf8",
+      timeout: 8000,
+      maxBuffer: 128_000,
+    });
+    if (child.error !== undefined || child.status !== 0)
+      throw new Error("native_retrieval_unavailable");
+    parsed = JSON.parse(child.stdout);
+  } else {
+    if (learned.evidence.vectors !== chunks.length + 1)
+      throw new Error("invalid_local_retrieval_receipt");
+    parsed = learned.result;
+  }
   if (
     !isPlainObject(parsed) ||
     parsed["version"] !== "repo-retrieval/1" ||
-    parsed["mode"] !== mode ||
+    parsed["mode"] !== algorithm ||
     !Array.isArray(parsed["hits"]) ||
     parsed["hits"].length > 5
   ) {
@@ -143,5 +177,10 @@ export function rankNative(
     seen.add(match.id);
     return match;
   });
-  return { hits, considered: options.length, retained: chunks.length };
+  return {
+    hits,
+    considered: options.length,
+    retained: chunks.length,
+    execution: learned?.evidence ?? null,
+  };
 }
