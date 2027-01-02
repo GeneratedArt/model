@@ -62,11 +62,15 @@ export function refineFromReference(
   const minimumGainPixels = referencePixels - baselinePixels;
   if (minimumGainPixels < 1)
     return { status: "target_already_met" as const, baselinePixels, referencePixels };
+  const feedback = refineSpace(program, { ...request, minimumGainPixels }, limits);
+  limits?.signal?.throwIfAborted();
+  if ((authorize(rightsDigest, expectedRaster) as unknown) !== true)
+    throw new Error("reference_rights_ended");
   return {
     status: "proposed" as const,
     referenceDigest: expectedRaster,
     baselinePixels,
     referencePixels,
-    feedback: refineSpace(program, { ...request, minimumGainPixels }, limits),
+    feedback,
   };
 }

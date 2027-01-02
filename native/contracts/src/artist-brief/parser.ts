@@ -26,6 +26,12 @@ const colours: Readonly<Record<string, string>> = {
   rouges: "red",
 };
 const numerals: Readonly<Record<string, number>> = {
+  two: 2,
+  dos: 2,
+  deux: 2,
+  four: 4,
+  cuatro: 4,
+  quatre: 4,
   three: 3,
   tres: 3,
   trois: 3,
@@ -94,14 +100,14 @@ const RULES: readonly Rule[] = [
   [/^(?:no flashing|sin destellos|sans clignotement)$/u, { flashing: false }],
   [/^(?:empty cent(?:re|er)|centro vacío|centre vide)$/u, { centreEmpty: true }],
   [
-    /^(three|tres|trois|thirteen|thirty|\d{1,3}) (blue|red|green|bleu|rouge|vert) (?:forms|formes)(?: circle an empty cent(?:re|er))?$/u,
+    /^(two|three|four|tres|deux|trois|quatre|thirteen|thirty|\d{1,3}) (blue|red|green|bleu|rouge|vert) (?:forms|formes)(?: circle an empty cent(?:re|er))?$/u,
     (match) => ({
       ...count(match),
       ...(match[0].includes("circle") ? { composition: "orbit", centreEmpty: true } : {}),
     }),
   ],
   [
-    /^(tres|trece|treinta|\d{1,3}) formas (azul|azules|rojo|rojas|verde|verdes)$/u,
+    /^(dos|tres|cuatro|trece|treinta|\d{1,3}) formas (azul|azules|rojo|rojas|verde|verdes)$/u,
     (match) =>
       count([
         match[0],
@@ -114,7 +120,7 @@ const RULES: readonly Rule[] = [
       ]),
   ],
   [
-    /^(trois|\d{1,3}) formes (bleues?|rouges?|vertes?)$/u,
+    /^(deux|trois|quatre|\d{1,3}) formes (bleues?|rouges?|vertes?)$/u,
     (match) =>
       count([
         match[0],
@@ -183,6 +189,9 @@ const RULES: readonly Rule[] = [
   [/^(?:uneasy|inquietante|inquiétant)$/u, { emotionalIntent: "unease" }],
   [/^(?:wonder|asombro|merveille)$/u, { emotionalIntent: "wonder" }],
   [/^(?:calm|calma|calme)$/u, { emotionalIntent: "calm" }],
+  [/^(?:point field|campo de puntos|champ de points)$/u, { geometry: "point" }],
+  [/^(?:flow lines|líneas de flujo|lignes de flux)$/u, { geometry: "line" }],
+  [/^(?:orbit the centre|orbita el centro|orbite autour du centre)$/u, { composition: "orbit" }],
   [/^(?:quiet|silencioso|silencieux)$/u, { atmosphere: "quiet" }],
   [/^(?:tense|tenso|tendu)$/u, { atmosphere: "tense" }],
   [

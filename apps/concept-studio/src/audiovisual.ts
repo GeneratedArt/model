@@ -35,11 +35,15 @@ export async function renderAudiovisual(
     throw new Error("invalid_audio_extent");
   const input = Buffer.from(audio.wav);
   if (sha256(input) !== audio.audioDigest) throw new Error("audio_digest_mismatch");
-  const workflow = studioWorkflow(bundle.program.seed, {
-    audioDigest: audio.audioDigest,
-    audioRightsDigest: audio.audioRightsDigest,
-    sampleRate: audio.sampleRate,
-  });
+  const workflow = studioWorkflow(
+    bundle.program.seed,
+    {
+      audioDigest: audio.audioDigest,
+      audioRightsDigest: audio.audioRightsDigest,
+      sampleRate: audio.sampleRate,
+    },
+    bundle.settings.workflow.syntheticInput,
+  );
   return dispatchWorkflow(
     bundle.approval,
     workflow,

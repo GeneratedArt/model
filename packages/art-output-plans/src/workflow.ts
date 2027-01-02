@@ -1,11 +1,18 @@
-import { structuredDigest } from "../../contracts/src/index.ts";
+import { isPlainObject, structuredDigest } from "../../contracts/src/index.ts";
 import type { Selection } from "../../../research/art-direction/src/direction.ts";
 import { buildPlan, type OutputPlan, type PlanRequest } from "./plan.ts";
+
+export interface SyntheticInputBinding {
+  readonly kind: "synthetic_sensor";
+  readonly mappingDigest: string;
+  readonly seed: number;
+}
 
 export interface WorkflowRequest {
   readonly version: 1;
   readonly seed: number;
   readonly outputs: readonly PlanRequest[];
+  readonly syntheticInput?: SyntheticInputBinding;
   readonly audiovisual?: {
     readonly audioDigest: string;
     readonly audioRightsDigest: string;
@@ -17,7 +24,7 @@ const digest = (value: unknown) =>
   typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
 
 export function buildWorkflow(selection: Selection, request: WorkflowRequest) {
-  const { outputs, seed, audiovisual } = request;
+  const { outputs, seed, audiovisual, syntheticInput } = request;
   if (
     (request.version as unknown) !== 1 ||
     !Number.isSafeInteger(seed) ||
@@ -27,11 +34,20 @@ export function buildWorkflow(selection: Selection, request: WorkflowRequest) {
     outputs.length < 1 ||
     outputs.length > 5 ||
     Object.keys(request).some(
-      (key) => !["version", "seed", "outputs", "audiovisual"].includes(key),
+      (key) => !["version", "seed", "outputs", "audiovisual", "syntheticInput"].includes(key),
     ) ||
     new Set(outputs.map(({ medium }) => medium)).size !== outputs.length
   )
     throw new Error("invalid_workflow_request");
+  if (
+    syntheticInput !== undefined &&
+    (!isPlainObject(syntheticInput) ||
+      (syntheticInput.kind as unknown) !== "synthetic_sensor" ||
+      !digest(syntheticInput.mappingDigest) ||
+      syntheticInput.seed !== seed ||
+      Object.keys(syntheticInput).length !== 3)
+  )
+    throw new Error("invalid_synthetic_input_binding");
   if (outputs.some((output) => output.seed !== undefined && output.seed !== seed))
     throw new Error("inconsistent_workflow_seed");
   const plans = outputs.map((output) => buildPlan(selection, { ...output, seed }));
@@ -72,6 +88,7 @@ export function buildWorkflow(selection: Selection, request: WorkflowRequest) {
     subjectIds: first.anchors.subjects.map(({ id }) => id),
     plans,
     soundtrack,
+    ...(syntheticInput === undefined ? {} : { syntheticInput: structuredClone(syntheticInput) }),
   };
   return { ...plan, digest: structuredDigest("art-workflow/v1", plan) };
 }
