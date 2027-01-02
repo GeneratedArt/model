@@ -27,3 +27,17 @@ The available graphics adapter reports Chromium SwiftShader. There is no physica
 in this environment. The general artwork isolation probe reports a missing namespace or VM boundary
 and unavailable enforceable GPU isolation. The observed browser lane used the built-in synthetic
 fixtures and Chromium’s own sandbox. The approved Drive folder was unavailable in the workspace.
+
+## Physical qualification follow-up
+
+Base `317ae0fb701d434f0772140c1d48c621409805da` includes the shared inference/rendering broker
+and the earlier paired fixture implementation. The follow-up binds physical admission to the actual
+device and runtime identity for #187 and #202. A software adapter is excluded from that path even
+when it can return a device timer. #27 and #268 now receive per-channel visual evidence and
+location-bound repair results, with the original CPU reference tolerance. #180 supplies the
+native parity kernel. The independent Python harness checks its second feedback frame across all
+three extents.
+
+This cloud host exposes no DRM, CUDA or AMD compute node. The GPU sandbox and physical driver
+telemetry cannot be qualified here. Keep all six issues open for their mapped hardware and broader
+runtime evidence and independent review.

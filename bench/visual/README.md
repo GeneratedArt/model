@@ -30,3 +30,10 @@ leave the appearance result unavailable. Transparent images can declare a black 
 comparison matte. Hidden RGB still contributes to exact byte and pixel diagnostics even when
 it makes no difference on the selected matte. Existing structural similarity describes an
 alpha-weighted global luma comparison, and independent human review remains separate.
+
+### Linear GPU readback
+
+The field harness uses `compareLinearReadback` for explicitly linear, top-left RGBA8 surfaces. It checks
+buffer bounds before comparing, reports both digests, counts pixels and channels outside the frozen
+tolerance and localizes the first differing channel. This technical result can diagnose a one-pixel
+difference alongside the existing colour-managed PNG comparison and separate human review.

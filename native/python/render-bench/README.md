@@ -19,3 +19,12 @@ independent Python words and byte digests. The Rust `raster_timing` release exam
 matching extents and pass counts separately. These CPU workloads include allocation and omit
 process startup. Python and Rust account for different fixture preparation work, so use each
 timing as a baseline for its own implementation.
+
+`python3 -B native/python/render-bench/host_devices.py` inventories actual Linux DRM and compute
+device endpoints through the operating system. It initializes no driver and always leaves workload
+qualification pending. The operator must independently pair any endpoint with the approved backend,
+runtime and canonical device pool. This diagnostic can run before an execution host is available.
+
+The `--rust-binary` conformance command also compares both sequential feedback frames
+at the three frozen extents against an independent Python history oracle. It records SHA-256 of
+the same little-endian u32 interim readbacks used by the browser benchmark.

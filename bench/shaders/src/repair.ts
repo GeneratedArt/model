@@ -31,6 +31,19 @@ export type RepairCase = keyof typeof FIXTURES;
 type Run = (job: Job) => Promise<JobResult>;
 const digest = (source: string) => createHash("sha256").update(source).digest("hex");
 
+/** Driver logs stay descriptive. Only an in-range location can authorize the built-in edit. */
+export function compilerLines(api: "webgl" | "webgpu", detail: string | null, lineCount: number) {
+  if (!detail || detail.length > 4096) return [];
+  const pattern = api === "webgl" ? /^ERROR:\s*0:(\d+):/gimu : /^(\d+):\d+\s/gmu;
+  return [
+    ...new Set(
+      [...detail.matchAll(pattern)]
+        .map((match) => Number(match[1]))
+        .filter((line) => Number.isSafeInteger(line) && line > 0 && line <= lineCount),
+    ),
+  ];
+}
+
 /** A fixture repair succeeds only after the failed and restored sources are run against the same oracle. */
 export async function repairShaderFixture(
   lab: { runWebGl: Run; runWebGpu: Run },
@@ -62,11 +75,18 @@ export async function repairShaderFixture(
   };
   if (before.outcome !== spec.outcome)
     return { status: "fault_not_reproduced" as const, before, patch, after: null };
+  const lines =
+    before.outcome === "compile_error"
+      ? compilerLines(spec.api, before.detail, faultySource.split("\n").length)
+      : [];
+  if (before.outcome === "compile_error" && !lines.includes(patch.line))
+    return { status: "diagnostic_outside_patch" as const, before, patch, lines, after: null };
   const after = judge(await run(repaired), expected, tolerance);
   return {
     status: after.outcome === "match" ? ("verified" as const) : ("repair_failed" as const),
     before,
     patch,
+    lines,
     after,
   };
 }
