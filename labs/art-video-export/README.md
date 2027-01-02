@@ -47,3 +47,9 @@ The demonstration is silent. The existing optional PCM fixtures contain a calibr
 Keep the saved project for a reproducible re-export and restore the previous project revision
 to roll back an edit. Procedural scene export and the disabled neural video experiments
 remain separate routes.
+
+The decode receipt also records the storyboard's requested motion spans. The exporter refuses an
+entirely frozen spatial action before publishing. The original silent **Signal Crossing** demo
+has a still opening, spatial and camera motion, and a deliberately declared cut. Its executable,
+verified RGB capture and independent pixel study are described in the
+[local research comparison](../../research/local-art-video/README.md#decoded-comparison-study).

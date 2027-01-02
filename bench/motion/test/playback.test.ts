@@ -76,3 +76,27 @@ test("particle feedback uses fixed ticks, separates dropped presentation and cle
     name: "AbortError",
   });
 });
+
+test("24, 30 and 60 fps replay the same camera inputs and field at shared times", () => {
+  const options = { width: 24, height: 16, particles: 12, seed: 27 };
+  const session = { ...trace, ticks: 240 };
+  const halfSecondSteps = [0, 1, 3];
+  const runs = [24, 30, 60].map((fps) => {
+    const prepared = prepareMotion(session, 2 * fps, { numerator: fps, denominator: 1 });
+    const cursor = motionTransport(prepared);
+    const states = halfSecondSteps.map((step) => {
+      // Half seconds are exactly present on all three lattices, with dropped display frames.
+      const { state } = cursor.seek((step * fps) / 2);
+      return {
+        tick: state.tick,
+        displacement: state.displacement,
+        viewport: state.viewport,
+        generation: state.generation,
+        field: motionFieldAt(prepared.replay, state.tick, options).digest,
+      };
+    });
+    return { trace: prepared.replay.samples, states };
+  });
+  assert.deepEqual(runs[0], runs[1]);
+  assert.deepEqual(runs[1], runs[2]);
+});

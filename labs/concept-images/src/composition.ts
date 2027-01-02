@@ -362,6 +362,14 @@ function channels(ink: string) {
 
 /** The trusted reference consumes data and produces pixels without running generated source. */
 export function rasterComposition(plan: Composition, view?: View) {
+  return raster(plan, view);
+}
+
+function raster(
+  plan: Composition,
+  view?: View,
+  paintCoverage?: (pixel: number, layer: Layer) => void,
+) {
   const checked = inspectComposition(plan);
   const programTick = view?.programTick ?? 0;
   if (!integer(programTick, 0, 10000)) throw new Error("invalid_program_tick");
@@ -425,7 +433,9 @@ export function rasterComposition(plan: Composition, view?: View) {
           const u = centerX + t.cosine * dx + t.sine * dy,
             v = centerY - t.sine * dx + t.cosine * dy;
           if ((clip === null || at(clip, u, v)) && covers(shape, u, v)) {
-            const pixel = (row * width + col) * 4;
+            const index = row * width + col;
+            const pixel = index * 4;
+            if (alpha > 0) paintCoverage?.(index, layer);
             for (const [channel, value] of rgb.entries())
               rgba[pixel + channel] = Math.round(
                 (rgba[pixel + channel] ?? 0) * (1 - alpha) + value * alpha,
@@ -441,6 +451,104 @@ export function rasterComposition(plan: Composition, view?: View) {
     layout: checked.digest,
     method: "code-raster" as const,
     colourSpace: "sRGB" as const,
+  };
+}
+
+export interface ConditionSelection {
+  readonly method: "direct-image" | "image-to-video";
+  readonly guide: "mask" | "depth" | "edge" | null;
+  readonly layer: string | null;
+  readonly rights: string;
+}
+
+/** Produce only the admitted local conditioning artifacts. The caller retains the editable layout. */
+export function compositionConditioning(
+  input: Composition,
+  selection: ConditionSelection,
+  approve: (selection: ConditionSelection, layout: string, brief: string) => boolean,
+) {
+  const plan = structuredClone(input);
+  const { width, height, approvedBrief } = plan;
+  const layout = inspectComposition(plan).digest;
+  const { method, guide, layer, rights } = selection;
+  if (
+    !closed(selection, "method guide layer rights") ||
+    !["direct-image", "image-to-video"].includes(method) ||
+    ![null, "mask", "depth", "edge"].includes(guide) ||
+    !/^sha256:[a-f0-9]{64}$/u.test(rights) ||
+    width > 1024 ||
+    height > 1024 ||
+    (method === "image-to-video" && guide !== null) ||
+    (guide === "mask" && !plan.layers.some((item) => item.id === layer && !item.locked)) ||
+    (guide !== "mask" && layer !== null) ||
+    !approve(selection, layout, approvedBrief)
+  )
+    throw new Error("conditioning_denied");
+
+  const coverage = new Uint16Array(width * height);
+  const protectedPixels = guide === "mask" ? new Uint8Array(coverage.length) : null;
+  const { rgba } = raster(plan, undefined, (index, item) => {
+    if (guide === "mask") {
+      if (item.id === layer) coverage[index] = 255;
+      if (item.locked && protectedPixels !== null) protectedPixels[index] = 1;
+    } else if (guide === "depth") {
+      coverage[index] = 1 + Math.round((item.depth + 1) * 127);
+    } else if (guide === "edge") {
+      coverage[index] = item.z + 1;
+    }
+  });
+  const source = guide === "depth" || guide === "edge" ? null : new Uint8Array(coverage.length * 3);
+  const control = guide === null ? null : new Uint8Array(coverage.length);
+  for (let i = 0; i < coverage.length; i++) {
+    source?.set(rgba.subarray(i * 4, i * 4 + 3), i * 3);
+    if (control === null) continue;
+    const at = coverage[i] ?? 0;
+    if (guide === "edge") {
+      control[i] =
+        (i % width > 0 && coverage[i - 1] !== at) ||
+        (i % width < width - 1 && coverage[i + 1] !== at) ||
+        (i >= width && coverage[i - width] !== at) ||
+        (i + width < coverage.length && coverage[i + width] !== at)
+          ? 255
+          : 0;
+    } else {
+      control[i] = protectedPixels?.[i] ? 0 : at;
+    }
+  }
+  if (guide === "mask" && !control?.includes(255)) throw new Error("empty_conditioning_mask");
+  return {
+    layout,
+    approvedBrief,
+    method,
+    editableSource: plan,
+    source:
+      source === null
+        ? null
+        : {
+            bytes: source,
+            descriptor: {
+              role: "image",
+              artifact: sha256(source),
+              width,
+              height,
+              rights,
+              format: "rgb8",
+            },
+          },
+    guide:
+      control === null
+        ? null
+        : {
+            bytes: control,
+            descriptor: {
+              role: guide,
+              artifact: sha256(control),
+              width,
+              height,
+              rights,
+              format: "gray8",
+            },
+          },
   };
 }
 

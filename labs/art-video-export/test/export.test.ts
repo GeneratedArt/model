@@ -155,6 +155,10 @@ test(
       /invalid_rgb_frame/u,
     );
     await assert.rejects(
+      exportVideo({ ...source, makeFrame: () => source.makeFrame(0) }, options),
+      /frozen_requested_motion/u,
+    );
+    await assert.rejects(
       exportVideo(
         { ...source, loop: true, makeFrame: (i) => source.makeFrame(i === 47 ? 0 : i) },
         options,

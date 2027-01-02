@@ -20,7 +20,7 @@ test("offline video worker and evaluator fixtures", (t) => {
     return;
   }
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /Ran 5 tests/u);
+  assert.match(result.stderr, /Ran 6 tests/u);
 });
 
 test("prepared local pipeline boundaries", (t) => {
@@ -39,5 +39,5 @@ test("prepared local pipeline boundaries", (t) => {
     return;
   }
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /Ran 3 tests/u);
+  assert.match(result.stderr, /Ran 6 tests/u);
 });
