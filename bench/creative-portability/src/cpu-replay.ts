@@ -98,7 +98,6 @@ function rasterizeMarks(graph: VisualProgram, marks: Trace["observations"][numbe
 
 /** Invoke the fixed repository numerical probes. Only graph data enters stdin. No sketch runs. */
 export function replayCpuFixtures(fixtures: readonly CpuFixture[], lane: Lane) {
-  const expected = fixtures.map(({ graph, samples }) => referenceTrace(graph, samples));
   const input = fixtureInput(fixtures);
   const [tool, ...arguments_] = tools[lane];
   const file = arguments_.pop();
@@ -117,7 +116,21 @@ export function replayCpuFixtures(fixtures: readonly CpuFixture[], lane: Lane) {
   if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT")
     return { status: "unavailable" as const, reason: "cpu_tool_missing", lane };
   if (result.status !== 0) return { status: "blocked" as const, reason: "cpu_tool_failed", lane };
-  const lines = result.stdout.trim().split("\n");
+  const cases = compareCpuRows(fixtures, result.stdout);
+  return {
+    status: "observed" as const,
+    evidenceClass: "synthetic" as const,
+    lane,
+    inputDigest: sha256(input),
+    cases,
+    fullHost: "unqualified" as const,
+  };
+}
+
+/** Shared independent geometry and raster comparisons for portable numerical replays. */
+export function compareCpuRows(fixtures: readonly CpuFixture[], output: string) {
+  const expected = fixtures.map(({ graph, samples }) => referenceTrace(graph, samples));
+  const lines = output.trim().split("\n");
   let cursor = 0;
   const cases = fixtures.map(({ id, graph }, caseIndex) => {
     const trace = expected[caseIndex];
@@ -166,12 +179,5 @@ export function replayCpuFixtures(fixtures: readonly CpuFixture[], lane: Lane) {
     };
   });
   if (cursor !== lines.length) throw new Error("unexpected_probe_rows");
-  return {
-    status: "observed" as const,
-    evidenceClass: "synthetic" as const,
-    lane,
-    inputDigest: sha256(input),
-    cases,
-    fullHost: "unqualified" as const,
-  };
+  return cases;
 }

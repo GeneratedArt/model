@@ -20,6 +20,7 @@ export function emitDesktop(source: VisualProgram, target: DesktopTarget, versio
   const lines = py
     ? ["import math", "import py5", "", "# Editable VisualProgram v1 controls"]
     : ["import java.util.ArrayList;", "", "// Editable VisualProgram v1 controls"];
+  const headerLines = lines.length;
   const values = {
     WIDTH: program.width,
     HEIGHT: program.height,
@@ -121,6 +122,7 @@ export function emitDesktop(source: VisualProgram, target: DesktopTarget, versio
     py ? `    return ${layers.get(program.output)}` : `  return ${layers.get(program.output)};\n}`,
     "",
   );
+  const numericalBody = lines.slice(headerLines).join("\n");
   lines.push(py ? PYTHON_HOST.trim() : JAVA_HOST.trim(), "");
   const content = lines.join("\n");
   return {
@@ -130,6 +132,7 @@ export function emitDesktop(source: VisualProgram, target: DesktopTarget, versio
     version,
     programDigest: planned.digest,
     content,
+    numericalBody,
     spans,
     losses: planned.losses,
     evidence: { built: null, executed: null, verified: null },

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 
 export type Form = "ring" | "terrain" | "ribbon";
@@ -163,68 +164,12 @@ for spec in ${records}:
 `;
 }
 
+const BLENDER_RING = readFileSync(new URL("./blender_ring.py", import.meta.url), "utf8");
+
 function ringNodes(controls: Controls) {
-  return `import bpy
-
-# Blender 4.3 Geometry Nodes. Modifier inputs remain editable.
-NAME = "CreativeRingNodes"
-if bpy.data.objects.get(NAME) is not None:
-    raise RuntimeError("fixture_object_exists")
-carrier = bpy.data.meshes.new(NAME + "Mesh")
-obj = bpy.data.objects.new(NAME, carrier)
-obj["stable_id"] = "ring-node-carrier"
-bpy.context.scene.collection.objects.link(obj)
-tree = bpy.data.node_groups.new(NAME, "GeometryNodeTree")
-tree.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
-for name, socket, value, low, high in [
-    ("Count", "NodeSocketInt", ${controls.count}, 3, 32),
-    ("Spacing", "NodeSocketFloat", ${controls.spacing}, 0.1, 4.0),
-    ("Size", "NodeSocketFloat", ${controls.scale}, 0.1, 3.0),
-]:
-    param = tree.interface.new_socket(name=name, in_out="INPUT", socket_type=socket)
-    param.default_value = value
-    param.min_value = low
-    param.max_value = high
-
-inputs = tree.nodes.new("NodeGroupInput")
-out = tree.nodes.new("NodeGroupOutput")
-circle = tree.nodes.new("GeometryNodeMeshCircle")
-radius = tree.nodes.new("ShaderNodeMath")
-radius.operation = "MULTIPLY"
-normalize = tree.nodes.new("ShaderNodeMath")
-normalize.operation = "MULTIPLY"
-normalize.inputs[1].default_value = 0.15915494309189535
-cube = tree.nodes.new("GeometryNodeMeshCube")
-combine = tree.nodes.new("ShaderNodeCombineXYZ")
-shift = tree.nodes.new("ShaderNodeCombineXYZ")
-half = tree.nodes.new("ShaderNodeMath")
-half.operation = "MULTIPLY"
-half.inputs[1].default_value = 0.5
-translate = tree.nodes.new("GeometryNodeTransform")
-instance = tree.nodes.new("GeometryNodeInstanceOnPoints")
-set_material = tree.nodes.new("GeometryNodeSetMaterial")
-${blenderPaint(controls.material)}
-set_material.inputs["Material"].default_value = mat
-link = tree.links.new
-link(inputs.outputs["Count"], circle.inputs["Vertices"])
-link(inputs.outputs["Count"], radius.inputs[0])
-link(inputs.outputs["Spacing"], radius.inputs[1])
-link(radius.outputs[0], normalize.inputs[0])
-link(normalize.outputs[0], circle.inputs["Radius"])
-for axis in ("X", "Y", "Z"):
-    link(inputs.outputs["Size"], combine.inputs[axis])
-link(combine.outputs[0], cube.inputs["Size"])
-link(inputs.outputs["Size"], half.inputs[0])
-link(half.outputs[0], shift.inputs["Z"])
-link(shift.outputs[0], translate.inputs["Translation"])
-link(cube.outputs["Mesh"], set_material.inputs["Geometry"])
-link(set_material.outputs["Geometry"], translate.inputs["Geometry"])
-link(circle.outputs["Mesh"], instance.inputs["Points"])
-link(translate.outputs["Geometry"], instance.inputs["Instance"])
-link(instance.outputs["Instances"], out.inputs["Geometry"])
-modifier = obj.modifiers.new(NAME, "NODES")
-modifier.node_group = tree
-`;
+  const { count, spacing, scale, material } = controls;
+  const { rgba, metallic, roughness } = sceneMaterial(material);
+  return `${BLENDER_RING}\ncreate_ring(${JSON.stringify({ count, spacing, scale, role: material, rgba, metallic, roughness })})\n`;
 }
 
 export function emitScene(controls: Controls, target: AuthoringTarget, version: string) {

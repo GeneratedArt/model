@@ -174,6 +174,30 @@ pub fn draw<'a>(pass: &mut wgpu::RenderPass<'a>, binding: &'a wgpu::BindGroup, c
     pass.draw(0..count, 0..1);
 }
 `;
+  const rustReplay = `use crate::workload::Workload;
+
+pub const FIXED_HZ: u32 = 60;
+pub const TICKS: u32 = ${workload.ticks};
+
+/// The host advances one step per fixed tick and owns the graphics lifecycle.
+pub fn start() -> Workload {
+    let mut state = Workload {
+        width: ${workload.width}, height: ${workload.height}, particles: Vec::new(), seed: ${workload.seed},
+    };
+    state.initialize(${workload.count});
+    state
+}
+
+/// Replay the validated input sample for this tick. Returns false after the final tick.
+pub fn step(state: &mut Workload, tick: u32) -> bool {
+    if tick >= TICKS { return false; }
+    let event = match tick {
+${replay.map(({ tick, xPixels, yPixels }) => `        ${tick} => Some((${xPixels}, ${yPixels})),\n`).join("")}        _ => None,
+    };
+    state.tick(event);
+    true
+}
+`;
   const digest = structuredDigest("native-creative/v1/workload", workload);
   return {
     workload,
@@ -184,6 +208,7 @@ pub fn draw<'a>(pass: &mut wgpu::RenderPass<'a>, binding: &'a wgpu::BindGroup, c
     cpp: { "workload.hpp": CPP_KERNEL, "main.cpp": ofApp, required: "openFrameworks 0.12.0" },
     rust: {
       "workload.rs": RUST_KERNEL,
+      "replay.rs": rustReplay,
       "gpu.rs": driver,
       "points.wgsl": WGPU_POINTS,
       required: "wgpu 27.0.1; inject point-list pipeline, device and render target",

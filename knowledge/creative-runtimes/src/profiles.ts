@@ -420,6 +420,8 @@ export interface TargetRequest {
   readonly maxLatencyP95Ms: number | null;
   readonly requiredGpuClass?: "hardware" | "software";
   readonly artifactDigest?: string;
+  readonly minimumEditability?: TargetProfile["editable"];
+  readonly minimumPortability?: TargetProfile["portable"];
 }
 
 const STAGES: Readonly<Record<Stage, number>> = {
@@ -467,6 +469,10 @@ export function selectTarget(
     (catalogue.version as unknown) !== 1 ||
     request.outputs.length === 0 ||
     !Number.isInteger(minimum) ||
+    (request.minimumEditability !== undefined &&
+      !Object.hasOwn(rank, request.minimumEditability)) ||
+    (request.minimumPortability !== undefined &&
+      !Object.hasOwn(rank, request.minimumPortability)) ||
     (request.artifactDigest !== undefined &&
       !/^sha256:[a-f0-9]{64}$/u.test(request.artifactDigest)) ||
     (request.requiredGpuClass !== undefined &&
@@ -486,6 +492,16 @@ export function selectTarget(
       !request.effects.every((effect) => profile.effects.includes(effect))
     )
       reasons.push("unsupported_medium_or_effect");
+    if (
+      request.minimumEditability !== undefined &&
+      rank[profile.editable] < rank[request.minimumEditability]
+    )
+      reasons.push("editability_required");
+    if (
+      request.minimumPortability !== undefined &&
+      rank[profile.portable] < rank[request.minimumPortability]
+    )
+      reasons.push("portability_required");
     if (request.requiredLanguage !== null && profile.language !== request.requiredLanguage)
       reasons.push("language_required");
     if (request.requiredHost !== null && profile.host !== request.requiredHost)
@@ -515,9 +531,13 @@ export function selectTarget(
         usable(evidence, profile, request.allowSynthetic) &&
         (request.artifactDigest === undefined || request.artifactDigest === evidence.sourceDigest),
     );
-    // Multiple contemporaneous receipts need reconciliation, not a highest-score guess.
-    const evidence = records.length === 1 ? records[0] : undefined;
-    if (records.length > 1) reasons.push("ambiguous_evidence");
+    // A named workload can disambiguate distinct receipts for the same runtime.
+    const matchedWorkload = records.filter(
+      (record) => record.measurements?.workload === request.workload,
+    );
+    const considered = matchedWorkload.length > 0 ? matchedWorkload : records;
+    const evidence = considered.length === 1 ? considered[0] : undefined;
+    if (considered.length > 1) reasons.push("ambiguous_evidence");
     const stage = reportedStage(evidence, qualified);
     if (STAGES[stage] < minimum) reasons.push("evidence_missing");
     if (request.artifactDigest !== undefined && evidence === undefined)

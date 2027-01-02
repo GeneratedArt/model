@@ -18,3 +18,9 @@ fixture probes. The Java host normalizes pointer coordinates in double precision
 boundary. The fixture review flags misplaced settings, device pixel density drift, foreign p5.js
 calls and reseeding in draw. The sketch lifecycle and renderer export require a qualified
 P2D display host.
+
+Run `node bench/creative-portability/src/desktop-observed.ts` to build and execute the emitted
+numerical bodies for six original projects. The command uses a plain local Python interpreter and
+the JDK source launcher. Ordered point and raster comparisons use the existing independent
+portability reference. The Python and Java graphics hosts must also run before qualifying the
+py5 and Processing targets.

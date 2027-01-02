@@ -347,3 +347,58 @@ test("equal routes use a stable identifier tie break", () => {
     "a-canvas",
   );
 });
+
+test("hard editability and portability requirements exclude attractive but incompatible targets", () => {
+  const request = {
+    outputs: ["canvas"] as const,
+    effects: ["shader"] as const,
+    requiredLanguage: null,
+    preferredLanguage: "wgsl" as const,
+    requiredHost: "browser" as const,
+    requireOffline: true,
+    minimumStage: "documented" as const,
+    allowSynthetic: false,
+    workload: "editable handwritten gallery shader",
+    maxLatencyP95Ms: null,
+    minimumEditability: "high" as const,
+    minimumPortability: "high" as const,
+  };
+  const selection = selectTarget(request, host);
+  assert.equal(selection.choice, null);
+  assert.ok(
+    selection.rejected.find(({ id }) => id === "wgsl")?.reasons.includes("editability_required"),
+  );
+  assert.ok(selectTarget({ ...request, minimumEditability: "medium" }, host).choice);
+});
+
+test("separately measured case receipts can coexist on the same runtime", () => {
+  const receipt: Evidence = {
+    profile: "canvas",
+    profileVersion: "canvas2d-v1",
+    sourceDigest: "sha256:" + "a".repeat(64),
+    kind: "observed",
+    indexed: true,
+    generated: true,
+    built: true,
+    executed: true,
+    independentlyVerified: true,
+    gpuClass: null,
+    measurements: { workload: request.workload, latencyP95Ms: 16, fidelity: 0.9 },
+  };
+  const extra = {
+    ...receipt,
+    sourceDigest: "sha256:" + "b".repeat(64),
+    measurements: { workload: "other", latencyP95Ms: 1, fidelity: 0.95 },
+  };
+  const available = { ...host, qualified: ["canvas"], evidence: [receipt, extra] };
+  assert.equal(
+    selectTarget({ ...request, minimumStage: "verified" }, available).choice?.measurements
+      .latencyP95Ms,
+    16,
+  );
+  assert.equal(
+    selectTarget({ ...request, minimumStage: "verified", workload: "other" }, available).choice
+      ?.measurements.latencyP95Ms,
+    1,
+  );
+});
