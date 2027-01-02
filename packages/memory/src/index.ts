@@ -1,4 +1,5 @@
 export { Memory } from "./memory.ts";
+export * from "./learning.ts";
 export type {
   Derived,
   Generation,

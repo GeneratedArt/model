@@ -40,6 +40,7 @@ import {
   RemoteError,
   restore,
   restoreTrusted,
+  verifiedActiveClaims,
   type RestoreOptions,
   type Revocations,
   SimulatedRemote,
@@ -1177,5 +1178,64 @@ it("requires the current upstream source for a restored derivative", () => {
       }),
     ]),
     [],
+  );
+});
+
+it("reauthenticates restored approvals, provenance and purpose before returning claims", () => {
+  const first = claim("readmission-base");
+  const derivative = claim("readmission-derived", {
+    provenance: { ...first.provenance, derivedFrom: [first.digest] },
+  });
+  const approved = (c: Claim) =>
+    decide(c, "approve", {
+      target: { digest: c.digest, authoredBy: c.provenance.producer },
+      evidence: [{ id: origin.id, digest: origin.digest }],
+    });
+  const good = approved(first);
+  const derivedApproval = approved(derivative);
+  const sources = [origin, first, good, derivative, derivedApproval];
+  const { remote } = setup();
+  const head = sync(source({ records: sources }), remote);
+  const target = fresh();
+  restoreTrusted(remoteBackup(remote), target, {
+    authenticator,
+    trusted: head,
+    revocations: { decisions: [], withdrawn: new Set() },
+    current: () => true,
+  });
+  const restored = parseJsonl(readFileSync(join(target, "records.jsonl")));
+  const authenticated = new Set(sources.map(({ digest }) => digest));
+  const authority: Parameters<typeof verifiedActiveClaims>[1] = {
+    project: first.project,
+    purpose: "engineering",
+    at: NOW,
+    withdrawn: new Set(),
+    decisions: [],
+    current: () => true,
+    permits: ({ digest }, purpose) => authenticated.has(digest) && purpose === "engineering",
+  };
+  assert.deepEqual(
+    verifiedActiveClaims(restored, authority).map(({ id }) => id),
+    [first.id, derivative.id],
+  );
+  assert.deepEqual(verifiedActiveClaims(restored, { ...authority, purpose: "training" }), []);
+  authenticated.delete(good.digest);
+  assert.deepEqual(
+    verifiedActiveClaims(restored, authority),
+    [],
+    "a well-formed restored decision carries no authority",
+  );
+  authenticated.add(good.digest);
+  const withdrawal = decide(first, "revoke", { createdAt: day(5) });
+  assert.throws(
+    () => verifiedActiveClaims(restored, { ...authority, decisions: [withdrawal] }),
+    failsWith("stale_restore_authority"),
+  );
+  authenticated.add(withdrawal.digest);
+  assert.deepEqual(verifiedActiveClaims(restored, { ...authority, decisions: [withdrawal] }), []);
+  let checks = 0;
+  assert.throws(
+    () => verifiedActiveClaims(restored, { ...authority, current: () => ++checks === 1 }),
+    failsWith("stale_restore_authority"),
   );
 });

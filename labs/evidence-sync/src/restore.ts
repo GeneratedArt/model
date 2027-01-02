@@ -10,6 +10,8 @@ import {
   serializeJsonl,
   type Sha256,
   sha256,
+  isTimestamp,
+  validateRecord,
 } from "@generatedart/contracts";
 import { DigestStore, openDataDir, writeAtomic } from "@generatedart/evidence-store";
 import {
@@ -88,8 +90,14 @@ const LEFTOVER = /^(objects|records\.jsonl\.[0-9a-f-]{36}\.tmp)$/;
  * and the log is written last and whole, so a directory without `records.jsonl` is not a
  * restored store. Running it again after an interruption continues.
  */
-function requireCurrent(options: RestoreOptions): void {
-  if (options.current !== undefined && (options.current() as unknown) !== true) {
+function requireCurrent(options: Pick<RestoreOptions, "current">): void {
+  let current = options.current === undefined;
+  try {
+    if (options.current !== undefined) current = (options.current() as unknown) === true;
+  } catch {
+    current = false;
+  }
+  if (!current) {
     throw new SyncError("stale_restore_authority", "restore authority is unavailable or changed");
   }
 }
@@ -193,12 +201,66 @@ export function activeClaims(
   now: string,
   withdrawn: ReadonlySet<Sha256> = new Set(),
 ): Claim[] {
+  return selectClaims(records, now, withdrawn);
+}
+
+export interface Readmission {
+  readonly project: string;
+  readonly purpose: string;
+  readonly at: string;
+  readonly withdrawn: ReadonlySet<Sha256>;
+  /** Decisions from an independently maintained authority, including later withdrawals. */
+  readonly decisions: readonly Decision[];
+  /** Resolve the exact record against the host's evidence and current purpose grants. */
+  readonly permits: (record: EvidenceRecord, purpose: string, at: string) => boolean;
+  readonly current: () => boolean;
+}
+
+/** Serving projection for a trusted restore. Remote bytes alone never establish an approval. */
+export function verifiedActiveClaims(
+  records: readonly EvidenceRecord[],
+  authority: Readmission,
+): Claim[] {
+  const { project, purpose, at, current, permits, withdrawn } = authority;
+  if (typeof current !== "function" || !isTimestamp(at) || !/^[a-z][a-z0-9-]{0,62}$/.test(purpose))
+    throw new SyncError("stale_restore_authority", "readmission needs a valid purpose and clock");
+  requireCurrent({ current });
+  const scoped = records
+    .map((record) => validateRecord(record))
+    .filter((record) => record.project === project);
+  requireLogOrder(scoped);
+  const decisionList = onlyRevocations(authority.decisions).map((record) => validateRecord(record));
+  const permitted = (record: EvidenceRecord) => {
+    try {
+      return record.project === project && (permits(record, purpose, at) as unknown) === true;
+    } catch {
+      return false;
+    }
+  };
+  if (decisionList.some((record) => !permitted(record)))
+    throw new SyncError("stale_restore_authority", "current revocation could not be authenticated");
+  const active = selectClaims([...scoped, ...decisionList], at, new Set(withdrawn), permitted);
+  requireCurrent({ current });
+  return active;
+}
+
+function selectClaims(
+  records: readonly EvidenceRecord[],
+  now: string,
+  withdrawn: ReadonlySet<Sha256>,
+  permitted?: (record: EvidenceRecord) => boolean,
+): Claim[] {
   const current = new Map<string, EvidenceRecord>();
   const verdicts = new Map<string, Decision>();
   const revoked = new Set<string>();
   for (const record of records) {
     current.set(`${record.project}/${record.id}`, record);
-    if (record.schema !== "Decision" || record.verdict === "abstain") continue;
+    if (
+      record.schema !== "Decision" ||
+      record.verdict === "abstain" ||
+      permitted?.(record) === false
+    )
+      continue;
     const { digest } = record.target;
     const key = `${record.project}/${digest}`;
     if (record.kind === "revocation" || record.verdict === "revoke") revoked.add(key);
@@ -217,6 +279,26 @@ export function activeClaims(
   const byDigest = new Map(
     [...current.values()].map((record) => [`${record.project}/${record.digest}`, record]),
   );
+  const live = (expiresAt: string | null) => expiresAt === null || expiresAt > now;
+  function approved(record: Claim) {
+    const key = `${record.project}/${record.digest}`;
+    const decision = verdicts.get(key);
+    return (
+      record.status === "approved" &&
+      live(record.expiresAt) &&
+      !revoked.has(key) &&
+      decision?.verdict === "approve" &&
+      decision.decidedBy.id !== record.provenance.producer &&
+      live(decision.expiresAt) &&
+      (permitted === undefined ||
+        (decision.target.authoredBy === record.provenance.producer &&
+          permitted(record) &&
+          record.evidence.length > 0 &&
+          record.evidence.every(({ sourceId, sourceDigest }) =>
+            decision.evidence.some(({ id, digest }) => id === sourceId && digest === sourceDigest),
+          )))
+    );
+  }
   const verifiedLineage = new Map<string, boolean>();
   function sourceIsCurrent(source: EvidenceRecord, path = new Set<string>()): boolean {
     const key = `${source.project}/${source.digest}`;
@@ -224,45 +306,42 @@ export function activeClaims(
     const cached = verifiedLineage.get(key);
     if (cached !== undefined) return cached;
     if (
+      permitted !== undefined &&
+      (source.createdAt > now ||
+        !permitted(source) ||
+        (source.schema === "Claim" && !approved(source)))
+    )
+      return false;
+    if (
       source.schema === "SourceRef" &&
       (withdrawn.has(source.content.digest) ||
         revoked.has(`${source.project}/${source.content.digest}`))
     )
       return false;
     path.add(key);
-    const valid = source.provenance.derivedFrom.every((digest) => {
+    const derived = source.provenance.derivedFrom.every((digest) => {
       const parent = byDigest.get(`${source.project}/${digest}`);
       return parent !== undefined && sourceIsCurrent(parent, path);
     });
+    const valid = derived && (source.schema !== "Claim" || isSupported(source, path));
     path.delete(key);
     if (valid) verifiedLineage.set(key, true);
     return valid;
   }
 
-  const isSupported = (claim: Claim) => {
+  function isSupported(claim: Claim, path?: Set<string>) {
     try {
       resolveEvidence(claim, (id) => {
         const source = current.get(`${claim.project}/${id}`);
-        return source?.schema === "SourceRef" && sourceIsCurrent(source) ? source : undefined;
+        return source?.schema === "SourceRef" && sourceIsCurrent(source, path) ? source : undefined;
       });
       return true;
     } catch (error) {
       if (error instanceof ContractError) return false;
       throw error;
     }
-  };
-  const live = (expiresAt: string | null) => expiresAt === null || expiresAt > now;
+  }
   return [...current.values()].filter((record): record is Claim => {
-    if (record.schema !== "Claim" || record.status !== "approved") return false;
-    const decision = verdicts.get(`${record.project}/${record.digest}`);
-    return (
-      live(record.expiresAt) &&
-      !revoked.has(`${record.project}/${record.digest}`) &&
-      decision?.verdict === "approve" &&
-      // The decision says who the author is. The claim's own producer must not be the approver.
-      decision.decidedBy.id !== record.provenance.producer &&
-      live(decision.expiresAt) &&
-      isSupported(record)
-    );
+    return record.schema === "Claim" && approved(record) && sourceIsCurrent(record);
   });
 }

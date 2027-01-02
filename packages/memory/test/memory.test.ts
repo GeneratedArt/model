@@ -15,6 +15,11 @@ import {
 } from "@generatedart/contracts";
 import {
   Memory,
+  LEARNING_MEDIA_TYPE,
+  learningBytes,
+  searchLearning,
+  submitLearning,
+  type LearningMetadata,
   repairProblems,
   statementProblems,
   type Snapshot,
@@ -187,6 +192,185 @@ const sealRecordAgain = (s: SourceRef, minute: number): SourceRef => {
   Reflect.deleteProperty(body, "digest");
   return sealRecord<"SourceRef">({ ...body, createdAt: at(minute) });
 };
+
+it("keeps typed lessons pending until the exact independent approval is authenticated", () => {
+  const metadata: LearningMetadata = {
+    schema: "generatedart.learning/v1",
+    category: "artist-approved-revision",
+    purpose: "engineering",
+    modelRevision: sha256("fixture model configuration"),
+    runtimeRevision: sha256("fixture runtime"),
+  };
+  const bytes = learningBytes(metadata);
+  const { digest: _, ...draft } = source("learning");
+  const manifest = sealRecord<"SourceRef">({
+    ...draft,
+    content: {
+      digest: sha256(bytes),
+      byteLength: bytes.byteLength,
+      mediaType: LEARNING_MEDIA_TYPE,
+    },
+  });
+  const artwork = source("approved-revision");
+  const sources = [manifest, artwork];
+  const lesson = claim(
+    "revision",
+    "Keep the capture palette from the approved composition.",
+    sources,
+    {
+      expiresAt: at(900),
+    },
+  );
+  const trusted = new Set(sources.map(({ digest }) => digest));
+  const config = options({ authority: ({ digest }) => trusted.has(digest) });
+  const memory = new Memory(":memory:", config);
+  try {
+    const submission = {
+      claim: lesson,
+      topic: "artwork.revision",
+      sources,
+      repair: null,
+      participants: [],
+    };
+    const search = (body = bytes) => searchLearning(memory, "capture", use, () => body);
+    assert.throws(
+      () =>
+        submitLearning(memory, submission, { ...metadata, category: "recovery-procedure" }, at(20)),
+      /pinned/,
+    );
+    assert.equal(submitLearning(memory, submission, metadata, at(20)).state, "pending");
+    const approve = decision(lesson, sources);
+    assert.equal(memory.decide(approve, at(110)).applied, false);
+    const self = decision(lesson, sources, {
+      target: { digest: lesson.digest, authoredBy: "fixer" },
+      decidedBy: { id: "author", role: "verifier" },
+    });
+    trusted.add(self.digest);
+    assert.equal(memory.decide(self, at(110)).applied, false);
+    const partial = decision(lesson, [artwork]);
+    trusted.add(partial.digest);
+    assert.equal(memory.decide(partial, at(110)).applied, false);
+    assert.deepEqual(search(), []);
+    trusted.add(approve.digest);
+    assert.equal(memory.decide(approve, at(110)).applied, true);
+    memory.publish(at(200));
+    assert.deepEqual(
+      search().map(({ metadata }) => metadata),
+      [metadata],
+    );
+    assert.deepEqual(search(new Uint8Array(bytes.byteLength)), []);
+    assert.deepEqual(
+      searchLearning(memory, "capture", { ...use, purpose: "training" }, () => bytes),
+      [],
+    );
+    const cache = {
+      kind: "answer",
+      key: "revision",
+      value: "approved",
+      dependsOn: [lesson.digest],
+    } as const;
+    memory.derive(cache, use);
+    assert.equal(memory.derived("answer", cache.key, use), "approved");
+    const backup = memory.snapshot();
+    assert.throws(() => Memory.restore(":memory:", options(), backup, [], NOW), /authority mode/);
+    assert.throws(() => Memory.restore(":memory:", config, backup, [], NOW), /withdrawal witness/);
+    trusted.delete(approve.digest);
+    assert.deepEqual(search(), []);
+    assert.equal(memory.derived("answer", cache.key, use), null);
+    const revoked = withdraw(artwork);
+    trusted.add(revoked.digest);
+    assert.equal(memory.decide(revoked, at(600)).applied, true);
+    trusted.add(approve.digest);
+    const restored = Memory.restoreTrusted(
+      ":memory:",
+      config,
+      backup,
+      memory.revocations(),
+      at(601),
+      () => true,
+    );
+    try {
+      restored.observeSource(manifest.id, manifest.digest, at(602));
+      assert.deepEqual(
+        searchLearning(restored, "capture", { ...use, at: at(603) }, () => bytes),
+        [],
+      );
+      assert.equal(restored.derived("answer", cache.key, use), null);
+    } finally {
+      restored.close();
+    }
+  } finally {
+    memory.close();
+  }
+});
+
+it("requires a matching patched revision and patch digest for a verified fix", () => {
+  const metadata: LearningMetadata = {
+    schema: "generatedart.learning/v1",
+    category: "verified-fix",
+    purpose: "engineering",
+    modelRevision: null,
+    runtimeRevision: sha256("repair fixture runtime"),
+  };
+  const bytes = learningBytes(metadata);
+  const { digest: _, ...draft } = source("repair-metadata");
+  const context = sealRecord<"SourceRef">({
+    ...draft,
+    content: {
+      digest: sha256(bytes),
+      byteLength: bytes.byteLength,
+      mediaType: LEARNING_MEDIA_TYPE,
+    },
+  });
+  const sources = [context, source("repair-observation")];
+  const observed = repair();
+  const { digest: _rerun, ...rerun } = observed.rerun;
+  const pinned = sealRecord<"Receipt">({ ...rerun, patchDigest: observed.repair.patchDigest });
+  const c = claim("repair-v1", "The capture fixture needs its checked repair.", sources, {
+    expiresAt: at(900),
+  });
+  const trusted = new Set(
+    [...sources, observed.failure, observed.repair, pinned].map(({ digest }) => digest),
+  );
+  const memory = new Memory(
+    ":memory:",
+    options({ authority: ({ digest }) => trusted.has(digest) }),
+  );
+  try {
+    const submission = {
+      claim: c,
+      topic: "capture.repair",
+      sources,
+      participants: [],
+      repair: observed,
+    };
+    assert.throws(() => submitLearning(memory, submission, metadata, at(20)), /exact patch/);
+    assert.equal(
+      submitLearning(
+        memory,
+        {
+          ...submission,
+          repair: { ...observed, rerun: pinned },
+        },
+        metadata,
+        at(20),
+      ).state,
+      "pending",
+    );
+    const approval = decision(c, [...sources, pinned]);
+    trusted.add(approval.digest);
+    assert.equal(memory.decide(approval, at(110)).applied, true);
+    memory.publish(at(200));
+    assert.equal(searchLearning(memory, "capture", use, () => bytes)[0]?.rerun, true);
+    trusted.delete(pinned.digest);
+    assert.deepEqual(
+      searchLearning(memory, "capture", use, () => bytes),
+      [],
+    );
+  } finally {
+    memory.close();
+  }
+});
 
 describe("failure, repair and rerun", () => {
   it("joins the three into an approved lesson that can be traced back", () => {
