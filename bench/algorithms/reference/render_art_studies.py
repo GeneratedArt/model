@@ -196,8 +196,8 @@ def orbit_plate(folder, recipe, stops, cache=None):
     }
 
 
-def quaternion_plates(folder, recipe, stops):
-    size = 72
+def quaternion_plates(folder, recipe, stops, size=72):
+    integer(size, 24, 72, "quaternion_plate_size")
     results, values = {}, []
     for frame in range(4):
         phase = frame * math.tau / 4 + recipe.slice_phase
