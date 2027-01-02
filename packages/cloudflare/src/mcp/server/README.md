@@ -125,6 +125,30 @@ const outcome = await connector.invoke("get_account", { accountAlias: "main" }, 
 | `audit`                         | #75                                  |
 | `clock`, `log`, `evidenceClass` | The host                             |
 
+### Local reasoning in shadow mode
+
+`shadowToolProposal(connector, gateway, context, question, signal)` reviews one proposal from an
+approved local reasoning gateway. The host supplies the authenticated context, the task text and
+any resource aliases the task needs. Only currently granted `READ` cards enter the prompt.
+Provider results, grant details, credentials and approval references stay outside the prompt.
+Keep the question to the authorized task and omit raw log messages and provider identifiers.
+
+The gateway request uses the `reasoning` route, the `internal` classification and the purpose
+`cloudflare-shadow`. The installed model must explicitly support this purpose and classification.
+The gateway's internal classification excludes hosted inference. The current public-only
+llama.cpp commissioning profile does not meet these requirements.
+
+The reply names one offered tool with its arguments or explicitly abstains. The connector checks
+the current catalogue and grant, applies the same input schema and call and release policy as MCP,
+and records a redacted `tool.shadow.review_read` decision. Register `SHADOW_READ_OPERATION`
+as a local origin when verifying the audit chain. The decision includes the audit event ID and
+chain digest when durable, plus model identity and the catalogue digest. A successful decision
+means the shadow check was admissible at review time. It issues no permission or transport
+receipt. The review cannot acquire a credential, fetch provider data, apply a change or post a
+GitHub issue. Ordinary supervised reads still go through the separately authorized host and
+connector. Keep remediation, synthetic recovery and incident issue drafts in their existing
+workflows.
+
 ## Who a client acts for
 
 The process that starts the server fixes the project, principal and environment in `session`. It never changes. Nothing a client sends has a say: not its name, not the metadata of a request, not an argument. Two projects need two processes.

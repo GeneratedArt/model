@@ -7,5 +7,6 @@ export * from "./process.ts";
 export * from "./stdio.ts";
 export * from "./host.ts";
 export * from "./inventory.ts";
+export * from "./reasoning.ts";
 export * from "./signals.ts";
 export { artifactRefFor, type ChangeHost, findingRefFor, planRefFor } from "./plan-view.ts";

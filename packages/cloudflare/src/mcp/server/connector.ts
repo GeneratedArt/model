@@ -1,4 +1,4 @@
-import { structuredDigest } from "@generatedart/contracts";
+import { type Sha256, structuredDigest } from "@generatedart/contracts";
 import {
   type ActivityEvent,
   type AuditSink,
@@ -7,6 +7,7 @@ import {
   type Context,
   isMutation,
   type Outcome,
+  parseDescriptor,
   requireContext,
 } from "../../core/contracts/index.ts";
 import {
@@ -41,6 +42,39 @@ export const DEFAULT_LIMITS: ConnectorLimits = {
   auditMs: 1_000,
   closeMs: 2_000,
 };
+
+export interface ReadScope {
+  readonly tools: readonly ToolListing[];
+  readonly registryRevision: Sha256;
+  readonly grantRevision: string;
+  readonly remainingMs: number;
+}
+
+export interface ReadReview {
+  readonly state: "admissible" | "denied";
+  readonly reason: Rule | null;
+  readonly receipt: Awaited<ReturnType<AuditSink["append"]>> | null;
+}
+
+/** Register explicitly as a local origin when verifying the shadow audit chain. */
+export const SHADOW_READ_OPERATION = Object.freeze(
+  parseDescriptor({
+    id: "tool.shadow.review_read",
+    version: 1,
+    transport: "local",
+    method: null,
+    path: null,
+    scope: "none",
+    targetKind: null,
+    risk: "READ",
+    dataClass: "metadata",
+    pagination: { mode: "single", maxPageSize: null },
+    permissionCandidates: [],
+    entitlement: null,
+    sourceRevision: null,
+    disabledReason: null,
+  }),
+);
 
 /** The digest recorded when the arguments never became a checked input. */
 const UNCHECKED = structuredDigest("cloudflare/tool-input-unchecked/v1", null);
@@ -82,6 +116,121 @@ export class Connector {
     return registry
       .discover(grant, context.environment, clock.now())
       .filter(({ name }) => adapterFor(name) !== undefined);
+  }
+
+  /** The current read catalogue for a host-authenticated model session. */
+  readScope(context: Context): ReadScope | null {
+    requireContext(context);
+    const { registry, clock } = this.#ports;
+    const now = clock.now();
+    const remainingMs = Date.parse(context.deadline) - now;
+    if (this.#closing || remainingMs <= 0) return null;
+    const grant = this.#ports.grant(context);
+    if (
+      !grant ||
+      grant.projectKey !== context.projectKey ||
+      grant.principalId !== context.principalId
+    )
+      return null;
+    const tools = registry
+      .discover(grant, context.environment, now)
+      .filter(
+        ({ name }) =>
+          registry.get(name)?.descriptor.risk === "READ" &&
+          this.#ports.adapterFor(name) !== undefined,
+      );
+    return {
+      tools,
+      registryRevision: registry.revision,
+      grantRevision: grant.revision,
+      remainingMs,
+    };
+  }
+
+  /**
+   * Exercise the same schema and call/release policy as MCP dispatch. The sole adapter
+   * used here acknowledges the check locally. It cannot reach the credential broker or provider.
+   */
+  async reviewRead(
+    context: Context,
+    scope: ReadScope,
+    tool: string,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<ReadReview> {
+    const deny = (reason: Rule, receipt: ReadReview["receipt"] = null): ReadReview => ({
+      state: "denied",
+      reason,
+      receipt,
+    });
+    const current = this.readScope(context);
+    if (!current || current.grantRevision !== scope.grantRevision) return deny("not_granted");
+    if (current.registryRevision !== scope.registryRevision) return deny("stale_registry");
+    if (
+      !scope.tools.some(({ name }) => name === tool) ||
+      !current.tools.some(({ name }) => name === tool)
+    )
+      return deny("not_granted");
+    if (signal?.aborted) return deny("cancelled");
+    const ports = this.#ports;
+    const started = ports.clock.now();
+    const deadline = new AbortController();
+    const disarm = ports.clock.after(Math.max(0, Date.parse(context.deadline) - started), () => {
+      deadline.abort("deadline_exceeded");
+    });
+    const stop = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+    try {
+      const { rule, inputDigest, policyRevision, grantRevision } = await dispatch(
+        {
+          ...ports,
+          grant: (caller) => {
+            const grant = ports.grant(caller);
+            return !this.#closing && grant?.revision === scope.grantRevision ? grant : null;
+          },
+          adapterFor: (id) =>
+            id === tool ? async () => refusal("operation_disabled", ports, tool) : undefined,
+        },
+        context,
+        { tool, input, expectedRevision: scope.registryRevision },
+        stop,
+      );
+      const reason = rule ?? (stop.aborted ? "cancelled" : null);
+      const known = ports.registry.get(tool)?.descriptor;
+      const error = reason === null ? null : refusal(reason, ports, tool);
+      const receipt = await this.#store({
+        ...this.#common(context, known, started),
+        operationId: SHADOW_READ_OPERATION.id,
+        operationVersion: SHADOW_READ_OPERATION.version,
+        manifestDigest: null,
+        kind: "decision",
+        argumentDigest: structuredDigest("cloudflare-shadow-input/v1", {
+          tool,
+          toolVersion: known?.version ?? null,
+          registryRevision: scope.registryRevision,
+          inputDigest,
+        }),
+        approvalRef: null,
+        policyRevision,
+        grantRevision,
+        attempt: 0,
+        status: error?.status ?? "ok",
+        errorCode: error?.error?.code ?? null,
+        providerRequestId: null,
+        finishedAt: new Date(ports.clock.now()).toISOString(),
+      }).catch(() => null);
+      if (receipt === null) return deny("audit_unavailable");
+      if (reason !== null) return deny(reason, receipt);
+      if (stop.aborted || this.#closing) return deny("cancelled", receipt);
+      const released = this.readScope(context);
+      if (
+        released?.grantRevision !== scope.grantRevision ||
+        !released.tools.some(({ name }) => name === tool)
+      )
+        return deny("not_granted", receipt);
+      return { state: "admissible", reason: null, receipt };
+    } finally {
+      disarm();
+    }
   }
 
   /** Runs one tool. Every failure is an outcome, and it never throws. */
@@ -241,7 +390,7 @@ export class Connector {
   }
 
   /** Waits for the log, but not forever. */
-  async #store(event: ActivityEvent): Promise<void> {
+  async #store(event: ActivityEvent): ReturnType<AuditSink["append"]> {
     let disarm = () => {};
     const late = new Promise<never>((_, reject) => {
       disarm = this.#ports.clock.after(this.#limits.auditMs, () => {
@@ -249,7 +398,7 @@ export class Connector {
       });
     });
     try {
-      await Promise.race([this.#ports.audit.append(event), late]);
+      return await Promise.race([this.#ports.audit.append(event), late]);
     } finally {
       disarm();
     }

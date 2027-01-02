@@ -6,3 +6,4 @@ export * from "./pick.ts";
 export * from "./subject.ts";
 export * from "./suite.ts";
 export * from "./holdout.ts";
+export * from "./model-choice.ts";

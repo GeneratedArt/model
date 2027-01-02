@@ -8,6 +8,17 @@ node packages/cloudflare/src/qualification/bench/cli.ts
 
 The command line takes the commit that is checked out and refuses a checkout with changes. It exits with 1 when a target was missed or left undecided. In code it is `evaluateConnector({ suiteRef, revision })`.
 
+## Local model selection
+
+`evaluateModelChoices` runs the existing tool-choice metric over a pinned suite and a scoped
+catalogue of names and descriptions. It sends questions without oracle answers, expected tools,
+provider results or argument examples. It scores explicit abstention on a separate caller-supplied
+no-tool set, with wrong and missing responses counted separately. The report binds the suite,
+catalogue order, abstention questions and actual model identity. Run a private cohort outside the
+checkout using the existing holdout reader. Keep synthetic chooser runs out of any promotion
+scorecard. This benchmark has no provider port. Public connector cases and thresholds stay in
+force.
+
 ## The public suite
 
 [`fixtures/corpus.v1.json`](fixtures/corpus.v1.json) has 408 cases. The answers come from the provider's own state in [`truth.ts`](../../../test/qualification/bench/truth.ts), which uses no connector code. A test checks that the file still says the same.
