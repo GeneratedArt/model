@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 from cases import Harness, control_for, job
-from media_port import MockTensor, Refused, digest, wire
+from capture_study import Calibration, Target, audit_clip
+from media_port import MockTensor, MotionPlan, Refused, digest, wire
 from video_study import CANDIDATE, Sample, Shot, assess, compare, video_request
 
 
@@ -85,6 +86,46 @@ class VideoCases(unittest.TestCase):
         wrong=assess(shot,(a,b,c,d),evidence="observed",match_digest=digest(b"different seed"))
         self.assertFalse(compare(left,wrong)["comparable_observations"])
         self.assertTrue(compare(left,left)["comparable_observations"])
+
+    def test_pixel_calibration_detects_frozen_shot_reverse_camera_and_flicker(self):
+        size = 32
+        jade, amber, ground = (97, 190, 149), (218, 178, 108), (20, 30, 44)
+        calibration = Calibration(Target(jade, 4, (5, 10, 25, 16)),
+                                  Target(amber, 4, (12, 4, 25, 9)), 20, 4)
+        motion = MotionPlan(digest(b"fixture storyboard"), 6, (3,), ((0, 3), (3, 6)))
+        shot = Shot(size, size, 6, (3,), True, False, 1, ((0, 0), (2, 2), (3, 0), (5, 2)),
+                    ("subject",))
+        def image(subject, marker, *, flicker=False):
+            output = bytearray(bytes(ground) * size * size)
+            for x, y, colour in ((subject, 12, jade), (marker, 5, amber)):
+                for row in (y, y + 1):
+                    at = (row * size + x) * 3
+                    output[at:at+6] = bytes(colour) * 2
+            if flicker:
+                output[-3:] = bytes((255, 0, 0))
+            return bytes(output)
+
+        def audit(frames):
+            return audit_clip(shot, motion, frames, calibration, evidence="synthetic", match=digest(b"match"))
+
+        correct = tuple(image(7 + i, 19 - i) for i in (0, 1, 2, 0, 1, 2))
+        result = audit(correct)
+        self.assertEqual(result["camera_x"], (0, 1, 2, 0, 1, 2))
+        self.assertEqual(result["camera_landmark_error"], 0)
+        self.assertFalse(result["wrong_camera_direction"])
+        self.assertEqual(result["frozen_requested_intervals"], ())
+        self.assertEqual(result["background_drift"], 0)
+        frozen = correct[:3] + (correct[3],) * 3
+        self.assertEqual(audit(frozen)["frozen_requested_intervals"], (3,))
+        self.assertEqual(audit(frozen)["calibrated_static_intervals"], [3])
+        reverse = correct[:3] + tuple(image(7 + i, 19 + i) for i in (0, 1, 2))
+        self.assertTrue(audit(reverse)["wrong_camera_direction"])
+        bad = audit((*correct[:5], image(9, 17, flicker=True)))
+        self.assertGreater(bad["background_drift"], 0)
+        self.assertIn("red-present", bad["constraint_failures"])
+        flicker_without_motion = audit((*frozen[:5], image(7, 19, flicker=True)))
+        self.assertEqual(flicker_without_motion["frozen_requested_intervals"], ())
+        self.assertEqual(flicker_without_motion["calibrated_static_intervals"], [3])
 
 
 if __name__=="__main__":

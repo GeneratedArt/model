@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { sha256, structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { presentationTime } from "../../../packages/art-storyboard/src/timeline.ts";
 import {
+  rejectFrozenMotion,
+  shotMotion,
+} from "../../../packages/art-storyboard/src/research-motion.ts";
+import {
   checkSource,
   checkFrameProvenance,
   rgbFrame,
@@ -57,16 +61,13 @@ function opaqueFrames(
   source: VideoSource,
   hashes: string[],
   changes: FrameChanges,
+  motion: ReturnType<typeof shotMotion>,
   signal: AbortSignal,
 ) {
   return (function* () {
     let visible = false;
     let first: Buffer | undefined, previous: Buffer | undefined;
-    const cut = new Set(
-      source.editable.storyboard.shots
-        .filter(({ transition }) => transition === "cut")
-        .map(({ start }) => start),
-    );
+    const cut = new Set(motion.cuts);
     for (let index = 0; index < source.count; index++) {
       signal.throwIfAborted();
       const rgb = rgbFrame(source, index);
@@ -88,6 +89,7 @@ function opaqueFrames(
       yield rgb;
     }
     if (!visible) throw new Error("blank_video");
+    rejectFrozenMotion(motion, hashes);
     if (source.loop) {
       if (hashes[0] === hashes.at(-1)) throw new Error("duplicate_loop_boundary");
       if (first !== undefined && previous !== undefined)
@@ -397,6 +399,7 @@ export async function exportVideo(input: VideoSource, config: ExportOptions) {
   )
     throw new Error("video_export_denied");
   const { root, name } = config;
+  const motion = shotMotion(source.editable.storyboard);
   const rights = { ...config.rights };
   const signals = [AbortSignal.timeout(config.wallMs), ...(config.signal ? [config.signal] : [])];
   const signal = AbortSignal.any(signals);
@@ -431,7 +434,7 @@ export async function exportVideo(input: VideoSource, config: ExportOptions) {
     const validation: { error: unknown } = { error: null };
     const frames = (function* () {
       try {
-        yield* opaqueFrames(source, frameDigests, changes, signal);
+        yield* opaqueFrames(source, frameDigests, changes, motion, signal);
       } catch (error) {
         validation.error = error;
         throw error;
@@ -479,6 +482,7 @@ export async function exportVideo(input: VideoSource, config: ExportOptions) {
         encoderArguments: argumentsUsed,
       },
       temporal: {
+        requestedMotion: motion,
         distinctFrames: new Set(frameDigests).size,
         repeatedNeighbours: frameDigests.filter(
           (digest, index) => index > 0 && digest === frameDigests[index - 1],

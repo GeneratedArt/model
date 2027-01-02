@@ -27,3 +27,11 @@ generated from the same layout.
 In video, an unlocked VisualProgram layer samples its own procedural frame. A locked one
 keeps the approved source frame. The animated renderer checks the projected clear areas
 conservatively before painting. An edited movement into a held clear region refuses the frame.
+
+`compositionConditioning` prepares optional in-memory inputs for explicit local image or video
+research. The approval callback scopes the mode, layout revision, brief, guide and rights. A mask
+covers only painted pixels of the selected unlocked layer. Locked paint, including the copy layer,
+always protects its pixels, even where an editable layer overlaps. Edge and depth guides come from
+the same bounded pixel rasterizer. Depth comes from the artist-assigned layer depth and is retained
+in the editable plan. Normal vector and raster renderers remain code-first. Prepared conditioning
+artifacts carry their own digest and accompany the editable source.

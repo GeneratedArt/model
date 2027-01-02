@@ -23,6 +23,42 @@ the shared research port. A qualitative recommendation needs independent observe
 arms. The injection can be removed or disabled without touching the procedural path.
 [Wan 2.1 technical report](https://arxiv.org/abs/2503.20314)
 
-`wan_worker` accepts a host-prepared Wan pipeline for one exact mode and pinned recipe. Image-to-video requires a verified RGB8 image and a local image decoder. The adapter forwards the seed, requested frame count and sampling settings and refuses a partial clip. The supervisor must enforce wall time and resources on an actual engine, including a stalled kernel. The evaluator measures within-shot motion and camera direction separately on each side of a cut.
+`wan_worker` accepts a host-prepared Wan pipeline for one exact mode and pinned recipe.
+Image-to-video requires a verified RGB8 image, exact conditioning rights and a local image decoder.
+The adapter forwards the seed, requested frame count and sampling settings and refuses a partial
+clip. The supervisor must enforce wall time and resources on an actual engine, including a stalled
+kernel. The reviewer supplies the storyboard motion plan and its approval digest on the admission
+receipt. A requested movement span must contain at least two visible frames in one shot. An
+intentional cut cannot satisfy a motion requirement and a whole frozen span refuses publication.
+Static holds outside those spans are allowed. The same guard runs for editable local video export.
+
+## Decoded comparison study
+
+```bash
+mkdir /path/outside/git/signal-study
+node labs/art-video-export/src/research-demo.ts /path/outside/git/signal-study
+PYTHONPATH=research/image-synthesis/src python3 -B \
+  research/local-art-video/src/signal_crossing.py /path/outside/git/signal-study/signal-crossing
+```
+
+The original **Signal Crossing** fixture renders 48 frames at 24 fps. Its two shots start at
+frames 0 and 24. A jade disc moves independently of the camera and a fixed amber landmark lets the
+pixel audit measure each pan. The audit verifies the editable project digest and decoded-frame
+receipt before comparing measurements. It uses swatch bounds, reserved background rows and
+independently measured landmark positions. These image measurements apply to the calibrated fixture.
+General visual identity, artistic intent and preference still need independent review.
+
+The CLI compares the real decoded procedural capture with an explicitly synthetic text-to-video
+fixture and an image-to-video fixture. The second fixture freezes after the intended cut and the
+report retains the refusal without publishing its frames. Use `compare_capture` for an
+independently authorized engine capture with the same shot, dimensions, seed and rate. True neural
+results need reviewed weights, compatible runtime and hardware, and an external reservation and
+supervision receipt. Keep the saved project to roll back edits without depending on a generated
+movie.
+
+The same capture includes a Gray8 edit mask from its editable layout. The synthetic direct-image
+replay verifies its approved source against the decoded opening frame and counts changed pixels
+inside and outside the permitted area. The amber landmark and everything outside the selected
+disc stay byte-identical.
 
 The paired RGB fixture uses explicit rational timing and separate method labels. It does not encode a movie or qualify a neural model. See [the benchmark record](../../bench/inference/EVALUATION-EVIDENCE.md) for what was measured.

@@ -41,7 +41,7 @@ class Harness:
 
     def approval(self, request):
         current=Admission(request.identity,dict(request.recipe.components)["model"],request.recipe.library,request.recipe.device,
-            request.rights,request.mode,99,True,digest(b"fixture supervisor"))
+            request.rights,request.mode,99,True,digest(b"fixture supervisor"),request.inputs)
         return replace(current,**self.proof_change)
 
     def invoke(self, request, worker=None):

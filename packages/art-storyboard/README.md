@@ -18,3 +18,9 @@ Contact sheets show bounded view-space trails inside each shot, label frame and 
 and retain timestamped captions. Reduced-motion inspection shows the opening pose of each
 shot while preserving the original timestamp and cue. The video route validates the same
 protected subject bounds after applying fixed-tick interactive controls.
+
+`shotMotion` produces the compiled storyboard digest, exact frame count, intentional cuts and
+half-open spans with requested spatial changes. It includes camera movement and excludes lighting
+or opacity-only changes. A hold with a declared spatial change counts at its visible endpoint.
+A cut never supplies the transition needed to prove motion in a shot. The plan can be reviewed and
+attached to a local media admission receipt.

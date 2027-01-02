@@ -4,6 +4,7 @@ import { decodePng, pixelAt } from "../../../bench/browser/src/png.ts";
 import { changedBounds } from "../../../packages/visual-program/src/reference.ts";
 import type { VisualProgram } from "../../../packages/visual-program/src/program.ts";
 import {
+  compositionConditioning,
   exportRaster,
   inspectComposition,
   rasterComposition,
@@ -45,6 +46,64 @@ const base: Composition = {
   counts: {},
   clear: [],
 };
+
+test("local conditioning follows approved shapes and excludes all locked pixels", () => {
+  const plan: Composition = {
+    ...base,
+    layers: [
+      { ...layer("paint", [0.125, 0.125, 0.5, 0.5]), depth: -1 },
+      { ...layer("title", [0.375, 0.25, 0.12, 0.2]), z: 1, locked: true, depth: 1 },
+    ],
+    counts: { form: 2 },
+    clear: [[0.75, 0.1, 0.125, 0.8]],
+  };
+  const rights = "sha256:" + "8".repeat(64);
+  const selection = { method: "direct-image", guide: "mask", layer: "paint", rights } as const;
+  assert.throws(() => compositionConditioning(plan, selection, () => false), /conditioning_denied/);
+  const allowed = compositionConditioning(plan, selection, (request, layout, brief) => {
+    assert.deepEqual(request, selection);
+    assert.equal(layout, inspectComposition(plan).digest);
+    assert.equal(brief, plan.approvedBrief);
+    return true;
+  });
+  assert.deepEqual(allowed.editableSource, plan);
+  assert.equal(allowed.source?.descriptor.format, "rgb8");
+  assert.equal(allowed.guide?.descriptor.format, "gray8");
+  const at = (col: number, row: number) => row * plan.width + col;
+  assert.equal(allowed.guide.bytes[at(22, 18)], 255);
+  assert.equal(allowed.guide.bytes[at(42, 22)], 0);
+  assert.equal(allowed.guide.bytes[at(80, 18)], 0);
+  assert.deepEqual(
+    allowed.source.bytes.slice(at(42, 22) * 3, at(42, 22) * 3 + 3),
+    new Uint8Array([36, 175, 133]),
+  );
+  const depth = compositionConditioning(
+    plan,
+    { ...selection, guide: "depth", layer: null },
+    () => true,
+  );
+  assert.equal(depth.source, null);
+  assert.equal(depth.guide?.bytes[at(22, 18)], 1);
+  assert.equal(depth.guide.bytes[at(42, 22)], 255);
+  const edges = compositionConditioning(
+    plan,
+    { ...selection, guide: "edge", layer: null },
+    () => true,
+  );
+  assert.equal(edges.guide?.bytes[at(12, 12)], 255);
+  assert.equal(edges.guide.bytes[at(22, 18)], 0);
+  const video = compositionConditioning(
+    plan,
+    { ...selection, method: "image-to-video", guide: null, layer: null },
+    () => true,
+  );
+  assert.equal(video.guide, null);
+  assert.equal(video.source?.descriptor.artifact, allowed.source.descriptor.artifact);
+  assert.throws(
+    () => compositionConditioning(plan, { ...selection, layer: "title" }, () => true),
+    /conditioning_denied/,
+  );
+});
 const texture: VisualProgram = {
   version: 1,
   seed: 87,
