@@ -23,3 +23,10 @@ node bench/four-space/src/study.ts /tmp/dimensional-studies
 ```
 
 The study writes the companion bindings and artifact digests in `studies.json`. See [the progress record](progress.md) for reproduction and outstanding qualification.
+
+`meshSection` converts a closed convex section to a checked planar-face mesh for glTF. The
+editable section records which source edges produced the vertices and which 4D cells produced
+each face. The mesh checks edge incidence, the Euler characteristic and triangle winding.
+Coincident cells, empty cuts and open boundaries are refused. The interchange loses the
+fourth axis and rotation tracks, which stay in the original plan and dimensional companion.
+Run `pnpm test bench/four-space` for the analytic cube, damaged boundary and GLB readback checks.

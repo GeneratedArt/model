@@ -57,3 +57,42 @@ The output path must be new. Edit the saved version 1 recipe to change the seed,
 - [Nonperiodic design](../nonperiodic-design/README.md)
 - [Living patterns](../living-patterns/README.md)
 - [Progress and verification](math-art-progress.md)
+
+## Composable mathematical studies
+
+Use `selectMathMethods` with an approved creative direction, the reviewed mathematical goals and
+the existing output request. Each candidate explains incompatible medium, proof size, view or
+artistic constraints. `planMathStudy` fixes the method, seed, controls and approved losses into a
+digest. `renderMathStudy` reconstructs that plan and asks the host to authorize the matching
+digest before it uses the built-in backend. The Python path executes a fixed repository entry
+point with bounded data. It requires local Python 3 and times out within the requested budget,
+with a 30-second ceiling. The TypeScript path checks cancellation before and after each bounded
+study. Each exported recipe carries its editable controls and the digest of its mathematical
+state. Display-only edits change the artifact and retain the state identity when the underlying
+calculation is unchanged.
+
+```bash
+node bench/algorithms/src/math-gallery.ts /path/outside/git/new-math-gallery
+node bench/algorithms/src/math-gallery.ts /path/outside/git/new-section four-space-section
+pnpm test bench/algorithms bench/four-space bench/hopf-fibres bench/volume-art research/quantum-art labs/architectural-forms labs/concept-scenes bench/procedural-3d
+```
+
+The gallery uses a reviewed original concept, the existing creative-plan approval workflow and
+13 bounded methods. It keeps each proof in its own editable source file. The section includes a
+GLB, an SVG proof, source edge and face IDs, and a dimensional companion. The pavilion sample
+connects an authorized normalized output from the existing synthetic mapping graph to screen
+openness. Its floor and posts are unchanged by this input. Source admission is scoped to the
+specific mapped sample. Missing, denied or unverified inputs stop planning, as does a data
+binding that would override an explicit control.
+
+The PNG variants can use a reviewed single-colour palette without changing the state. Fixed
+multicolour proofs report unsupported palette constraints. The interference study is a
+classical CPU simulation of a unitary walk alongside matched classical probabilities and
+decorative brightness. Its position and iteration axes have distinct roles. The moving volume
+keeps three spatial axes and a separate time axis. The architectural assets are original
+fictional studies. The export path makes no structural or physical quantum claim.
+
+The individual renderers and original study recipes remain usable. To roll back a local edit,
+replay the earlier controls against their original approved brief and method. Revert this feature
+commit to remove the planning adapter. Use a fresh output directory for each run. Physical GPU,
+real-model operation and independent exact-head qualification require separate evidence.
