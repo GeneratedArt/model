@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { Devtools } from "../src/devtools.ts";
 import { sha256 } from "@generatedart/security-policy";
-import { browserPath, runBrowser, sweepCgroups } from "../src/browser.ts";
+import { browserPath, browserCgroupRoots, runBrowser, sweepCgroups } from "../src/browser.ts";
 import { fixtureFiles, type FixtureName } from "../src/fixtures.ts";
 import {
   AdmissionRegister,
@@ -229,7 +229,7 @@ test("a malformed browser message closes the connection and does not throw", asy
 });
 
 test("an empty cgroup of a killed harness is swept, a fresh one is not", { skip }, () => {
-  const path = "/sys/fs/cgroup/memory/gart-artwork-0123456789ab";
+  const path = `${browserCgroupRoots()[0]}/gart-artwork-0123456789ab`;
   mkdirSync(path);
   sweepCgroups();
   assert.ok(existsSync(path));
@@ -239,8 +239,8 @@ test("an empty cgroup of a killed harness is swept, a fresh one is not", { skip 
 
 test("a refused limit leaves no cgroup behind", { skip }, async () => {
   const groups = () =>
-    ["memory", "pids", "cpu"].flatMap((c) =>
-      readdirSync(`/sys/fs/cgroup/${c}`).filter((n) => n.startsWith("gart-artwork-")),
+    browserCgroupRoots().flatMap((path) =>
+      readdirSync(path).filter((n) => n.startsWith("gart-artwork-")),
     );
   const before = groups();
   const limits = { ...BROWSER_LIMITS, cpuPercent: 0.5 };

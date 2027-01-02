@@ -80,10 +80,17 @@ export interface SpecInput {
   limits: Limits;
   hostIdBase: number;
   cgroup: string;
+  native?: {
+    executable: string;
+    directory: string;
+    roots: string[];
+    executeInput: boolean;
+  };
 }
 
 export function ociSpec(s: SpecInput): object {
   const ro = ["bind", "ro", "nosuid", "nodev"];
+  const native = s.native;
   const ids = [{ containerID: 0, hostID: s.hostIdBase, size: ID_RANGE }];
   // The tmpfs sizes are the real bounds; this only stops one absurd file early.
   const fileLimit = 2 * Math.max(s.limits.outputBytes, s.limits.scratchBytes);
@@ -96,10 +103,10 @@ export function ociSpec(s: SpecInput): object {
       terminal: false,
       user: { uid: CONTAINER_UID, gid: CONTAINER_UID },
       cwd: "/input",
-      args: ["/toolchain/node", ...s.argv],
+      args: [s.native?.executable ?? "/toolchain/node", ...s.argv],
       // Written out in full. Nothing is inherited from the host environment.
       env: [
-        "PATH=/toolchain",
+        s.native ? "PATH=/toolchain/bin:/toolchain" : "PATH=/toolchain",
         "HOME=/scratch",
         "TMPDIR=/scratch",
         "OUTPUT_DIR=/output",
@@ -143,14 +150,26 @@ export function ociSpec(s: SpecInput): object {
           "nr_inodes=4096",
         ],
       },
-      { destination: "/input", type: "bind", source: s.input, options: [...ro, "noexec"] },
+      {
+        destination: "/input",
+        type: "bind",
+        source: s.input,
+        options: s.native?.executeInput ? ro : [...ro, "noexec"],
+      },
       {
         destination: "/output",
         type: "bind",
         source: s.output,
         options: ["bind", "rw", "nosuid", "nodev", "noexec"],
       },
-      { destination: "/toolchain/node", type: "bind", source: s.toolchain, options: ro },
+      ...(native
+        ? native.roots.map((root) => ({
+            destination: `/${root}`,
+            type: "bind",
+            source: `${native.directory}/${root}`,
+            options: ro,
+          }))
+        : [{ destination: "/toolchain/node", type: "bind", source: s.toolchain, options: ro }]),
       ...s.libraries.map((path) => ({
         destination: path,
         type: "bind",
@@ -224,4 +243,29 @@ function namespaceFlagRules(): object[] {
       rules.push({ index: 0, value: flag, valueTwo: flag, op: "SCMP_CMP_MASKED_EQ" });
   }
   return rules;
+}
+
+/** Stable description of the kernel policy used to compute approvals. */
+export function ociPolicy(limits: Limits, executable?: string | null): object {
+  return ociSpec({
+    rootfs: "/rootfs",
+    input: "/input",
+    output: "/output",
+    toolchain: "/runtime/node",
+    libraries: [],
+    argv: [],
+    limits,
+    hostIdBase: 1_000_000,
+    cgroup: "gart-review",
+    ...(executable === undefined
+      ? {}
+      : {
+          native: {
+            executable: executable ?? "/input/kernel",
+            directory: "/runtime",
+            roots: ["toolchain", "lib", "lib64", "usr/lib", "usr/lib64"],
+            executeInput: executable === null,
+          },
+        }),
+  });
 }

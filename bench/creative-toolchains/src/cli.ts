@@ -13,7 +13,8 @@ const locations: Record<string, readonly string[]> = {
   py5: [],
   cargo: ["/usr/bin/cargo"],
   "clang++": ["/usr/bin/clang++"],
-  naga: ["/usr/bin/naga"],
+  glslangValidator: ["/usr/bin/glslangValidator"],
+  rustc: ["/usr/bin/rustc"],
   blender: ["/usr/bin/blender"],
   faust: ["/usr/bin/faust"],
 };

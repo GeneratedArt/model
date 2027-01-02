@@ -22,15 +22,15 @@ const PROFILE_DATA = {
     phases: ["validate", "launch", "capture", "cleanup", "replay"],
   },
   "python-script": {
-    boundary: "unregistered",
+    boundary: "runner",
     projectKind: "creative-code",
     tool: "python3",
     phases: ["validate", "launch", "capture", "cleanup", "replay"],
   },
   "rust-native": {
-    boundary: "unregistered",
+    boundary: "runner",
     projectKind: "native-renderer",
-    tool: "cargo",
+    tool: "rustc",
     phases: ["validate", "build", "launch", "capture", "cleanup", "replay"],
   },
   "browser-webgl": {
@@ -46,7 +46,7 @@ const PROFILE_DATA = {
     phases: ["validate", "build", "launch", "capture", "cleanup", "replay"],
   },
   "media-offline": {
-    boundary: "unregistered",
+    boundary: "runner",
     projectKind: "media",
     tool: "ffmpeg",
     phases: ["validate", "launch", "capture", "cleanup", "replay"],
@@ -76,9 +76,9 @@ const PROFILE_DATA = {
     phases: ["validate", "build", "launch", "capture", "cleanup", "replay"],
   },
   "shader-validator": {
-    boundary: "unregistered",
+    boundary: "runner",
     projectKind: "shader",
-    tool: "naga",
+    tool: "glslangValidator",
     phases: ["validate", "build", "cleanup", "replay"],
   },
   "blender-headless": {

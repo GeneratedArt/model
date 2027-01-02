@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
@@ -20,7 +20,16 @@ import {
   type TrustedContext,
 } from "@generatedart/security-policy";
 import { probe, type Capability } from "./capability.ts";
-import { Engine, matchesToolchain, type ContainerResult, type Toolchain } from "./engine.ts";
+import {
+  Engine,
+  HOST_ENV,
+  matchesToolchain,
+  type ContainerResult,
+  type Toolchain,
+} from "./engine.ts";
+import { installRuntimeBundle, matchesBundle, type RuntimeBundlePin } from "./bundles.ts";
+import { isX64Kernel, NATIVE_PROFILES } from "./native-profiles.ts";
+import { ociPolicy } from "./oci.ts";
 import { InputRejected, readRegular, snapshotInput } from "./input.ts";
 import type {
   Job,
@@ -46,7 +55,7 @@ for (const profile of Object.values(profileFile.profiles)) {
 }
 for (const toolchain of Object.values(profileFile.toolchains)) Object.freeze(toolchain);
 export const PROFILES = Object.freeze({
-  profiles: Object.freeze(profileFile.profiles),
+  profiles: Object.freeze({ ...profileFile.profiles, ...NATIVE_PROFILES }),
   toolchains: Object.freeze(profileFile.toolchains),
 });
 
@@ -71,6 +80,10 @@ export interface RunnerOptions {
   stateDir?: string;
   /** Path to the pinned Node binary. Any other build is refused. */
   nodePath?: string;
+  /** Reviewed CPU toolchains. Missing or unmatched material blocks the profile. */
+  runtimeBundles?: Readonly<Record<string, RuntimeBundlePin>>;
+  /** Enable when a host delegates any legacy Node operation to a proposal. */
+  requireBoundApproval?: boolean;
   policy?: LoadedPolicy;
   log?: ReceiptLog;
 }
@@ -113,6 +126,8 @@ export class Runner {
   readonly #log: ReceiptLog | undefined;
   readonly #capability: Capability;
   readonly #completed = new WeakMap<RunResult, string>();
+  readonly #bundles: Readonly<Record<string, RuntimeBundlePin>>;
+  readonly #requireBoundApproval: boolean;
 
   get capability(): Capability {
     return this.#capability;
@@ -120,9 +135,28 @@ export class Runner {
 
   /** Descriptive material for a host to review and independently approve. */
   get identity(): { policyDigest: string; toolchainDigest: string | null } {
+    return this.identityFor("node-script");
+  }
+
+  identityFor(profileId: string): { policyDigest: string; toolchainDigest: string | null } {
+    const profile = Object.hasOwn(PROFILES.profiles, profileId)
+      ? PROFILES.profiles[profileId]
+      : undefined;
+    const native = Object.hasOwn(NATIVE_PROFILES, profileId)
+      ? NATIVE_PROFILES[profileId]
+      : undefined;
+    const bytes = native ? this.#bundles[profileId]?.digest : this.#toolchain?.filesDigest;
     return {
       policyDigest: this.#policy.digest,
-      toolchainDigest: this.#toolchain?.filesDigest ?? null,
+      toolchainDigest:
+        profile && bytes
+          ? digestOf({
+              bytes,
+              profileId,
+              profile,
+              oci: ociPolicy(profile.limits, native?.executable),
+            })
+          : null,
     };
   }
 
@@ -140,17 +174,22 @@ export class Runner {
     });
     this.#policy = opts.policy ?? loadPolicy();
     this.#log = opts.log;
+    this.#bundles = structuredClone(opts.runtimeBundles ?? {});
+    this.#requireBoundApproval = opts.requireBoundApproval ?? false;
   }
 
   static async create(opts: RunnerOptions = {}): Promise<Runner> {
     let engine: Engine | null = null;
     let toolchain: Toolchain | null = null;
+    const hostSupported = process.platform === "linux" && process.arch === "x64";
+    const hostPrivilege = process.getuid?.() === 0;
+    const runcInstalled =
+      hostSupported &&
+      spawnSync("runc", ["--version"], { env: HOST_ENV, stdio: "ignore", timeout: 5000 }).status ===
+        0;
+    const hostChecks = { hostSupported, runcInstalled, hostPrivilege };
     try {
-      const usable =
-        process.platform === "linux" &&
-        process.arch === "x64" &&
-        process.getuid?.() === 0 &&
-        spawnSync("runc", ["--version"], { stdio: "ignore", timeout: 5000 }).status === 0;
+      const usable = Object.values(hostChecks).every(Boolean);
       if (usable) {
         engine = new Engine(opts.stateDir ?? "/run/generatedart-runner");
         const pin = PROFILES.toolchains["node-22.24.0-linux-x64"]?.sha256;
@@ -163,7 +202,7 @@ export class Runner {
     } catch {
       engine = null;
     }
-    return new Runner(engine, toolchain, await probe(engine, toolchain), opts);
+    return new Runner(engine, toolchain, await probe(engine, toolchain, hostChecks), opts);
   }
 
   /**
@@ -267,9 +306,15 @@ export class Runner {
       ? PROFILES.profiles[job.profile]
       : undefined;
     if (!profile) return end("REJECTED", "PROFILE_NOT_APPROVED");
+    const native = Object.hasOwn(NATIVE_PROFILES, job.profile)
+      ? NATIVE_PROFILES[job.profile]
+      : undefined;
     receipt.profile = job.profile;
     if (job.entries.length === 0 || job.entries.length > profile.maxEntries)
       return end("REJECTED", "ENTRY_COUNT");
+    if (native && job.entries[0] !== native.entry) return end("REJECTED", "PROFILE_ENTRY");
+    if (current === undefined && (native || this.#requireBoundApproval))
+      return end("DENIED", "EXECUTION_APPROVAL_UNAVAILABLE");
     for (const p of [...job.entries, ...job.artifacts.map((a) => a.path)]) {
       if (safeRelativePath(p) === null || p.startsWith("-")) return end("REJECTED", "BAD_PATH");
     }
@@ -331,7 +376,10 @@ export class Runner {
       return end("BLOCKED", this.#capability.blockedBy);
     if (decision.effect !== "allow") return end("DENIED", decision.reason);
     if (cancel?.aborted) return end("CANCELLED");
-    receipt.toolchainDigest = this.#toolchain.filesDigest;
+    const nodeToolchain = this.#toolchain;
+    const identity = this.identityFor(job.profile);
+    if (identity.toolchainDigest === null) return end("BLOCKED", "RUNTIME_BUNDLE_MISSING");
+    receipt.toolchainDigest = identity.toolchainDigest;
 
     const engine = this.#engine;
     let workspace;
@@ -341,6 +389,8 @@ export class Runner {
       return end("RUNNER_ERROR", "WORKSPACE");
     }
     let result: RunResult;
+    let runtimeError = false;
+    const pin = native ? this.#bundles[job.profile] : undefined;
     try {
       const snapshot = snapshotInput(inputDir, workspace.input, limits);
       receipt.inputDigest = snapshot.digest;
@@ -354,18 +404,68 @@ export class Runner {
       const before = check(binding);
       if (before !== null) result = end("DENIED", before);
       else if (cancel?.aborted) result = end("CANCELLED");
-      else if (current !== undefined && !matchesToolchain(this.#toolchain))
+      else if (!native && !matchesToolchain(nodeToolchain))
         result = end("BLOCKED", "TOOLCHAIN_CHANGED");
       else {
-        const argv = [...profile.arguments, ...job.entries.map((e) => `/input/${e}`)];
-        const r = await engine.run(workspace, this.#toolchain, argv, limits, cancel);
+        let bundle;
+        if (native && pin) {
+          runtimeError = true;
+          bundle = installRuntimeBundle(workspace.dir, pin, native.executable);
+          runtimeError = false;
+        }
+        // Only a separately approved native kernel is executable from the input mount.
+        const executeInput = native?.executable === null;
+        if (executeInput) {
+          const path = join(workspace.input, "kernel");
+          if (!isX64Kernel(readRegular(path, limits.inputBytes)))
+            throw new InputRejected("KERNEL_FORMAT");
+          chmodSync(path, 0o555);
+        }
+        const command =
+          native && bundle
+            ? {
+                executable: native.executable ?? "/input/kernel",
+                directory: bundle.directory,
+                roots: bundle.roots,
+                executeInput,
+              }
+            : undefined;
+        const argv = [
+          ...profile.arguments,
+          ...(executeInput ? [] : job.entries.map((e) => `/input/${e}`)),
+          ...(native?.trailingArguments ?? []),
+        ];
+        const nowRefused = () =>
+          check(binding) ??
+          (evaluate(this.#policy, request, { ...trusted, now: lastAt }).effect === "allow"
+            ? null
+            : "EXECUTION_POLICY_REVOKED");
+        let revoked = nowRefused();
+        if (revoked !== null) throw new InputRejected(revoked);
+        const lease = new AbortController();
+        const signal = cancel ? AbortSignal.any([cancel, lease.signal]) : lease.signal;
+        const timer =
+          current &&
+          setInterval(() => {
+            revoked ??= nowRefused();
+            if (revoked !== null) lease.abort();
+          }, 100);
+        let r: ContainerResult;
+        try {
+          r = await engine.run(workspace, nodeToolchain, argv, limits, signal, command);
+        } finally {
+          if (timer !== undefined) clearInterval(timer);
+        }
+        revoked ??= nowRefused();
         receipt.resourceReadback = verifyResourceReadback(r, limits);
         receipt.wallMs = r.wallMs;
         receipt.survivors = r.survivors;
-        receipt.exitCode = r.stop ? null : r.exitCode;
+        receipt.exitCode = r.stop || revoked !== null ? null : r.exitCode;
         if (r.survivors > 0) receipt.clean = false;
         if (r.survivors > 0) result = end("CLEANUP_FAILED", "SURVIVING_PROCESS");
+        else if (revoked !== null) result = end("DENIED", revoked);
         else if (r.stop) result = end(r.stop);
+        else if (bundle && !matchesBundle(bundle)) result = end("BLOCKED", "TOOLCHAIN_CHANGED");
         else if (Number.isNaN(r.oomKills) || Number.isNaN(r.pidLimitHits) || r.exitCode === null)
           result = end("RUNNER_ERROR", "NO_CONTAINER_STATE");
         else if (r.oomKills > 0) result = end("OOM_KILLED");
@@ -391,12 +491,18 @@ export class Runner {
         }
       }
     } catch (err) {
-      result =
-        err instanceof InputRejected
-          ? end("REJECTED", err.reason)
-          : end("RUNNER_ERROR", "INTERNAL");
+      if (runtimeError) result = end("BLOCKED", "RUNTIME_BUNDLE_INVALID");
+      else if (err instanceof InputRejected)
+        result = end(err.reason.startsWith("EXECUTION_") ? "DENIED" : "REJECTED", err.reason);
+      else result = end("RUNNER_ERROR", "INTERNAL");
     }
-    if (!engine.destroyWorkspace(workspace)) {
+    let cleaned = false;
+    try {
+      cleaned = engine.destroyWorkspace(workspace);
+    } catch {
+      // A host teardown error must never release evidence.
+    }
+    if (!cleaned) {
       receipt.clean = false;
       // Evidence from a job that could not be cleaned up is not released.
       return end("CLEANUP_FAILED", "WORKSPACE_REMAINS");
@@ -407,13 +513,15 @@ export class Runner {
         ...(receipt.inputDigest === null ? {} : { inputDigest: receipt.inputDigest }),
         toolchainDigest: receipt.toolchainDigest,
       });
-      const changed = current !== undefined && !matchesToolchain(this.#toolchain);
-      if (publication !== null || cancel?.aborted || changed) {
+      const finalPolicy = evaluate(this.#policy, request, { ...trusted, now: lastAt });
+      const changed = !native && !matchesToolchain(nodeToolchain);
+      if (publication !== null || finalPolicy.effect !== "allow" || cancel?.aborted || changed) {
         receipt.exitCode = null;
         receipt.stdout = null;
         receipt.stderr = null;
         receipt.artifacts = [];
         if (publication !== null) return end("DENIED", publication);
+        if (finalPolicy.effect !== "allow") return end("DENIED", finalPolicy.reason);
         return cancel?.aborted ? end("CANCELLED") : end("BLOCKED", "TOOLCHAIN_CHANGED");
       }
       this.#completed.set(result, digestOf(result.receipt));

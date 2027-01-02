@@ -11,8 +11,10 @@ import {
   artifactProblem,
   matchesStillPixels,
   nodeFixturePlan,
+  pythonFixturePlan,
   qualifyBrowserFixture,
   qualifyNodeFixture,
+  qualifyPythonFixture,
 } from "../src/index.ts";
 
 const context: RunContext = {
@@ -137,4 +139,24 @@ test("the browser fixture oracle detects blank, corrupted and oversized images",
   const giant = image();
   giant.writeUInt32BE(65_536, 16);
   assert.equal(matchesStillPixels(giant), false);
+});
+
+test("the Python fixture has its own approval material and no portable fallback", async () => {
+  const node = nodeFixturePlan(runner);
+  const python = pythonFixturePlan(runner);
+  assert.notEqual(python.inputDigest, node.inputDigest);
+  assert.notEqual(python.jobDigest, node.jobDigest);
+  assert.equal(python.expectedArtifactDigest, node.expectedArtifactDigest);
+  let approvalReads = 0;
+  const result = await qualifyPythonFixture(runner, context, () => {
+    approvalReads++;
+    return null;
+  });
+  assert.equal(result.status, "NOT_RUN");
+  assert.equal(
+    result.reason,
+    runner.capability.status === "AVAILABLE" ? "RUNTIME_BUNDLE_MISSING" : "ISOLATION_UNAVAILABLE",
+  );
+  assert.deepEqual(result.observations, []);
+  assert.equal(approvalReads, 0);
 });

@@ -64,7 +64,7 @@ export function readRegular(path: string, maxBytes: number): Buffer {
  */
 export function snapshotInput(
   source: string,
-  target: string,
+  target: string | null,
   limits: { inputBytes: number; inputFiles: number },
 ): { digest: string; files: Set<string> } {
   const listing: [string, string][] = [];
@@ -84,10 +84,14 @@ export function snapshotInput(
     }
   };
   const copy = (from: string, relative: string) => {
-    mkdirSync(join(target, relative), { recursive: true, mode: 0o755 });
-    for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) =>
+    if (target !== null) mkdirSync(join(target, relative), { recursive: true, mode: 0o755 });
+    const entries = readdirSync(from, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : 1,
-    )) {
+    );
+    // Nonempty directories are implicit in their descendants. Empty ones need
+    // their own entry because their presence can affect execution.
+    if (relative && entries.length === 0) listing.push([`${relative}/`, sha256("directory/v1")]);
+    for (const entry of entries) {
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (safeRelativePath(path) === null) throw new InputRejected("BAD_PATH");
       if (++count > limits.inputFiles) throw new InputRejected("TOO_MANY_FILES");
@@ -97,17 +101,22 @@ export function snapshotInput(
       }
       const data = readRegular(join(from, entry.name), limits.inputBytes - bytes);
       bytes += data.length;
-      const fd = openSync(join(target, path), "wx", 0o444);
-      try {
-        fchmodSync(fd, 0o444);
-        for (let at = 0; at < data.length;) at += writeSync(fd, data, at);
-      } finally {
-        closeSync(fd);
+      if (target !== null) {
+        const fd = openSync(join(target, path), "wx", 0o444);
+        try {
+          fchmodSync(fd, 0o444);
+          for (let at = 0; at < data.length;) at += writeSync(fd, data, at);
+        } finally {
+          closeSync(fd);
+        }
       }
       listing.push([path, sha256(data)]);
     }
   };
   // `resolve` drops a final slash, which would make the kernel follow a link.
   walk(resolve(source), "");
-  return { digest: digestOf(listing), files: new Set(listing.map(([p]) => p)) };
+  return {
+    digest: digestOf(listing),
+    files: new Set(listing.map(([p]) => p).filter((p) => !p.endsWith("/"))),
+  };
 }

@@ -33,17 +33,46 @@ const JOB: Job = {
   limits: { wallMs: 3000, memoryBytes: 128 * 1024 * 1024, pids: 16, stdioBytes: 1024 },
 };
 
-/** The operator reviews these bindings before supplying a current approval. */
-export function nodeFixturePlan(runner: Runner) {
+const PYTHON_STUDY = `from pathlib import Path
+circles = "".join(f'<circle cx="{x}" cy="{8 + 4*i}" r="4"/>' for i, x in enumerate((8, 24, 40)))
+Path("/output/study.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32">' + circles + '</svg>\\n', encoding="utf-8")
+`;
+const PYTHON_JOB: Job = {
+  ...JOB,
+  jobId: "creative-svg-python-fixture-v1",
+  profile: "python-script",
+  entries: ["main.py"],
+};
+
+type FixtureProfile = "node-fixture" | "python-fixture" | "browser-fixture";
+const svgFixtures = {
+  "node-fixture": { job: JOB, source: STUDY, version: "Node.js 22.24.0" },
+  "python-fixture": {
+    job: PYTHON_JOB,
+    source: PYTHON_STUDY,
+    version: "Operator-reviewed Python closure",
+  },
+};
+
+function fixturePlan(runner: Runner, profile: keyof typeof svgFixtures) {
+  const { job, source } = svgFixtures[profile];
   return {
-    ...runner.identity,
-    jobDigest: digestOf(JOB),
-    inputDigest: digestOf([["study.js", sha256(STUDY)]]),
+    ...runner.identityFor(job.profile),
+    jobDigest: digestOf(job),
+    inputDigest: digestOf([[job.entries[0], sha256(source)]]),
     expectedArtifactDigest: sha256(EXPECTED),
   };
 }
 
-type FixtureProfile = "node-fixture" | "browser-fixture";
+/** The operator reviews these bindings before supplying a current approval. */
+export function nodeFixturePlan(runner: Runner) {
+  return fixturePlan(runner, "node-fixture");
+}
+
+export function pythonFixturePlan(runner: Runner) {
+  return fixturePlan(runner, "python-fixture");
+}
+
 interface Observation {
   capabilityDigest: string;
   inputDigest: string;
@@ -123,20 +152,42 @@ async function replay(
   return { ...body, digest: digestOf(body) };
 }
 
-export async function qualifyNodeFixture(
+export function qualifyNodeFixture(
   runner: Runner,
   context: RunContext,
   approval: CurrentExecutionApproval,
   cancel?: AbortSignal,
 ) {
-  const plan = nodeFixturePlan(runner);
+  return qualifySvgFixture("node-fixture", runner, context, approval, cancel);
+}
+
+export function qualifyPythonFixture(
+  runner: Runner,
+  context: RunContext,
+  approval: CurrentExecutionApproval,
+  cancel?: AbortSignal,
+) {
+  return qualifySvgFixture("python-fixture", runner, context, approval, cancel);
+}
+
+async function qualifySvgFixture(
+  profile: keyof typeof svgFixtures,
+  runner: Runner,
+  context: RunContext,
+  approval: CurrentExecutionApproval,
+  cancel?: AbortSignal,
+) {
+  const plan = fixturePlan(runner, profile);
+  const { job, source, version } = svgFixtures[profile];
   return replay(
-    "node-fixture",
+    profile,
     async () => {
       const input = mkdtempSync(join(tmpdir(), "gart-creative-fixture-"));
       try {
-        writeFileSync(join(input, "study.js"), STUDY);
-        const result = await runner.runBound(JOB, input, context, approval, cancel);
+        const entry = job.entries[0];
+        if (entry === undefined) throw new Error("fixed fixture entry missing");
+        writeFileSync(join(input, entry), source);
+        const result = await runner.runBound(job, input, context, approval, cancel);
         const { receipt, evidence } = result;
         if (receipt.outcome !== "COMPLETED") return { reason: receipt.reason ?? receipt.outcome };
         if (
@@ -173,7 +224,7 @@ export async function qualifyNodeFixture(
             artifactDigest: sha256(artifact),
             artifactBytes: artifact.length,
             runtimeIdentity: receipt.toolchainDigest,
-            runtimeVersion: "Node.js 22.24.0",
+            runtimeVersion: version,
             wallMs: receipt.wallMs,
             peakMemoryBytes: receipt.resourceReadback.peakMemoryBytes,
           },
@@ -183,7 +234,11 @@ export async function qualifyNodeFixture(
       }
     },
     cancel,
-    runner.capability.status === "AVAILABLE" ? undefined : "ISOLATION_UNAVAILABLE",
+    runner.capability.status !== "AVAILABLE"
+      ? "ISOLATION_UNAVAILABLE"
+      : plan.toolchainDigest === null
+        ? "RUNTIME_BUNDLE_MISSING"
+        : undefined,
   );
 }
 

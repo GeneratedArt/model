@@ -56,14 +56,9 @@ test("a tool pin mismatch or a descriptive positive probe grants no run", () => 
   );
 });
 
-test("system tools stay unregistered when no approved execution boundary exists", () => {
-  for (const name of [
-    "python-script",
-    "rust-native",
-    "browser-webgl",
-    "browser-webgpu",
-    "media-offline",
-    "shader-validator",
-  ])
+test("CPU lanes require the existing runner and the GPU lanes stay unavailable", () => {
+  for (const name of ["python-script", "rust-native", "media-offline", "shader-validator"])
+    assert.equal(inspectProfile(name, unavailable).reason, "ISOLATION_UNAVAILABLE");
+  for (const name of ["browser-webgl", "browser-webgpu"])
     assert.equal(inspectProfile(name, unavailable).reason, "PROFILE_NOT_REGISTERED");
 });
