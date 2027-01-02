@@ -37,3 +37,34 @@ The integer passes require exact agreement. The floating-point field lane uses p
 thresholds fixed in shader authoring. Adapter fingerprints include browser identity, reported
 adapter and features. Both APIs on SwiftShader share a software implementation.
 See [progress and runtime availability](PROGRESS.md).
+
+## Physical device qualification
+
+Use `physicalPlan(target, runId, revision)` to prepare six closed integer workloads. Each of three
+extents has a separable blur and a feedback scene. Feedback holds an additional independent history
+resource. The plan binds the seed, graph, shader, fixture harness, expected pass digests, driver,
+canonical physical memory pool and device epoch. Each cell has one cold and twenty repeated
+observations under a two-minute deadline.
+
+An operator-approved supervisor supplies the physical device identity, measured allocatable capacity and
+independent driver memory observation. The supervisor must match the request against a live exact-revision
+approval and confirm worker teardown independently. Pass the same `DeviceAdmission` instance used by
+inference to `qualifyPhysicalMatrix`. It reserves application bytes and reviewed driver headroom, holds
+the lease through teardown, cancels after deadline or approval withdrawal and quarantines unconfirmed
+cleanup through the shared broker. Refusals release no capture data. A disagreement reports the first
+divergent sample and pass. Runtime output digests must match the frozen CPU oracle.
+
+`collectBrowserSamples` connects the existing WebGL2 and WebGPU fixtures to a supervisor-controlled
+browser. It verifies the approved adapter before dispatch, checks every pass against the CPU output and
+records the actual query time if the backend supports it. WebGPU uses per-dispatch timestamps. WebGL
+uses its disjoint timer extension for the submitted two-pass work. Host wall timing includes context
+or device setup and full readback. Driver memory comes from the supervisor, separately from application
+bytes. Hidden, disjoint or unavailable measurements stay null. The existing software matrix exercises
+these timer paths and labels results synthetic and software. Software measurements cannot enter the
+physical lane.
+
+Metal, Vulkan and CUDA have device identity fields in the supervisor contract. Each requires a separate
+approved worker that implements this exact fixture and readback protocol. No native driver launcher
+ships with this path. Arbitrary artwork and held GPU devices still require the #23 execution boundary.
+Physical evidence that passes every automated check waits for independent review. Roll back by
+withdrawing the profile approvals, cancelling the supervisor and confirming that its device leases close.

@@ -1,9 +1,14 @@
 /* Only the original built-in #202 fixtures use this page. */
-globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragment, compute }) => {
+globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragment, compute, expectedAdapter, useTimestamps }) => {
   const started = performance.now();
   if (api === "webgpu") {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) return { status: "unavailable", reason: "webgpu_adapter_unavailable" };
+    const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+    const label = [vendor, architecture, description].filter(Boolean).join(" ") || null;
+    if (expectedAdapter !== undefined && (label !== expectedAdapter || isFallbackAdapter))
+      return { status: "unavailable", reason: "adapter_identity_changed" };
+    const timestamps = useTimestamps && adapter.features.has("timestamp-query");
     const reduction = name === "reduction";
     const image = name === "blur" || name === "feedback";
     const groups = reduction ? [1, 1, 1] : [Math.ceil(width / 8), Math.ceil(height / 4), 1];
@@ -14,7 +19,8 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
         Math.max(...groups) > adapter.limits.maxComputeWorkgroupsPerDimension) {
       return { status: "unavailable", reason: "webgpu_limits" };
     }
-    const device = await adapter.requestDevice();
+    const device = await adapter.requestDevice(timestamps ? { requiredFeatures: ["timestamp-query"] } : {});
+    let querySet = null;
     const held = [];
     let lost = null;
     void device.lost.then((info) => { lost = info.reason; });
@@ -45,9 +51,13 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
         : points;
       if (name === "feedback") device.queue.writeBuffer(history, 0, Uint32Array.from(inputs.history));
       const encoder = device.createCommandEncoder();
+      const queryBytes = timestamps ? jobs.length * 16 : 0;
+      const queryTarget = timestamps ? buffer(queryBytes, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC) : null;
+      const queryResult = timestamps ? buffer(queryBytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ) : null;
+      if (timestamps) querySet = device.createQuerySet({ type: "timestamp", count: jobs.length * 2 });
       let previous = history;
       const captures = [];
-      for (const [id, mode] of jobs) {
+      for (const [index, [id, mode]] of jobs.entries()) {
         const uniforms = buffer(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
         const output = buffer(outputCount * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
         const result = buffer(outputCount * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
@@ -58,7 +68,9 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
           layout: pipeline.getBindGroupLayout(0),
           entries: resources.map((buffer, binding) => ({ binding, resource: { buffer } })),
         });
-        const pass = encoder.beginComputePass();
+        const pass = encoder.beginComputePass(querySet
+          ? { timestampWrites: { querySet, beginningOfPassWriteIndex: index * 2, endOfPassWriteIndex: index * 2 + 1 } }
+          : {});
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindings);
         pass.dispatchWorkgroups(...groups);
@@ -66,6 +78,10 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
         encoder.copyBufferToBuffer(output, 0, result, 0, outputCount * 4);
         captures.push({ id, result });
         previous = output;
+      }
+      if (querySet && queryTarget && queryResult) {
+        encoder.resolveQuerySet(querySet, 0, jobs.length * 2, queryTarget, 0);
+        encoder.copyBufferToBuffer(queryTarget, 0, queryResult, 0, queryBytes);
       }
       device.queue.submit([encoder.finish()]);
       const validation = await device.popErrorScope();
@@ -76,16 +92,29 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
         logicalPasses.push({ id, values: Array.from(new Uint32Array(result.getMappedRange())) });
         result.unmap();
       }
-      const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+      let deviceTime = null;
+      if (queryResult) {
+        await queryResult.mapAsync(GPUMapMode.READ);
+        const ticks = new BigUint64Array(queryResult.getMappedRange());
+        let total = 0n;
+        let monotonic = true;
+        for (let i = 0; i < ticks.length; i += 2) {
+          monotonic &&= ticks[i + 1] >= ticks[i];
+          total += ticks[i + 1] - ticks[i];
+        }
+        queryResult.unmap();
+        if (monotonic && total > 0n && total <= BigInt(Number.MAX_SAFE_INTEGER)) deviceTime = Number(total);
+      }
       return {
         status: lost === null ? "ran" : "context_lost", api: "webgpu", logicalPasses,
-        adapter: [vendor, architecture, description].filter(Boolean).join(" ") || null, fallback: Boolean(isFallbackAdapter),
-        precision: "u32", elapsedMs: performance.now() - started, deviceTime: null,
+        adapter: label, fallback: Boolean(isFallbackAdapter),
+        precision: "u32", elapsedMs: performance.now() - started, deviceTime, timestampBytes: queryBytes * 2,
         features: [...adapter.features].sort(), resourceBytes: held.reduce((bytes, item) => bytes + item.size, 0),
       };
     } catch (error) {
       return { status: lost === null ? "device_error" : "context_lost", reason: String(error) };
     } finally {
+      querySet?.destroy();
       for (const resource of held) resource.destroy();
       device.destroy();
     }
@@ -98,6 +127,13 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
   if (!gl) return { status: "unavailable", reason: "webgl2_unavailable" };
   const extension = gl.getExtension("WEBGL_debug_renderer_info");
   const adapter = extension ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL) : null;
+  if (expectedAdapter !== undefined && adapter !== expectedAdapter) {
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return { status: "unavailable", reason: "adapter_identity_changed" };
+  }
+  const timer = useTimestamps ? gl.getExtension("EXT_disjoint_timer_query_webgl2") : null;
+  let query = null;
+  let queryActive = false;
   const shaders = [], textures = [];
   const program = gl.createProgram(), fbo = gl.createFramebuffer(), vao = gl.createVertexArray();
   try {
@@ -131,6 +167,11 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
     gl.uniform1i(gl.getUniformLocation(program, "prior"), 1);
     gl.uniform2i(gl.getUniformLocation(program, "extent"), width, height);
     const passes = name === "blur" ? [["blur-x", 0], ["blur-y", 1]] : [["feedback", 2], ["feedback-repeat", 2]];
+    query = timer ? gl.createQuery() : null;
+    if (query) {
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+      queryActive = true;
+    }
     const logicalPasses = passes.map(([id, mode], index) => {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, name === "blur" && index > 0 ? scratch[0] : original);
@@ -147,12 +188,28 @@ globalThis.runFixture = async ({ name, api, width, height, inputs, vertex, fragm
       if (gl.getError() !== gl.NO_ERROR) throw new Error("integer_readback");
       return { id, values: Array.from({ length: width * height }, (_, i) => bytes[i * channels]) };
     });
+    let deviceTime = null;
+    if (query) {
+      gl.endQuery(timer.TIME_ELAPSED_EXT);
+      queryActive = false;
+      for (let poll = 0; poll < 32; poll++) {
+        if (gl.isContextLost() || gl.getParameter(timer.GPU_DISJOINT_EXT)) break;
+        if (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+          const measured = gl.getQueryParameter(query, gl.QUERY_RESULT);
+          if (Number.isSafeInteger(measured) && measured > 0) deviceTime = measured;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 4));
+      }
+    }
     return { status: "ran", api: "webgl2", adapter, fallback: null, logicalPasses,
       precision: "u32", rows: "lower-left storage order", elapsedMs: performance.now() - started,
-      deviceTime: null, resourceBytes: textures.length * width * height * 4 };
+      deviceTime, resourceBytes: textures.length * width * height * 4 };
   } catch (error) {
     return { status: gl.isContextLost() ? "context_lost" : "gl_error", reason: String(error), adapter };
   } finally {
+    if (queryActive) gl.endQuery(timer.TIME_ELAPSED_EXT);
+    if (query) gl.deleteQuery(query);
     for (const tex of textures) gl.deleteTexture(tex);
     for (const shader of shaders) gl.deleteShader(shader);
     gl.deleteVertexArray(vao);

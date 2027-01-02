@@ -82,6 +82,42 @@ def verify_rust(binary: str) -> list:
     return reports
 
 
+
+def feedback_reference(width: int, height: int) -> tuple[bytes, bytes]:
+    """CPU history oracle independent of shader dispatch or GPU allocation."""
+    if (width, height) not in SIZES:
+        raise ValueError("unapproved_benchmark_workload")
+    source = [(31 * n + 7 * (n // width) + SEED) % 251 for n in range(width * height)]
+    history = [(19 * n + 3 * SEED) % 239 for n in range(width * height)]
+    first = bytes((new + 3 * old) // 4 for new, old in zip(source, history, strict=True))
+    again = bytes((new + 3 * old) // 4 for new, old in zip(source, first, strict=True))
+    return first, again
+
+
+def verify_rust_feedback(binary: str) -> list:
+    """Check both feedback stages and record hashes of their little-endian u32 readbacks."""
+    reports = []
+    for width, height in SIZES:
+        result = subprocess.run(
+            [binary, "raster-v1", "feedback", str(width), str(height), str(SEED)],
+            capture_output=True, check=True, timeout=8,
+        )
+        received = json.loads(result.stdout)
+        expected = feedback_reference(width, height)
+        names = ("feedback", "feedback-repeat")
+        if received["version"] != 1 or [entry["id"] for entry in received["passes"]] != list(names):
+            raise ValueError("rust_feedback_receipt")
+        passes = []
+        for name, reference, entry in zip(names, expected, received["passes"], strict=True):
+            if bytes(entry["values"]) != reference:
+                raise ValueError("rust_feedback_pass_differs")
+            words = b"".join(word.to_bytes(4, "little") for word in reference)
+            passes.append({"id": name, "samples": len(reference),
+                           "digest": "sha256:" + hashlib.sha256(words).hexdigest()})
+        reports.append({"width": width, "height": height, "passes": passes})
+    return reports
+
+
 def main() -> None:
     parser=argparse.ArgumentParser()
     parser.add_argument("--repeats",type=int,default=REPEATS)
@@ -89,6 +125,7 @@ def main() -> None:
     args=parser.parse_args()
     print(json.dumps({"version":1,"evidenceClass":"synthetic","cpu":matrix(args.repeats),
         "rustParity": verify_rust(args.rust_binary) if args.rust_binary else None,
+        "rustFeedbackParity": verify_rust_feedback(args.rust_binary) if args.rust_binary else None,
         "peakRssKiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "nativeGpu":"unavailable-unqualified","browserEvidence":"use-checked-in-browser-lab","deviceMemory":None},indent=2))
 

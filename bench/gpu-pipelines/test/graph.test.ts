@@ -87,7 +87,7 @@ test("independent native CPU benchmark conformance", (t) => {
     return;
   }
   assert.equal(reply.status, 0, reply.stderr);
-  assert.match(reply.stderr, /Ran 2 tests/u);
+  assert.match(reply.stderr, /Ran 3 tests/u);
 });
 
 test("pass receipt checks shape and rejects invalid words before typed conversion", () => {

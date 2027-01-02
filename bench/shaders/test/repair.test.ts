@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { repairShaderFixture } from "../src/repair.ts";
+import { compilerLines, repairShaderFixture } from "../src/repair.ts";
 import { compare, draw, REFERENCE } from "../src/reference.ts";
 import { DEFAULTS, isFixtureSource, shaderJob, type ShaderName } from "../src/shaders.ts";
 
@@ -55,4 +55,25 @@ test("synthetic repairs stop when the claimed break was never reproduced", async
   assert.equal(outcome.after, null);
   assert.throws(() => compare([1], [0], NaN), /invalid picture tolerance/u);
   assert.equal(compare([Infinity], [0], 0).nonFinite, 1);
+});
+
+test("compiler evidence from the wrong line withholds the built-in edit", async () => {
+  let calls = 0;
+  const outcome = await repairShaderFixture(
+    {
+      runWebGpu() {
+        assert.fail("wrong API");
+      },
+      runWebGl() {
+        calls++;
+        return Promise.resolve({ outcome: "compile_error", detail: "ERROR: 0:2: different fault" });
+      },
+    },
+    "glsl-compile-typo",
+  );
+  assert.equal(calls, 1);
+  assert.equal(outcome.status, "diagnostic_outside_patch");
+  assert.equal(outcome.after, null);
+  assert.deepEqual(compilerLines("webgpu", "8:3 unknown token\n700:1 out of range", 20), [8]);
+  assert.deepEqual(compilerLines("webgl", "ERROR: 1:8: other shader source", 20), []);
 });

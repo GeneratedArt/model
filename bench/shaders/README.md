@@ -89,3 +89,8 @@ reproduce or a repair that still drifts has its own outcome. The paired benchmar
 This lane admits checked-in shader text and enumerated test faults. Other shader sources and
 vertex overrides are refused before browser evaluation. Output and input texture sizes are
 bounded, and the fixture page is retired if an operation exceeds its outer deadline.
+
+For the built-in syntax repair examples, a driver diagnostic must now identify the exact line of
+the reviewed edit in the known source. The repaired shader still has to match the independent
+readback. Unknown or unrelated diagnostics leave the repair pending. Browser timing may return
+unavailable when query support is missing or the device reports disjoint timing.

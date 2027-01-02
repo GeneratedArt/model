@@ -31,3 +31,7 @@ The local [paired runner](../../bench/gpu-pipelines/README.md) compiles and rend
 the three closed field profiles at 32 × 24. It compares all linear RGBA8 channels to the CPU
 reference with maximum per-channel tolerances of one byte for texture and two bytes for ray
 marching and volume. Target-specific math may vary near a silhouette or a quantization boundary.
+
+The paired field runner in `bench/gpu-pipelines` records technical RGBA8 digests and the first channel
+outside tolerance in top-left row order. The repair lane in `bench/shaders` checks compiler locations
+before applying any reviewed fixture edit and requires fresh independent pixel evidence to accept it.

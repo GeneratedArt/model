@@ -8,6 +8,7 @@ import {
   type Uniforms,
 } from "../../../labs/shader-authoring/src/shaders.ts";
 import { adapterClass, type BrowserLab } from "../../browser/src/index.ts";
+import { compareLinearReadback } from "../../visual/src/readback.ts";
 
 const uniforms: Uniforms = {
   width: 32,
@@ -60,32 +61,33 @@ export async function inspectField(lab: BrowserLab, effect: FieldEffect, target:
     );
     if (reading.status !== "ran") return reading;
     const { pixels, ...facts } = reading;
-    if (
-      pixels.length !== width * height * 4 ||
-      pixels.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
-    )
-      return { status: "binding_error" as const, reason: "rgba8_readback_shape" };
     const tolerance = FIELD_PROFILES[effect].tolerance;
-    let maximumDelta = 0;
-    let outside = 0;
+    const expected = new Uint8Array(width * height * 4);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const expected = sampleField(effect, uniforms, (x + 0.5) / width, (y + 0.5) / height);
-        for (const [channel, value] of expected.entries()) {
-          const index = (y * width + x) * 4 + channel;
-          const delta = Math.abs((pixels[index] ?? NaN) - Math.round(value * 255));
-          maximumDelta = Math.max(maximumDelta, delta);
-          if (delta > tolerance) outside++;
-        }
+        const sample = sampleField(effect, uniforms, (x + 0.5) / width, (y + 0.5) / height);
+        if (
+          sample.length !== 4 ||
+          !sample.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)
+        )
+          return { status: "binding_error" as const, reason: "cpu_reference_value" };
+        expected.set(
+          sample.map((value) => Math.round(value * 255)),
+          (y * width + x) * 4,
+        );
       }
     }
+    const visual = compareLinearReadback(expected, pixels, width, height, tolerance);
+    if (visual.status === "refused")
+      return { status: "binding_error" as const, reason: visual.reason };
     return {
       ...facts,
       effect,
       target,
       tolerance,
-      maximumDelta,
-      outside,
+      maximumDelta: visual.maximumDelta,
+      outside: visual.outside,
+      visual,
       artifactDigest: artifact.digest,
       classification:
         reading.fallback === true ? ("software" as const) : adapterClass(reading.adapter),
