@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256 } from "../../../packages/contracts/src/index.ts";
-import { PROFILES, assessProfile, type ProfileRun } from "../src/index.ts";
+import { PROFILES, assessProfile, assessRuntimePortfolio, type ProfileRun } from "../src/index.ts";
 import { author, identity, memory, reviewer } from "../../protocol/test/support.ts";
 
 test("green portable CI and synthetic runtime receipts confer no observed qualification", () => {
@@ -29,6 +29,25 @@ test("green portable CI and synthetic runtime receipts confer no observed qualif
   };
   const portable = assessProfile({ ...request, attempts: [store.add(row)] }, store);
   assert.equal(portable.status, "fixture-pass");
+  const portfolio = assessRuntimePortfolio(
+    identity,
+    [{ ...request, attempts: [store.add(row)] }],
+    store,
+  );
+  assert.equal(portfolio.promotionAuthorized, false);
+  assert.deepEqual(
+    portfolio.rows.map(({ status }) => status),
+    ["fixture-pass", ...Array.from({ length: 6 }, () => "missing")],
+  );
+  assert.throws(
+    () =>
+      assessRuntimePortfolio(
+        identity,
+        [{ ...request, attempts: [], identity: { ...identity, tree: "e".repeat(40) } }],
+        store,
+      ),
+    /invalid-runtime-portfolio/,
+  );
   for (const profile of ["native", "gpu", "vm", "container", "cloud-readonly"] as const) {
     const blocked = assessProfile({ ...request, profile, attempts: [null] }, store);
     assert.equal(blocked.status, "incomplete");
@@ -93,7 +112,19 @@ test("captured TAP binds bytes and preserves missing children beside unrelated f
   const absent = emitted.replace("- direct", "- embedded");
   const errored = absent.replace(/1\.\.1\n$/, "not ok 2 - unrelated\n1..2\n");
   const captured = store.add(tapCaptureRecord(emitted));
+  const direct = expected[0];
+  assert.ok(direct);
   assert.equal(fromCapturedTap(emitted, "run", expected, captured)[0]?.state, "pass");
+  assert.throws(
+    () =>
+      fromCapturedTap(
+        emitted,
+        "run",
+        [...expected, { ...direct, id: "browser.capture.embedded" }],
+        captured,
+      ),
+    /overlapping-assertion-plan/,
+  );
   assert.throws(
     () => fromCapturedTap(absent, "run", expected, captured),
     /capture-digest-mismatch/,

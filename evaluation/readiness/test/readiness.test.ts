@@ -103,6 +103,12 @@ test("checks and reviewers bind the exact current criteria, tree and author", ()
   };
   const reviewed = reconcile({ ...current, review: store.add(row) }, host);
   assert.equal(reviewed.status, "qualified");
+  const closed = reconcile(
+    { ...current, pull: { ...base.pull, phase: "closed" }, review: store.add(row) },
+    host,
+  );
+  assert.equal(closed.status, "blocked");
+  assert.ok(closed.blockers.includes("closed-without-merge"));
   const wrongIssue = reconcile({ ...current, issue: 178, review: store.add(row) }, host);
   assert.equal(wrongIssue.status, "implemented");
   assert.equal(wrongIssue.results[0]?.state, "missing");

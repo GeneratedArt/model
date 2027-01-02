@@ -95,6 +95,7 @@ export function reconcile(input: ReadinessInput, host: ReadinessContext) {
     blockers.push("head-mismatch");
   if (pull && !["offline", "authorized-readonly"].includes(pull.permission))
     blockers.push("permission");
+  if (pull?.phase === "closed") blockers.push("closed-without-merge");
   if (
     pull?.prerequisite &&
     (!REV.test(pull.prerequisite) || !host.mergedPrerequisites.has(pull.prerequisite))
@@ -150,9 +151,13 @@ export function reconcile(input: ReadinessInput, host: ReadinessContext) {
   const status = input.deprecated
     ? "deprecated"
     : blockers.some((reason) =>
-          ["head-mismatch", "permission", "criterion-failed", "unmerged-prerequisite"].includes(
-            reason,
-          ),
+          [
+            "head-mismatch",
+            "permission",
+            "criterion-failed",
+            "closed-without-merge",
+            "unmerged-prerequisite",
+          ].includes(reason),
         )
       ? "blocked"
       : !pull

@@ -143,3 +143,33 @@ export function assessProfile(request: ProfileRequest, store: RecordStore) {
     promotionAuthorized: false,
   } as const;
 }
+
+/** Compose every runtime lane for one exact specialist model and toolchain. */
+export function assessRuntimePortfolio(
+  identity: Identity,
+  requests: readonly ProfileRequest[],
+  store: RecordStore,
+) {
+  const profiles = Object.keys(PROFILES) as Profile[];
+  if (
+    !exactIdentity(identity, identity) ||
+    requests.length > profiles.length ||
+    new Set(requests.map(({ profile }) => profile)).size !== requests.length ||
+    requests.some(
+      (request) =>
+        !Object.hasOwn(PROFILES, request.profile) || !exactIdentity(request.identity, identity),
+    )
+  )
+    throw new Error("invalid-runtime-portfolio");
+  return {
+    schema: "generatedart.runtime-portfolio/v1",
+    identity,
+    rows: profiles.map((profile) => {
+      const request = requests.find((entry) => entry.profile === profile);
+      if (request === undefined) return { profile, assessment: null, status: "missing" } as const;
+      const assessment = assessProfile(request, store);
+      return { profile, assessment, status: assessment.status };
+    }),
+    promotionAuthorized: false,
+  } as const;
+}
