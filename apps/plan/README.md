@@ -12,3 +12,7 @@ Run `pnpm test apps/plan`. A migration followed by a client change yields
 migration first. An active lease overlapping either path blocks the draft.
 Discard the draft digest to reverse it. Issue scheduling and structural
 code retrieval remain with the orchestrator and repository index.
+
+The draft binds the proposed attempt and wall-clock ceilings when supplied. Changing either
+requires a new decision. Active-path conflicts use the same normalized scope check as the
+orchestrator, including scopes written with a trailing slash.

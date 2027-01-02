@@ -551,8 +551,8 @@ export class Orchestrator {
 
   // Leases
 
-  /** Grants a fenced lease and a clean worktree at the current head. */
-  async acquire(taskId: string, principalId: string): Promise<Lease> {
+  /** Grants a fenced lease at the current head, optionally requiring the task's exact base. */
+  async acquire(taskId: string, principalId: string, expectedBase?: string): Promise<Lease> {
     await this.expire();
     await this.#requireOwnHead();
     const row = this.#transaction(() => {
@@ -565,6 +565,13 @@ export class Orchestrator {
       }
       if (current.state !== "pending" || this.#waitingFor(task).length > 0) {
         throw new OrchestratorError("not_ready", taskId);
+      }
+      const base = this.#head();
+      if (
+        expectedBase !== undefined &&
+        (expectedBase !== base || expectedBase !== task.subject.revision)
+      ) {
+        throw new OrchestratorError("stale_base", taskId);
       }
       if (this.isContended(task)) throw new OrchestratorError("scope_conflict", taskId);
       this.#requireWorkAllowed("task.lease", [`task:${taskId}`], principal, task, null);
@@ -580,7 +587,7 @@ export class Orchestrator {
         taskId,
         principalId,
         attempt,
-        this.#head(),
+        base,
         now,
         now + Math.min(this.#options.leaseMs, task.limits.timeoutMs),
       );

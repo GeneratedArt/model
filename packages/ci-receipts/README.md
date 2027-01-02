@@ -29,6 +29,11 @@ The issue refers to twelve controls in an earlier Drive proposal. **That documen
 
 Every fixture is synthetic and is built in `test/helpers.ts`.
 
+A complete synthetic report produces `synthetic-pass` on the sidecar. A corresponding shared
+receipt can describe the fixture's successful checks with synthetic provenance. Only a
+complete independently bound observed report can produce `verified-pass`. Mixed evidence
+classes are rejected, and a synthetic pass never establishes agreement with a live CI gate.
+
 `toReceipt()` turns the stored results of one job into a shared contract `Receipt`. It never copies the CI conclusion, and the caller must say whether the evidence is synthetic.
 
 Its `actor` is the runner and not the author of the patch. It proves nothing about who wrote the change, so a consumer that separates author from approver (#13) needs the author from another record.

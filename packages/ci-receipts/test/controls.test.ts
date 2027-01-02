@@ -68,7 +68,12 @@ test("positive path: a valid artifact is recorded and verified against an invent
   assert.equal(r.status, "recorded");
   const rows = d.store.observations(r.runKey)!;
   const required = ["adds", "subtracts"].map((n) => assertionId("tap", ["unit.tap", n]));
-  assert.equal(assess(want, required, rows).verdict, "verified-pass");
+  assert.equal(assess(want, required, rows).verdict, "synthetic-pass");
+  assert.equal(compareWithGate("success", "synthetic-pass").agrees, null);
+  assert.throws(
+    () => assess(want, required, [{ ...rows[0]!, evidenceClass: "observed" }, rows[1]!]),
+    rejects("ATTRIBUTION_MISMATCH"),
+  );
   assert.deepEqual([rows[0]!.testedSha, rows[0]!.attempt], [want.testedSha, 2]);
 });
 

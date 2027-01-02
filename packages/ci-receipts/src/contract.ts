@@ -59,7 +59,7 @@ export function toReceipt(
       ? ["missing", "no_usable_evidence"]
       : want.advisory
         ? ["advisory", "advisory_job"]
-        : verdict === "verified-pass"
+        : verdict === "verified-pass" || verdict === "synthetic-pass"
           ? provider.run.conclusion === "success"
             ? ["pass", null]
             : ["incomplete", "conclusion_disagrees"]

@@ -9,6 +9,7 @@ export type OrchestratorErrorCode =
   | "not_ready"
   | "scope_conflict"
   | "lease_not_live"
+  | "stale_base"
   | "out_of_scope"
   | "unsafe_change"
   | "empty_change"

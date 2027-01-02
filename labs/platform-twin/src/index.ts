@@ -15,6 +15,8 @@ export type Consumer = "artist-a" | "artist-b";
 export interface Features {
   preview: boolean;
   retry: boolean;
+  schemaPreview?: boolean;
+  queueRetry?: boolean;
 }
 interface Piece {
   id: string;
@@ -43,6 +45,7 @@ const artKey = (piece: string, release: number) => `${piece}/${release}`;
 /** Fresh SQLite, private fixture objects, no network listener, no real bindings. */
 export function createPlatformTwin(settings: Features) {
   const features = { ...settings };
+  let schemaPreview = features.schemaPreview ?? features.preview;
   const db = new DatabaseSync(":memory:");
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -55,7 +58,7 @@ export function createPlatformTwin(settings: Features) {
       piece TEXT PRIMARY KEY REFERENCES pieces(id) ON DELETE CASCADE, release INTEGER NOT NULL
     );
   `);
-  if (features.preview) db.exec(change);
+  if (schemaPreview) db.exec(change);
   const objects = new Map<string, string>();
   let queue: Delivery[] = [];
   let tick = 0;
@@ -94,9 +97,10 @@ export function createPlatformTwin(settings: Features) {
         if (master?.["release"] === current.release && object !== undefined)
           return Response.json({ id, release: current.release, object });
       } else {
-        const preview = features.preview
-          ? db.prepare("SELECT preview FROM pieces WHERE id = ?").get(id)?.["preview"]
-          : undefined;
+        const preview =
+          features.preview && schemaPreview
+            ? db.prepare("SELECT preview FROM pieces WHERE id = ?").get(id)?.["preview"]
+            : undefined;
         return Response.json({
           id,
           release: current.release,
@@ -165,13 +169,15 @@ export function createPlatformTwin(settings: Features) {
         Number(db.prepare("SELECT count(*) AS n FROM pieces").get()?.["n"]) >= 24
       )
         return Response.json({ error: "unavailable" }, { status: 409 });
-      if (features.preview)
+      if (preview !== null && !schemaPreview)
+        return Response.json({ error: "preview-schema-unavailable" }, { status: 409 });
+      if (schemaPreview)
         db.prepare("INSERT INTO pieces (id, owner, release, preview) VALUES (?, ?, 1, ?)").run(
           id,
           owner,
           preview,
         );
-      else db.prepare("INSERT INTO pieces VALUES (?, ?, 1)").run(id, owner);
+      else db.prepare("INSERT INTO pieces (id, owner, release) VALUES (?, ?, 1)").run(id, owner);
       record("piece-created");
       return Response.json({ id, release: 1 }, { status: 201 });
     }
@@ -216,7 +222,7 @@ export function createPlatformTwin(settings: Features) {
     }
     if (transientFailure) {
       queue = queue.filter((candidate) => candidate.id !== id);
-      if (features.retry && message.attempts < 2) {
+      if (features.retry && features.queueRetry !== false && message.attempts < 2) {
         queue.push({ ...message, attempts: message.attempts + 1, due: tick + 2 });
         record("retry");
         return "retry";
@@ -311,10 +317,11 @@ export function createPlatformTwin(settings: Features) {
       return true;
     },
     rollbackPreview() {
-      if (features.preview) {
+      if (schemaPreview) {
         db.exec(reverse);
-        features.preview = false;
+        schemaPreview = false;
       }
+      features.preview = false;
     },
     close: () => {
       db.close();

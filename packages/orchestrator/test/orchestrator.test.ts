@@ -488,6 +488,22 @@ describe("scope", () => {
     await assert.rejects(o.submit(lease, PASS), isCode("out_of_scope"));
   });
 
+  it("refuses an exact-base lease even when the branch only changed elsewhere", async () => {
+    const task = b.task("pinned");
+    await o.addTasks([task]);
+    b.land({ "docs/c.txt": "new context\n" });
+    await o.adopt(b.adoption());
+    await assert.rejects(
+      o.acquire(task.id, "writer-1", task.subject.revision),
+      isCode("stale_base"),
+    );
+    assert.equal(stateOf(o, task.id), "pending");
+    const unpinned = await o.acquire(task.id, "writer-1");
+    assert.equal(unpinned.attempt, 1);
+    assert.equal(unpinned.baseRevision, b.head());
+    await o.release(unpinned);
+  });
+
   it("ignores what a worker does to the worktree's own Git state", async () => {
     await o.addTasks([b.task("one")]);
     const lease = await o.acquire("tsk_one", "writer-1");

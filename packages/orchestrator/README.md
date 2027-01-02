@@ -36,6 +36,11 @@ await dispatch(orchestrator, { principals, workers, heartbeatMs: 10_000, signal 
 
 Staleness, a policy refusal and a stopped session are not charged as failed attempts. Everything else that ends a lease early is.
 
+Use `acquire(taskId, principalId, expectedBase)` or the dispatcher's `pinnedBases` map when
+execution must start from the exact planned commit. A newer branch head blocks acquisition
+before a worktree is allocated, even if its changed files are outside the intended patch.
+A prior plan cannot automatically transfer the lease to that newer base.
+
 ## Interfaces
 
 - **Policy (#4).** `(query) => { allow, reason }`. The query holds the action, one resource, the principal, project, classification, purpose, policy version, lease epoch and decided digest. Whatever else a policy needs, such as a halt switch, it holds itself.

@@ -141,7 +141,8 @@ const IDENTITY = [
 ] as const;
 
 export interface Assessment {
-  verdict: "verified-pass" | "fail" | "not-proven";
+  verdict: "verified-pass" | "synthetic-pass" | "fail" | "not-proven";
+  evidenceClass: Observation["evidenceClass"] | null;
   byOutcome: Record<Outcome, number>;
   unexpected: number;
 }
@@ -165,10 +166,12 @@ export function assess(
     advisory: 0,
   };
   const seen = new Map<string, Outcome>();
+  const evidenceClass = observations?.[0]?.evidenceClass ?? null;
   for (const row of observations ?? []) {
     if (
       IDENTITY.some((k) => row[k] !== want[k]) ||
-      row.artifactDigest !== observations?.[0]?.artifactDigest
+      row.artifactDigest !== observations?.[0]?.artifactDigest ||
+      row.evidenceClass !== evidenceClass
     )
       throw new Reject("ATTRIBUTION_MISMATCH", "observation");
     if (seen.has(row.assertionId)) throw new Reject("DUPLICATE_ASSERTION");
@@ -187,9 +190,11 @@ export function assess(
     byOutcome.fail > 0 || extraFailure
       ? "fail"
       : wanted.size > 0 && byOutcome.pass === wanted.size
-        ? "verified-pass"
+        ? evidenceClass === "observed"
+          ? "verified-pass"
+          : "synthetic-pass"
         : "not-proven";
-  return { verdict, byOutcome, unexpected };
+  return { verdict, evidenceClass, byOutcome, unexpected };
 }
 
 /**
@@ -201,7 +206,9 @@ export function compareWithGate<G extends string | null>(
   sidecar: Assessment["verdict"],
 ): { gate: G; sidecar: Assessment["verdict"]; agrees: boolean | null } {
   const agrees =
-    sidecar === "not-proven" || (gate !== "success" && gate !== "failure")
+    sidecar === "not-proven" ||
+    sidecar === "synthetic-pass" ||
+    (gate !== "success" && gate !== "failure")
       ? null
       : (gate === "success") === (sidecar === "verified-pass");
   return { gate, sidecar, agrees };

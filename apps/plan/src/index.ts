@@ -1,5 +1,6 @@
 import { structuredDigest } from "../../../packages/contracts/src/index.ts";
 import { topologicalOrder } from "../../../packages/orchestrator/src/graph.ts";
+import { scopesOverlap } from "../../../packages/orchestrator/src/scope.ts";
 import { IDENTIFIER, isPatchPath, REVISION } from "../../review/src/index.ts";
 
 interface Citation {
@@ -23,6 +24,7 @@ export interface PlanRequest {
   destination: string;
   base: string;
   key: string;
+  limits?: { maxAttempts: number; wallMs: number };
   citations: readonly Citation[];
   tasks: readonly PlanTask[];
 }
@@ -33,12 +35,6 @@ export interface PlanningContext {
   activePaths: readonly string[];
   revisions: Readonly<Record<Citation["repository"], string>>;
 }
-const overlaps = (a: string, b: string) => {
-  const x = a.toLowerCase(),
-    y = b.toLowerCase();
-  return x === y || x.startsWith(y + "/") || y.startsWith(x + "/");
-};
-
 export function proposePlan(request: PlanRequest, context: PlanningContext) {
   const stop = (reason: string) => ({ status: "blocked", reason }) as const;
   if (
@@ -49,6 +45,16 @@ export function proposePlan(request: PlanRequest, context: PlanningContext) {
     request.base !== context.currentBase
   )
     return stop("scope-or-base");
+  if (
+    request.limits !== undefined &&
+    (!Number.isSafeInteger(request.limits.maxAttempts) ||
+      request.limits.maxAttempts < 1 ||
+      request.limits.maxAttempts > 8 ||
+      !Number.isSafeInteger(request.limits.wallMs) ||
+      request.limits.wallMs < 100 ||
+      request.limits.wallMs > 300_000)
+  )
+    return stop("task-bound");
   const matches = context.issues.filter(({ key }) => key === request.key);
   if (matches.length > 1) return stop("ambiguous-existing-issue");
   if (matches[0])
@@ -102,7 +108,7 @@ export function proposePlan(request: PlanRequest, context: PlanningContext) {
     )
       return stop("task-bound");
     for (const path of task.paths) {
-      if (!isPatchPath(path) || context.activePaths.some((active) => overlaps(active, path)))
+      if (!isPatchPath(path) || scopesOverlap(context.activePaths, [path]))
         return stop("scope-contended");
       const owner = context.owners.get(path);
       if (!owner || !IDENTIFIER.test(owner)) return stop("owner-required");

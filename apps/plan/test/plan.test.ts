@@ -88,6 +88,25 @@ test("five duplicates return existing issue revisions", () => {
       issueRevision: revision,
     });
 });
+test("a change to the authorized budget invalidates the plan decision", () => {
+  const first = proposePlan({ ...request, limits: { maxAttempts: 1, wallMs: 2000 } }, context);
+  const changed = proposePlan({ ...request, limits: { maxAttempts: 2, wallMs: 2000 } }, context);
+  assert.equal(first.status, "draft");
+  assert.equal(changed.status, "draft");
+  assert.equal(
+    mayHandOffPlan(first, changed, {
+      draft: first.draft,
+      reviewer: "reader",
+      writer: "writer",
+      approved: true,
+    }),
+    false,
+  );
+  assert.equal(
+    proposePlan({ ...request, limits: { maxAttempts: 100, wallMs: 2000 } }, context).status,
+    "blocked",
+  );
+});
 test("active owner, cycle, missing citation and destination drift block proposals", () => {
   assert.equal(proposePlan(request, { ...context, activePaths: ["FIXTURE"] }).status, "blocked");
   assert.equal(proposePlan({ ...request, citations: [] }, context).status, "blocked");

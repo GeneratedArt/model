@@ -112,6 +112,11 @@ test("refuses false green, deleted checks, edited oracle, skipped browser and st
       },
     },
     { ...inputs, current: { ...current, head: "c".repeat(40) } },
+    { ...inputs, checkout: { baseTree, headTree, patch: sha256("substituted patch") } },
+    {
+      ...inputs,
+      checkout: { baseTree, headTree: sha256("unreviewed tree"), patch: inputs.subject.patch },
+    },
     { ...inputs, scope: [] },
   ])
     assert.equal(createReviewPacket(altered).state, "blocked");
